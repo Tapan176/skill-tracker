@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { loadContent } from "@/lib/content";
 import { ProgressBar } from "@/components/progress";
+import { AppPanel } from "@/components/pwa";
 
 export default function Home() {
   const { roadmaps } = loadContent();
@@ -27,6 +28,7 @@ export default function Home() {
           ))}
         </div>
       )}
+      <AppPanel />
     </div>
   );
 }

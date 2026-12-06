@@ -47,7 +47,7 @@ button.primary { background: var(--accent); color: #fff; border-color: var(--acc
 
 .container { max-width: 1040px; margin: 0 auto; padding: 32px 24px 80px; }
 .container.narrow { max-width: 760px; }
-.hero h1 { font-size: 2.2rem; margin: 8px 0; }
+.hero h1 { font-size: 2.2rem; margin: 8px 0; line-height: 1.2; }
 .lead { color: var(--muted); font-size: 1.1rem; margin-top: 0; }
 .empty { color: var(--muted); padding: 24px; border: 1px dashed var(--border); border-radius: var(--radius); }
 .muted { color: var(--muted); }
@@ -149,3 +149,12 @@ button.primary { background: var(--accent); color: #fff; border-color: var(--acc
   .site-header { padding: 10px 16px; }
   .container { padding: 20px 16px 60px; }
 }
+
+/* Install / offline */
+.install-btn { background: var(--accent); color: #fff; border-color: var(--accent); padding: 4px 12px; font-size: 0.9rem; }
+[data-theme="dark"] .install-btn { color: #062b28; }
+.app-panel { margin-top: 40px; display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center; justify-content: space-between; background: var(--surface); border: 1px dashed var(--border); border-radius: var(--radius); padding: 16px 20px; }
+.app-panel p { margin: 4px 0 0; color: var(--muted); }
+.app-panel small { flex-basis: 100%; }
+.app-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+@media (max-width: 760px) { .header-nav { gap: 10px; } }

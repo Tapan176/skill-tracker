@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "next dev",
     "validate": "tsx scripts/validate.ts",
-    "build": "tsx scripts/validate.ts && next build && pagefind --site out",
+    "build": "tsx scripts/validate.ts && next build && pagefind --site out && tsx scripts/routes.ts",
     "start": "npx serve out",
     "typecheck": "tsc --noEmit"
   },
