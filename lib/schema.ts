@@ -23,6 +23,8 @@ export const topicSchema = z.object({
     .transform((d) => d.toISOString().slice(0, 10))
     .optional(),
   sources: z.array(z.string()).default([]),
+  /** Planned topic: listed in the tree with a one-click AI prompt, body not written yet. */
+  draft: z.boolean().default(false),
 });
 
 /** H2 sections every topic body must contain, in this order. Keep in sync with CONTENT_SPEC.md. */

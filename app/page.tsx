@@ -5,7 +5,7 @@ import { AppPanel } from "@/components/pwa";
 
 export default function Home() {
   const { roadmaps } = loadContent();
-  const total = roadmaps.reduce((n, r) => n + r.topics.size, 0);
+  const total = roadmaps.reduce((n, r) => n + [...r.topics.values()].filter((t) => !t.meta.draft).length, 0);
   return (
     <div className="container">
       <section className="hero">
@@ -23,7 +23,7 @@ export default function Home() {
             <Link key={r.slug} href={`/${r.slug}/`} className="card">
               <h2>{r.meta.title}</h2>
               <p>{r.meta.description}</p>
-              <ProgressBar ids={[...r.topics.keys()].map((t) => `${r.slug}/${t}`)} />
+              <ProgressBar ids={[...r.topics.values()].filter((t) => !t.meta.draft).map((t) => `${r.slug}/${t.slug}`)} />
             </Link>
           ))}
         </div>

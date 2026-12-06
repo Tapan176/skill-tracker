@@ -20,7 +20,7 @@ function Branch({ r, slug }: { r: Roadmap; slug: string }) {
   const t = r.topics.get(slug)!;
   return (
     <li>
-      <Link href={`/${r.slug}/${slug}/`} className="chip">
+      <Link href={`/${r.slug}/${slug}/`} className={t.meta.draft ? "chip draft" : "chip"} title={t.meta.draft ? "Planned, not written yet" : t.meta.summary}>
         <StatusDot id={`${r.slug}/${slug}`} />
         {t.meta.title}
       </Link>
@@ -44,7 +44,11 @@ export default async function RoadmapPage({ params }: { params: Promise<{ roadma
       <header className="roadmap-head">
         <h1>{r.meta.title}</h1>
         <p className="lead">{r.meta.description}</p>
-        <ProgressBar ids={[...r.topics.keys()].map((t) => `${r.slug}/${t}`)} />
+        <ProgressBar ids={[...r.topics.values()].filter((t) => !t.meta.draft).map((t) => `${r.slug}/${t.slug}`)} />
+        <p className="muted small">
+          {[...r.topics.values()].filter((t) => !t.meta.draft).length} written · {[...r.topics.values()].filter((t) => t.meta.draft).length} planned
+          (dashed). Open a planned topic to get a one-click AI prompt for it.
+        </p>
         {intro && <div className="prose" dangerouslySetInnerHTML={{ __html: intro }} />}
       </header>
       <ol className="path">
@@ -54,7 +58,7 @@ export default async function RoadmapPage({ params }: { params: Promise<{ roadma
             <li key={s} className="station">
               <span className="station-num" aria-hidden>{i + 1}</span>
               <div className="station-body">
-                <Link href={`/${r.slug}/${s}/`} className="station-title">
+                <Link href={`/${r.slug}/${s}/`} className={t.meta.draft ? "station-title draft" : "station-title"}>
                   <StatusDot id={`${r.slug}/${s}`} />
                   {t.meta.title}
                 </Link>

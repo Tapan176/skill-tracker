@@ -144,7 +144,7 @@ export function loadContent(): LoadResult {
       if (FORBIDDEN_HTML_RE.test(body)) errors.push(`${file}: <script>, <iframe>, <style>, <object> and <embed> are not allowed`);
 
       const heads = h2s(body);
-      const missing = REQUIRED_SECTIONS.filter((s) => !heads.includes(s));
+      const missing = meta.data.draft ? [] : REQUIRED_SECTIONS.filter((s) => !heads.includes(s));
       if (missing.length) errors.push(`${file}: missing section(s): ${missing.map((m) => `"## ${m}"`).join(", ")}`);
       else {
         const idx = REQUIRED_SECTIONS.map((s) => heads.indexOf(s));
@@ -155,7 +155,7 @@ export function loadContent(): LoadResult {
       for (const m of sectionText(body, "Revision questions").matchAll(DETAILS_RE)) {
         questions.push({ q: m[1].trim(), answer: m[2].trim() });
       }
-      if (!missing.includes("Revision questions") && questions.length === 0)
+      if (!meta.data.draft && questions.length === 0)
         warnings.push(`${file}: "Revision questions" has no <details><summary> items, so revise mode will skip it`);
 
       topics.set(tSlug, { slug: tSlug, roadmap: rSlug, file, meta: meta.data, body, questions, children: [] });

@@ -6,7 +6,7 @@ function Node({ r, slug, current }: { r: Roadmap; slug: string; current?: string
   const t = r.topics.get(slug)!;
   return (
     <li>
-      <Link href={`/${r.slug}/${slug}/`} className={slug === current ? "active" : undefined} aria-current={slug === current ? "page" : undefined}>
+      <Link href={`/${r.slug}/${slug}/`} className={[slug === current && "active", t.meta.draft && "draft"].filter(Boolean).join(" ") || undefined} aria-current={slug === current ? "page" : undefined}>
         <StatusDot id={`${r.slug}/${slug}`} />
         {t.meta.title}
       </Link>
