@@ -170,3 +170,7 @@ a.btn { display: inline-block; border: 1px solid var(--border); border-radius: 8
 a.btn:hover { border-color: var(--accent); text-decoration: none; }
 .edit-link { margin-top: 32px; font-size: 0.9rem; }
 .small { font-size: 0.88rem; }
+
+/* Mermaid diagrams */
+.prose figure.diagram { margin: 1.2em 0; padding: 16px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; overflow-x: auto; text-align: center; }
+.prose figure.diagram svg { max-width: 100%; height: auto; }

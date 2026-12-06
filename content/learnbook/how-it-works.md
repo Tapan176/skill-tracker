@@ -24,6 +24,14 @@ Each topic is one Markdown file under `content/<roadmap>/`. When you push to Git
 | Set `parent: docker-basics` | Nests it under that topic |
 | Add `<details>` questions | They appear in Revise |
 
+```mermaid
+flowchart LR
+  A["AI chat + CONTENT_SPEC.md"] --> B["content/roadmap/topic.md"]
+  B -->|git push| C[GitHub]
+  C --> D["Vercel build: validate + export + search index"]
+  D --> E[Your site and phone app]
+```
+
 ## Explained simply
 
 Think of the repo as a notebook and the site as a printed, indexed copy of it that reprints itself every time you add a page.

@@ -58,6 +58,8 @@ An analogy or a step-by-step story a beginner would understand. No jargon withou
 
 A concrete, runnable example (code, commands, or a worked scenario) in fenced code blocks with a language tag (```ts, ```bash, ```python...). Add a short comment for each non-obvious line, and show the expected output.
 
+Diagrams: wherever a picture helps (architecture, flows, lifecycles, data pipelines, state machines, comparisons), add a Mermaid diagram in a ```mermaid code block (flowchart, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram). Keep node labels short and wrap labels with special characters in double quotes.
+
 ## Pitfalls
 
 - Common mistakes, misconceptions, and gotchas, each with how to avoid it.
@@ -95,6 +97,8 @@ Answer.
 5. No `<script>`, `<iframe>`, `<style>`, `<object>` or `<embed>` tags.
 6. Be accurate. If something depends on a version, say which version. Prefer official docs as sources.
 7. Write for me: clear, direct, example-first, no filler or motivational fluff.
+8. Assume I'm a beginner to this topic: define every term the first time, build from simple to advanced, and prefer several small examples over one big one.
+9. Use at least one Mermaid diagram per topic when the concept has structure or flow.
 
 ## My request
 

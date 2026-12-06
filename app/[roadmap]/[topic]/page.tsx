@@ -4,6 +4,7 @@ import { breadcrumbs, flatten, getRoadmap, headings, loadContent, renderMarkdown
 import { Tree } from "@/components/Tree";
 import { StatusButtons } from "@/components/progress";
 import { CopyPrompt } from "@/components/CopyPrompt";
+import { Mermaid } from "@/components/Mermaid";
 import { topicPrompt } from "@/lib/prompt";
 import { editUrl } from "@/lib/site";
 
@@ -69,6 +70,7 @@ export default async function TopicPage({ params }: P) {
               <StatusButtons id={`${r.slug}/${t.slug}`} />
             </div>
             <div className="prose" dangerouslySetInnerHTML={{ __html: html }} />
+            <Mermaid />
           </>
         )}
         {t.meta.sources.length > 0 && (
@@ -89,7 +91,7 @@ export default async function TopicPage({ params }: P) {
           {next ? <Link href={`/${r.slug}/${next.slug}/`}>{next.meta.title} →</Link> : <span />}
         </nav>
       </article>
-      <aside className="toc" data-pagefind-ignore>
+      <aside className="toc" data-pagefind-ignore hidden={t.meta.draft}>
         <strong>On this page</strong>
         <ul>
           {(t.meta.draft ? [] : headings(t.body)).map((h) => (
