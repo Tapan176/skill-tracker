@@ -1,0 +1,239 @@
+---
+title: "Trends and trendlines"
+summary: "Reading direction from price structure: higher highs and higher lows, drawing trendlines and channels, market structure and break of structure, ranges, and how to code swing labelling and trendline projection in pandas."
+parent: technical-analysis
+order: 40
+level: beginner
+tags: [trading, technical-analysis, trends, market-structure]
+updated: 2026-12-08
+sources:
+  - https://chartschool.stockcharts.com/table-of-contents/chart-analysis/trend-lines
+  - https://chartschool.stockcharts.com/table-of-contents/market-analysis/dow-theory
+  - https://chartschool.stockcharts.com/table-of-contents/chart-analysis/chart-patterns/price-channel
+  - https://www.fidelity.com/viewpoints/active-investor/trading-in-a-channel
+  - https://papers.ssrn.com/abstract=2089463
+---
+
+## TL;DR
+
+A **trend** is the direction price is travelling, defined by its swings: an **uptrend** makes **higher highs and higher lows**, a **downtrend** makes **lower highs and lower lows**, and a **range** does neither. A **trendline** connects swing lows in an uptrend (or swing highs in a downtrend) to show the slope and act as dynamic support or resistance; a **channel** adds a parallel line on the other side. **Market structure** is the sequence of swings, and a **break of structure** (for example, a close below the last higher low) is the objective sign that a trend may be over. Trend persistence is one of the better-documented effects in markets, but trends end, and identifying one is always easier in hindsight.
+
+## Core idea
+
+### Swings: the building blocks
+
+A **swing high** is a peak with lower highs on either side; a **swing low** is a trough with higher lows on either side. How many bars on each side you require (2, 3, 5...) decides how "big" a swing must be. Smaller settings find more, smaller swings; larger settings find the major turns.
+
+Label each swing compared with the previous swing of the same kind:
+
+| Label | Meaning |
+| --- | --- |
+| **HH** (higher high) | This swing high is above the previous swing high |
+| **HL** (higher low) | This swing low is above the previous swing low |
+| **LH** (lower high) | This swing high is below the previous swing high |
+| **LL** (lower low) | This swing low is below the previous swing low |
+
+### Three market states
+
+| State | Structure | Typical behaviour | Tools that suit it |
+| --- | --- | --- | --- |
+| **Uptrend** | HH + HL | Pullbacks are bought; breakouts to new highs tend to follow through | Buy pullbacks to rising trendline or prior resistance; trail stops under higher lows |
+| **Downtrend** | LH + LL | Rallies are sold; breakdowns tend to follow through | Mirror image; short rallies (where permitted) or stay out |
+| **Range (sideways)** | Roughly equal highs and lows | Price oscillates between support and resistance | Fade the edges or wait for a breakout (see [[support-and-resistance]]) |
+
+Markets spend a lot of time in ranges. A common mistake is to force a trend reading onto sideways price.
+
+### Market structure and break of structure
+
+```mermaid
+stateDiagram-v2
+  [*] --> Uptrend: HH and HL
+  Uptrend --> Uptrend: new HH, new HL
+  Uptrend --> Warning: lower high forms (LH)
+  Warning --> Uptrend: price makes new HH
+  Warning --> Downtrend: close below last HL (BOS)
+  Uptrend --> Range: highs and lows flatten
+  Range --> Uptrend: breakout above range
+  Range --> Downtrend: breakdown below range
+  Downtrend --> Range: lows stop falling
+```
+
+- **Break of structure (BOS)**: price closes beyond the most recent significant swing that defined the trend. In an uptrend, closing below the last higher low is a bearish BOS. In trading jargon this is sometimes called a **change of character (CHoCH)** when it is the *first* break against the prevailing trend; the term "BOS" is then reserved for breaks in the trend's direction. Both terms come from informal trading communities and are used inconsistently.
+- A **lower high** in an uptrend is an early warning, not a reversal by itself.
+- This is a modern restatement of the Dow theory rule: a trend is in force until it gives a definite reversal signal (see [[technical-analysis]]).
+
+### Trendlines
+
+A **trendline** is a straight line drawn through at least two swing points:
+
+- **Uptrend line**: connects two (or more) rising swing lows; price stays above it. Acts as dynamic support.
+- **Downtrend line**: connects two (or more) falling swing highs; price stays below it. Acts as dynamic resistance.
+
+Drawing rules that keep you honest:
+
+1. Use clear swing points, not random bars.
+2. Two points draw a line; a **third touch** validates it.
+3. Decide once whether you use wicks or bodies, and stay consistent.
+4. Don't cut through candle bodies to make the line fit.
+5. Steepness matters: very steep lines (for example, a 60 degree climb on your screen) break quickly and are not sustainable. Note that the visual angle depends on chart scaling, so compare slopes numerically (points per bar, or % per day) rather than by eye.
+6. On long-term charts of assets that have moved a lot, use a **logarithmic** price scale, where equal vertical distances mean equal *percentage* moves. A trendline can look broken on a linear scale and intact on a log scale.
+
+**Slope** of a line through (x1, y1) and (x2, y2) = (y2 − y1) / (x2 − x1), in price per bar. The projected value at a future bar x = y1 + slope × (x − x1).
+
+### Channels
+
+A **channel** is a trendline plus a parallel line through the opposite swings:
+
+- **Ascending channel**: uptrend line under the lows, parallel line over the highs.
+- **Descending channel**: downtrend line over the highs, parallel line under the lows.
+- **Horizontal channel**: a range.
+
+Traders use the channel's far side as a profit target and the near side as the entry zone. A failure to reach the upper channel line in an ascending channel is a sign of weakening momentum.
+
+### What breaking a trendline means
+
+A trendline break is *weaker* evidence than a structure break. Price can break a rising trendline and simply move sideways, or form a new, shallower trendline. Many traders treat a trendline break as "trend under review" and the structure break (close below the last higher low) as "trend over".
+
+### Evidence
+
+Trend persistence has some of the strongest support of any technical idea. **Moskowitz, Ooi and Pedersen (2012, *Journal of Financial Economics*)** documented **time-series momentum**: across 58 liquid futures and forward contracts (equity indices, currencies, commodities, bonds), an instrument's own past returns over 1 to 12 months tended to predict its future returns, with a partial reversal over longer horizons. That is about trends measured with returns, not hand-drawn lines; subjective trendlines themselves are much harder to test.
+
+## Explained simply
+
+Climbing a staircase in the dark, you can't see the top, but you can feel each step. If every step is higher than the last (higher highs) and every time you pause your foot lands higher than the last pause (higher lows), you're going up. If one step lands lower than your last resting point, something has changed: maybe you've reached a landing (range) or started going down.
+
+A trendline is like a handrail along that staircase. While you're climbing steadily, your hand slides along the rail. If you suddenly drop below the rail, either the staircase has flattened or you've fallen. Either way, it's time to pay attention.
+
+A channel is a staircase with a handrail on both sides: the low rail shows where buyers usually step in, the high rail shows where climbers usually pause for breath.
+
+## Example
+
+### Worked numbers: labelling structure
+
+Hypothetical daily closes for an Indian stock (₹), bar numbers 0 to 14:
+
+500, 512, 525, 515, 505, 520, 538, 552, 540, 530, 548, 566, 580, 562, 551
+
+Swing points (2 bars each side):
+
+- Swing highs: 525 (bar 2), 552 (bar 7), 580 (bar 12): each higher than the last → **HH, HH**
+- Swing lows: 505 (bar 4), 530 (bar 9): **HL**
+
+Structure: uptrend (HH + HL). The last higher low is **₹530**, so a close below ₹530 would be a bearish break of structure.
+
+Trendline through the swing lows (4, 505) and (9, 530):
+
+- Slope = (530 − 505) / (9 − 4) = 25 / 5 = **₹5 per bar**
+- Value at bar 14 = 505 + 5 × (14 − 4) = 505 + 50 = **₹555**
+- Value at bar 16 = 505 + 5 × 12 = **₹565**
+
+At bar 14, the close is ₹551, *below* the trendline (₹555), so the trendline is broken. But ₹551 is still *above* the last higher low (₹530), so structure is intact. Reading: "uptrend under review; a close below ₹530 would end it". A trader long from lower levels might tighten the stop to just below ₹530 rather than exit immediately.
+
+Measured on a US stock instead: if a stock's two swing lows are $180 (bar 10) and $192 (bar 30), the slope is 12 / 20 = $0.60 per bar, and the line projects to 192 + 0.60 × 15 = **$201** at bar 45.
+
+### Python: swing labels and trendline projection
+
+```python
+import pandas as pd
+
+# Hypothetical daily closes for a stock (INR) with clear swings
+close = pd.Series([500, 512, 525, 515, 505, 520, 538, 552, 540, 530, 548, 566, 580, 562, 551])
+w = 5
+swing_hi = close[close == close.rolling(w, center=True).max()]
+swing_lo = close[close == close.rolling(w, center=True).min()]
+
+# Label each swing against the previous swing of the same kind
+def label(swings, up_word, down_word):
+    out = []
+    prev = None
+    for i, v in swings.items():
+        tag = "-" if prev is None else (up_word if v > prev else down_word)
+        out.append((i, v, tag))
+        prev = v
+    return out
+
+print("Swing highs:", label(swing_hi, "HH", "LH"))
+print("Swing lows: ", label(swing_lo, "HL", "LL"))
+
+# Draw an up-trendline through the two swing lows and project it forward
+(x1, y1), (x2, y2) = list(swing_lo.items())[:2]
+slope = (y2 - y1) / (x2 - x1)
+for x in (14, 16):
+    print(f"Trendline value at bar {x}: {y1 + slope * (x - x1):.1f}")
+```
+
+Expected output (pandas 3.0, numpy 2.x):
+
+```text
+Swing highs: [(2, 525, '-'), (7, 552, 'HH'), (12, 580, 'HH')]
+Swing lows:  [(4, 505, '-'), (9, 530, 'HL')]
+Trendline value at bar 14: 555.0
+Trendline value at bar 16: 565.0
+```
+
+This uses closes for simplicity; with real OHLC data you would find swing highs on the `high` column and swing lows on the `low` column. As in [[support-and-resistance]], a centred window peeks 2 bars into the future, so in a backtest shift swing signals by 2 bars before acting on them.
+
+## Pitfalls
+
+- **Seeing trends in noise.** Two swings do not make a trend. Require a clear sequence, and check a higher timeframe (see [[multi-timeframe-analysis]]).
+- **Redrawing the line every time it breaks.** If you keep moving the trendline to avoid admitting it broke, you're not analysing, you're hoping. Decide your rules in advance.
+- **Confusing a trendline break with a reversal.** A trendline break often just means the trend is slowing. The structure break is the stronger signal.
+- **Linear versus log scale.** Long-term lines can be "broken" on one scale and intact on the other. Use log scale for multi-year charts.
+- **Calling tops and bottoms.** Shorting a strong uptrend because it "has gone up too much" fights the one effect with decent evidence. Wait for structure to change.
+- **Ranges look like trends early on.** The first leg of a range looks just like a trend move. Be ready for price to stall at the prior high.
+- **Late entries.** Buying far above the trendline after a long run puts your logical stop far away. Wait for a pullback toward the line or a recent higher low.
+
+> **Note:** "The trend is your friend until it ends." Trend tools are easy to apply in hindsight and hard in real time. Always know which swing, if broken, proves your trend reading wrong.
+
+## Revision questions
+
+<details>
+<summary>How is an uptrend defined in terms of market structure?</summary>
+
+A sequence of higher highs (each swing high above the previous one) and higher lows (each swing low above the previous one). It remains intact until price closes below the most recent higher low.
+
+</details>
+
+<details>
+<summary>What is the difference between a trendline break and a break of structure?</summary>
+
+A trendline break is price closing through a drawn line, which can simply mean the trend is slowing. A break of structure is a close beyond the last significant swing (for example below the last higher low in an uptrend), which removes the definition of the trend itself and is stronger evidence.
+
+</details>
+
+<details>
+<summary>Two swing lows are at bar 4, price 505 and bar 9, price 530. Where is the trendline at bar 20?</summary>
+
+Slope = (530 − 505) / (9 − 4) = 5 per bar. Value = 505 + 5 × (20 − 4) = 505 + 80 = 585.
+
+</details>
+
+<details>
+<summary>Why use a logarithmic scale for long-term trendlines?</summary>
+
+On a log scale equal vertical distances represent equal percentage changes. For assets that have multiplied in price, a linear scale distorts slopes so lines appear broken (or intact) when the percentage trend has not changed.
+
+</details>
+
+<details>
+<summary>What is a price channel and how do traders use it?</summary>
+
+A trendline plus a parallel line through the opposite swings. Traders look to enter near the trendline side and take profits near the parallel side; failure to reach the far side warns that momentum is fading.
+
+</details>
+
+<details>
+<summary>What did Moskowitz, Ooi and Pedersen (2012) find?</summary>
+
+Time-series momentum: across 58 liquid futures and forwards, an instrument's own past returns over 1 to 12 months tended to continue, partially reversing over longer horizons. That supports the idea that trends persist, at least for a while. It measures trend with returns, not hand-drawn lines.
+
+</details>
+
+## Related
+
+- [[support-and-resistance]]
+- [[chart-patterns]]
+- [[moving-averages]]
+- [[multi-timeframe-analysis]]
+- [[trend-following-and-mean-reversion]]
+- [[swing-trading]]

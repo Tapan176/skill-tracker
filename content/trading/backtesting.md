@@ -1,0 +1,232 @@
+---
+title: "Backtesting"
+summary: "Testing a trading rule on historical data before risking money: what data you need, how to split it into in-sample and out-of-sample, walk-forward testing, and paper trading as the final forward test."
+parent: null
+order: 100
+level: intermediate
+tags: [trading, backtesting, python, quant]
+updated: 2026-12-08
+sources:
+  - https://www.investopedia.com/terms/b/backtesting.asp
+  - https://papers.ssrn.com/sol3/papers.cfm?abstract_id=2326253
+  - https://scholarworks.wmich.edu/math_pubs/40/
+  - https://kernc.github.io/backtesting.py/
+  - https://docs.alpaca.markets/docs/paper-trading
+---
+
+## TL;DR
+
+A **backtest** runs a fully specified trading rule over historical prices to estimate how it *would have* performed. It is a filter, not a forecast: a bad backtest kills an idea cheaply, but a good backtest only means the idea survived one replay of the past. Do it honestly: reserve data the strategy has never seen (**out-of-sample**), test in rolling **walk-forward** windows, include costs, then **paper trade** live before using real money. Expect real results to be worse than the backtest.
+
+## Core idea
+
+### What a backtest is
+
+A **trading strategy** is a set of rules precise enough for a computer to follow: what to trade, when to enter, when to exit, how much to buy, and what it costs (see [[trading-strategies]]). A **backtest** feeds historical data through those rules one bar at a time and records every hypothetical trade. The output is an **equity curve** (account value over time) and a list of trades, from which you compute [[performance-metrics]] such as CAGR, maximum drawdown and Sharpe ratio.
+
+Backtesting answers one narrow question: *"If I had followed exactly these rules over exactly this history, with these cost assumptions, what would have happened?"* It does not tell you what will happen next. Markets change, and many patterns that look strong in the past are noise.
+
+### What data you need
+
+| Data | Why it matters | Common source |
+| --- | --- | --- |
+| **OHLCV bars** (open, high, low, close, volume) | The prices your rules act on | Broker APIs, exchanges, `yfinance` for learning |
+| **Adjusted prices** | Splits and dividends create fake jumps in raw prices | Most data vendors provide adjusted series |
+| **Delisted symbols** | Without them you only test companies that survived (**survivorship bias**) | Paid datasets (e.g. CRSP for US, vendor data for NSE) |
+| **Costs** | Brokerage, taxes and levies (e.g. STT in India), exchange fees, **spread** and **slippage** | Your broker's charge sheet, plus a conservative slippage estimate |
+| **Contract details** | For futures and options: lot sizes, expiries, margin | Exchange websites (NSE, CME) |
+| **Corporate actions and calendars** | Holidays, half-days, symbol changes | Exchange calendars |
+
+The **bar size** (1 minute, 1 hour, 1 day) must match your strategy. A daily-bar backtest cannot tell you whether an intraday stop was hit before the target, because it only knows the day's high and low, not their order.
+
+### Two styles of backtester
+
+- **Vectorised**: compute signals and returns for the whole history at once with pandas/numpy array operations. Very fast, great for research and parameter sweeps, but easy to introduce **look-ahead bias** (using information you would not have had yet) and awkward for complex order logic. See [[backtester-in-python]].
+- **Event-driven**: loop through bars (or ticks) one at a time, as a live bot would, sending orders to a simulated broker. Slower, but closer to reality and the same code can later run live. Libraries such as backtesting.py and backtrader work this way.
+
+### In-sample, out-of-sample, walk-forward
+
+Every time you look at results and tweak a rule, you leak information from the data into the strategy. The defence is to keep some data untouched.
+
+- **In-sample (IS)** data: the period you use to design the rules and choose **parameters** (e.g. the moving-average lengths).
+- **Out-of-sample (OOS)** data: a later period you test on **once**, after the rules are frozen. If you go back and adjust after seeing OOS results, that period becomes in-sample too.
+- **Walk-forward testing**: repeat the process in rolling windows. Optimise on, say, 2 years, trade the next 1 year with those parameters, slide forward 1 year, repeat. Stitch the OOS pieces together; that stitched curve is a more honest estimate than any single optimised backtest.
+- **Paper trading** (a **forward test**): run the frozen strategy in real time with simulated money through a broker's paper account. It tests things a backtest cannot: live data quirks, order handling, latency, and your own discipline.
+
+```mermaid
+flowchart LR
+  A["Idea + written rules"] --> B["In-sample design and tuning"]
+  B --> C{"Out-of-sample test once"}
+  C -->|"fails"| X["Discard or rethink"]
+  C -->|"passes"| D["Walk-forward across many windows"]
+  D --> E["Paper trade 1-3 months"]
+  E --> F{"Live results match?"}
+  F -->|"no"| X
+  F -->|"yes"| G["Small real size, scale slowly"]
+```
+
+### How walk-forward windows roll
+
+| Window | Train (optimise) | Test (trade frozen params) |
+| --- | --- | --- |
+| 1 | 2019-2020 | 2021 |
+| 2 | 2020-2021 | 2022 |
+| 3 | 2021-2022 | 2023 |
+| 4 | 2022-2023 | 2024 |
+
+This is the **rolling** (fixed-length) version. An **anchored** version keeps the start date fixed and lets the training window grow.
+
+### What a backtest must model
+
+- **Signal timing**: a signal computed from today's close can only be traded at the next open or close, never at today's close "for free".
+- **Fills**: market orders pay the spread; limit orders may not fill at all.
+- **Costs**: every entry and exit. Active strategies are often killed by costs alone (see [[backtesting-pitfalls]]).
+- **Position sizing** and available cash or margin (see [[position-sizing]]).
+- **Benchmark**: compare against simply buying and holding the index (Nifty 50 or S&P 500). If the strategy cannot beat that after costs and with similar risk, it adds nothing.
+
+## Explained simply
+
+Imagine you invent a cricket betting rule: "bet on the team batting second whenever the pitch is green". Before betting real money you take the scorecards of the last 200 matches and check how the rule would have done. That is a backtest.
+
+Now the traps. If you looked through those same 200 matches to *invent* the rule, of course it looks good on them: you fitted the rule to those matches. So you hide the last 50 scorecards in a drawer, invent and tune on the first 150 (in-sample), and only then open the drawer and test once (out-of-sample). Walk-forward is doing that repeatedly through the seasons: tune on two seasons, test on the next one, move on.
+
+Paper trading is the dress rehearsal: you "bet" on live matches with play money, writing down the odds you would actually have got, to check the rule still works when you cannot see the result in advance.
+
+## Example
+
+### A five-day backtest by hand
+
+Rule (hypothetical): "If a Nifty-tracking ETF closes above its 3-day average, hold it the next day; otherwise stay in cash." Hypothetical closes in INR, with the decision made at the close and the position held over the **following** day:
+
+| Day | Close (Rs) | 3-day avg | Signal at close | Position held during this day | Day return | Strategy return |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 250.0 | - | - | 0 | - | 0 |
+| 2 | 252.0 | - | - | 0 | +0.80% | 0 |
+| 3 | 254.0 | 252.0 | 1 (254 > 252) | 0 | +0.79% | 0 |
+| 4 | 251.0 | 252.3 | 0 (251 < 252.3) | 1 | -1.18% | -1.18% |
+| 5 | 253.5 | 252.8 | 1 | 0 | +1.00% | 0 |
+
+Arithmetic: day 3's average is (250 + 252 + 254) / 3 = 252.0; day 4's is (252 + 254 + 251) / 3 = 252.33. The signal from day 3's close puts us long for day 4, which falls (251 − 254) / 254 = −1.18%. With a 0.05% cost to enter and 0.05% to exit, the result is about −1.28%. Buy and hold over the same days made (253.5 − 250) / 250 = +1.4%. Note the shift: the position on day *t* comes from the signal at day *t − 1*. Getting this one-bar lag wrong is the most common backtesting bug.
+
+### Walk-forward in Python
+
+This uses **synthetic** prices (a random walk with slight upward drift, so there is no real edge to find) to show how an optimised in-sample result compares with the out-of-sample reality. Needs Python 3.10+, pandas 2.x or 3.x and numpy; no internet.
+
+```python
+import numpy as np
+import pandas as pd
+
+rng = np.random.default_rng(42)
+dates = pd.bdate_range("2019-01-01", periods=1500)          # ~6 years of weekdays
+close = pd.Series(100 * np.exp(np.cumsum(rng.normal(0.0004, 0.015, len(dates)))), index=dates)
+
+def strat_returns(px, fast, slow, cost_bps=10):
+    # long when fast SMA > slow SMA; shift(1) = act on the NEXT bar (no look-ahead)
+    pos = (px.rolling(fast).mean() > px.rolling(slow).mean()).astype(int).shift(1).fillna(0)
+    ret = px.pct_change().fillna(0)
+    return pos * ret - pos.diff().abs().fillna(0) * cost_bps / 10_000   # pay cost on each change
+
+def total_return(r):
+    return (1 + r).prod() - 1
+
+grid = [(f, s) for f in (5, 10, 20, 30) for s in (50, 100, 150)]   # 12 parameter pairs
+
+train, test = 500, 250          # optimise on 500 bars, then trade the next 250, roll by 250
+rows, oos_all = [], []
+for start in range(0, len(close) - train - test + 1, test):
+    is_px = close.iloc[start : start + train]
+    best = max(grid, key=lambda p: total_return(strat_returns(is_px, *p)))   # pick best in-sample
+    is_ret = total_return(strat_returns(is_px, *best))
+    warm = close.iloc[start + train - 150 : start + train + test]          # 150 bars of warm-up
+    oos = strat_returns(warm, *best).iloc[150:]                            # score test bars only
+    oos_all.append(oos)
+    rows.append({"test_start": oos.index[0].date(), "best (fast, slow)": best,
+                 "in-sample": f"{is_ret:+.1%}", "out-of-sample": f"{total_return(oos):+.1%}"})
+
+print(pd.DataFrame(rows).to_string(index=False))
+stitched = pd.concat(oos_all)
+print(f"Stitched out-of-sample: {total_return(stitched):+.1%} over {len(stitched)} days")
+```
+
+Expected output:
+
+```text
+test_start best (fast, slow) in-sample out-of-sample
+2020-12-01          (30, 50)     +8.2%        -10.7%
+2021-11-16          (30, 50)     +9.2%        -12.1%
+2022-11-01          (5, 100)     -4.0%         +2.6%
+2023-10-17         (20, 150)     +3.3%         -5.2%
+Stitched out-of-sample: -23.6% over 1000 days
+```
+
+What this shows:
+
+- The "best" parameters changed from window to window. That instability is itself a warning sign.
+- The best in-sample result was positive in three of four windows, but the following out-of-sample year was negative in three of four. Picking the best of 12 combinations on noise produced a flattering in-sample number and nothing real.
+- If you had only run one optimisation over the full history and reported that number, you would have fooled yourself. The stitched OOS figure (−23.6%) is the honest one.
+
+On real data the gap between in-sample and out-of-sample is usually smaller than on pure noise, but it is almost always there. Bailey, Borwein, López de Prado and Zhu ("Pseudo-Mathematics and Financial Charlatanism", 2014, and "The Probability of Backtest Overfitting") show mathematically that the more configurations you try, the more likely the best one is overfit.
+
+### From backtest to paper trading
+
+Once the walk-forward result is acceptable, run the same code against a paper account (for example Alpaca's paper environment, which as of 2026 starts with a simulated $100,000 by default) or your Indian broker's API with tiny quantities. Alpaca's own documentation notes that paper fills do not model market impact, queue position or latency, so paper trading is still optimistic. Compare each paper trade with what the backtest says should have happened on those same days. If they differ, find out why before going further. See [[broker-apis-and-live-trading]].
+
+## Pitfalls
+
+- **Treating the backtest as a forecast.** It is a test the idea could have failed. Passing it is necessary, not sufficient.
+- **Looking at the out-of-sample data more than once.** Each peek turns it into in-sample data. Decide your rules, then test once.
+- **No costs or unrealistic fills.** Assume you pay the spread, brokerage and taxes on every trade, and some slippage on top.
+- **Too few trades.** 15 trades can look brilliant by luck. Aim for at least dozens, preferably hundreds, across different market conditions (bull, bear, sideways, high and low volatility).
+- **Testing only one period.** A strategy tested only on 2020-2021 has seen one unusual market. Cover several regimes.
+- **Ignoring the benchmark.** A strategy that made 9% a year while the index made 12% with lower drawdowns is not an achievement.
+- **Skipping paper trading.** Code bugs, data delays and order rejections only show up live.
+
+All the classic biases (look-ahead, survivorship, data snooping) get their own page: [[backtesting-pitfalls]].
+
+> **Note:** A good rule of thumb is to expect live performance to be noticeably worse than the backtest, often by a large margin. If the strategy only works with the backtest's exact numbers, it probably does not work.
+
+## Revision questions
+
+<details>
+<summary>What is the difference between in-sample and out-of-sample data, and why does it matter?</summary>
+
+In-sample data is used to design and tune the strategy; out-of-sample data is held back and used once, after the rules are frozen. Because tuning fits the strategy to the quirks of the in-sample period, only the out-of-sample result gives an unbiased estimate of how the rules handle unseen data.
+
+</details>
+
+<details>
+<summary>Describe walk-forward testing in your own words.</summary>
+
+Split history into consecutive train and test windows. Optimise parameters on the train window, trade the following test window with those frozen parameters, then roll both windows forward and repeat. The stitched-together test-window results form an out-of-sample equity curve that reflects how the strategy would have been re-tuned and traded over time.
+
+</details>
+
+<details>
+<summary>Why must a signal computed from today's close usually be applied to tomorrow's return?</summary>
+
+You only know today's close after the bar ends, so the earliest you can act on it is the next bar. Applying the signal to the same bar's return uses information you did not have at decision time (look-ahead bias) and inflates results. In pandas this is the `signal.shift(1)` step.
+
+</details>
+
+<details>
+<summary>What can paper trading reveal that a backtest cannot?</summary>
+
+Live data issues (delays, missing bars), order handling (rejections, partial fills, rate limits), real spreads at your trading times, bugs in the live code path, and whether you can follow the system without interfering. It is still optimistic because simulated fills ignore market impact and queue position.
+
+</details>
+
+<details>
+<summary>A backtest shows 40% a year over 18 trades. What questions should you ask before believing it?</summary>
+
+Were costs and slippage included? Is 18 trades enough to rule out luck (no)? Was it tuned on the same data it is reported on? Does it include delisted symbols, and were signals lagged correctly? How did it do out-of-sample and in different market regimes, and how does it compare with buy and hold?
+
+</details>
+
+## Related
+
+- [[backtesting-pitfalls]]
+- [[performance-metrics]]
+- [[backtester-in-python]]
+- [[trading-strategies]]
+- [[trading-journal]]
+- [[data-science/time-series]]

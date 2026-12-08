@@ -1,0 +1,229 @@
+---
+title: "Risk management"
+summary: "Why controlling losses is the core trading skill: risk per trade (the 1–2% rule), risk of ruin, correlation between positions, daily and weekly loss limits, and why preserving capital comes before making profits."
+parent: null
+order: 60
+level: beginner
+tags: [trading, risk-management, money-management]
+updated: 2026-12-08
+sources:
+  - https://www.cmegroup.com/education/courses/trade-and-risk-management/the-2-percent-rule
+  - https://www.cmegroup.com/education/courses/trade-and-risk-management.html
+  - https://en.wikipedia.org/wiki/Risk_of_ruin
+  - https://www.sebi.gov.in/media-and-notifications/press-releases/sep-2024/updated-sebi-study-reveals-93-of-individual-traders-incurred-losses-in-equity-fando-between-fy22-and-fy24-aggregate-losses-exceed-1-8-lakh-crores-over-three-years_86906.html
+  - https://www.sebi.gov.in/reports-and-statistics/research/jul-2024/study-analysis-of-intraday-trading-by-individuals-in-equity-cash-segment_84946.html
+---
+
+## TL;DR
+
+You cannot control whether the next trade wins, but you can control how much it costs you if it loses. **Risk management** is the set of rules that caps that cost: risk a small, fixed fraction of your account on each trade (commonly 0.5–2%), limit how much you can lose in a day or week, avoid stacking several bets on the same idea, and never let a single mistake knock you out of the game. A mediocre strategy with tight risk control survives long enough to learn; a good strategy with loose risk control usually blows up.
+
+## Core idea
+
+### Why risk is the core skill
+
+Every strategy has losing streaks. The question is not "will I lose?" but "how badly can I lose before the edge (if there is one) shows up?". Two numbers explain why beginners get wiped out:
+
+- **Drawdown** is the fall from an account's peak value to a later low, usually in percent. A 50% drawdown means ₹10 lakh became ₹5 lakh.
+- **Recovery is asymmetric.** After losing a fraction L, you need a gain of L / (1 − L) to get back to where you started. Losing 50% needs +100%. See [[risk-reward-and-expectancy]] for the full table.
+
+So big losses are not just bigger; they are disproportionately harder to repair. That is why professionals obsess over the downside first.
+
+The evidence on retail traders is sobering. A **SEBI** study (September 2024) found that 93% of more than 1 crore individual traders in Indian equity futures and options lost money between FY22 and FY24, with aggregate losses above ₹1.8 lakh crore; an earlier SEBI study (July 2024) found about 7 in 10 individual intraday traders in the equity cash segment lost money in FY23. Good risk management does not turn a losing approach into a winning one, but it does stop a learning phase from becoming a financial disaster.
+
+### Key terms
+
+| Term | Meaning |
+| --- | --- |
+| **Capital (equity)** | The money in your trading account right now, including open profits and losses |
+| **Risk per trade** | The amount you lose if the trade hits its stop: (entry − stop) × quantity, plus costs |
+| **Stop-loss** | A pre-decided exit price that limits a losing trade. See [[stop-loss-placement]] |
+| **1R** | Shorthand for "the amount risked on one trade". A trade that loses its full risk is −1R |
+| **Fixed fractional risk** | Risking the same *percentage* of current equity on each trade (e.g. 1%) |
+| **Max daily loss** | A hard limit (e.g. 3% of equity) after which you stop trading for the day |
+| **Risk of ruin** | The probability that losses shrink your account to a level where you cannot continue (often defined as a 50% drawdown or a set floor, not literally zero) |
+| **Correlation** | How closely two positions move together. +1 means in lockstep, 0 means unrelated, −1 means opposite |
+| **Portfolio heat** | The total risk of all open positions added up (e.g. 4 trades × 1% = 4% heat) |
+
+### The 1–2% rule
+
+The **1–2% rule** (CME Group's education site calls it "the 2% rule") says: never risk more than 1–2% of current account equity on any single trade. It is a rule of thumb, not a law of nature, but it has a clear logic:
+
+- Ten losses in a row at 1% risk leave you about 9.6% down. At 10% risk the same streak leaves you about 65% down.
+- Because you risk a percentage of *current* equity, your bet shrinks automatically as you lose and grows as you win. This is called **anti-martingale** behaviour and it is what keeps risk of ruin low.
+
+| Risk per trade | After 5 losses in a row | After 10 in a row | After 20 in a row |
+| --- | --- | --- | --- |
+| 1% | −4.9% | −9.6% | −18.2% |
+| 2% | −9.6% | −18.3% | −33.2% |
+| 5% | −22.6% | −40.1% | −64.2% |
+| 10% | −41.0% | −65.1% | −87.8% |
+
+(Each row is 1 − (1 − r)ⁿ. With a 45% win rate, a streak of 10 losses somewhere in a few hundred trades is quite likely.)
+
+Note the rule is about **risk**, not **position size**. Risking 1% does not mean buying only 1% worth of stock; it means sizing the position so that hitting the stop costs 1%. How to convert risk into a quantity is the topic of [[position-sizing]].
+
+### Risk of ruin
+
+**Risk of ruin** depends on three things: your **win rate**, your **payoff** (average win compared with average loss), and the **fraction risked per trade**. Even a genuinely profitable system has a meaningful chance of a ruinous drawdown if each bet is large. The classic formulas (from gambling maths) assume fixed bets and known probabilities; real markets have neither, so traders estimate risk of ruin with **Monte Carlo simulation**: shuffle or randomly generate many possible sequences of trades and count how often the account falls below a floor. The Example section does exactly this.
+
+### Correlation: one idea, many tickets
+
+Five open trades at 1% each look like 5% total risk. But if they are five Indian private banks, or five US mega-cap tech stocks, they will tend to fall together on the same bad news. Effectively you have one big bet of nearly 5%. Rules of thumb:
+
+- Cap **portfolio heat** (total open risk), e.g. at 5–6% of equity.
+- Cap risk per **theme** or sector, e.g. no more than 2% on banks combined.
+- Remember that correlations rise in crashes: assets that looked unrelated often fall together when everyone sells at once.
+
+### Loss limits: circuit breakers for yourself
+
+Exchanges have circuit breakers; you should too.
+
+- **Max daily loss**: e.g. stop for the day at −3% of equity.
+- **Max weekly or monthly loss**: e.g. at −6% for the week or −10% for the month, stop and review (or drop to paper trading).
+- **Max consecutive losses**: e.g. three in a row, take a break. This guards against tilt, see [[trading-psychology]].
+
+These limits exist because decision quality drops after losses, and because a bad day caused by a broken platform or a news shock should not become a bad month.
+
+### The layers of risk control
+
+```mermaid
+flowchart TD
+  A["Account capital"] --> B["Max drawdown rule (e.g. stop at -20%)"]
+  B --> C["Weekly and daily loss limits"]
+  C --> D["Portfolio heat and correlation caps"]
+  D --> E["Risk per trade (0.5% to 2%)"]
+  E --> F["Stop-loss and position size"]
+  F --> G["Single trade"]
+```
+
+Each layer protects the one above it. A single trade can only lose its 1R; a bad day can only lose its daily limit; a bad month triggers a full review before the account is in real danger.
+
+### Other risks that are not on the chart
+
+- **Gap risk**: prices can open far beyond your stop (overnight news, earnings, weekend). Your real loss can exceed 1R.
+- **Leverage risk**: futures, options, forex and crypto derivatives let small price moves cause large losses. See [[margin-and-leverage]].
+- **Liquidity risk**: in thin markets you may not get out near your price.
+- **Operational risk**: wrong quantity typed, internet outage, broker downtime, an algo bug.
+- **Counterparty risk**: the broker or exchange itself fails (more relevant in crypto).
+
+## Explained simply
+
+Think of your trading account as a fuel tank on a long drive across a desert with no petrol pumps. Each trade is a stretch of road where you might find fuel (profit) or burn some (loss).
+
+- If you allow yourself to burn at most 1% of the tank per stretch, you can survive many bad stretches in a row and still reach the next oasis.
+- If you burn 20% per stretch, three or four bad stretches and you are stranded, even if the road ahead was full of oases.
+- Correlation is driving five cars in a convoy down the same road: if that road is bad, all five run dry together. Spreading out only helps if the roads are genuinely different.
+- A daily loss limit is the rule "if I've burned 3% today, I park and sleep". Tired, frustrated drivers make worse turns.
+
+The goal of the beginner is not to get rich quickly. It is to still have fuel when you finally learn the roads.
+
+## Example
+
+### Worked numbers: same strategy, different risk
+
+Suppose you have ₹5,00,000 and a strategy that wins 45% of the time, with winners averaging 1.5 times the size of losers. Its **expectancy** is 0.45 × 1.5 − 0.55 × 1 = +0.125R per trade, which is a small positive edge (see [[risk-reward-and-expectancy]]).
+
+- At 1% risk, 1R = ₹5,000. A run of 8 losers costs about 1 − 0.99⁸ ≈ 7.7%, so about ₹38,600. Annoying, survivable.
+- At 10% risk, 1R = ₹50,000. The same 8 losers cost about 1 − 0.90⁸ ≈ 57%, so about ₹2,85,000. You now need about +132% just to get back to ₹5 lakh.
+
+Same edge, same trades, completely different outcome.
+
+### Monte Carlo: risk per trade vs drawdown
+
+This simulates 10,000 possible sequences of 200 trades for the strategy above and compares risk levels.
+
+```python
+import numpy as np
+
+def simulate(risk_pct, win_rate=0.45, reward_r=1.5, n_trades=200, n_paths=10_000, seed=42):
+    rng = np.random.default_rng(seed)
+    wins = rng.random((n_paths, n_trades)) < win_rate          # True = winning trade
+    # each trade multiplies equity by (1 + risk*R) on a win or (1 - risk) on a loss
+    factors = np.where(wins, 1 + risk_pct * reward_r, 1 - risk_pct)
+    equity = np.cumprod(factors, axis=1)                       # equity curve, starting at 1.0
+    peak = np.maximum.accumulate(equity, axis=1)
+    max_dd = (1 - equity / peak).max(axis=1)                   # worst peak-to-trough drop per path
+    return np.median(equity[:, -1]), (max_dd >= 0.5).mean(), np.median(max_dd)
+
+for r in [0.01, 0.02, 0.05, 0.10, 0.20]:
+    med_final, p_dd50, med_dd = simulate(r)
+    print(f"risk {r:>4.0%}: median final x{med_final:5.2f} | median max DD {med_dd:5.1%} | P(DD >= 50%) {p_dd50:6.1%}")
+```
+
+Expected output (NumPy 2.x, seed 42):
+
+```text
+risk   1%: median final x 1.26 | median max DD 11.6% | P(DD >= 50%)   0.0%
+risk   2%: median final x 1.55 | median max DD 22.4% | P(DD >= 50%)   0.4%
+risk   5%: median final x 2.38 | median max DD 49.1% | P(DD >= 50%)  47.8%
+risk  10%: median final x 2.69 | median max DD 78.2% | P(DD >= 50%)  98.9%
+risk  20%: median final x 0.39 | median max DD 98.3% | P(DD >= 50%) 100.0%
+```
+
+How to read it:
+
+- From 1% to 10%, the *median* ending balance rises, but the typical worst drawdown goes from about 12% to about 78%. Almost nobody sticks with a strategy through a 78% drawdown, and many brokers would margin-call a leveraged account long before.
+- At 20% risk the same *profitable* strategy loses money in the median case. Betting too big destroys a real edge (this is the **Kelly** idea, covered in [[position-sizing]]).
+- And this is the friendly case: the simulation *knows* the edge is +0.125R. In real life your edge is uncertain and may be zero, so the safe end of the table is where beginners belong.
+
+### Correlation check in a portfolio
+
+You hold three long trades, each risking 1% of a $50,000 account ($500 each): two US semiconductor stocks and one S&P 500 index ETF. Their daily returns have been highly correlated (say around 0.8). On paper total heat is $1,500 (3%). In a sharp tech sell-off all three can hit their stops on the same day, so treat this as close to a single 3% bet on "US tech goes up". If your rule is "max 2% per theme", you would size each of them down, for example to about 0.67% risk ($333) each.
+
+## Pitfalls
+
+- **Confusing position size with risk.** "I only put 10% of my account in this stock" says nothing about risk. A 10% position with a 5% stop risks 0.5% of the account; a 10% position with no stop can lose all 10%. Always compute (entry − stop) × quantity.
+- **Moving the stop further away to "give it room".** This silently increases risk beyond what you planned. If the trade needs a wider stop, cut the quantity so the money at risk stays the same.
+- **Ignoring gaps and leverage.** A stop is not a guarantee. Overnight gaps and fast markets can fill you far beyond it, and leveraged products can lose more than the margin you posted. Size with some slack, and avoid holding big leveraged positions through known events like earnings or policy announcements.
+- **Raising risk after losses to "win it back".** This is the martingale instinct and it is how accounts die. Risk should shrink in drawdowns, not grow.
+- **Counting five correlated trades as five independent bets.** Group positions by theme and cap the total.
+- **No daily stop.** Without a pre-set limit, one emotional afternoon can undo months. Decide limits before the session, write them in your plan, and if possible enforce them with broker tools.
+
+> **Note:** Risk rules only work if you follow them on the day you least want to. Write them down in a trading plan and track compliance in your [[trading-journal]].
+
+## Revision questions
+
+<details>
+<summary>What does the "1–2% rule" actually limit, and why is it about risk rather than position size?</summary>
+
+It limits the amount you lose if the trade hits its stop to 1–2% of current equity. Position size is then chosen to fit that risk: quantity = (equity × risk %) ÷ (entry − stop). A large position with a tight stop and a small position with a wide stop can carry the same risk.
+
+</details>
+
+<details>
+<summary>Why does a 50% loss require a 100% gain to recover?</summary>
+
+After a 50% loss, ₹10 lakh becomes ₹5 lakh. Getting back to ₹10 lakh means gaining ₹5 lakh on ₹5 lakh, which is +100%. In general, a loss of L needs a gain of L ÷ (1 − L), which grows very fast as L gets large.
+
+</details>
+
+<details>
+<summary>What is risk of ruin and what three inputs drive it?</summary>
+
+It is the probability that a run of losses shrinks the account below a level where you can no longer trade (or a set drawdown floor). It depends on win rate, payoff ratio (average win vs average loss) and the fraction of capital risked per trade. Traders usually estimate it with Monte Carlo simulation.
+
+</details>
+
+<details>
+<summary>You have four open trades risking 1% each, all in Indian PSU bank stocks. What is your real risk?</summary>
+
+Close to a single 4% bet, because the positions are highly correlated and likely to hit their stops together on sector news. Cap risk per theme (e.g. 2% total) and size each position down accordingly.
+
+</details>
+
+<details>
+<summary>Why have a maximum daily loss, if each trade already has a stop?</summary>
+
+Several stopped-out trades can add up, and decision quality falls after losses (tilt, revenge trading). A daily limit stops a bad day becoming a disaster and forces a cool-down. It also caps damage from operational problems like platform outages.
+
+</details>
+
+## Related
+
+- [[position-sizing]]
+- [[stop-loss-placement]]
+- [[risk-reward-and-expectancy]]
+- [[margin-and-leverage]]
+- [[trading-psychology]]
+- [[trading-journal]]
