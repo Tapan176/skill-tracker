@@ -7,6 +7,9 @@ import { CopyPrompt } from "@/components/CopyPrompt";
 import { Mermaid } from "@/components/Mermaid";
 import { topicPrompt } from "@/lib/prompt";
 import { editUrl } from "@/lib/site";
+import { Sheet } from "@/components/Sheet";
+import { ListIcon, TocIcon } from "@/components/icons";
+import { ReadingProgress, RememberVisit, Zoomable } from "@/components/reading";
 
 export const dynamicParams = false;
 
@@ -35,9 +38,36 @@ export default async function TopicPage({ params }: P) {
   const prev = order[i - 1];
   const next = order[i + 1];
   const crumbs = breadcrumbs(r, t);
+  const toc = t.meta.draft ? [] : headings(t.body);
+  const tocList = (
+    <ul>
+      {toc.map((h) => (
+        <li key={h.id}>
+          <a href={`#${h.id}`}>{h.text}</a>
+        </li>
+      ))}
+    </ul>
+  );
 
   return (
     <div className="topic-layout">
+      <ReadingProgress />
+      <RememberVisit href={`/${r.slug}/${t.slug}/`} title={t.meta.title} roadmap={r.meta.title} />
+      <div className="topic-bar" data-pagefind-ignore>
+        <Sheet label="Topics" title={r.meta.title} icon={<ListIcon />} className="topic-bar-btn">
+          <Tree r={r} current={t.slug} />
+        </Sheet>
+        <span className="topic-bar-pos">
+          {i + 1} / {order.length}
+        </span>
+        {toc.length > 0 ? (
+          <Sheet label="Contents" title="On this page" icon={<TocIcon />} className="topic-bar-btn">
+            <nav className="toc-sheet">{tocList}</nav>
+          </Sheet>
+        ) : (
+          <span />
+        )}
+      </div>
       <aside className="sidebar">
         <Tree r={r} current={t.slug} />
       </aside>
@@ -71,6 +101,7 @@ export default async function TopicPage({ params }: P) {
             </div>
             <div className="prose" dangerouslySetInnerHTML={{ __html: html }} />
             <Mermaid />
+            <Zoomable />
           </>
         )}
         {t.meta.sources.length > 0 && (
@@ -86,20 +117,28 @@ export default async function TopicPage({ params }: P) {
         <p className="edit-link" data-pagefind-ignore>
           <a href={editUrl(t.file)} target="_blank" rel="noreferrer">Edit this topic on GitHub</a>
         </p>
-        <nav className="pager" data-pagefind-ignore>
-          {prev ? <Link href={`/${r.slug}/${prev.slug}/`}>← {prev.meta.title}</Link> : <span />}
-          {next ? <Link href={`/${r.slug}/${next.slug}/`}>{next.meta.title} →</Link> : <span />}
+        <nav className="pager" aria-label="Previous and next topic" data-pagefind-ignore>
+          {prev ? (
+            <Link href={`/${r.slug}/${prev.slug}/`} className="pager-prev" rel="prev">
+              <small>← Previous</small>
+              <span>{prev.meta.title}</span>
+            </Link>
+          ) : (
+            <span />
+          )}
+          {next ? (
+            <Link href={`/${r.slug}/${next.slug}/`} className="pager-next" rel="next">
+              <small>Next →</small>
+              <span>{next.meta.title}</span>
+            </Link>
+          ) : (
+            <span />
+          )}
         </nav>
       </article>
       <aside className="toc" data-pagefind-ignore hidden={t.meta.draft}>
         <strong>On this page</strong>
-        <ul>
-          {(t.meta.draft ? [] : headings(t.body)).map((h) => (
-            <li key={h.id}>
-              <a href={`#${h.id}`}>{h.text}</a>
-            </li>
-          ))}
-        </ul>
+        {tocList}
       </aside>
     </div>
   );
