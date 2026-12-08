@@ -33,6 +33,34 @@ A **drawdown** is how far your account is below its previous peak. Every strateg
 | **Underwater curve** | A chart of the drawdown series: shows how often and how long you were below a peak |
 | **Losing streak** | Consecutive losing trades. Not the same as a drawdown: small wins between losses can deepen a drawdown without breaking the "streak" count |
 
+```chart
+type: line
+title: Equity curve and its drawdowns
+caption: Top - account equity. Bottom - the "underwater" curve, how far equity sits below its previous peak. The deepest point is the maximum drawdown; the flat-to-new-high stretch is the recovery time.
+height: 170
+series:
+  - name: Equity
+    path: [[0,100],[20,118],[35,104],[55,126],[72,109],[99,142]]
+    bars: 100
+    noise: 0.04
+    seed: 5
+```
+
+```chart
+type: line
+height: 130
+series:
+  - name: Drawdown %
+    path: [[0,100],[20,118],[35,104],[55,126],[72,109],[99,142]]
+    bars: 100
+    noise: 0.04
+    seed: 5
+    drawdown: true
+    fill: true
+    kind: bear
+```
+
+
 ### How long do losing streaks get?
 
 Losing streaks are much longer than intuition suggests. For a strategy that loses 55% of trades, the probability of at least one streak of k or more losses within 200 trades is:

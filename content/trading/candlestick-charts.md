@@ -61,6 +61,36 @@ flowchart TB
 
 > **Note:** Colour compares the close with *this candle's own open*, not with yesterday's close. A stock can close up 2% on the day and still print a red candle if it opened even higher (a **gap up** that faded). Some platforms (for example TradingView's "Hollow candles" type) colour by change from the previous close instead.
 
+```chart
+title: Anatomy of a candle
+caption: Green (bullish) closes above its open, so the open is the bottom of the body. Red (bearish) closes below its open, so the open is the top.
+columns: 2
+panels:
+  - title: Bullish candle
+    height: 230
+    candles: [[100,112,95,108]]
+    marks:
+      - { at: 0, price: 112, text: High }
+      - { at: 0, price: 110, text: Upper wick }
+      - { at: 0, price: 108, text: Close }
+      - { at: 0, price: 104, text: Body }
+      - { at: 0, price: 100, text: Open }
+      - { at: 0, price: 97.5, text: Lower wick }
+      - { at: 0, price: 95, text: Low }
+  - title: Bearish candle
+    height: 230
+    candles: [[108,112,95,100]]
+    marks:
+      - { at: 0, price: 112, text: High }
+      - { at: 0, price: 110, text: Upper wick }
+      - { at: 0, price: 108, text: Open }
+      - { at: 0, price: 104, text: Body }
+      - { at: 0, price: 100, text: Close }
+      - { at: 0, price: 97.5, text: Lower wick }
+      - { at: 0, price: 95, text: Low }
+```
+
+
 ### Reading what a candle says
 
 | Candle shape | What happened | Typical reading |

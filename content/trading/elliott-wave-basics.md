@@ -41,6 +41,28 @@ flowchart LR
 - **Corrective waves** move against the larger trend, usually in three sub-waves labelled A, B, C (or more complex combinations).
 - A complete cycle is therefore 5 + 3 = 8 waves. That cycle is itself wave 1 and 2 of the next-larger degree.
 
+```chart
+type: line
+title: The 5-3 Elliott pattern
+caption: Five waves with the trend (1 to 5), then a three-wave correction (A, B, C). Rules - wave 2 never retraces all of wave 1, wave 3 is never the shortest, wave 4 does not enter wave 1's territory (the dashed line at the top of wave 1).
+series:
+  - name: Price
+    path: [[0,100],[6,110],[10,104],[20,125],[24,118],[30,130],[35,121],[38,126],[45,112]]
+    bars: 46
+    noise: 0
+marks:
+  - { at: 6, text: "1" }
+  - { at: 10, text: "2", pos: below }
+  - { at: 20, text: "3" }
+  - { at: 24, text: "4", pos: below }
+  - { at: 30, text: "5" }
+  - { at: 35, text: A, pos: below, kind: bear }
+  - { at: 38, text: B, kind: bear }
+  - { at: 45, text: C, pos: below, kind: bear }
+levels: [{ price: 110, kind: neutral }]
+```
+
+
 ### Fractal structure and wave degrees
 
 Elliott waves are **fractal**: the same shapes appear on every timeframe. Wave 1 of a daily impulse is itself a five-wave impulse on the hourly chart. Elliott named nine **degrees**, from largest to smallest:

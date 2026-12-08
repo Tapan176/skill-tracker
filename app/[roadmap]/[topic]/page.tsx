@@ -7,6 +7,7 @@ import { CopyPrompt } from "@/components/CopyPrompt";
 import { Mermaid } from "@/components/Mermaid";
 import { topicPrompt } from "@/lib/prompt";
 import { editUrl } from "@/lib/site";
+import "../../charts.css";
 
 export const dynamicParams = false;
 
