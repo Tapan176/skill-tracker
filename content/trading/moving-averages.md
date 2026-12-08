@@ -64,6 +64,16 @@ For N = 5, α = 2/6 = 0.333: each day the EMA moves one third of the way towards
 
 Popular periods partly work as **self-fulfilling reference points** because many people watch them, not because 50 or 200 has any special property.
 
+```chart
+title: SMA 20 vs EMA 20
+caption: Both average the last 20 closes, but the EMA weights recent prices more, so it turns sooner after the top. Both lag price.
+path: [[0,100],[30,120],[45,112],[79,92]]
+bars: 80
+noise: 0.05
+indicators: [sma 20, ema 20]
+```
+
+
 ### Three ways traders use MAs
 
 1. **Trend filter**: only consider longs when price is above a rising 200-day MA; only shorts below a falling one. The slope matters as much as the side.
@@ -81,6 +91,16 @@ stateDiagram-v2
 ```
 
 Crossovers are trend-following signals: they catch big trends late and give back profits at the end, and in sideways markets they **whipsaw** (repeated small losing signals). That is normal behaviour, not a malfunction.
+
+```chart
+title: Moving-average crossover
+caption: The fast average (SMA 20) crosses above the slow one (SMA 50) after the bottom. On daily charts the classic pair is 50 and 200 (the "golden cross").
+path: [[0,112],[40,92],[70,100],[119,126]]
+bars: 120
+noise: 0.06
+indicators: [sma 20, sma 50]
+```
+
 
 ### What the evidence says
 

@@ -48,6 +48,17 @@ ATR(today) = (ATR(yesterday) x 13 + TR(today)) / 14
 
 ATR is in **price units** (rupees, dollars, points). To compare instruments, use **ATR%** = ATR / close × 100.
 
+```chart
+title: ATR rises when ranges widen
+caption: The same trend, first calm, then with wide swings. ATR 14 roughly doubles, so a stop of "2 x ATR" automatically moves further away.
+path: [[0,100],[30,104],[34,98],[37,106],[40,97],[43,106],[46,96],[50,104],[54,97],[60,102]]
+bars: 61
+noise: 0.03
+height: 200
+indicators: [atr 14]
+```
+
+
 ### Bollinger Bands
 
 Created by John Bollinger in the 1980s. Default 20 periods, 2 standard deviations:
@@ -67,6 +78,17 @@ The standard deviation is the **population** formula (divide by N, not N − 1).
 - Price touching the upper band is **not** automatically a sell. Bollinger's own rules say tags of the bands are not signals in themselves; in strong trends price can "walk the band".
 - A **squeeze** (BandWidth at a multi-month low) signals unusually low volatility, which often precedes a bigger move. It does not tell you the direction.
 - Because returns have fat tails, more than about 5% of closes fall outside the bands; the "95% inside" rule from the normal distribution is only a rough guide.
+
+```chart
+title: Bollinger squeeze, then expansion
+caption: Bands (20-period SMA plus or minus 2 standard deviations) narrow during the quiet range, then widen sharply when price breaks out.
+path: [[0,96],[14,104],[20,99.5],[48,100.5],[52,100],[72,118]]
+bars: 73
+noise: 0.03
+indicators: [bb 20 2]
+marks: [{ at: 40, text: Squeeze, pos: below }]
+```
+
 
 ### Keltner Channels
 

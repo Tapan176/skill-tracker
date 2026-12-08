@@ -42,6 +42,16 @@ The **reward-to-risk ratio** (often written R:R, or "risk-reward" though the ord
 
 This is a *plan*, not an outcome. Targets often aren't reached, and setups with far-away targets tend to win less often. So what matters in the end is the *realised* average win and average loss.
 
+```chart
+title: A short trade with 1:2.5 reward to risk
+caption: Short at 105 under a lower high, stop at 109 above it, target 95. The red box is the risk (4 points), the green box the reward (10 points).
+path: [[0,92],[12,108],[18,101],[24,106],[40,93]]
+bars: 41
+noise: 0.025
+trade: { side: short, entry: 105, stop: 109, target: 95, from: 24, to: 40 }
+```
+
+
 ### Expectancy
 
 **Expectancy** is the average amount you expect to make per trade over many trades:

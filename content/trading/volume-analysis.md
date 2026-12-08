@@ -37,6 +37,18 @@ sources:
 | **Volume divergence** | Price makes a new high but volume (or OBV) does not | Fewer participants are pushing; the move may be tiring |
 | **Dry-up** | Volume shrinks to very low levels during a range or pullback | Selling or buying pressure is exhausted; a move may follow |
 
+```chart
+title: Breakout on rising volume
+caption: Inside the range volume is ordinary. The breakout bars trade 2 to 3 times normal volume, showing real participation behind the move.
+path: [[0,100],[8,106],[14,100.5],[22,106],[28,101],[34,105.5],[37,107],[38,111],[46,116]]
+bars: 47
+noise: 0.025
+volumeBoost: { "37": 2.4, "38": 3.2, "39": 2.2 }
+indicators: [volume]
+levels: [{ price: 106.5, kind: resistance, label: Range high }]
+```
+
+
 ### Relative volume
 
 Raw volume is hard to compare across stocks and days, so traders use **relative volume (RVOL)**:
@@ -59,6 +71,16 @@ if close = previous close:  OBV = previous OBV
 
 The *level* of OBV is meaningless (it depends on where you start counting). What matters is its **direction** and whether it **confirms** price. Rising price with rising OBV is confirmation; rising price with flat or falling OBV is a **bearish divergence**.
 
+```chart
+title: On-Balance Volume
+caption: OBV adds the day's volume on up-closes and subtracts it on down-closes. Here it keeps rising with price, so buying volume confirms the trend.
+path: [[0,100],[15,108],[22,104],[38,114],[45,110],[60,120]]
+bars: 61
+noise: 0.04
+indicators: [volume, obv]
+```
+
+
 ### VWAP
 
 **VWAP (volume-weighted average price)** is the average price paid for every unit traded since a starting point, usually the session open:
@@ -71,6 +93,17 @@ VWAP = sum(TP x volume) / sum(volume)      # cumulative from the session open
 - Intraday VWAP **resets every session**. On a daily chart, a standard VWAP is not meaningful; use an **anchored VWAP** (VWAP started from a chosen bar such as an earnings day or a swing low) instead.
 - Institutions use VWAP as an **execution benchmark**: a fund buying a large order tries to pay *at or below* the day's VWAP. That is why price often reacts around it.
 - Price above VWAP means the average participant today is in profit on longs; below means the average long is underwater. Many day traders use VWAP as an intraday bias line (see [[day-trading]]).
+
+```chart
+title: Intraday VWAP
+caption: VWAP is the average price paid today, weighted by volume. Price holding above it means buyers are in control for the session; it resets every morning.
+path: [[0,100],[6,98.5],[14,101.5],[22,100.4],[34,103],[42,102],[59,104.5]]
+bars: 60
+noise: 0.05
+volumeBoost: { "0": 3, "1": 2.4, "2": 2, "3": 1.6, "56": 1.6, "57": 1.8, "58": 2, "59": 2.4 }
+indicators: [vwap, volume]
+```
+
 
 ### Volume profile
 

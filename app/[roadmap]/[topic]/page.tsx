@@ -10,6 +10,7 @@ import { editUrl } from "@/lib/site";
 import { Sheet } from "@/components/Sheet";
 import { ListIcon, TocIcon } from "@/components/icons";
 import { ReadingProgress, RememberVisit, Zoomable } from "@/components/reading";
+import "../../charts.css";
 
 export const dynamicParams = false;
 

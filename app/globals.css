@@ -237,10 +237,10 @@ html.sheet-open { overflow: hidden; }
 
 /* Images, charts and figures in articles */
 .prose img { display: block; max-width: 100%; height: auto; margin: 1.2em auto; border-radius: 10px; border: 1px solid var(--border); background: #fff; }
-.prose figure:not(.diagram) { margin: 1.4em 0; }
+.prose figure:not(.diagram):not(.chart) { margin: 1.4em 0; }
 .prose figure img { margin: 0 auto; }
 .prose figcaption, .prose figure.diagram figcaption { margin-top: 8px; color: var(--muted); font-size: 0.88rem; text-align: center; }
-.prose.zoomable img, .prose.zoomable figure.diagram { cursor: zoom-in; }
+.prose.zoomable img, .prose.zoomable figure.diagram, .prose.zoomable figure.chart { cursor: zoom-in; }
 .prose table { -webkit-overflow-scrolling: touch; }
 .prose pre { -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
 .prose { overflow-wrap: anywhere; }
@@ -256,6 +256,9 @@ html.sheet-open { overflow: hidden; }
 .zoom-content { margin: auto; flex: none; max-width: none; transition: width 0.15s; }
 .zoom-content img, .zoom-content svg { display: block; width: 100% !important; max-width: none !important; height: auto; background: #fff; border-radius: 8px; }
 .zoom-content svg { background: var(--surface); }
+.zoom-content figure.chart { margin: 0; max-width: none; }
+.zoom-content figure.chart figcaption { margin-top: 10px; font-size: 0.9rem; color: var(--muted); text-align: center; }
+.zoom-content .chart-svg { border-radius: 0; }
 
 @media (max-width: 760px) {
   :root { --header-h: 52px; --nav-h: 60px; }

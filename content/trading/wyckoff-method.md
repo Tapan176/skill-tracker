@@ -78,6 +78,28 @@ Not every range is a turning point. A range inside an uptrend that resolves upwa
 | **LPS** | Last point of support | A pullback after the SOS on smaller spread and volume, holding above support |
 | **BU** | Back-up | A pullback to the broken range top, which now acts as support (role reversal) |
 
+```chart
+title: Wyckoff accumulation (simplified)
+caption: "PS preliminary support, SC selling climax, AR automatic rally, ST secondary test, Spring (a shakeout below support), SOS sign of strength, LPS last point of support. Note the volume spikes at SC, the spring and SOS."
+path: [[0,122],[7,106],[11,100],[15,109],[22,101.5],[30,108],[37,102],[44,97.5],[48,104],[54,111],[58,106.5],[69,118]]
+bars: 70
+noise: 0.025
+volumeBoost: { "6": 1.6, "10": 2.6, "11": 3.2, "12": 2, "15": 1.5, "44": 1.8, "53": 2.2, "54": 2.6 }
+indicators: [volume]
+levels:
+  - { price: 109.5, from: 13, to: 55, kind: resistance }
+  - { price: 100, from: 9, to: 55, kind: support }
+marks:
+  - { at: 7, text: PS, pos: below }
+  - { at: 11, text: SC, pos: below, kind: bear }
+  - { at: 15, text: AR, pos: above }
+  - { at: 22, text: ST, pos: below }
+  - { at: 44, text: Spring, pos: below, kind: bull }
+  - { at: 54, text: SOS, pos: above, kind: bull }
+  - { at: 58, text: LPS, pos: below, kind: bull }
+```
+
+
 ### Accumulation phases A to E
 
 ```mermaid

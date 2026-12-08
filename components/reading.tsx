@@ -75,12 +75,15 @@ export function Zoomable() {
       if (t.closest("a")) return;
       const img = t.closest<HTMLImageElement>("img");
       const fig = t.closest<HTMLElement>("figure.diagram");
+      const chart = t.closest<HTMLElement>("figure.chart");
       if (img) {
         const c = img.cloneNode() as HTMLImageElement;
         c.removeAttribute("width");
         c.removeAttribute("height");
         c.removeAttribute("loading");
         setNode({ html: c.outerHTML, label: img.alt || "Image" });
+      } else if (chart) {
+        setNode({ html: chart.outerHTML, label: chart.querySelector("figcaption")?.textContent || "Chart" });
       } else if (fig) {
         setNode({ html: fig.innerHTML, label: "Diagram" });
       } else return;

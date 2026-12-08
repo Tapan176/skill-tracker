@@ -34,6 +34,16 @@ Take every trade in a period, group them by price, and add up the volume at each
 - **Low volume node (LVN)**: a local valley. Price passed through quickly (often during a breakout), so there was little interest. When price returns, it often moves through quickly again or is rejected at its edge.
 - **Naked (virgin) POC**: the POC of an earlier session that price has not traded back to since. Some traders watch these as targets. It is a convention with little formal testing.
 
+```chart
+title: Volume profile with POC and value area
+caption: Horizontal bars show volume traded at each price. POC (orange) is the busiest price; the blue bars are the value area holding about 70% of the volume, between VAL and VAH.
+path: [[0,95],[8,102],[16,98],[24,103],[32,99.5],[40,101.5],[48,99],[56,101],[64,97],[72,104],[79,100.5]]
+bars: 80
+noise: 0.06
+profile: { bins: 26 }
+```
+
+
 ### How the value area is computed
 
 The standard approach (TradingView documents essentially this):

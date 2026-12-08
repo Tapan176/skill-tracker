@@ -33,6 +33,23 @@ Label each swing compared with the previous swing of the same kind:
 | **LH** (lower high) | This swing high is below the previous swing high |
 | **LL** (lower low) | This swing low is below the previous swing low |
 
+```chart
+title: An uptrend is a staircase of higher highs and higher lows
+caption: HH = higher high, HL = higher low. The trendline joins the higher lows.
+path: [[0,90],[7,100],[12,95],[19,106],[24,100],[31,112],[36,106],[44,118]]
+bars: 45
+noise: 0.025
+lines: [{ from: [12,94.4], to: [36,105], extend: true, kind: support }]
+marks:
+  - { at: 7, text: H, pos: above }
+  - { at: 12, text: HL, pos: below, kind: bull }
+  - { at: 19, text: HH, pos: above, kind: bull }
+  - { at: 24, text: HL, pos: below, kind: bull }
+  - { at: 31, text: HH, pos: above, kind: bull }
+  - { at: 36, text: HL, pos: below, kind: bull }
+```
+
+
 ### Three market states
 
 | State | Structure | Typical behaviour | Tools that suit it |
@@ -62,6 +79,21 @@ stateDiagram-v2
 - A **lower high** in an uptrend is an early warning, not a reversal by itself.
 - This is a modern restatement of the Dow theory rule: a trend is in force until it gives a definite reversal signal (see [[technical-analysis]]).
 
+```chart
+title: Break of structure
+caption: The dashed line is the last higher low. The uptrend holds while each pullback stays above the last higher low. A close below it breaks the structure.
+path: [[0,90],[7,102],[12,96],[19,108],[24,101],[30,106],[35,98],[44,92]]
+bars: 45
+noise: 0.025
+levels: [{ price: 101, from: 22, kind: support }]
+marks:
+  - { at: 19, text: HH, pos: above, kind: bull }
+  - { at: 24, text: HL, pos: below, kind: bull }
+  - { at: 30, text: Lower high, pos: above, kind: bear }
+  - { at: 35, text: Break, pos: below, kind: bear }
+```
+
+
 ### Trendlines
 
 A **trendline** is a straight line drawn through at least two swing points:
@@ -89,6 +121,18 @@ A **channel** is a trendline plus a parallel line through the opposite swings:
 - **Horizontal channel**: a range.
 
 Traders use the channel's far side as a profit target and the near side as the entry zone. A failure to reach the upper channel line in an ascending channel is a sign of weakening momentum.
+
+```chart
+title: A falling channel
+caption: Two parallel lines contain the downtrend. Traders sell near the top line and watch for a close above it as a sign the trend is ending.
+path: [[0,120],[6,112],[10,116],[17,106],[21,110],[28,100],[32,104],[40,94]]
+bars: 41
+noise: 0.025
+lines:
+  - { from: [0,121.5], to: [32,104.2], extend: true, kind: resistance }
+  - { from: [6,111.2], to: [28,99.2], extend: true, kind: support }
+```
+
 
 ### What breaking a trendline means
 

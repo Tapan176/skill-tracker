@@ -1,0 +1,99 @@
+/* Build-time SVG charts from ```chart blocks (lib/chart.ts). Colours follow the light/dark theme. */
+:root {
+  --c-up: #16a34a;
+  --c-dn: #dc2626;
+  --c-flat: #6b6f78;
+  --c-grid: rgba(0, 0, 0, 0.07);
+  --c-s1: #2563eb;
+  --c-s2: #d97706;
+  --c-s3: #9333ea;
+  --c-s4: #0891b2;
+  --c-s5: #db2777;
+  --c-neutral: #475569;
+  --c-entry: #2563eb;
+  --c-hl: rgba(217, 119, 6, 0.12);
+}
+[data-theme="dark"] {
+  --c-up: #22c55e;
+  --c-dn: #f87171;
+  --c-flat: #9aa0ad;
+  --c-grid: rgba(255, 255, 255, 0.07);
+  --c-s1: #60a5fa;
+  --c-s2: #fbbf24;
+  --c-s3: #c084fc;
+  --c-s4: #22d3ee;
+  --c-s5: #f472b6;
+  --c-neutral: #cbd5e1;
+  --c-entry: #60a5fa;
+  --c-hl: rgba(251, 191, 36, 0.14);
+}
+
+.prose figure.chart { margin: 1.4em auto; max-width: 600px; }
+.prose figure.chart-grid { max-width: 760px; }
+.chart-wrap, .chart-panel { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+.chart-svg { display: block; width: 100%; height: auto; font-family: var(--font); }
+.prose figure.chart figcaption { margin-top: 8px; font-size: 0.88rem; color: var(--muted); line-height: 1.45; text-align: center; }
+.prose figure.chart figcaption strong { color: var(--text); }
+
+.chart-panels { display: grid; grid-template-columns: repeat(var(--cols, 3), minmax(0, 1fr)); gap: 10px; }
+@media (max-width: 640px) { .chart-panels { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } }
+.chart-panel-title { font-weight: 600; font-size: 0.88rem; padding: 4px 10px 0; }
+.chart-panel-cap { font-size: 0.78rem; color: var(--muted); padding: 2px 10px 8px; line-height: 1.35; }
+.chart-panel-title:last-child { padding-bottom: 8px; }
+
+.chart-svg .bg { fill: var(--surface); stroke: none; }
+.chart-svg .grid { stroke: var(--c-grid); stroke-width: 1; }
+.chart-svg .sep { stroke: var(--border); stroke-width: 1; }
+.chart-svg .guide { stroke: var(--muted); stroke-width: 0.8; stroke-dasharray: 3 3; opacity: 0.7; }
+.chart-svg .zero { stroke: var(--muted); stroke-width: 1; }
+.chart-svg text { font-size: 13px; fill: var(--text); }
+.chart-svg.small text { font-size: 13px; }
+.chart-svg .axis { fill: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.chart-svg .lbl { font-weight: 600; paint-order: stroke; stroke: var(--surface); stroke-width: 3px; stroke-linejoin: round; }
+.chart-svg .pane { fill: var(--muted); font-weight: 600; }
+.chart-svg .muted { fill: var(--muted); }
+
+.chart-svg .wick { stroke-width: 1.3; }
+.chart-svg.small .wick { stroke-width: 2; }
+.chart-svg .wick.up { stroke: var(--c-up); }
+.chart-svg .wick.dn { stroke: var(--c-dn); }
+.chart-svg .wick.flat { stroke: var(--c-flat); }
+.chart-svg .body.up { fill: var(--c-up); }
+.chart-svg .body.dn { fill: var(--c-dn); }
+.chart-svg .body.flat { fill: var(--c-flat); }
+.chart-svg .vol.up, .chart-svg .hist.up { fill: var(--c-up); opacity: 0.45; }
+.chart-svg .vol.dn, .chart-svg .hist.dn { fill: var(--c-dn); opacity: 0.45; }
+.chart-svg .hl { fill: var(--c-hl); }
+
+.chart-svg .ind { fill: none; stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
+.chart-svg .ind.thick { stroke-width: 2.2; }
+.chart-svg .dash { stroke-dasharray: 5 4; }
+.chart-svg .area { stroke: none; opacity: 0.18; }
+.chart-svg .payoff { stroke: var(--text); }
+
+.chart-svg .s1 { stroke: var(--c-s1); fill: var(--c-s1); }
+.chart-svg .s2 { stroke: var(--c-s2); fill: var(--c-s2); }
+.chart-svg .s3 { stroke: var(--c-s3); fill: var(--c-s3); }
+.chart-svg .s4 { stroke: var(--c-s4); fill: var(--c-s4); }
+.chart-svg .s5 { stroke: var(--c-s5); fill: var(--c-s5); }
+.chart-svg .ind.s1, .chart-svg .ind.s2, .chart-svg .ind.s3, .chart-svg .ind.s4, .chart-svg .ind.s5 { fill: none; }
+.chart-svg text.s1, .chart-svg text.s2, .chart-svg text.s3, .chart-svg text.s4, .chart-svg text.s5 { stroke: var(--surface); }
+
+/* Semantic kinds for levels, zones, lines and marks. */
+.chart-svg .k-support, .chart-svg .k-bull, .chart-svg .k-target { --k: var(--c-up); }
+.chart-svg .k-resistance, .chart-svg .k-bear, .chart-svg .k-stop { --k: var(--c-dn); }
+.chart-svg .k-entry { --k: var(--c-entry); }
+.chart-svg .k-neutral { --k: var(--c-neutral); }
+.chart-svg .lvl { stroke: var(--k); stroke-width: 1.4; stroke-dasharray: 6 4; }
+.chart-svg .trend { stroke: var(--k); stroke-width: 2; stroke-linecap: round; }
+.chart-svg .zone { fill: var(--k); opacity: 0.14; }
+.chart-svg text.lbl[class*="k-"] { fill: var(--k); }
+.chart-svg .arrow, .chart-svg .dot { fill: var(--k); }
+.chart-svg .ind[class*="k-"] { stroke: var(--k); }
+.chart-svg .area[class*="k-"] { fill: var(--k); }
+.chart-svg .fib { stroke: var(--c-s2); stroke-width: 1; opacity: 0.75; }
+.chart-svg .fib.key { stroke-width: 1.6; opacity: 1; }
+.chart-svg .fibt { fill: var(--c-s2); font-size: 11px; }
+.chart-svg .vp { fill: var(--muted); opacity: 0.25; }
+.chart-svg .vp.va { fill: var(--c-s1); opacity: 0.3; }
+.chart-svg .vp.poc { fill: var(--c-s2); opacity: 0.75; }

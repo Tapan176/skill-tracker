@@ -10,6 +10,7 @@ import rehypeSlug from "rehype-slug";
 import rehypeAutolinkHeadings from "rehype-autolink-headings";
 import rehypeHighlight from "rehype-highlight";
 import rehypeStringify from "rehype-stringify";
+import { CHART_BLOCK_RE, renderChart } from "./chart";
 import { REQUIRED_SECTIONS, roadmapSchema, slug as slugSchema, topicSchema, type RoadmapMeta, type TopicMeta } from "./schema";
 
 export const CONTENT_DIR = path.join(process.cwd(), "content");
@@ -143,6 +144,16 @@ export function loadContent(): LoadResult {
       const body = parsed.content.trim();
       if (FORBIDDEN_HTML_RE.test(body)) errors.push(`${file}: <script>, <iframe>, <style>, <object> and <embed> are not allowed`);
 
+      let chartNo = 0;
+      for (const m of body.matchAll(CHART_BLOCK_RE)) {
+        chartNo++;
+        try {
+          renderChart(m[1]);
+        } catch (e) {
+          errors.push(`${file}: chart ${chartNo}: ${(e as Error).message}`);
+        }
+      }
+
       const heads = h2s(body);
       const missing = meta.data.draft ? [] : REQUIRED_SECTIONS.filter((s) => !heads.includes(s));
       if (missing.length) errors.push(`${file}: missing section(s): ${missing.map((m) => `"## ${m}"`).join(", ")}`);
@@ -245,10 +256,28 @@ function resolveWikiLinks(md: string, currentRoadmap: string): string {
   }));
 }
 
+type HNode = { type: string; tagName?: string; value?: string; properties?: Record<string, unknown>; children?: HNode[] };
+
+/** Replaces <pre><code class="language-chart"> blocks with the rendered SVG chart (see lib/chart.ts). */
+function rehypeCharts() {
+  const text = (n: HNode): string => (n.type === "text" ? (n.value ?? "") : (n.children ?? []).map(text).join(""));
+  const walk = (node: HNode) => {
+    node.children?.forEach((child, i) => {
+      const code = child.tagName === "pre" ? child.children?.find((c) => c.tagName === "code") : undefined;
+      const cls = code?.properties?.className;
+      if (code && Array.isArray(cls) && cls.includes("language-chart")) {
+        node.children![i] = { type: "raw", value: renderChart(text(code).replace(/\n$/, "")) };
+      } else walk(child);
+    });
+  };
+  return (tree: HNode) => walk(tree);
+}
+
 const processor = unified()
   .use(remarkParse)
   .use(remarkGfm)
   .use(remarkRehype, { allowDangerousHtml: true })
+  .use(rehypeCharts)
   .use(rehypeRaw)
   .use(rehypeSlug)
   .use(rehypeAutolinkHeadings, { behavior: "wrap" })

@@ -35,6 +35,26 @@ Most systematic trading strategies belong to one of two families. **Trend follow
 
 **Skew** describes the shape of returns. Positive skew means most outcomes are small losses but a few are very large gains, like a lottery that actually pays. Negative skew means many small gains and a few large losses, like selling insurance.
 
+```chart
+title: The same tools in two regimes
+caption: In a trend, buying pullbacks to the moving average works and fading the bands loses. In a range, the bands mark the edges and breakouts tend to fail.
+columns: 2
+panels:
+  - title: Trending market
+    caption: Price rides above SMA 20.
+    path: [[0,90],[12,100],[18,97],[30,110],[36,106],[50,122]]
+    bars: 51
+    noise: 0.04
+    indicators: [sma 20]
+  - title: Ranging market
+    caption: Price swings between Bollinger bands.
+    path: [[0,100],[6,106],[13,96],[20,105],[27,95],[34,104],[41,96],[50,103]]
+    bars: 51
+    noise: 0.05
+    indicators: [bb 20 2]
+```
+
+
 ### Why trends exist
 
 - **Underreaction**: news is absorbed slowly as investors update gradually, so prices drift in the direction of the news.

@@ -45,6 +45,49 @@ Building on [[candlestick-charts]]:
 
 Notice that a hammer and a hanging man are the *same shape*. Only the context (after a fall versus after a rise) changes the name and meaning. That is the single most important idea on this page.
 
+```chart
+title: Single-candle patterns
+caption: The highlighted candle is the pattern. Grey context bars show the trend it appears in, because the same shape means different things in different places.
+panels:
+  - title: Hammer
+    caption: After a fall. Long lower wick, small body near the high.
+    candles: [[110,111,106,107],[107.5,108,103.5,104],[104.5,105,100.5,101],[101,101.6,97,97.6],[97.4,98.6,91.5,98.2]]
+    highlight: [4,4]
+  - title: Inverted hammer
+    caption: After a fall. Long upper wick, small body near the low.
+    candles: [[110,111,106,107],[107.5,108,103.5,104],[104.5,105,100.5,101],[101,101.6,97,97.6],[97.2,103.4,96.8,98]]
+    highlight: [4,4]
+  - title: Shooting star
+    caption: After a rise. Same shape as the inverted hammer, opposite meaning.
+    candles: [[90,94,89.5,93.5],[93,97,92.5,96.5],[96,99.8,95.5,99.5],[99.5,103,99,102.6],[102.9,109,102.2,102.4]]
+    highlight: [4,4]
+  - title: Hanging man
+    caption: After a rise. Same shape as the hammer, warns of weakness.
+    candles: [[90,94,89.5,93.5],[93,97,92.5,96.5],[96,99.8,95.5,99.5],[99.5,103,99,102.6],[103,103.6,97,102.4]]
+    highlight: [4,4]
+  - title: Doji
+    caption: Open equals close. Indecision; needs the next candle to mean anything.
+    candles: [[96,99,95.5,98.5],[98.5,101,97.8,100.4],[100.4,101.5,99,99.6],[99.8,102.8,96.8,99.8],[99.6,100.8,98.6,100.4]]
+    highlight: [3,3]
+  - title: Dragonfly doji
+    caption: Sellers pushed price down, buyers took it all back.
+    candles: [[110,111,106,107],[107.5,108,103.5,104],[104.5,105,100.5,101],[101,101.6,97,97.6],[97.6,97.8,92,97.6]]
+    highlight: [4,4]
+  - title: Gravestone doji
+    caption: Buyers pushed price up, sellers took it all back.
+    candles: [[90,94,89.5,93.5],[93,97,92.5,96.5],[96,99.8,95.5,99.5],[99.5,103,99,102.6],[102.6,108.5,102.4,102.6]]
+    highlight: [4,4]
+  - title: Bullish marubozu
+    caption: No wicks. Buyers controlled the whole session.
+    candles: [[100,101.5,98,99],[99,100,97.5,98.4],[98.4,99.8,97.6,99.2],[98.8,105.5,98.8,105.5]]
+    highlight: [3,3]
+  - title: Spinning top
+    caption: Small body, wicks both sides. Neither side won.
+    candles: [[96,99,95.5,98.5],[98.5,101,97.8,100.4],[100.4,101.5,99,99.6],[99.6,102.6,96.8,100.4],[100.4,101.4,99.4,100.9]]
+    highlight: [3,3]
+```
+
+
 ### Two-candle patterns
 
 | Pattern | Rule | Reading |
@@ -58,11 +101,74 @@ Notice that a hammer and a hanging man are the *same shape*. Only the context (a
 
 "Harami" is Japanese for pregnant: the big first candle "contains" the small one. Harami uses bodies; an inside bar uses the full range including wicks.
 
+```chart
+title: Two-candle patterns
+caption: Each one compares the second candle with the first. Reversal patterns only count after a move they can reverse.
+panels:
+  - title: Bullish engulfing
+    caption: Green body fully covers the prior red body.
+    candles: [[108,108.5,104,104.5],[104.5,105,101,101.5],[101.6,102,98.6,99],[98.6,102.6,98,102.2]]
+    highlight: [2,3]
+  - title: Bearish engulfing
+    caption: Red body fully covers the prior green body.
+    candles: [[92,96,91.5,95.5],[95.5,99,95,98.5],[98.4,101.4,98,101],[101.4,102,97.4,97.8]]
+    highlight: [2,3]
+  - title: Piercing line
+    caption: Opens below the low, closes above the midpoint of the red candle.
+    candles: [[108,108.5,104,104.5],[104.5,105,101,101.5],[101.5,101.8,97,97.4],[96.4,100.4,96,99.9]]
+    highlight: [2,3]
+  - title: Dark cloud cover
+    caption: Opens above the high, closes below the midpoint of the green candle.
+    candles: [[92,96,91.5,95.5],[95.5,99,95,98.5],[98.5,103,98.2,102.6],[103.6,104,99.4,99.9]]
+    highlight: [2,3]
+  - title: Bullish harami
+    caption: Small green body inside the prior big red body.
+    candles: [[108,108.5,104,104.5],[104.5,105,101,101.5],[101.6,102,96.5,97],[98,99.8,97.6,99.4]]
+    highlight: [2,3]
+  - title: Bearish harami
+    caption: Small red body inside the prior big green body.
+    candles: [[92,96,91.5,95.5],[95.5,99,95,98.5],[98.4,103.5,98,103],[102,102.4,100,100.4]]
+    highlight: [2,3]
+  - title: Tweezer bottom
+    caption: Two candles with the same low. A floor was defended twice.
+    candles: [[108,108.5,104,104.5],[104.5,105,101,101.5],[101.5,102,97,97.6],[97.6,100.6,97,100.2]]
+    highlight: [2,3]
+  - title: Tweezer top
+    caption: Two candles with the same high. A ceiling held twice.
+    candles: [[92,96,91.5,95.5],[95.5,99,95,98.5],[98.5,103,98.2,102.4],[102.4,103,99.4,99.8]]
+    highlight: [2,3]
+```
+
+
 ### Three-candle patterns
 
 - **Morning star** (bullish, after a decline): (1) a long red candle, (2) a small-bodied candle (often a doji) that may gap lower, showing selling is exhausting, (3) a long green candle that closes well into the body of candle 1, often beyond its midpoint.
 - **Evening star** (bearish, after a rise): the mirror image: long green, small body, long red closing deep into candle 1.
 - **Three white soldiers / three black crows**: three consecutive long candles in the same direction, each closing near its extreme. Strong momentum, but often stretched by the third candle.
+
+```chart
+title: Three-candle patterns
+caption: A trend candle, a pause, then a strong candle the other way (stars), or three strong candles in a row (soldiers and crows).
+columns: 2
+panels:
+  - title: Morning star
+    caption: Big red, small gapped-down star, big green closing past the red midpoint.
+    candles: [[110,110.5,106.5,107],[107,107.5,104,104.6],[104.8,105,99.6,100],[99,99.6,97.6,98.8],[99.4,104.4,99,104]]
+    highlight: [2,4]
+  - title: Evening star
+    caption: Big green, small gapped-up star, big red closing past the green midpoint.
+    candles: [[90,93.5,89.5,93],[93,96,92.5,95.4],[95.2,100.4,95,100],[101,102.4,100.4,101.2],[100.6,101,95.6,96]]
+    highlight: [2,4]
+  - title: Three white soldiers
+    caption: Three long green candles, each closing near its high.
+    candles: [[100,100.5,97,97.5],[97.5,98,95.5,96],[96.2,99.2,96,99],[98.8,102.2,98.6,102],[101.8,105.4,101.6,105.2]]
+    highlight: [2,4]
+  - title: Three black crows
+    caption: Three long red candles, each closing near its low.
+    candles: [[96,99.5,95.5,99],[99,101,98.5,100.6],[100.4,100.6,97.4,97.6],[97.8,98,94.4,94.6],[94.8,95,91.2,91.4]]
+    highlight: [2,4]
+```
+
 
 ### How to use a pattern: context, confirmation, invalidation
 

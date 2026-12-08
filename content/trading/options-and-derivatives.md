@@ -88,6 +88,30 @@ flowchart TD
   F --> I["Buyer loses whole premium, seller keeps it"]
 ```
 
+```chart
+title: The four basic option positions at expiry
+caption: "Strike (K) 100, premium 5. Green area is profit, red is loss, BE is the break-even price. Buyers risk only the premium; sellers keep the premium but take the open-ended side."
+columns: 2
+panels:
+  - title: Long call
+    type: payoff
+    legs: [{ type: call, side: long, strike: 100, premium: 5 }]
+    range: [80, 125]
+  - title: Long put
+    type: payoff
+    legs: [{ type: put, side: long, strike: 100, premium: 5 }]
+    range: [75, 120]
+  - title: Short call
+    type: payoff
+    legs: [{ type: call, side: short, strike: 100, premium: 5 }]
+    range: [80, 125]
+  - title: Short put
+    type: payoff
+    legs: [{ type: put, side: short, strike: 100, premium: 5 }]
+    range: [75, 120]
+```
+
+
 ### Buyer vs seller risk
 
 - **Buyers** have limited loss (the premium) and potentially large gains, but they lose if the move is too small, too late, or volatility falls. Most short-dated OTM options expire worthless.
