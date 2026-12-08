@@ -2,6 +2,7 @@ import Link from "next/link";
 import { loadContent } from "@/lib/content";
 import { ProgressBar } from "@/components/progress";
 import { AppPanel } from "@/components/pwa";
+import { ContinueReading } from "@/components/reading";
 
 export default function Home() {
   const { roadmaps } = loadContent();
@@ -15,6 +16,7 @@ export default function Home() {
           <Link href="/search/">Search</Link> to find anything, or <Link href="/revise/">Revise</Link> to drill questions.
         </p>
       </section>
+      <ContinueReading />
       {roadmaps.length === 0 ? (
         <p className="empty">No content yet. Add a folder under <code>content/</code>, see CONTENT_SPEC.md.</p>
       ) : (

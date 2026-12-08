@@ -1,6 +1,6 @@
 // learnbook service worker: makes the site installable and readable offline.
 // Pages: network first, cached copy when offline. Hashed assets and search index: cache first.
-const VERSION = "v1";
+const VERSION = "v2";
 const PAGES = `pages-${VERSION}`;
 const ASSETS = `assets-${VERSION}`;
 const SHELL = ["/", "/search/", "/revise/", "/manifest.webmanifest", "/icon-192.png"];
@@ -50,6 +50,8 @@ self.addEventListener("fetch", (e) => {
   if (url.pathname.startsWith("/pagefind/")) {
     return e.respondWith(/pagefind(-ui)?\.(js|css)$|pagefind-entry\.json$/.test(url.pathname) ? networkFirst(req) : cacheFirst(req));
   }
+  // Article images and charts: fresh when online, last copy when offline.
+  if (/\.(png|jpe?g|webp|gif|svg|avif)$/i.test(url.pathname)) return e.respondWith(networkFirst(req));
   if (req.mode === "navigate" || url.pathname.endsWith(".txt") || url.searchParams.has("_rsc")) return e.respondWith(networkFirst(req));
 });
 
