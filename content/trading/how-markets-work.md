@@ -94,7 +94,7 @@ A **market maker** keeps posting both bids and asks, aiming to buy at the bid an
 
 | Market | Pre-open / pre-market | Regular session | After close |
 | --- | --- | --- | --- |
-| **NSE/BSE equities** (IST) | 09:00 to 09:15 (order entry 09:00 to 09:08, then call-auction matching) | 09:15 to 15:30 | Closing session 15:40 to 16:00 at the closing price; **AMO** (after-market orders) queued for next day |
+| **NSE/BSE equities** (IST) | 09:00 to 09:15 call auction (since 7 Sep 2026 NSE closes order entry at a random time between 09:08 and 09:10) | 09:15 to 15:30 | F&O stocks: closing auction 15:30 to 15:40 (timings from 7 Dec 2026); post-close session 15:50 to 16:00; **AMO** (after-market orders) queued for next day |
 | **NYSE/Nasdaq** (US Eastern time) | Pre-market from 04:00 (broker-dependent) | 09:30 to 16:00 | After-hours to 20:00 |
 
 The **pre-open session** is a **call auction**: orders are collected, then one **equilibrium price** that maximises traded quantity is calculated, which becomes the opening price. This reduces chaos at the open after overnight news. Extended-hours sessions in the US have thinner liquidity and wider spreads, and Nasdaq announced plans in 2026 for a near-24-hour weekday session; check the current status before relying on it.
