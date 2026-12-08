@@ -1,0 +1,260 @@
+---
+title: "Ethernet, MAC addresses, ARP and switching"
+summary: "How devices on one local network talk: Ethernet frames, MAC addresses, ARP, how switches learn and forward, switches vs routers, broadcast domains, VLANs and loop prevention."
+parent: ip-addressing-subnetting
+order: 10
+level: intermediate
+tags: [networking, ethernet, arp, vlan, switching]
+updated: 2026-12-08
+sources:
+  - https://standards.ieee.org/ieee/802.3/7071/
+  - https://www.rfc-editor.org/rfc/rfc826
+  - https://standards.ieee.org/ieee/802.1Q/10323/
+  - https://www.kernel.org/doc/html/latest/networking/ip-sysctl.html
+  - https://www.cloudflare.com/learning/network-layer/what-is-a-lan/
+---
+
+## TL;DR
+
+On a local network, devices deliver **Ethernet frames** to each other using **MAC addresses**. A host uses **ARP** to find the MAC that owns an IP on its subnet. A **switch** learns which MAC lives behind which port and forwards frames only where needed, while a **router** connects separate subnets and forwards by IP. A **broadcast domain** is the set of devices that receive each other's broadcasts; **VLANs** split one physical switch into several isolated broadcast domains.
+
+## Core idea
+
+### Ethernet frames and MAC addresses
+
+**Ethernet (IEEE 802.3)** is the dominant wired link-layer technology (Wi-Fi, 802.11, uses a similar addressing scheme). Data at this layer is a **frame**.
+
+```text
+| Dst MAC 6B | Src MAC 6B | [802.1Q tag 4B] | EtherType 2B | Payload 46-1500B | FCS 4B |
+```
+
+- **MAC address**: a 48-bit **link-layer** address, written as six hex bytes `3c:22:fb:12:ab:cd`. The first 3 bytes are the **OUI** (vendor), the rest are assigned by the vendor. The least significant bit of the first byte marks **multicast/group** addresses; the next bit marks **locally administered** (often randomised, e.g. Wi-Fi privacy MACs on phones).
+- **Broadcast MAC**: `ff:ff:ff:ff:ff:ff` - delivered to every device in the broadcast domain.
+- **EtherType** says what the payload is: `0x0800` IPv4, `0x86DD` IPv6, `0x0806` ARP, `0x8100` a VLAN tag follows.
+- **FCS (frame check sequence)** is a CRC-32 used to detect corrupted frames; bad frames are silently dropped.
+- **MTU**: the maximum payload, normally **1500 bytes**. **Jumbo frames** (up to about 9000 bytes) are used in data centres and storage networks, but every device on the path must agree.
+
+MAC addresses identify an interface only on its **own link**; they are rewritten at every router hop. They are not globally routable; IP is.
+
+### ARP: mapping IP to MAC
+
+A host knows the destination's IP (from DNS) and that it is on its subnet, but a frame needs a MAC. **ARP (Address Resolution Protocol, RFC 826)** resolves it, for IPv4 (IPv6 uses **NDP** with ICMPv6 instead, see [[ipv6]]).
+
+```mermaid
+sequenceDiagram
+  participant A as Host A 192.168.1.20
+  participant SW as Switch
+  participant B as Host B 192.168.1.30
+  A->>SW: ARP request broadcast: who has 192.168.1.30?
+  SW->>B: flooded to all ports
+  B-->>A: ARP reply unicast: 192.168.1.30 is at MAC-B
+  Note over A: caches the mapping for 192.168.1.30
+  A->>B: IP packet in frame to MAC-B
+```
+
+1. A checks its **ARP cache** (`ip neigh` on Linux, `arp -a`). On a miss it sends an **ARP request** to `ff:ff:ff:ff:ff:ff`.
+2. Every host in the broadcast domain receives it; only the owner of the IP answers, unicast.
+3. A caches the mapping (entries typically live seconds to minutes, Linux uses reachability states such as REACHABLE, STALE).
+
+To reach an off-subnet destination, A ARPs for the **default gateway's** IP, not the final destination. A **gratuitous ARP** is an unsolicited announcement ("IP x is at MAC y") used on failover (for example VRRP or a floating IP moving servers) to update neighbours' caches. **Proxy ARP** is a router answering ARP on behalf of another network; mostly legacy.
+
+ARP has no authentication, so a malicious host can send false replies (**ARP spoofing / poisoning**) and become a man-in-the-middle. Mitigations: **Dynamic ARP Inspection** on managed switches, static entries for critical hosts, and encryption (TLS) end to end. See [[network-security-attacks]].
+
+### Switches: learning and forwarding
+
+A **hub** repeats every bit to every port (one **collision domain**). A **switch** (a multi-port **bridge**) operates at layer 2 and builds a **MAC address table** (also CAM table):
+
+- **Learn**: for each incoming frame, record `source MAC -> ingress port` (with an ageing timer, around 300 s by default on many devices).
+- **Forward**: look up the destination MAC; if known, send out only that port. If unknown (**unknown unicast**), **broadcast**, or multicast, **flood** out all ports except the ingress port.
+- **Filter**: if the destination is on the same port it arrived on, drop it.
+
+Because each switch port is its own collision domain and modern links are **full duplex**, collisions (and CSMA/CD) no longer matter on switched Ethernet.
+
+```mermaid
+flowchart LR
+  A["Host A"] --- P1["port 1"]
+  B["Host B"] --- P2["port 2"]
+  C["Host C"] --- P3["port 3"]
+  P1 --- SW(("Switch"))
+  P2 --- SW
+  P3 --- SW
+  SW --- R["Router / gateway"]
+```
+
+### Loops and Spanning Tree
+
+If switches are wired in a loop, broadcasts circulate forever (a **broadcast storm**), because Ethernet frames have no TTL. **STP (Spanning Tree Protocol, 802.1D)** and its faster successor **RSTP (802.1w)** elect a root bridge and block redundant ports to form a loop-free tree; blocked ports activate on failure. Modern data centres avoid large L2 domains using **leaf-spine** fabrics with routed links, or **VXLAN** overlays.
+
+### Broadcast domains, switches vs routers
+
+A **broadcast domain** is the set of devices a broadcast frame reaches. A switch does **not** split it; a router **does**. Large flat L2 networks suffer from broadcast noise, ARP table limits and wide failure domains, so networks are divided.
+
+| | Switch (L2) | Router (L3) |
+| --- | --- | --- |
+| Forwards by | Destination MAC | Destination IP (longest prefix match) |
+| Table | MAC address table, learned automatically | Routing table, configured or learned by protocols |
+| Broadcasts | Flooded within the domain | Not forwarded (separates domains) |
+| Rewrites | Nothing (frame unchanged) | New L2 header per hop; TTL decremented |
+| Typical role | Connect hosts in one subnet | Connect subnets and networks |
+
+A **layer 3 switch** is a switch with routing capability in hardware, commonly used for inter-VLAN routing.
+
+### VLANs and trunks
+
+A **VLAN (Virtual LAN, 802.1Q)** logically splits a switch into separate broadcast domains: hosts in VLAN 10 never see frames of VLAN 20 without passing through a router. Each VLAN normally maps to one IP subnet.
+
+- **Access port**: carries one VLAN, untagged to the host.
+- **Trunk port**: carries many VLANs between switches or to a router/server, each frame carrying a **802.1Q tag** with a 12-bit **VLAN ID** (1-4094). One VLAN may be the **native VLAN** (untagged).
+- **Inter-VLAN routing**: a router or L3 switch has an interface (or a sub-interface, "router on a stick") in each VLAN acting as that subnet's gateway.
+
+```mermaid
+flowchart TB
+  subgraph SW["Switch"]
+    V10["VLAN 10 Staff: 10.0.10.0/24"]
+    V20["VLAN 20 Guests: 10.0.20.0/24"]
+  end
+  SW -->|"802.1Q trunk"| R["Router: gateway for each VLAN"]
+```
+
+Uses: segmentation (guests vs staff, IoT vs servers), reducing broadcast scope and applying firewall policy between segments. VLANs are a convenience for traffic separation, not by themselves a strong security boundary (misconfigured trunks allow **VLAN hopping**). In overlays, **VXLAN** extends L2 segments across L3 networks with a 24-bit ID (about 16 million segments).
+
+### Other link-layer odds and ends
+
+- **DHCP** (UDP 67/68) hands out IP, mask, gateway and DNS; the first message is a broadcast because the client has no IP yet.
+- **Link aggregation (LACP, 802.1AX)** bundles several links into one logical link.
+- **PoE** delivers power over Ethernet cables for access points and cameras.
+- **Wi-Fi** adds association, encryption (WPA2/WPA3) and shared-medium contention (CSMA/CA), but the frames the IP layer sees look like Ethernet frames.
+
+## Explained simply
+
+Picture an office building with a mailroom.
+
+- Every desk (**host**) has a permanent employee badge number printed at the factory: the **MAC address**. Desk phone numbers (IP addresses) can be reassigned.
+- To send a note to Desk 30's phone number, you shout through the corridor "Who has phone number 30?" (**ARP request**). Only the owner answers "me, my badge is 7f".
+- The **switch** is a clever mail clerk: whenever any note passes through with a sender badge, he writes "badge 7f sits at the third door". Next time he walks straight to that door instead of carrying copies to every office.
+- If the clerk has never seen a badge, he makes copies for all doors (**flooding**) and learns from whoever replies.
+- The **router** is the door to another building. You do not shout across buildings: you give the note to the doorman (default gateway), who has his own list of what is in other buildings.
+- **VLANs** are coloured corridors: red-corridor desks never hear the shouting of blue-corridor desks, even though they share the same clerk.
+
+## Example
+
+### 1. Looking at ARP and neighbours on Linux
+
+```bash
+ip neigh show
+# 192.168.1.1 dev eth0 lladdr 3c:22:fb:12:ab:cd REACHABLE   <- gateway
+# 192.168.1.30 dev eth0 lladdr 08:00:27:aa:bb:cc STALE
+
+ip neigh flush all                         # clear cache (needs root)
+sudo arping -I eth0 -c 2 192.168.1.30      # ARP-level ping
+# Unicast reply from 192.168.1.30 [08:00:27:AA:BB:CC]  0.612ms
+```
+
+Capture the exchange:
+
+```bash
+sudo tcpdump -i eth0 -nn -e arp
+# 10:00:01 aa:bb:cc:dd:ee:01 > ff:ff:ff:ff:ff:ff, ethertype ARP, Request who-has 192.168.1.30 tell 192.168.1.20, length 28
+# 10:00:01 08:00:27:aa:bb:cc > aa:bb:cc:dd:ee:01, ethertype ARP, Reply 192.168.1.30 is-at 08:00:27:aa:bb:cc, length 28
+```
+
+The request goes to the broadcast MAC, the reply is unicast.
+
+### 2. A tiny learning-switch simulation
+
+```python
+class Switch:
+    def __init__(self, ports):
+        self.ports = ports
+        self.table = {}          # MAC -> port
+
+    def receive(self, in_port, src, dst):
+        self.table[src] = in_port                    # learn
+        if dst != "ff:ff" and dst in self.table:     # known unicast
+            out = [self.table[dst]] if self.table[dst] != in_port else []
+        else:                                        # unknown unicast or broadcast: flood
+            out = [p for p in self.ports if p != in_port]
+        print(f"{src}->{dst} in={in_port} out={out}")
+
+sw = Switch([1, 2, 3])
+sw.receive(1, "A", "B")   # B unknown -> flood: out=[2, 3]
+sw.receive(2, "B", "A")   # A learned on 1 -> out=[1]
+sw.receive(1, "A", "B")   # B learned on 2 -> out=[2]
+```
+
+### 3. Configuring a VLAN on Linux (iproute2)
+
+```bash
+sudo ip link add link eth0 name eth0.10 type vlan id 10   # 802.1Q sub-interface for VLAN 10
+sudo ip addr add 10.0.10.2/24 dev eth0.10                  # host address inside VLAN 10
+sudo ip link set eth0.10 up
+ip -d link show eth0.10                                    # shows "vlan protocol 802.1Q id 10"
+```
+
+Frames leaving `eth0.10` carry an 802.1Q tag with VID 10, so the switch trunk delivers them into VLAN 10 only.
+
+## Pitfalls
+
+- **Assuming MAC addresses cross routers.** The destination MAC in a frame to a remote server is your gateway's MAC. Seeing the "wrong" MAC in a capture is normal.
+- **Confusing broadcast and collision domains.** Switches split collision domains (per port) but not broadcast domains; routers and VLANs split broadcast domains.
+- **Large flat L2 networks.** Thousands of hosts in one /16 means big ARP and broadcast load and a single failure domain. Segment with VLANs plus routing or use routed fabrics.
+- **Duplicate IP or stale ARP after failover.** A VIP moving to another machine requires a gratuitous ARP, otherwise traffic keeps going to the old MAC until the cache expires.
+- **Spanning-tree misconfiguration.** One rogue unmanaged switch looped to itself can take down a network via a broadcast storm. Enable BPDU guard on access ports.
+- **Treating VLANs as a security boundary.** They isolate broadcast domains, but misconfigured native VLANs, trunk negotiation and shared infrastructure can leak traffic. Pair VLANs with firewall rules between them.
+- **MTU mismatches** (jumbo frames on some hops only, or VLAN tags and tunnels shrinking the effective MTU) cause connections that work for small packets and stall for large ones.
+
+> **Note:** Cloud networks (AWS VPC, GCP, Azure) emulate L2 differently: there is no real broadcast, ARP is answered by the virtual network, and you cannot run STP or arbitrary VLANs. Do not assume data-centre L2 tricks work in the cloud.
+
+## Revision questions
+
+<details>
+<summary>What does ARP do and how does a host use it to send to an off-subnet IP?</summary>
+
+ARP resolves an IPv4 address to a MAC on the local link via broadcast request and unicast reply. For an off-subnet destination the host ARPs for its default gateway and sends the frame to the gateway's MAC while keeping the final destination IP in the packet.
+
+</details>
+
+<details>
+<summary>How does a switch build and use its forwarding table?</summary>
+
+It learns by recording each frame's source MAC against the ingress port (with ageing). For forwarding it looks up the destination MAC: known goes out one port, unknown unicast and broadcast are flooded to all other ports, and a destination on the ingress port is filtered.
+
+</details>
+
+<details>
+<summary>Difference between a switch and a router?</summary>
+
+A switch forwards by MAC within one broadcast domain, learns automatically, and does not alter frames. A router forwards by IP using a routing table between subnets, does not forward broadcasts, rewrites L2 headers and decrements TTL.
+
+</details>
+
+<details>
+<summary>What is a VLAN, and how does a trunk work?</summary>
+
+A VLAN is a logical L2 broadcast domain on shared switches. A trunk carries multiple VLANs on one link by inserting an 802.1Q tag (12-bit VLAN ID) into frames. Communication between VLANs needs a router or L3 switch.
+
+</details>
+
+<details>
+<summary>What is ARP spoofing and how can you defend against it?</summary>
+
+An attacker sends forged ARP replies to associate its MAC with another host's IP (often the gateway) to intercept traffic. Defences: Dynamic ARP Inspection with DHCP snooping, port security, static ARP entries for critical hosts, and end-to-end encryption.
+
+</details>
+
+<details>
+<summary>Why do Ethernet loops cause broadcast storms and how does STP prevent them?</summary>
+
+Ethernet frames have no TTL, so a looped broadcast is forwarded forever and multiplies. STP elects a root and blocks redundant links to form a loop-free tree, unblocking if an active link fails.
+
+</details>
+
+## Related
+
+- [[network-models]] for the link layer in the stack
+- [[ip-addressing-subnetting]] for the subnet that defines the broadcast domain
+- [[routing-and-bgp]] for what routers do beyond the LAN
+- [[ipv6]] for NDP, the IPv6 replacement for ARP
+- [[nat-and-firewalls]] for filtering between segments
+- [[network-security-attacks]] for ARP spoofing and other L2 attacks
+- [[devops/kubernetes-networking-storage]] for overlay networks built on these ideas

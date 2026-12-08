@@ -1,0 +1,340 @@
+---
+title: "Heaps and priority queues"
+summary: "Binary heap array layout, sift up and sift down, O(n) heapify, and the interview patterns: top-k, k-way merge and running median with two heaps, in Python (heapq) and TypeScript."
+parent: null
+order: 110
+level: intermediate
+tags: [dsa, heap, priority-queue, top-k]
+updated: 2026-12-08
+sources:
+  - https://docs.python.org/3/library/heapq.html
+  - https://mitpress.mit.edu/9780262046305/introduction-to-algorithms/
+  - https://en.cppreference.com/w/cpp/container/priority_queue
+  - https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/PriorityQueue.html
+  - https://leetcode.com/problems/find-median-from-data-stream/
+---
+
+## TL;DR
+
+A **priority queue** is an abstract data type that always lets you remove the item with the highest (or lowest) priority first. A **binary heap** implements it with a complete binary tree stored in an array: push and pop cost O(log n), peeking at the top is O(1), and building a heap from n items is O(n). Heaps power top-k selection, merging k sorted lists, scheduling, Dijkstra's algorithm and the two-heap running-median trick.
+
+## Core idea
+
+### Priority queue vs heap
+
+A **priority queue (PQ)** supports: `push(item, priority)`, `pop()` (remove the best), and `peek()`. A **heap** is the usual data structure behind it. They are not the same thing: PQ is the interface, heap is one implementation (others: sorted array, balanced BST, pairing heap, Fibonacci heap).
+
+| Implementation | push | pop-min | peek |
+| --- | --- | --- | --- |
+| Unsorted array | O(1) | O(n) | O(n) |
+| Sorted array | O(n) | O(1) | O(1) |
+| Balanced BST | O(log n) | O(log n) | O(log n) |
+| Binary heap | O(log n) | O(log n) | O(1) |
+
+A **min-heap** keeps the smallest element at the root; a **max-heap** the largest. The **heap property** (min-heap version): every node's key is less than or equal to its children's keys. Note that this is weaker than the BST property: siblings are unordered, and a heap cannot do efficient search or sorted iteration. See [[binary-search-trees]] for contrast.
+
+### Array layout
+
+A binary heap is a **complete binary tree**: all levels full except possibly the last, which fills left to right. That shape means it needs no pointers; store it in a 0-indexed array:
+
+- parent of `i`: `(i - 1) // 2`
+- left child: `2i + 1`
+- right child: `2i + 2`
+
+```mermaid
+flowchart TD
+  A["1"] --> B["3"]
+  A --> C["2"]
+  B --> D["7"]
+  B --> E["4"]
+  C --> F["5"]
+```
+
+This min-heap is the array `[1, 3, 2, 7, 4, 5]`. Index 1 (value 3) has children at indices 3 and 4 (7 and 4) and parent at index 0. Height is floor(log2 n), so any root-to-leaf walk costs O(log n). (A 1-indexed layout, with children at `2i` and `2i + 1`, is also common in textbooks.)
+
+### Sift up and sift down
+
+Two primitives maintain the heap property; both swap along a single path, so each is O(log n).
+
+- **Push (sift up / bubble up)**: append at the end (keeps completeness), then while the new item is smaller than its parent, swap with the parent.
+- **Pop (sift down / heapify down)**: save the root; move the last element to the root; then while it is larger than its smaller child, swap with that child. Return the saved root.
+
+```mermaid
+flowchart LR
+  P["push x"] --> A1["append at end"] --> U["sift up while smaller than parent"]
+  O["pop"] --> R["take root"] --> M["move last to root"] --> S["sift down with smaller child"]
+```
+
+### Heapify in O(n)
+
+To build a heap from an unsorted array, do not push n times (O(n log n)). Instead run sift down on every non-leaf node from the last parent (`n // 2 - 1`) back to index 0. This is **Floyd's heapify**: O(n). Why? Half the nodes are leaves and need no work; a quarter sit one level above leaves and sift at most 1; an eighth at most 2; and so on. The sum `n/4 * 1 + n/8 * 2 + n/16 * 3 + ...` converges to O(n). Python's `heapq.heapify` does exactly this. Heapsort ([[sorting-algorithms]]) is heapify followed by n pops.
+
+### Library support
+
+| Language | Structure | Notes |
+| --- | --- | --- |
+| Python | `heapq` module on a list | min-heap only; for a max-heap negate the keys; `heappush`, `heappop`, `heapify`, `heappushpop`, `heapreplace`, `nlargest`, `nsmallest`, `merge` |
+| Java | `PriorityQueue` | min-heap by default; pass a comparator for max-heap |
+| C++ | `std::priority_queue` | max-heap by default; use `greater<>` for min |
+| JavaScript | none built in | implement a small class; some runtimes and libraries add one |
+| Go | `container/heap` | you implement the interface |
+
+Python tuples compare element by element, so `(priority, counter, item)` avoids comparing items that are not comparable when priorities tie.
+
+Operations the plain heap cannot do cheaply: arbitrary **remove** or **decrease-key** (finding the item is O(n)). Common workaround: **lazy deletion**: push a new entry and discard outdated entries when popped (used in Dijkstra, see [[shortest-paths]]). An **indexed heap** keeps a position map for O(log n) updates.
+
+### Pattern 1: top-k elements
+
+To find the k largest of n items, keep a **min-heap of size k**: for each item, push it; if size exceeds k, pop the smallest. At the end the heap holds the k largest. Time O(n log k), space O(k). It works on streams too and is better than sorting when k is much smaller than n. Alternative: quickselect, expected O(n), but needs all data in memory. The same pattern gives "k most frequent words" (count with a hash map, then heap of size k) and "k closest points" (max-heap of size k on distance).
+
+Mnemonic: to keep the **largest** k use a **min**-heap, so the weakest of the current top-k is at the root, ready to be evicted.
+
+### Pattern 2: k-way merge
+
+Merge k sorted lists (or files, or streams) by keeping a min-heap with the current head of each list. Pop the smallest, output it, push the next element from the same list. Each of the N total elements costs one push and one pop of a heap of size k, so time is O(N log k), space O(k). This is the merge step of external sorting and of LSM-tree compaction in databases.
+
+### Pattern 3: running median with two heaps
+
+Keep a **max-heap** `lo` for the smaller half and a **min-heap** `hi` for the larger half, with sizes balanced (`len(lo)` equals `len(hi)` or exceeds it by one). The median is `lo`'s top (odd count) or the average of both tops (even). To insert `x`: push to `lo`, move `lo`'s top to `hi`, and if `hi` is larger than `lo` move `hi`'s top back. Insert O(log n), median O(1).
+
+```mermaid
+flowchart LR
+  L["max-heap lo: smaller half"] --- M["median at the tops"] --- H["min-heap hi: larger half"]
+```
+
+### Other heap problems
+
+- **Task scheduler / meeting rooms II**: min-heap of end times, or max-heap of remaining task counts.
+- **Merge intervals** variants and **Dijkstra**: min-heap keyed by distance.
+- **Huffman coding**: repeatedly merge the two lowest-frequency nodes.
+- **Kth largest in a stream**: size-k min-heap.
+- **Reorganize string / rearrange**: max-heap of character counts.
+- **Sliding window median**: two heaps with lazy deletion, or a sorted structure.
+
+## Explained simply
+
+Think of a hospital emergency room. Patients are not seen in arrival order but by urgency. You do not keep the waiting room sorted; you only need to know who is most urgent right now. A heap is just enough organisation for that: the most urgent patient is always at the top, and everyone else is only loosely ordered. When a new patient arrives, they walk up the chart until they find their level (sift up). When the top patient leaves, the last person in line temporarily takes their seat and sinks down until they are less urgent than both those below (sift down).
+
+For the median trick: split the numbers into a "small half" and a "big half" with two piles. The largest of the small pile and the smallest of the big pile sit right at the middle of the sorted list, so you can read the median off the tops without ever sorting.
+
+## Example
+
+### Min-heap from scratch
+
+```python
+class MinHeap:
+    def __init__(self):
+        self.a: list[int] = []
+
+    def push(self, x: int) -> None:
+        a = self.a
+        a.append(x)
+        i = len(a) - 1
+        while i > 0 and a[(i - 1) // 2] > a[i]:          # sift up
+            p = (i - 1) // 2
+            a[p], a[i] = a[i], a[p]
+            i = p
+
+    def pop(self) -> int:
+        a = self.a
+        top, last = a[0], a.pop()
+        if a:
+            a[0] = last                                   # move last to root
+            i, n = 0, len(a)
+            while True:                                   # sift down
+                l, r, m = 2 * i + 1, 2 * i + 2, i
+                if l < n and a[l] < a[m]: m = l
+                if r < n and a[r] < a[m]: m = r
+                if m == i: break
+                a[i], a[m] = a[m], a[i]
+                i = m
+        return top
+
+h = MinHeap()
+for x in [5, 3, 8, 1]:
+    h.push(x)
+print([h.pop() for _ in range(4)])     # [1, 3, 5, 8]
+```
+
+```ts
+class MinHeap {
+  private a: number[] = [];
+  push(x: number): void {
+    const a = this.a;
+    a.push(x);
+    let i = a.length - 1;
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (a[p] <= a[i]) break;
+      [a[p], a[i]] = [a[i], a[p]];
+      i = p;
+    }
+  }
+  pop(): number | undefined {
+    const a = this.a;
+    if (a.length === 0) return undefined;
+    const top = a[0], last = a.pop()!;
+    if (a.length) {
+      a[0] = last;
+      let i = 0;
+      for (;;) {
+        const l = 2 * i + 1, r = l + 1;
+        let m = i;
+        if (l < a.length && a[l] < a[m]) m = l;
+        if (r < a.length && a[r] < a[m]) m = r;
+        if (m === i) break;
+        [a[i], a[m]] = [a[m], a[i]];
+        i = m;
+      }
+    }
+    return top;
+  }
+  get size(): number { return this.a.length; }
+  peek(): number | undefined { return this.a[0]; }
+}
+```
+
+Complexity: push and pop O(log n), peek O(1), space O(n).
+
+### Top-k and k-way merge with heapq
+
+```python
+import heapq
+
+def k_largest(nums: list[int], k: int) -> list[int]:
+    h: list[int] = []
+    for x in nums:
+        heapq.heappush(h, x)
+        if len(h) > k:
+            heapq.heappop(h)            # evict the smallest, keep k largest
+    return sorted(h, reverse=True)
+
+print(k_largest([3, 2, 1, 5, 6, 4], 2))   # [6, 5]
+
+def merge_k_sorted(lists: list[list[int]]) -> list[int]:
+    h = [(lst[0], i, 0) for i, lst in enumerate(lists) if lst]
+    heapq.heapify(h)                    # O(k)
+    out = []
+    while h:
+        val, i, j = heapq.heappop(h)    # smallest current head
+        out.append(val)
+        if j + 1 < len(lists[i]):
+            heapq.heappush(h, (lists[i][j + 1], i, j + 1))
+    return out
+
+print(merge_k_sorted([[1, 4, 7], [2, 5], [3, 6, 9]]))  # [1, 2, 3, 4, 5, 6, 7, 9]
+# stdlib shortcut: heapq.merge(*lists) and heapq.nlargest(k, nums)
+```
+
+```ts
+function kLargest(nums: number[], k: number): number[] {
+  const h = new MinHeap();               // class from the previous example
+  for (const x of nums) {
+    h.push(x);
+    if (h.size > k) h.pop();
+  }
+  const out: number[] = [];
+  while (h.size) out.push(h.pop()!);
+  return out.reverse();
+}
+```
+
+Complexity: `k_largest` O(n log k) time, O(k) space. `merge_k_sorted` O(N log k) for N total elements, O(k) extra space besides output.
+
+### Median of a data stream
+
+```python
+import heapq
+
+class MedianFinder:
+    def __init__(self):
+        self.lo: list[int] = []          # max-heap via negation: smaller half
+        self.hi: list[int] = []          # min-heap: larger half
+
+    def add_num(self, x: int) -> None:
+        heapq.heappush(self.lo, -x)
+        heapq.heappush(self.hi, -heapq.heappop(self.lo))   # route through lo to keep order
+        if len(self.hi) > len(self.lo):                     # rebalance: lo may exceed hi by 1
+            heapq.heappush(self.lo, -heapq.heappop(self.hi))
+
+    def find_median(self) -> float:
+        if len(self.lo) > len(self.hi):
+            return float(-self.lo[0])
+        return (-self.lo[0] + self.hi[0]) / 2
+
+m = MedianFinder()
+for x in [5, 2, 8, 1]:
+    m.add_num(x)
+print(m.find_median())                   # 3.5  (sorted: 1 2 5 8)
+```
+
+Complexity: `add_num` O(log n), `find_median` O(1), space O(n). In TypeScript reuse `MinHeap` for `hi` and a second `MinHeap` storing negated values for `lo`, with the same logic.
+
+## Pitfalls
+
+- **Expecting a heap to be sorted.** Only the root is guaranteed; iterating the array does not give sorted order. To get sorted output, pop repeatedly (O(n log n)).
+- **Python has only a min-heap.** For max-heap negate numbers, or for objects negate the key in a tuple. Remember to negate again on the way out.
+- **Comparing uncomparable payloads** in tuples when priorities tie (`TypeError`). Add a unique tie-breaker counter or index.
+- **Building by n pushes** and claiming O(n); it is O(n log n). Use `heapify` for O(n).
+- **Wrong heap type for top-k.** Largest k needs a min-heap of size k. A max-heap of everything is O(n log n) and O(n) space.
+- **Searching or deleting arbitrary elements** is O(n). Use lazy deletion or an indexed heap, or rethink with a balanced tree.
+- **Off-by-one in index arithmetic.** 0-indexed children are `2i + 1` and `2i + 2`; mixing with 1-indexed formulas corrupts the heap.
+- **Mutating an item's priority in place** after pushing it breaks the heap property; remove and reinsert instead.
+- JavaScript: there is no built-in; do not use `Array.sort` after each insert (O(n log n) per push).
+
+> **Note:** `heapq.nlargest(k, data)` is O(n log k); for k close to n, `sorted(data)[-k:]` is faster and simpler, and for k = 1 `max` is optimal. Know which tool fits the size of k.
+
+## Revision questions
+
+<details>
+<summary>Why is building a heap with heapify O(n) and not O(n log n)?</summary>
+
+Sift down only from non-leaf nodes, bottom to top. Most nodes are near the bottom and sift only a few levels: about n/4 nodes move at most 1, n/8 at most 2, and so on, giving a sum proportional to n. Pushing n elements one at a time costs O(log n) each, so O(n log n).
+
+</details>
+
+<details>
+<summary>How do you find the k-th largest element in a stream or array, and what are the complexities?</summary>
+
+Maintain a min-heap of size k. For each element push it and, if the size exceeds k, pop the smallest. The root is the k-th largest. O(n log k) time, O(k) space. Quickselect gives expected O(n) for a static array.
+
+</details>
+
+<details>
+<summary>Merge k sorted lists efficiently.</summary>
+
+Put the first element of each list into a min-heap along with list and index. Repeatedly pop the minimum, append it, and push the next element from the same list. Time O(N log k) for N total elements, space O(k).
+
+</details>
+
+<details>
+<summary>Design a data structure that returns the median of a stream in O(log n) insert and O(1) query.</summary>
+
+Two heaps: a max-heap for the lower half and a min-heap for the upper half, kept balanced so sizes differ by at most one. The median is the top of the larger heap or the average of both tops.
+
+</details>
+
+<details>
+<summary>What is the difference between a heap and a binary search tree? When do you use each?</summary>
+
+A heap only orders parent versus child, so it gives O(1) access to the min or max and O(log n) insert/extract, in a compact array. A BST orders the whole tree (left < node < right), so it supports search, sorted traversal and range queries in O(log n) when balanced. Use a heap for repeated "give me the best" operations; use a BST when you need ordered queries.
+
+</details>
+
+<details>
+<summary>How do you implement decrease-key or deletion of an arbitrary element, and why is it hard?</summary>
+
+A heap does not know where an element is, so locating it is O(n). Either keep a map from item to array index and update it during swaps (an indexed heap, O(log n)), or use lazy deletion: insert the updated entry and skip stale entries when they surface at pop time, as in Dijkstra.
+
+</details>
+
+## Related
+
+- [[sorting-algorithms]] for heapsort and top-k alternatives such as quickselect
+- [[trees-and-traversals]] for complete binary trees and their array layout
+- [[binary-search-trees]] for ordered trees as an alternative priority queue
+- [[shortest-paths]] where Dijkstra uses a min-heap
+- [[greedy-algorithms]] for Huffman coding and scheduling with heaps
+- [[intervals]] for meeting rooms and merging with heaps
+- [[monotonic-stack-queue]] for an O(n) alternative to heap-based sliding window maximum
+- [[python/collections-heapq-bisect]] for more on `heapq`
