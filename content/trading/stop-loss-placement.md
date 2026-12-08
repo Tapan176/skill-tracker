@@ -62,6 +62,17 @@ Strength: the stop has meaning. Weakness: obvious levels attract many stops, so 
 
 **4. Time stops.** If a breakout has not moved in your favour after, say, 5 bars, the reason for the trade (momentum) is probably gone. Time stops free capital and attention, and are common in intraday trading ("flat by 15:15 IST" on NSE, or before the US close for day traders, see [[day-trading]]).
 
+```chart
+title: Structure stop below the swing low
+caption: Buy the bounce at 104, stop at 100.5 just under the swing low (101.5) with a buffer, target 112 at the prior high. Risk 3.5 to make 8.
+path: [[0,112],[10,100],[16,106],[22,101.5],[26,104],[40,114]]
+bars: 41
+noise: 0.025
+trade: { side: long, entry: 104, stop: 100.5, target: 112, from: 26, to: 40 }
+marks: [{ at: 22, text: Swing low, pos: below }]
+```
+
+
 ### Trailing stops: managing winners
 
 | Trailing method | Rule (for a long) | Suits |

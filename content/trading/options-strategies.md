@@ -72,6 +72,50 @@ Notation: S = underlying at expiry, K = strike, all figures per unit (multiply b
 
 **Iron condor.** Sell an OTM put spread and an OTM call spread on the same expiry. You profit if the underlying stays between the short strikes. It is a defined-risk way to be short volatility; the typical profile is a high win rate with losses that are larger than the wins.
 
+```chart
+title: Payoff at expiry for common strategies
+caption: Stock bought at 100. Premiums are illustrative. Flat lines are capped profit or loss; sloped lines keep going.
+panels:
+  - title: Covered call
+    caption: Long stock + short 105 call (3).
+    type: payoff
+    legs: [{ type: stock, side: long, price: 100 }, { type: call, side: short, strike: 105, premium: 3 }]
+    range: [80, 120]
+  - title: Protective put
+    caption: Long stock + long 95 put (2).
+    type: payoff
+    legs: [{ type: stock, side: long, price: 100 }, { type: put, side: long, strike: 95, premium: 2 }]
+    range: [80, 120]
+  - title: Bull call spread
+    caption: Long 100 call (5), short 110 call (2).
+    type: payoff
+    legs: [{ type: call, side: long, strike: 100, premium: 5 }, { type: call, side: short, strike: 110, premium: 2 }]
+    range: [88, 122]
+  - title: Long straddle
+    caption: Long 100 call (5) + long 100 put (5).
+    type: payoff
+    legs: [{ type: call, side: long, strike: 100, premium: 5 }, { type: put, side: long, strike: 100, premium: 5 }]
+    range: [80, 120]
+  - title: Iron condor
+    caption: Short 95/105 strangle, long 90/110 wings.
+    type: payoff
+    legs:
+      - { type: put, side: long, strike: 90, premium: 0.8 }
+      - { type: put, side: short, strike: 95, premium: 2 }
+      - { type: call, side: short, strike: 105, premium: 2 }
+      - { type: call, side: long, strike: 110, premium: 0.8 }
+    range: [84, 116]
+  - title: Long butterfly
+    caption: Long 95 call, short 2 x 100 calls, long 105 call.
+    type: payoff
+    legs:
+      - { type: call, side: long, strike: 95, premium: 7 }
+      - { type: call, side: short, strike: 100, premium: 4, qty: 2 }
+      - { type: call, side: long, strike: 105, premium: 2 }
+    range: [88, 112]
+```
+
+
 ### Greeks profile at a glance
 
 | Strategy | Delta | Gamma | Theta | Vega |

@@ -73,6 +73,19 @@ flowchart TD
   G --> I
 ```
 
+```chart
+title: Opening range breakout with VWAP
+caption: The first 30 minutes set the opening range. A break above it while price holds above VWAP is a long signal; a fall back inside the range is the exit.
+path: [[0,100],[3,102],[6,99.5],[10,101.8],[13,100.4],[17,103.6],[35,107],[48,106],[59,108]]
+bars: 60
+noise: 0.04
+volumeBoost: { "0": 2.8, "1": 2.2, "2": 1.8, "3": 1.5, "16": 2.2, "17": 2.6 }
+zones: [{ from: 99.3, to: 102.3, start: 0, end: 11, label: Opening range, kind: neutral }]
+indicators: [vwap, volume]
+marks: [{ at: 17, text: Breakout, pos: above, kind: bull }]
+```
+
+
 ### Leverage and margin rules
 
 **India.** Intraday equity positions (the **MIS** product at many brokers) can use leverage, but since SEBI's peak-margin framework was fully phased in (September 2021), the maximum intraday leverage on equity cash is **5x**: you must have at least 20% of the position value (or the exchange's VaR + ELM margin, if higher) as margin. F&O positions need full exchange margin (SPAN + exposure) whether intraday or overnight. Intraday equity profits are generally taxed as **speculative business income**, and F&O as **non-speculative business income** (see [[taxes-and-regulation]]).

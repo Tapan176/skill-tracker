@@ -60,6 +60,8 @@ A concrete, runnable example (code, commands, or a worked scenario) in fenced co
 
 Diagrams: wherever a picture helps (architecture, flows, lifecycles, data pipelines, state machines, comparisons), add a Mermaid diagram in a ```mermaid code block (flowchart, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram). Keep node labels short and wrap labels with special characters in double quotes.
 
+Charts: for anything you would see on a price chart (candles, patterns, indicators, levels, option payoffs), add a ```chart code block as described under "Charts" below.
+
 ## Pitfalls
 
 - Common mistakes, misconceptions, and gotchas, each with how to avoid it.
@@ -88,6 +90,34 @@ Answer.
 - [[some-slug|Custom link text]] to change the link text
 ```
 
+## Charts
+
+A ```chart code block holds a small YAML spec. The site turns it into a theme-aware SVG chart at build time, so describe the picture with data instead of words. Example:
+
+````markdown
+```chart
+title: "Hammer at support"
+caption: "Illustration. Price bounces from support with a long lower wick."
+path: [[0,110], [12,100], [20,106], [26,101], [40,114]]
+bars: 41
+noise: 0.03
+indicators: [sma 20, volume]
+levels: [{ price: 100, label: Support, kind: support, from: 10 }]
+lines: [{ from: [12,100], to: [26,101], extend: true, kind: support }]
+marks: [{ at: 26, text: Hammer, pos: below, kind: bull }]
+```
+````
+
+- `path` lists `[bar, price]` waypoints and the site draws synthetic candles that follow them. `bars` is the number of candles (default 60); `noise` is the wiggle as a fraction of the price range (default 0.04, 0 for smooth). Repeat a bar index (`[12,100], [12,106]`) to draw a price gap. `volumeBoost: { "30": 3 }` makes bar 30's volume 3 times normal.
+- Use `candles: [[open, high, low, close], ...]` instead of `path` when exact candles matter, for example candlestick patterns. Include 3 to 6 candles of context before the pattern.
+- `indicators`: overlays `sma N`, `ema N`, `bb N K`, `vwap`; panes under the chart `volume`, `rsi N`, `macd FAST SLOW SIGNAL`, `atr N`, `stoch K D`, `obv`.
+- Drawings: `levels` (horizontal line: `price`, `label`, `kind`, `from`/`to` bar), `zones` (price band: `from`, `to`, `label`, `kind`, `start`/`end` bar), `lines` (trendline: `from`/`to` as `[bar, price]`, `extend`, `dashed`), `marks` (arrow and text: `at` bar, `text`, `pos: above|below`, or `price` for a dot), `highlight: [3, 4]` (shade bars 3 to 4), `fib: { from: [bar, price], to: [bar, price] }` (retracement levels), `profile: true` (volume profile with POC and value area), `trade: { side: long, entry, stop, target, from: bar }` (risk and reward boxes).
+- `kind` sets the colour: `support`, `bull`, `target` are green; `resistance`, `bear`, `stop` are red; `entry` is blue; `neutral` is grey.
+- `type: line` with `series: [{ name: Equity, path: [...] }]` (or `values: [...]`) draws a line chart; add `drawdown: true, fill: true` to a series for an underwater (drawdown) curve.
+- `type: payoff` with `range: [80, 120]` and `legs: [{ type: call, side: long, strike: 100, premium: 5, qty: 1 }]` draws an option payoff at expiry with break-evens. Leg types: `call`, `put`, `stock` (with `price`).
+- `panels: [ {...}, {...} ]`, with an optional `title`, `caption` and `columns`, puts several small charts in a grid. Give each panel its own short `title` and `caption`.
+- Prices in charts are illustrations; say so in the caption when they are made up. An invalid spec fails the build with the chart number and the field that is wrong.
+
 ## Rules
 
 1. All seven `##` sections are required, with these exact headings, in this order: `TL;DR`, `Core idea`, `Explained simply`, `Example`, `Pitfalls`, `Revision questions`, `Related`. Use `###` for sub-headings inside a section.
@@ -98,7 +128,7 @@ Answer.
 6. Be accurate. If something depends on a version, say which version. Prefer official docs as sources.
 7. Write for me: clear, direct, example-first, no filler or motivational fluff.
 8. Assume I'm a beginner to this topic: define every term the first time, build from simple to advanced, and prefer several small examples over one big one.
-9. Use at least one Mermaid diagram per topic when the concept has structure or flow.
+9. Use at least one Mermaid diagram per topic when the concept has structure or flow, and a `chart` block when the concept is something you would see on a price chart.
 
 ## My request
 

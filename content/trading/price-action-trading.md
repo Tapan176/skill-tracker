@@ -67,6 +67,26 @@ A **signal bar** is the bar that triggers an entry. Price action traders care le
 
 A pin bar is essentially a hammer or shooting star (see [[candlestick-patterns]]) defined by range proportions rather than strict body rules. An inside bar's previous bar is called the **mother bar**.
 
+```chart
+title: Common signal bars
+caption: A signal bar is only worth acting on at a meaningful location, such as support, resistance or a supply/demand zone.
+panels:
+  - title: Pin bar at support
+    caption: Long wick rejects the level; close back above it.
+    candles: [[108,108.5,104.5,105],[105,105.5,101.5,102],[102,102.6,99.8,100.4],[100.2,101,94.6,100.8]]
+    levels: [{ price: 99.8, kind: support }]
+    highlight: [3,3]
+  - title: Inside bar
+    caption: Range inside the prior bar. A pause; trade the break.
+    candles: [[96,99,95.5,98.5],[98.4,104,98,103.6],[103,103.4,100.6,101.4],[101.6,106,101.2,105.6]]
+    highlight: [1,2]
+  - title: Outside bar
+    caption: Engulfs the prior bar's whole range. Shows a shift in control.
+    candles: [[103,104,100.5,101],[101,102,99,99.5],[99.2,100.6,98.6,100.2],[100.8,101.4,96.6,97]]
+    highlight: [2,3]
+```
+
+
 ### 3. Location: where signals matter
 
 A pin bar in the middle of nowhere means little. The same bar at a level the market has respected before carries more weight. Classic locations:
@@ -81,6 +101,18 @@ A pin bar in the middle of nowhere means little. The same bar at a level the mar
 **Liquidity** here means resting orders. Traders place stop-losses just below obvious lows (equal lows, double bottoms, round numbers) and just above obvious highs. Research by Carol Osler at the New York Fed found that, in currency markets, stop-loss and take-profit orders cluster at particular levels, and that trends speed up when stop-loss levels are hit because triggered stops become market orders that push price further (**price cascades**). Take-profit orders, by contrast, tend to slow or reverse moves.
 
 A **liquidity grab** (also **stop run** or **stop hunt**) is a quick move beyond an obvious level that triggers those stops and then reverses. On the chart it often looks like a long wick through equal lows that closes back above them. It is the same idea as the Wyckoff **spring** ([[wyckoff-method]]). Calling it "hunting" implies intent; often it is just mechanics: stops are where the liquidity is, and large orders need liquidity to fill.
+
+```chart
+title: Liquidity grab below support
+caption: Stops sit just under the obvious support. Price dips through, triggers them, and snaps back. The reclaim of the level is the signal, not the dip.
+path: [[0,108],[6,100.6],[12,106],[18,100.8],[24,105],[28,100.4],[30,97.4],[31,101.6],[40,110]]
+bars: 41
+noise: 0.025
+levels: [{ price: 100, kind: support, label: Support }]
+zones: [{ from: 98, to: 99.6, kind: stop, label: Stops here }]
+marks: [{ at: 30, text: Stop run, pos: below, kind: bear }, { at: 31, text: Reclaim, pos: above, kind: bull }]
+```
+
 
 ### 5. Supply and demand zones
 

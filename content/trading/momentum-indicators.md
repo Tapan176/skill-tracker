@@ -53,6 +53,18 @@ Practical readings:
 - Classic levels: 70 / 30. Some traders use 80 / 20 for strongly trending assets.
 - In uptrends RSI tends to range roughly 40–90 and pullbacks often hold near 40–50; in downtrends it tends to range roughly 10–60 (an observation popularised by Andrew Cardwell and others, not a law).
 
+```chart
+title: RSI 14 and bearish divergence
+caption: Price makes a higher high on the second rally, but RSI makes a lower high. Momentum is fading even though price is still rising.
+path: [[0,92],[14,110],[24,101],[44,112],[58,99]]
+bars: 59
+noise: 0.1
+height: 200
+indicators: [rsi 14]
+marks: [{ at: 15, text: High 1, pos: above }, { at: 45, text: Higher high, pos: above, kind: bear }]
+```
+
+
 ### MACD (Moving Average Convergence Divergence)
 
 Developed by Gerald Appel in the late 1970s. Default 12, 26, 9.
@@ -68,6 +80,17 @@ Histogram   = MACD line - Signal line
 - **Histogram** shrinking towards zero means the gap is narrowing: momentum is fading even if price is still rising.
 - MACD is **unbounded** (measured in price units), so you cannot compare values across stocks or define fixed overbought levels. A ₹2,000 stock will have larger MACD values than a ₹200 one. The **PPO** (Percentage Price Oscillator) divides by the 26-EMA to fix this.
 
+```chart
+title: MACD 12 26 9
+caption: Blue is the MACD line, orange the signal line, bars the histogram (MACD minus signal). MACD crosses above zero during the rally, and the weaker second rally shows up as a lower MACD peak.
+path: [[0,100],[30,96],[62,124],[76,112],[92,118],[119,96]]
+bars: 120
+noise: 0.04
+height: 200
+indicators: [ema 12, ema 26, macd 12 26 9]
+```
+
+
 ### Stochastic oscillator
 
 Developed by George Lane in the 1950s. It asks: *where did we close relative to the recent range?* Default 14, 3, 3.
@@ -81,6 +104,17 @@ slow %D = 3-period SMA of slow %K
 ```
 
 A %K of 80 means the close is 80% of the way from the 14-bar low to the 14-bar high. Because it uses highs and lows, the Stochastic is faster and choppier than RSI. The **Full Stochastic** lets you set all three numbers.
+
+```chart
+title: Stochastic 14 3
+caption: In a sideways market %K (blue) and %D (orange) swing between 80 (overbought) and 20 (oversold). In a strong trend they can stay pinned at one end.
+path: [[0,100],[8,106],[16,99],[24,105.5],[32,99.5],[40,106],[48,100],[56,105],[64,99]]
+bars: 65
+noise: 0.05
+height: 180
+indicators: [stoch 14 3]
+```
+
 
 ### Comparison
 

@@ -78,6 +78,17 @@ Common interpretations (folklore rather than findings):
 - **Beyond 78.6%** many traders treat the swing as failing; a full 100% retracement erases it.
 - **Extensions** are used as profit-taking zones, not predictions.
 
+```chart
+title: Fibonacci retracement of an up-swing
+caption: Levels are drawn from the swing low to the swing high. Here the pullback stalls near the 61.8% level before the trend resumes. Many pullbacks ignore every level, so treat them as zones to watch, not signals.
+path: [[0,90],[28,120],[42,101.5],[59,126]]
+bars: 60
+noise: 0.03
+fib: { from: [0,89.5], to: [28,120.5] }
+marks: [{ at: 42, text: Bounce, pos: below, kind: bull }]
+```
+
+
 ### Drawing it consistently
 
 1. Pick the timeframe you trade on and a **significant** swing: one that is obvious without squinting. Tiny swings produce meaningless levels.

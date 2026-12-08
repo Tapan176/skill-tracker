@@ -48,6 +48,21 @@ You can rarely tell a runaway gap from an exhaustion gap on the day it happens. 
 
 **Measuring gap rule of thumb**: a runaway gap often appears around the middle of a move, so some traders project the distance from the start of the move to the gap again beyond the gap. It is a rough guideline with no guarantee.
 
+```chart
+title: Gap types in one trend
+caption: A breakaway gap leaves the base, a runaway gap appears mid-trend, an exhaustion gap comes near the end. When a gap down follows soon after, the bars between are an island reversal.
+path: [[0,100],[6,102],[12,100],[12,106],[19,112],[19,117],[27,125],[27,130],[30,131],[33,129.5],[33,124],[44,114]]
+bars: 45
+noise: 0.025
+marks:
+  - { at: 12, text: Breakaway, pos: below, kind: bull }
+  - { at: 19, text: Runaway, pos: below, kind: bull }
+  - { at: 27, text: Exhaustion, pos: below, kind: neutral }
+  - { at: 30, text: Island, pos: above, kind: bear }
+highlight: [27, 32]
+```
+
+
 ### Island reversal
 
 An **island reversal** forms when price gaps in one direction, trades for one or more bars, and then gaps in the opposite direction, leaving a cluster of bars isolated by gaps on both sides, like an island. An **island top** (gap up, then gap down) traps the buyers who bought on the island; an **island bottom** is the mirror image. They are rare and visually striking, which is partly why they are remembered more than their reliability may justify.

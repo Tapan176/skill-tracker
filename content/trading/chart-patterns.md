@@ -65,6 +65,53 @@ flowchart LR
 
 **Double top** (bearish): two highs at roughly the same level separated by a pullback low (the "valley"). Confirmed by a close below the valley. Target: valley − (peak − valley). **Double bottom** (bullish) is the mirror: two similar lows, confirmed by a close above the peak between them. **Triple tops and bottoms** add a third test.
 
+```chart
+title: Reversal patterns
+caption: Illustrations, not real prices. The pattern only completes when price closes through the neckline or trendline.
+panels:
+  - title: Head and shoulders
+    caption: Three peaks, the middle highest. Bearish below the neckline.
+    path: [[0,85],[8,100],[13,94],[20,108],[27,94.5],[33,100],[40,88]]
+    bars: 41
+    noise: 0.03
+    lines: [{ from: [13,94], to: [27,94.5], extend: true, kind: bear }]
+    marks: [{ at: 8, text: LS, pos: above }, { at: 20, text: H, pos: above }, { at: 33, text: RS, pos: above }]
+  - title: Inverse head and shoulders
+    caption: Three troughs, the middle lowest. Bullish above the neckline.
+    path: [[0,115],[8,100],[13,106],[20,92],[27,105.5],[33,100],[40,112]]
+    bars: 41
+    noise: 0.03
+    lines: [{ from: [13,106], to: [27,105.5], extend: true, kind: bull }]
+    marks: [{ at: 8, text: LS, pos: below }, { at: 20, text: H, pos: below }, { at: 33, text: RS, pos: below }]
+  - title: Double top
+    caption: Two failed tries at the same high. Bearish below the middle low.
+    path: [[0,85],[10,104],[18,94],[26,104],[38,88]]
+    bars: 39
+    noise: 0.03
+    levels: [{ price: 94, from: 18, kind: bear }]
+    marks: [{ at: 10, text: "1", pos: above }, { at: 26, text: "2", pos: above }]
+  - title: Double bottom
+    caption: Two failed tries at the same low. Bullish above the middle high.
+    path: [[0,115],[10,96],[18,106],[26,96],[38,112]]
+    bars: 39
+    noise: 0.03
+    levels: [{ price: 106, from: 18, kind: bull }]
+    marks: [{ at: 10, text: "1", pos: below }, { at: 26, text: "2", pos: below }]
+  - title: Rising wedge
+    caption: Higher highs and lows that narrow. Usually breaks down.
+    path: [[0,90],[6,99],[10,95],[16,102],[20,99],[25,104],[28,102],[31,105],[38,94]]
+    bars: 39
+    noise: 0.025
+    lines: [{ from: [6,99.5], to: [31,105.5], kind: bear }, { from: [10,94.6], to: [28,101.6], kind: bear }]
+  - title: Falling wedge
+    caption: Lower highs and lows that narrow. Usually breaks up.
+    path: [[0,110],[6,101],[10,105],[16,98],[20,101],[25,96],[28,98],[31,95],[38,106]]
+    bars: 39
+    noise: 0.025
+    lines: [{ from: [6,100.5], to: [31,94.5], kind: bull }, { from: [10,105.4], to: [28,98.4], kind: bull }]
+```
+
+
 ### Continuation and two-way patterns
 
 | Pattern | Shape | Usual bias | Breakout trigger | Measured move |
@@ -81,6 +128,53 @@ flowchart LR
 
 Cup and handle was popularised by William O'Neil (founder of *Investor's Business Daily*); he described cups lasting from several weeks to many months, with handles that pull back modestly and drift down in the upper part of the cup.
 
+```chart
+title: Continuation and two-way patterns
+caption: A pause inside a trend. The breakout direction decides the trade; the textbook direction is only the more common one.
+panels:
+  - title: Ascending triangle
+    caption: Flat top, rising lows. Usually breaks up.
+    path: [[0,92],[6,104],[11,95],[17,104],[22,98],[27,104],[31,100.5],[35,104],[40,112]]
+    bars: 41
+    noise: 0.025
+    levels: [{ price: 104.4, from: 4, to: 36, kind: resistance }]
+    lines: [{ from: [11,94.6], to: [35,101.6], kind: support }]
+  - title: Descending triangle
+    caption: Flat bottom, falling highs. Usually breaks down.
+    path: [[0,108],[6,96],[11,105],[17,96],[22,102],[27,96],[31,99.5],[35,96],[40,88]]
+    bars: 41
+    noise: 0.025
+    levels: [{ price: 95.6, from: 4, to: 36, kind: support }]
+    lines: [{ from: [11,105.4], to: [35,98.4], kind: resistance }]
+  - title: Symmetrical triangle
+    caption: Lower highs and higher lows. Either way.
+    path: [[0,90],[5,108],[10,93],[16,105],[21,96],[26,102.5],[30,98],[34,100.5],[40,110]]
+    bars: 41
+    noise: 0.02
+    lines: [{ from: [5,108.5], to: [34,101], kind: neutral }, { from: [10,92.5], to: [34,99.2], kind: neutral }]
+  - title: Bull flag
+    caption: Sharp rise (pole), small down-sloping pause (flag), then up.
+    path: [[0,88],[10,106],[14,103],[17,105],[21,101.5],[24,103.5],[27,100.5],[34,114]]
+    bars: 35
+    noise: 0.02
+    lines: [{ from: [10,107], to: [27,103.5], kind: bull }, { from: [14,102.4], to: [27,99.6], kind: bull }]
+    marks: [{ at: 5, text: Pole, pos: below }]
+  - title: Bear flag
+    caption: Sharp fall, small up-sloping pause, then down.
+    path: [[0,112],[10,94],[14,97],[17,95],[21,98.5],[24,96.5],[27,99.5],[34,86]]
+    bars: 35
+    noise: 0.02
+    lines: [{ from: [10,93], to: [27,96.5], kind: bear }, { from: [14,97.6], to: [27,100.4], kind: bear }]
+    marks: [{ at: 5, text: Pole, pos: above }]
+  - title: Cup and handle
+    caption: Rounded base, small dip (handle), breakout over the rim.
+    path: [[0,105],[4,99],[8,94],[12,92.5],[16,94],[20,99],[24,105],[27,102],[30,104],[36,114]]
+    bars: 37
+    noise: 0.02
+    levels: [{ price: 105.5, to: 31, kind: resistance, label: Rim }]
+```
+
+
 ### Volume and confirmation
 
 Classic guidelines (see [[volume-analysis]]):
@@ -88,6 +182,20 @@ Classic guidelines (see [[volume-analysis]]):
 - Volume tends to **shrink** while the pattern forms (indecision, compression).
 - Volume should **expand** on the breakout. A breakout on below-average volume is more suspect.
 - For head and shoulders tops, volume on the head rally is often lighter than on the left shoulder, a sign of tiring demand.
+
+```chart
+title: Ascending triangle breakout confirmed by volume
+caption: Volume shrinks while the triangle tightens, then jumps on the breakout bar. A breakout on thin volume is easier to fail.
+path: [[0,92],[6,104],[11,95],[17,104],[22,98],[27,104],[31,100.5],[35,103.5],[38,104],[44,113],[50,116]]
+bars: 51
+noise: 0.025
+volumeBoost: { "2": 1.4, "4": 1.3, "12": 0.9, "20": 0.7, "25": 0.7, "29": 0.6, "33": 0.55, "35": 0.5, "37": 0.5, "39": 3.2, "40": 2.4, "41": 1.8 }
+indicators: [volume]
+levels: [{ price: 104.4, from: 4, kind: resistance, label: Resistance }]
+lines: [{ from: [11,94.6], to: [35,101.6], kind: support }]
+marks: [{ at: 39, text: Breakout, pos: above }]
+```
+
 
 ### How often do patterns work?
 

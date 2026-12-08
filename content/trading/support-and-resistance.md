@@ -44,6 +44,18 @@ Levels are footprints of memory and orders:
 | **Retest** | The pullback to the broken level after a breakout, where role reversal is tested |
 | **Pivot points** | Levels calculated from the previous period's high, low and close |
 
+```chart
+title: Support and resistance zones
+caption: Price turned down near 110 and up near 100 several times. Levels are zones, not exact lines, because each touch stops at a slightly different price.
+path: [[0,104],[5,110],[10,100.5],[16,109.6],[22,100.3],[28,110],[33,101],[40,106]]
+bars: 45
+noise: 0.03
+zones:
+  - { from: 109.2, to: 110.8, label: Resistance zone, kind: resistance }
+  - { from: 99.4, to: 101, label: Support zone, kind: support }
+```
+
+
 ### Kinds of levels
 
 1. **Horizontal (static) levels** from prior swing highs and lows, gaps, and all-time or 52-week highs and lows.
@@ -78,6 +90,19 @@ stateDiagram-v2
 
 Why it happens: traders who sold short at resistance are now losing and buy back near the level; traders who missed the breakout buy the pullback; and people who sold too early want back in. All of them create demand at the old ceiling.
 
+```chart
+title: Role reversal
+caption: Resistance at 100 held twice. After the breakout, the same price acted as support on the retest.
+path: [[0,92],[6,100],[10,95],[16,100],[20,96],[27,106],[33,100.6],[38,108],[45,112]]
+bars: 46
+noise: 0.025
+levels:
+  - { price: 100, to: 24, kind: resistance, label: Resistance }
+  - { price: 100, from: 24, kind: support, label: New support }
+marks: [{ at: 33, text: Retest, pos: below, kind: support }]
+```
+
+
 ### Breakouts versus fakeouts
 
 There is no rule that cleanly separates them in real time, but these filters help:
@@ -90,6 +115,17 @@ There is no rule that cleanly separates them in real time, but these filters hel
 - **Plan for failure**: decide in advance that if price closes back inside the zone, the breakout has failed and you exit.
 
 Fakeouts are themselves a tradable idea for some traders ("failed breakout, trade the other way"), because trapped traders' stops add fuel.
+
+```chart
+title: A fakeout
+caption: Price pokes above resistance, traps breakout buyers, then closes back inside the range and falls. Waiting for a close (or a retest) filters many of these.
+path: [[0,100],[6,109],[11,102],[17,109.5],[22,103],[28,109],[31,112.5],[33,108],[42,97]]
+bars: 43
+noise: 0.025
+levels: [{ price: 110, kind: resistance, label: Resistance }]
+marks: [{ at: 31, text: Fakeout, pos: above, kind: bear }]
+```
+
 
 ### Pivot points (classic / floor-trader formula)
 
