@@ -5,7 +5,7 @@ parent: null
 order: 40
 level: intermediate
 tags: [os, memory, paging, virtual-memory]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://pages.cs.wisc.edu/~remzi/OSTEP/vm-paging.pdf
   - https://pages.cs.wisc.edu/~remzi/OSTEP/vm-tlbs.pdf
@@ -18,6 +18,68 @@ sources:
 ## TL;DR
 
 **Virtual memory** gives each process the illusion of a large private contiguous address space. The CPU's **MMU** translates every **virtual address** into a **physical address** using **page tables** maintained by the OS, with a **TLB** caching recent translations. Memory is split into fixed-size **pages** (4 KiB typically), which eliminates external fragmentation, enables isolation, sharing, lazy loading and swapping, and costs a few levels of table lookups that the TLB hides.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Your laptop runs a browser, an editor, a music player and dozens of background programs at the same time, and they all share one set of RAM chips. Three things have to be true for that to work:
+
+1. **No program may read or scribble over another program's memory.** A bug in the music player must not corrupt your unsaved document.
+2. **Every program should be written as if it has memory all to itself.** The compiler cannot know where in RAM the program will end up next Tuesday.
+3. **Programs should be able to ask for more memory than is physically free right now**, as long as they do not all touch it at once.
+
+Virtual memory is the trick that gives you all three. Each program gets its own **pretend** set of addresses (its **virtual address space**). The hardware quietly translates every pretend address into a real RAM address on every single memory access, using a lookup table the operating system keeps for that program.
+
+### The picture to keep in your head
+
+Think of an office building where every tenant company believes it owns floors 1 to 100. A company's staff only ever say "take me to *our* floor 7". The **receptionist** (the CPU's **MMU**, memory management unit) looks up that company's page in a **directory** (the **page table**, written by the OS) and sends them to the real floor, say floor 53. Company A's floor 7 and company B's floor 7 are different real floors, so they can never wander into each other's offices. That is isolation and relocation in one move.
+
+A few more parts of the analogy map directly onto the real terms:
+
+- The building is divided into identical floors. In memory these equal-sized chunks are **pages** on the virtual side and **frames** on the physical side, usually 4 KiB each. Because every chunk is the same size, any free frame fits any page, so memory never ends up as awkward unusable gaps between allocations.
+- Looking things up in the directory is slow, so the receptionist keeps **sticky notes** of the last few lookups. That cache is the **TLB** (translation lookaside buffer). Almost every access hits a sticky note, which is why virtual memory is fast in practice.
+- If someone asks for a floor the directory has no entry for, the receptionist calls the building manager (the OS). That call is a **page fault**. The manager either prepares the floor now (first touch of freshly allocated memory), fetches its contents from the archive (a page that was swapped out to disk), or throws the visitor out because the floor was never theirs (a **segmentation fault**).
+- Two companies can be given the same real lobby if neither is allowed to repaint it. That is how shared libraries are loaded once in RAM but appear in every process.
+
+### Step by step: translating one address
+
+Say pages are 4 KiB, which is 4096 = 2^12 bytes. So the lowest 12 bits of an address say *where inside the page* you are (the **offset**) and the remaining high bits say *which page* (the **virtual page number**, VPN).
+
+1. The program reads address `0x00403A7C`.
+2. Split it: the last three hex digits `A7C` are the offset (12 bits = 3 hex digits). The rest, `0x00403`, is the page number.
+3. The MMU checks the TLB for page `0x00403`. Suppose it is a miss.
+4. It walks the page table and finds that page `0x00403` lives in physical frame `0x1B2`, and the entry is marked present and readable.
+5. It glues the frame number to the unchanged offset: `0x1B2` followed by `A7C` gives physical address `0x001B2A7C`.
+6. It stores "page 0x00403 is frame 0x1B2" in the TLB, so the next access to that page skips step 4.
+
+The offset never changes during translation; only the page part is swapped for a frame. That is the whole mechanism.
+
+### Why the table has several levels
+
+A flat table with one entry for every possible page would be huge: a 64-bit program could name trillions of pages, and almost all of them are unused. So the table is a **tree**. The top level covers enormous regions and points to smaller tables only for the regions the program actually uses, like a directory that lists departments and only has detailed pages for departments that exist. x86-64 uses four levels. The cost is that a TLB miss can mean four extra memory reads before the real one, which is exactly why the TLB matters so much.
+
+### What the flags in each entry are for
+
+Each page table entry holds the frame number plus a few yes/no bits the hardware checks on every access: **present** (is it in RAM at all), **writable**, **user-accessible** (or kernel only), **no-execute** (data must not run as code), and **accessed** and **dirty** (set by the hardware when the page is used or written, so the OS can decide what to evict and what must be saved first). Breaking any of these rules causes a fault instead of a silent bug, which is how the OS enforces protection.
+
+### How it all fits
+
+```mermaid
+flowchart LR
+  P["Program uses a virtual address"] --> T{"In the TLB?"}
+  T -->|"yes"| R["Real RAM address"]
+  T -->|"no"| W["Walk the page table"]
+  W -->|"page present"| R
+  W -->|"not present"| F["Page fault: the OS fixes it or kills the program"]
+```
+
+### When you will meet this in practice
+
+- A **segfault** in C or a crash with "access violation" is the MMU refusing a translation.
+- Memory that a program allocated but never touched does not use RAM yet; it only costs RAM on first touch (that is why `top` shows virtual size far bigger than resident size).
+- Databases asking you to configure **huge pages** are trying to get more TLB hits by using 2 MiB pages instead of 4 KiB ones.
+- `fork()` is cheap because both processes initially share every page read-only, and a page is copied only when one side writes to it (**copy-on-write**).
 
 ## Core idea
 
@@ -121,10 +183,6 @@ flowchart TB
 ```
 
 Address Space Layout Randomization (**ASLR**) randomizes the base of stack, heap, libraries and executable (PIE) at each exec to make exploits harder.
-
-## Explained simply
-
-A big office building where every company thinks it owns floors 1 to 100. Reception (the MMU, reading a directory the OS wrote, the page table) translates "floor 7 of my company" to a real floor, say 53. The directory is split into a thin top-level index pointing to department pages, so it is not written out for floors a company never uses (multi-level). The receptionist keeps a sticky note of the last few lookups (TLB), because looking in the directory is slow. If a company asks for a floor that does not exist yet (page fault) the building manager (OS) either builds it, fetches the files from the archive, or tells them they cannot go there (segmentation fault). Two companies may be pointed at the same lobby (shared library) as long as no one rewrites it.
 
 ## Example
 

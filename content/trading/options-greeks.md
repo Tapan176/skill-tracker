@@ -5,7 +5,7 @@ parent: options-and-derivatives
 order: 10
 level: advanced
 tags: [trading, options, greeks, volatility, black-scholes, python]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.jstor.org/stable/1831029
   - https://www.schwab.com/learn/story/get-to-know-option-greeks
@@ -17,6 +17,51 @@ sources:
 ## TL;DR
 
 An option's price depends on five inputs: the underlying price, the strike, time to expiry, volatility and interest rates. The **Greeks** measure how much the price changes when one input moves: **delta** (underlying price), **gamma** (how fast delta changes), **theta** (one day passing), **vega** (one point of volatility) and **rho** (interest rates). **Implied volatility (IV)** is the volatility the market is pricing in, backed out from the option's price. Buyers are long gamma and vega but pay theta; sellers are the opposite. After a scheduled event, IV usually collapses (**IV crush**), which can make an option lose value even when the underlying moves your way.
+
+## Explained simply
+
+### The problem, before any jargon
+
+When you own a share, the question "how much did I make?" has one answer: the share price moved, so you made or lost that move. An **option** is different. Its price depends on several things at once: where the stock is, how many days are left before it expires, how jumpy the market expects the stock to be (**volatility**), and, a little, interest rates. On any given day all of these change together, which is why option traders are often surprised: "the stock went up, so why did my call lose money?"
+
+The **Greeks** answer that question. Each Greek isolates *one* input and says "if only this input changes by one unit, the option price changes by this much". Add the effects together and you can explain, and predict, what happens to your option.
+
+### The picture to keep in your head
+
+Think of the option price as a car on a road, and you are the passenger reading the dashboard.
+
+- **Delta** is the speedometer: how many rupees (or dollars) the option moves when the stock moves by one. A delta of 0.5 means "₹1 up in the stock, about ₹0.50 up in the option". Deep in-the-money options approach a delta of 1 (they move like the stock); far out-of-the-money options sit near 0 (they barely react).
+- **Gamma** is the accelerator: how fast delta itself changes as the stock moves. High gamma means the speedometer swings wildly with small moves. Gamma is largest for at-the-money options close to expiry.
+- **Theta** is a slow fuel leak: how much value drains out every day just because time passes, even if nothing else moves. The leak speeds up in the final days before expiry.
+- **Vega** is the weather forecast: how much the price changes when the market's expected volatility moves by one percentage point. When a storm (a big move) is forecast, umbrellas (options) get expensive; when the storm passes, umbrella prices collapse. That collapse is **IV crush**.
+- **Rho** is the slope of the road from interest rates. For short-dated options you will rarely notice it.
+
+The buyer of an option is paying rent (theta) for the chance of a big move (gamma). The seller collects that rent and hopes for a quiet market.
+
+### Step by step: one option, four scenarios
+
+Take a hypothetical stock at $100 and a call option with strike $100 and 30 days left, priced with 20% implied volatility. Using the formulas later on this page, the call costs about **$2.49**, with delta **0.54**, gamma **0.069**, theta about **−0.045 per day** and vega about **0.11 per volatility point**. One contract covers 100 shares.
+
+1. **The stock rises $1 to $101.** Estimate: delta plus half of gamma, 0.54 + 0.035 ≈ 0.575. The call goes to roughly $3.07. Delta itself grows to about 0.61, so the next dollar up would earn a bit more. That growing payoff is gamma working for the buyer.
+2. **Nothing happens for a day.** Theta says the call loses about 4.5 cents, so roughly $2.45. Per contract that is $4.50 of rent paid for holding the option one more day.
+3. **The market gets nervous and implied volatility rises from 20% to 25%.** Vega says about +0.11 per point, so +5 points adds about $0.57. The call goes to about $3.06 although the stock did not move at all.
+4. **After an earnings announcement, implied volatility drops from 20% to 15%.** About −$0.57: the call falls to roughly $1.92. If the stock rose only a little on the news, the volatility drop can outweigh the delta gain. This is the classic "I was right on direction and still lost" trade.
+
+The estimates are approximations: they hold for small changes, and the Greeks themselves shift as price, time and volatility move. Recalculate them rather than reusing yesterday's values.
+
+### Why buyers and sellers see the Greeks as opposites
+
+Every Greek flips sign when you switch from buying to selling. A long call has positive delta, positive gamma, positive vega and negative theta. A short call has negative delta, negative gamma, negative vega and positive theta. So the same market event is good news for one side and bad news for the other: a quiet week pays the seller (theta), while a sudden big move pays the buyer (gamma).
+
+### Implied volatility in one paragraph
+
+Every input to an option price can be looked up except one: how volatile the stock *will* be. So traders run the pricing formula backwards. They plug in the option's actual market price and solve for the volatility that would produce it. That number is **implied volatility (IV)**, the market's priced-in expectation of future movement. An IV of 20% roughly means the market expects a one-standard-deviation move of about ±20% over a year, which is about ±1.26% on a typical trading day (20% divided by the square root of 252 trading days).
+
+### How you will use this
+
+- Before buying an option, compare the daily theta to the move you expect. If you expect a small move slowly, theta may eat the profit.
+- Before an event, check IV. If it is far above normal, buying options means paying for a storm the market already expects.
+- To see the risk of a whole position, add up the Greeks of every leg (multiplied by quantity). The totals tell you what you are really betting on: direction (delta), big moves (gamma), time (theta) or volatility (vega).
 
 ## Core idea
 
@@ -90,18 +135,6 @@ The core trade-off: **gamma and theta are two sides of one coin.** Long options 
 - **IV crush**: before a known event (earnings, RBI or Fed decision, budget, election result) IV rises because a big move is possible. Once the news is out, uncertainty disappears and IV drops sharply, deflating option prices even if the underlying moved.
 
 Research consistently finds implied volatility tends to exceed subsequently realised volatility on average (the **variance risk premium**), which is why option selling earns small gains most of the time, and also why it suffers large losses in crashes.
-
-## Explained simply
-
-Picture the option price as a car's position on a road.
-
-- **Delta** is the car's speed: if the stock moves ₹1, how many rupees does the option move?
-- **Gamma** is the accelerator: how quickly speed changes. Near expiry, an ATM option has a hair-trigger accelerator; a small move flips it from nearly worthless to valuable.
-- **Theta** is a slow leak in the fuel tank. Every day some time value drains away, and the leak gets faster in the final days.
-- **Vega** is the weather forecast. If a storm (big move) is forecast, people pay more for umbrellas (options). Once the storm passes, umbrella prices collapse: that is IV crush.
-- **Rho** is the road's gradient from interest rates; usually barely noticeable for short trips.
-
-The option buyer is paying for the chance of a storm. The option seller is selling umbrellas and hopes for sunshine.
 
 ## Example
 

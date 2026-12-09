@@ -5,7 +5,7 @@ parent: acid-and-transactions
 order: 20
 level: advanced
 tags: [dbms, isolation, transactions, anomalies]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.postgresql.org/docs/current/transaction-iso.html
   - https://dev.mysql.com/doc/refman/8.4/en/innodb-transaction-isolation-levels.html
@@ -17,6 +17,63 @@ sources:
 ## TL;DR
 
 **Isolation** controls how much one running transaction can see of the work of others. Stronger levels prevent more **anomalies** (odd results caused by interleaving) but cost concurrency. The SQL standard defines four levels in terms of three anomalies, but real engines differ: PostgreSQL default is READ COMMITTED, MySQL InnoDB default is REPEATABLE READ, and **snapshot isolation** still allows **write skew**. Only SERIALIZABLE prevents everything.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A database serves many users at once. If it ran their transactions strictly one after another, every result would be correct, but throughput would be terrible: one slow report would block every checkout. So databases run transactions **at the same time** and interleave their reads and writes. Interleaving is fast but can produce results that no one-at-a-time order would ever give. Each kind of wrong result has a name, and these are called **anomalies**.
+
+An **isolation level** is a setting that says which anomalies you are willing to tolerate in exchange for speed. Lower levels let more weirdness through and rarely block or abort. Higher levels block or abort more transactions so that fewer anomalies are possible. **Serializable**, the strongest, promises the result is the same as *some* one-at-a-time order.
+
+### The picture to keep in your head
+
+Imagine a shared whiteboard of numbers and several people, each working on their own task, walking up to read and write on it.
+
+- **Dirty read**: you copy a number someone has just written, but they then wipe it off because they changed their mind. You acted on a value that officially never existed.
+- **Non-repeatable read**: you read a price, think for a minute, read it again, and someone changed it in between. Same row, two answers within one transaction.
+- **Phantom**: you count how many sticky notes are on the "pending orders" shelf, count again, and there is a new note. No existing row changed; the *set* of matching rows did.
+- **Lost update**: you and a colleague both read "stock = 10", each subtract one in your heads, and both write "9". Two sales happened but the board says one did.
+- **Read skew**: you read account A, someone moves money from A to B and commits, then you read B. Your two numbers come from different moments, so the total looks wrong.
+- **Write skew**: two people each check "at least two guards are on duty", each sees two, and each goes home. They wrote different notes, so no one saw a clash, yet the rule "at least one guard" is now broken.
+
+### Step by step: a lost update happening
+
+Table `inventory(id, qty)`, one row with `qty = 10`. Two checkout requests run at the same time under READ COMMITTED and both use "read, compute in the app, write back".
+
+| Time | Transaction T1 | Transaction T2 | qty in the table |
+| --- | --- | --- | --- |
+| 1 | `SELECT qty` returns 10 | | 10 |
+| 2 | | `SELECT qty` returns 10 | 10 |
+| 3 | `UPDATE ... SET qty = 9` | | 9 (uncommitted) |
+| 4 | `COMMIT` | | 9 |
+| 5 | | `UPDATE ... SET qty = 9` | 9 |
+| 6 | | `COMMIT` | 9 |
+
+Two items sold, stock went down by one. Nothing crashed and no error appeared, which is what makes this bug dangerous. The cures are: do the arithmetic inside the database (`SET qty = qty - 1`), lock the row when reading (`SELECT ... FOR UPDATE`, so T2 waits at time 2), or use a level that aborts T2 at time 5 and retry it.
+
+### Step by step: write skew, the one that surprises people
+
+Rule: at least one doctor must be on call. Alice and Bob are both on call. Both click "go off call" at the same moment under **snapshot isolation** (where each transaction reads from a photo of the database taken when it started).
+
+1. T1 (Alice) counts on-call doctors in its snapshot: 2. Safe to leave.
+2. T2 (Bob) counts in its own snapshot: also 2. Safe to leave.
+3. T1 updates Alice's row to off call. T2 updates Bob's row to off call.
+4. Snapshot isolation only aborts a transaction when two of them write **the same row**. These are different rows, so both commit.
+5. Zero doctors are on call.
+
+Each transaction was correct on its own; the combination is wrong. Only **serializable** prevents this automatically. Otherwise you must create a real conflict, for example by locking a shared "ward" row with `FOR UPDATE` in both transactions.
+
+### The levels as a ladder
+
+1. **Read uncommitted**: you may see other people's unfinished writes. Almost never what you want.
+2. **Read committed**: you only see committed data, but each statement may see a newer state than the previous one. The default in PostgreSQL, Oracle and SQL Server.
+3. **Repeatable read / snapshot**: the whole transaction reads from one consistent photo. Values do not change under you. Still allows write skew. The default in MySQL InnoDB.
+4. **Serializable**: the database guarantees the outcome matches a one-at-a-time order, by locking ranges or by detecting dangerous patterns and aborting one transaction. Your code must be ready to **retry** aborted transactions.
+
+### The one habit to build
+
+Do not memorise only the table of levels. For each piece of code that reads data and then writes based on it, ask: "what if another transaction changed what I read before I commit?" If the answer is "something breaks", fix it with an atomic update, a row lock, a constraint, or serializable plus retry.
 
 ## Core idea
 
@@ -108,18 +165,6 @@ A lost update is the most common real-world bug. Options, in order of preference
 - **Materialize the conflict**: lock a shared row (for example the "ward" row) with `FOR UPDATE` so both transactions collide.
 - Enforce the invariant in the database: a unique index, an exclusion constraint, or a trigger that locks.
 - Use an atomic guarded update: `UPDATE doctors SET on_call = false WHERE id = 1 AND (SELECT count(*) FROM doctors WHERE on_call) > 1;` is not safe under SI either, so combine with a lock row.
-
-## Explained simply
-
-Picture a shared whiteboard and several people working on printed copies.
-
-- Dirty read: you read someone's draft note that they later throw away.
-- Non-repeatable read: you look at a price, look again two minutes later, and it changed.
-- Phantom: you count the sticky notes on a shelf, count again, and a new one appeared.
-- Lost update: two people copy the same number, each add 10 to their copy, each write it back; only +10 survives.
-- Write skew: two people each see "at least two guards on duty," each leaves, and the post is empty. They changed different notes, so nobody noticed a clash.
-
-Higher isolation levels are like stricter rules for the whiteboard: take a photograph at the start (snapshot), lock notes while editing, or make people queue.
 
 ## Example
 

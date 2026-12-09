@@ -5,7 +5,7 @@ parent: case-studies
 order: 10
 level: intermediate
 tags: [system-design, case-study, caching, id-generation]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.rfc-editor.org/rfc/rfc9110.html#name-redirection-3xx
   - https://github.com/donnemartin/system-design-primer
@@ -16,6 +16,69 @@ sources:
 ## TL;DR
 
 A URL shortener maps a short **code** (`sho.rt/aZ3k9Qx`) to a long URL and redirects visitors. It is extremely **read-heavy** (about 100 reads per write), so the design is: a key-value store sharded by code, a cache in front, and a careful **ID generation** scheme that produces unique, hard-to-guess 7-character base62 codes without a central bottleneck. Choose **302** if you need analytics on every click, **301** if you want to offload traffic to browser caches.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A URL shortener turns a long link like `https://example.com/blog/2026/12/how-we-scaled-our-checkout?utm_source=newsletter` into something like `sho.rt/aZ3k9Qx`. When anyone opens the short link, the service looks up the long one and tells the browser to go there (an HTTP **redirect**). Building a toy version takes an afternoon. Designing one that handles billions of links and huge traffic spikes is a classic system design interview, because it touches nearly every core idea: estimating load, choosing storage, generating unique IDs, caching and analytics.
+
+### The picture to keep in your head
+
+A URL shortener is a giant **coat check**.
+
+- You hand over a long coat (the long URL) and get a small numbered ticket (the **short code**).
+- Later anyone can bring that ticket back and the attendant finds the coat instantly (the **redirect**).
+- The hard parts are the same as in a real cloakroom: never give two people the same ticket number (**uniqueness**), make tickets that strangers cannot guess to grab other people's coats (**unpredictable codes**), and keep the line moving when a celebrity's coat is requested 100,000 times a second (**caching** the hottest tickets at the front desk).
+
+### Step by step: what happens on each request
+
+**Creating a link** (rare, about 1 for every 100 clicks):
+
+1. The client sends `POST /links` with the long URL.
+2. The service gets a new unique number, for example 125, from its ID scheme (explained below).
+3. It converts that number into a short string using **base62** (the 62 characters `0-9`, `a-z`, `A-Z`), the way you would convert a number into another base. Seven base62 characters give 62^7, about 3.5 trillion, possible codes.
+4. It stores the pair `code -> long URL` in a key-value store and returns the short link.
+
+**Following a link** (the hot path, very frequent):
+
+1. A browser requests `GET /aZ3k9Qx`.
+2. The service checks a cache (for example Redis). Popular links are almost always there.
+3. On a cache miss it reads the key-value store, then puts the answer in the cache for next time.
+4. It replies with status **302** (or 301) and a `Location` header holding the long URL. The browser follows it.
+5. It fires off a click event to a queue for analytics, *without* waiting for it, so the redirect stays fast.
+
+```mermaid
+sequenceDiagram
+  participant B as Browser
+  participant S as Shortener
+  participant C as Cache
+  participant D as Store
+  B->>S: GET /aZ3k9Qx
+  S->>C: lookup code
+  C-->>S: miss
+  S->>D: read code
+  D-->>S: long URL
+  S->>C: save for next time
+  S-->>B: 302 Location long URL
+```
+
+### The one genuinely hard decision: making the code
+
+You need codes that are short, never collide and ideally cannot be guessed. The main ways, in plain words:
+
+- **Hash the long URL** and keep the first 7 characters. Simple, but two different URLs can end up with the same 7 characters, so you still need a check-and-retry.
+- **Pick 7 random characters** and insert only if that code is not taken yet. Unguessable and simple; collisions are rare while the space is mostly empty.
+- **Count upward** (1, 2, 3...) and convert to base62. Never collides, but codes are sequential, so anyone can walk through all your links, and one counter becomes a bottleneck.
+- **Give each server its own block of numbers** (server A gets 1 to 1,000,000, server B the next million) so servers do not coordinate on every request, then **scramble** each number with a reversible secret shuffle before encoding. This keeps "never collides" and adds "looks random". It is the usual interview answer.
+
+### 301 or 302, in one sentence each
+
+A **301** says "this moved permanently", so browsers remember it and stop asking you: cheaper, but you lose click counts and can never change or disable the link. A **302** says "temporary", so every click comes back to you: more load, but accurate analytics and editable links. Most shorteners pick 302 because analytics and control are the product.
+
+### Why the numbers drive the design
+
+With about 100 reads for every write, almost all the effort goes into making reads cheap: a cache in front, the store split (**sharded**) by code so each lookup touches one machine, and replicas for availability. Writes are few enough that the ID scheme only has to be correct and reasonably fast. When you face a new design question, do the same: estimate the read and write rates first, and let them tell you where the complexity belongs.
 
 ## Core idea
 
@@ -153,10 +216,6 @@ Do not write a click row synchronously. The redirect service publishes `{code, t
 ### Abuse and safety
 
 Shorteners are favourites for phishing. Check destinations against a safe-browsing list at creation and periodically afterwards, rate-limit creation per IP and key, block redirect loops (a short URL pointing to a short URL on your domain), and support takedown by flipping `active` and purging the cache key.
-
-## Explained simply
-
-A URL shortener is a giant coat-check. You hand over a very long coat (long URL) and get a small numbered ticket (short code). When you come back with the ticket, the attendant finds your coat instantly. The hard parts: never hand out the same ticket twice, make tickets that cannot be guessed, and keep the attendant fast when a celebrity's coat gets requested 100,000 times a second (cache it at the front desk).
 
 ## Example
 

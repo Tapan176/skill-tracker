@@ -5,7 +5,7 @@ parent: async-js
 order: 10
 level: advanced
 tags: [javascript, event-loop, browser, concurrency]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://html.spec.whatwg.org/multipage/webappapis.html#event-loops
   - https://developer.mozilla.org/en-US/docs/Web/JavaScript/Event_loop
@@ -17,6 +17,62 @@ sources:
 ## TL;DR
 
 A page's JavaScript runs on one **main thread** that also handles layout and painting. The **event loop** repeatedly picks one **task** (timer, click, message), runs it to completion on the **call stack**, then drains **all microtasks** (promise callbacks, `queueMicrotask`), and only then may the browser **render**. Long tasks freeze the UI; microtasks can starve rendering; `requestAnimationFrame` runs right before paint.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A web page has exactly one thread that runs your JavaScript, and that same thread also has to react to clicks, run timers and redraw the screen. It cannot do two things at once. So the browser needs a rule for *what runs next* whenever the current piece of code finishes. That rule is the **event loop**. Once you know it, three everyday mysteries disappear: why a heavy loop freezes the page, why `setTimeout(fn, 0)` does not run "immediately", and why a `.then()` callback runs before a timer that was scheduled earlier.
+
+### The picture to keep in your head
+
+Picture a single chef (the **main thread**) in a small restaurant.
+
+- **Orders** arrive on a rail: a timer going off, a customer's click, a network response. Each order is a **task**. The chef takes the oldest order, and finishes it completely before looking at the rail again. Nothing can interrupt a task halfway (this is called **run-to-completion**).
+- Next to the stove is a small tray of **"do this right after"** notes. Promise callbacks (`.then`, code after `await`) and `queueMicrotask` put notes on this tray. These are **microtasks**. After every order, the chef clears the *entire* tray, including any new notes added while clearing it, before touching the rail again.
+- Every so often (about 60 times a second on a normal screen) the dining room needs a refresh: the chef runs any `requestAnimationFrame` callbacks, then recalculates the layout and **paints** the screen. This only happens *between* orders, never in the middle of one.
+
+What the chef is *not* doing is waiting. Timers, network requests and so on are handled by the browser in the background (the **Web APIs**). When one finishes, the browser simply drops a new order on the rail.
+
+### Step by step: predicting output order
+
+```js
+console.log("1 start");
+setTimeout(() => console.log("5 timeout"), 0);
+Promise.resolve().then(() => console.log("3 promise"));
+queueMicrotask(() => console.log("4 microtask"));
+console.log("2 end");
+```
+
+Walk through it like the chef:
+
+1. The whole script is the current task. `console.log("1 start")` prints immediately.
+2. `setTimeout(..., 0)` asks the browser to put an order on the **rail** after at least 0 ms. It does not run now.
+3. `Promise.resolve().then(...)` puts a note on the **microtask tray**.
+4. `queueMicrotask(...)` puts a second note on the tray, behind the first.
+5. `console.log("2 end")` prints. The script (the current task) is now finished.
+6. Before taking the next order, the chef clears the tray in order: `3 promise`, then `4 microtask`.
+7. The screen may be repainted here.
+8. The chef takes the next order from the rail: the timer callback prints `5 timeout`.
+
+Output: `1 start`, `2 end`, `3 promise`, `4 microtask`, `5 timeout`. The general rule: **synchronous code first, then all microtasks, then the next task**.
+
+### Why `await` behaves the way it does
+
+`await` is microtask scheduling in disguise. When a function reaches `await somePromise`, it pauses and returns control to whoever called it. When the promise settles, "the rest of the function" is put on the microtask tray. That is why code after `await` never runs synchronously, even if the promise was already resolved, and why it runs before any pending timer.
+
+### Two ways to freeze a page
+
+- **A long task.** A loop that takes 500 ms is one order the chef cannot put down. Clicks wait on the rail, timers wait, and no repaint can happen, so the page looks frozen. The fix is to cut the work into chunks and give the chef a chance to return to the rail between chunks (`await scheduler.yield()` where supported, or `setTimeout`), or move the work to a **Web Worker**, which is a second chef in a separate kitchen with its own loop but no access to the dining room (the DOM).
+- **An endless microtask chain.** If every microtask schedules another microtask, the tray never empties, so the chef never returns to the rail and never repaints. A recursive `.then()` or `queueMicrotask` loop hangs the tab just as badly as a `while (true)`.
+
+### Picking the right scheduling tool
+
+- Need to update something visual every frame (animation, scroll effects)? `requestAnimationFrame`, which runs just before paint.
+- Need to run something "after the current code but before anything else"? A promise or `queueMicrotask`.
+- Need to let the browser breathe (handle input, repaint) before continuing? Yield with `setTimeout` or `scheduler.yield()`.
+- Low-priority work like analytics? `requestIdleCallback` (with a fallback where it is not supported).
+- Heavy number crunching? A Web Worker.
 
 ## Core idea
 
@@ -87,12 +143,6 @@ A **long task** is any task over 50 ms (what the Long Tasks API reports). Input 
 ### await and microtask details
 
 `await v` schedules the rest of the function as a microtask once `v` resolves. Since the 2019 spec change (V8 7.2), `await` of a native promise costs one microtask tick rather than three. A `then` callback on an already-resolved promise still runs as a microtask, never synchronously.
-
-## Explained simply
-
-Picture a single chef (the main thread) in a kitchen. Orders (tasks) arrive on a rail: a timer ding, a customer click, a network delivery. The chef finishes one order completely before taking the next. After each order, the chef empties the small tray of "do this right after" notes (microtasks) before anything else. Between orders, if the dining room needs refreshing (a frame is due), the chef quickly sets the tables (rAF), then plates the display (layout and paint).
-
-If one order takes ten minutes (a heavy loop), nothing else is served, the dining room freezes, and clicks pile up. If the "do this right after" notes keep generating new notes forever, the chef never leaves the tray and never gets back to the rail.
 
 ## Example
 
