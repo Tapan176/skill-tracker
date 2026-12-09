@@ -5,7 +5,7 @@ parent: functional-dependencies
 order: 10
 level: intermediate
 tags: [dbms, schema-design, denormalization, data-warehouse]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.postgresql.org/docs/current/sql-creatematerializedview.html
   - https://www.postgresql.org/docs/current/ddl-generated-columns.html
@@ -16,6 +16,64 @@ sources:
 ## TL;DR
 
 **Denormalization** means storing redundant or pre-combined data on purpose so that reads need fewer joins, at the cost of more complex and slower writes and a risk of inconsistency. Normalize first, measure, and denormalize only specific hot paths. Common techniques are duplicated columns, precomputed aggregates, summary and materialized tables, and in analytics, star and snowflake schemas.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A well-designed relational database stores each fact exactly once. A customer's city lives in one row of a `customers` table, and orders just point to the customer by id. That is called **normalization**, and it makes writes simple and safe: if the customer moves, you change one row.
+
+The price is paid when reading. To show "order 17, placed by Asha in Pune, for a keyboard in the Accessories category", the database must **join** four tables: orders, customers, products, categories. A **join** means matching rows from different tables by their keys. With a few thousand rows that is instant. With hundreds of millions of rows and a page that must load in 50 milliseconds, the joins become the bottleneck.
+
+**Denormalization** is the deliberate choice to store some data redundantly, or pre-combined, so that a hot read needs fewer joins. You buy faster reads and pay with slower, more complicated writes and the risk that copies disagree.
+
+### The picture to keep in your head
+
+A normalized database is a library catalogue. Each author's details are written once on one card, and every book card just says "see author card 42". To list all books by authors from Pune, you flip between drawers.
+
+Denormalization is photocopying the author's city onto every book card.
+
+- Searching is faster, because the answer is on the card in your hand.
+- If the author moves, you must find and fix every photocopy. If you miss one, two cards now disagree. That is **drift**, and it is the core risk.
+- The photocopies take more space.
+
+So you photocopy only when the same question is asked all day long, and only information that rarely changes. Where the picture breaks: some copies are not a performance trick but the correct answer. An invoice should keep the customer's name and the price at the moment of sale, even if both change later. That is recording history, not duplicating by accident.
+
+### Step by step: a counter you keep on the side
+
+Take a blog. The normalized way to show "12 comments" is `SELECT COUNT(*) FROM comments WHERE post_id = 7`. On a post with 50,000 comments, running that for every page view is wasteful. The denormalized fix: add a `comment_count` column to `posts`.
+
+1. Start state: post 7 has 12 comments, and `posts.comment_count = 12`.
+2. A reader opens the post. The page reads `comment_count` from the one post row: no counting, no join. Fast.
+3. Someone adds a comment. In one transaction, the application does two writes: insert the comment row, and `UPDATE posts SET comment_count = comment_count + 1 WHERE id = 7`. Now it is 13 in both places.
+4. If the transaction fails halfway, both writes roll back together. That is why they must be in the same transaction.
+5. If some other code inserts comments without updating the counter, the stored count drifts away from the truth.
+6. The safeguard: a scheduled check such as `SELECT p.id FROM posts p WHERE p.comment_count <> (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id)` that finds posts where the two disagree.
+7. One more cost: if thousands of people comment on the same post at once, they all update the same counter row and queue behind its lock. A fix is to split the counter into several rows and add them up.
+
+Reads got cheaper, writes got heavier, and a new way to be wrong appeared. That is the trade every denormalization makes.
+
+### The usual techniques, in plain words
+
+- **Duplicated column**: copy `customer_name` into `orders`. Safe when it is a snapshot of that moment.
+- **Generated column**: the database computes a value from other columns in the same row (such as `quantity * unit_price`) and keeps it correct for you. This is the safest kind.
+- **Counters and sums**: as in the blog example.
+- **Summary table**: a separate table like `daily_sales` with one pre-added row per day and product, refreshed by a job. Dashboards read it instead of scanning every sale.
+- **Materialized view**: a stored copy of a query's result. Unlike a normal view, it is a snapshot, refreshed on demand or on a schedule, so it is stale between refreshes.
+- **Embedded documents**: in a document store or JSON column, put an order and its line items in one document. One fetch, no joins, but shared data gets copied into every document.
+
+### Star schemas for analytics
+
+Analytics databases use a standard denormalized layout. A **fact table** has one row per event (one row per order line), holding numbers like quantity and revenue plus keys to descriptions. **Dimension tables** hold the descriptions: product, customer, date, store. In a **star schema**, each dimension is one wide table, so every question needs at most one join per dimension. A **snowflake schema** splits dimensions further into normalized sub-tables, which saves space but needs more joins.
+
+### How to spot it, and when to hold back
+
+- Denormalize only after you have measured a slow query on a hot path and ruled out indexes and caching.
+- The read-to-write ratio should be high, and the copied data should change rarely.
+- Always pick how copies stay in sync: same-transaction writes, triggers, generated columns, scheduled refresh, or events with some delay. Choose one on purpose.
+- Add a check query that finds drift.
+- Do not denormalize to "save a join" on a table with a few thousand rows.
+- See [[functional-dependencies]] for the normalization this page deliberately reverses.
 
 ## Core idea
 
@@ -179,12 +237,6 @@ If you duplicate, you must pick a synchronization strategy:
 | Periodic reconciliation job | Compare and repair | Eventual | Extra batch work |
 
 Pair any denormalization with an automated **consistency check** query that finds drift, for example comparing a stored counter against `COUNT(*)`.
-
-## Explained simply
-
-A normalized database is like a library catalog: each book's details are written once on one card, and other cards point to it. To find all books by authors from Pune you chase pointers between several card drawers. Denormalization is photocopying the author's city onto every book card. Searching is faster because the answer is on the card in your hand, but if the author moves you must find and fix every copy.
-
-So you photocopy only when the same question is asked all day long, and only data that rarely changes.
 
 ## Example
 

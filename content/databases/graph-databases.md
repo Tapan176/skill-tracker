@@ -5,7 +5,7 @@ parent: null
 order: 90
 level: intermediate
 tags: [graph, neo4j, cypher, nosql]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://neo4j.com/docs/getting-started/
   - https://neo4j.com/docs/cypher-manual/current/
@@ -17,6 +17,68 @@ sources:
 ## TL;DR
 
 A **graph database** stores **nodes** (things) and **relationships** (typed, directed links between them) as first-class data, and queries by walking from node to node. This beats SQL joins when questions are about connections of unknown depth (friends of friends, fraud rings, dependency chains, recommendations). **Neo4j** with the **Cypher** language is the most popular property-graph database; it is a poor fit for bulk analytics over all rows.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Many questions are really about connections. "Who are the friends of Alice's friends that she does not follow yet?" "Which accounts share a phone number with a flagged account?" "If this server goes down, what else breaks?" The answer is found by starting somewhere and walking along links, and you often do not know in advance how many steps the walk will take.
+
+A relational database can answer these, but it stores the links as rows in a table, and every step of the walk means looking up that table again. With a few steps that is fine. With many steps over millions of links, the work piles up. A **graph database** stores the links themselves as first-class data, so a walk follows them directly.
+
+### The picture to keep in your head
+
+Think of a corkboard with photos pinned on it and coloured string between them.
+
+- Each photo is a **node**: one thing (a person, a movie, an account). A node can carry a **label** saying what kind of thing it is (`Person`, `Movie`) and **properties**, which are plain name-value pairs (`name: "Alice"`).
+- Each string is a **relationship**: a link with a direction, a **type** (`FOLLOWS`, `LIKES`) and optionally its own properties (`rating: 5`).
+- A question is a **traversal**: put a finger on one photo and follow strings outward.
+
+This is called the **property graph** model, and the database system Neo4j uses it. The query language is **Cypher**, which draws the pattern in text: `(a)-[:FOLLOWS]->(b)` reads "a follows b", with parentheses for nodes and square brackets for strings.
+
+Why following strings can be quicker: a relational database keeps photos in one table and a list of pairs ("Alice-Bob", "Bob-Carol") in another, and each hop means searching that list through an index. Native graph storage uses **index-free adjacency**: each node record stores direct references to its own relationships, so a hop costs about the same however big the whole database is. Where the picture breaks: a database is not literally faster for every question. For one or two hops, well-indexed SQL is fine.
+
+### Step by step: friends of friends
+
+Build a tiny board: Alice follows Bob, Bob follows Carol, and both Alice and Carol like the movie Alien.
+
+```cypher
+MATCH (a:Person {name: "Alice"})-[:FOLLOWS*2]->(fof:Person)
+WHERE NOT (a)-[:FOLLOWS]->(fof) AND fof <> a
+RETURN fof.name AS suggestion;
+```
+
+Walk it by hand:
+
+1. `MATCH (a:Person {name: "Alice"})`: find the node labelled Person whose name is Alice. An index on `name` finds this start point quickly.
+2. `-[:FOLLOWS*2]->`: follow FOLLOWS strings exactly two hops. From Alice the first hop reaches Bob, the second reaches Carol.
+3. `(fof:Person)`: call whatever we arrive at `fof`. Candidates so far: Carol.
+4. `WHERE NOT (a)-[:FOLLOWS]->(fof)`: drop anyone Alice already follows directly. Alice does not follow Carol, so she stays.
+5. `fof <> a`: drop Alice herself (in a graph with loops, a two-hop walk can return to the start).
+6. `RETURN`: one row, `Carol`.
+
+A depth range works too: `[:FOLLOWS*1..3]` means one to three hops. Always cap the upper bound, because an unbounded `*` can explode in a well-connected graph.
+
+### Creating data safely
+
+`CREATE` always makes a new node, so running it twice gives duplicates. `MERGE` means "match this pattern, or create it if absent", an upsert. Pair it with a uniqueness constraint (`REQUIRE p.name IS UNIQUE`) so it stays safe and fast. Merge nodes first, then the relationship between them, to avoid accidentally creating extra nodes.
+
+### Two families, and a standard
+
+- **Property graphs** (Neo4j, Memgraph, Amazon Neptune and others) suit application data: recommendations, fraud, network topology.
+- **RDF** stores facts as subject-predicate-object triples with web-style identifiers, queried with SPARQL. It suits linked data and knowledge bases that need formal ontologies.
+- **GQL** (ISO/IEC 39075, published 2024) is the first new ISO database language since SQL, shaped heavily by Cypher.
+
+### When a graph is the wrong tool
+
+If you never follow links more than one or two hops, plain joins work well. If you mostly total up or average whole tables, use SQL or a columnar store. Partitioning a connected graph across servers cuts links, so write scaling is harder than for simple tables. A common pattern keeps the main data in a relational database and builds a graph copy for the connection-heavy questions.
+
+### How to spot it
+
+- The question contains "friends of friends", "anyone connected to", "shortest route", "what depends on this" or "ring of accounts".
+- You would write a self-join repeated several times, or a recursive query, in SQL.
+- The depth of the walk is unknown or large.
+- Watch for supernodes: one node with millions of links (a celebrity, a country) slows any walk through it.
 
 ## Core idea
 
@@ -95,10 +157,6 @@ flowchart TD
   S -->|"yes"| RDF["RDF store and SPARQL"]
   S -->|"no"| PG["Property graph: Neo4j, Neptune, Memgraph"]
 ```
-
-## Explained simply
-
-Think of a corkboard with photos (nodes) and coloured strings (relationships). Questions such as "who do Alice's friends know that Alice does not?" are answered by putting your finger on Alice and following the strings outward. A relational database instead keeps the photos in one table and a long list of pairs ("Alice-Bob", "Bob-Carol") in another, and for every step you have to look up the list again. With a few strings the list is fine; with a web of millions of strings and a question that goes six steps out, following strings directly is much quicker.
 
 ## Example
 

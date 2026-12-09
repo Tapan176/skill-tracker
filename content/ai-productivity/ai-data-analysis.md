@@ -5,7 +5,7 @@ parent: null
 order: 80
 level: intermediate
 tags: [data-analysis, sql, ai-tools, productivity]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://academy.claude.com/use-cases/verify-statistics-from-raw-data
   - https://academy.claude.com/tutorials/create-and-edit-files-with-claude-to-eliminate-hours-of-busy-work
@@ -17,6 +17,72 @@ sources:
 ## TL;DR
 
 AI makes the mechanical parts of analysis (cleaning, joins, formulas, first-draft charts, SQL) fast, but it can produce confident, wrong numbers. The reliable pattern is: let the AI write and run code on your real data, make it show the code and intermediate counts, and check results against something you can verify independently (row counts, totals, a hand-computed sample). Use AI for speed, not for judgment about what the numbers mean.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A language model writes text that sounds right. Paste 5,000 rows of sales into a chat and ask for the average, and it may not calculate anything. It may produce a number that looks plausible. You cannot tell the difference from the outside. Everything else in this topic follows from that one fact: AI makes the mechanical parts of analysis fast (cleaning, joins, formulas, first-draft charts, SQL), and it can also hand you a confident, wrong number.
+
+The fix is not to avoid AI. It is to make the AI do the work in a way you can inspect, and then to check the result against something you can verify independently.
+
+### The picture to keep in your head
+
+Think of the AI as a very fast junior analyst who never gets tired and sometimes invents numbers. You would not forward their spreadsheet to the CEO without checking. So you do three things:
+
+- You make them **show their working**. In practice that means **code execution**: the model writes a short program (Python, SQL or a spreadsheet formula), a tool actually runs it on your real file, and the real result comes back. The code can be read, so a number from a tool is only as wrong as the code. A **code execution tool** is the sandbox that runs the program, often called an "analysis" or "code interpreter" feature.
+- You give them **the map of the data**. For SQL that is the **schema**: table names, column names, types and how tables relate. **Text-to-SQL** means turning a plain-language question into a query, and it works far better when the schema is supplied.
+- You **spot-check** two or three numbers yourself. A **sanity check** is a quick test that a result is plausible, such as "the regional totals add up to the grand total".
+
+Rule one: never accept a number that was not computed by a tool you can inspect.
+
+### Step by step: how a join quietly inflates revenue
+
+This is the most common AI-generated mistake, and you can reproduce it on paper. Two tables:
+
+- `orders`: one row per order, with a total. Here that is a **grain** of "one order". (**Grain** means what one row represents: one order, one order line, one user per day.)
+- `order_items`: one row per item in an order, so many rows per order.
+
+| order | order total | items in the order |
+| --- | --- | --- |
+| A | 100 | 2 |
+| B | 200 | 1 |
+| C | 50 | 3 |
+
+1. Correct revenue is the sum of `orders` alone: 100 + 200 + 50 = **350**. There are 3 rows.
+2. Now join orders to items so that each item row carries its order's total. A **fan-out** is a join that multiplies rows, because one order matches many items. Order A appears twice, B once, C three times: 6 rows.
+3. Sum the order total column on the joined table: 100 x 2 + 200 x 1 + 50 x 3 = 200 + 200 + 150 = **550**.
+4. 550 / 350 is about 1.57, so revenue is overstated by 57 percent. Nothing errored. The query ran and the answer looked like a number.
+
+How you catch it: **row accounting**. Compare the row count before and after the join (3 became 6, which is a red flag for a column that lives at order level), and reconcile against a direct total at the right grain (350). In pandas this is `len(orders)`, `len(merged)`, then comparing sums. In SQL it is a second query that totals the same orders directly, and it must equal the grouped query.
+
+### The ways to analyse with AI
+
+- **Chat with a file upload.** You upload a CSV or Excel file to a chat that has code execution. It runs Python (usually pandas), shows tables and charts. Ask it first to describe the data: columns, types, row count, missing values, duplicates. Ask to see the code and the row counts after each step. Good for one-off files. Do not upload data your company forbids sharing ([[ai-safety-privacy-users]]).
+- **Spreadsheet assistants.** AI inside Excel or Google Sheets that explains workbooks, writes formulas and builds pivot tables. Good when the audience lives in a spreadsheet. Ask it to explain every formula, and recompute a sample by hand.
+- **Text-to-SQL on a database.** Give the database engine and version, the schema, the grain of each table, a few sample rows and the metric definitions, then the question. Connect only to a read-only replica or a role that can only SELECT. Read the query before running it, and add `LIMIT` while exploring.
+- **Notebooks and coding agents.** Jupyter or an agent that edits scripts. Best when the analysis will be repeated or audited, because it leaves code you can re-run and review ([[agentic-coding-workflow]]).
+- **Natural language in BI tools** (Tableau, Power BI, Looker). More consistent because metrics are predefined, but you inherit definitions you may not have read.
+
+### Checks to make routine
+
+1. **Row accounting**: rows in, after each filter and join, and out.
+2. **Totals reconcile**: parts add up to the whole.
+3. **Nulls and duplicates**: count them and decide on purpose how to treat them.
+4. **Outliers**: look at min, max and median, not only the mean.
+5. **Sample size**: an average of 8 rows is a story, not a result.
+6. **Correlation is not causation**: replace "because" with "is associated with" unless the design supports causation.
+7. **Many comparisons**: test 40 segments and about two will show p below 0.05 by chance alone.
+8. **Time**: time zones, and the current month being incomplete.
+9. **Charts**: axis starting point, units, and whether the chart type fits.
+
+### How to spot it
+
+- A total is higher than the number your finance team gives you: suspect fan-out or a wrong grain.
+- The AI states a number with no code next to it: ask for the code and rerun it.
+- A result has a causal story ("the campaign caused a 12 percent lift"): ask about a control group, seasonality and sample size.
+- You cannot re-run the analysis next month: save the code, or you cannot defend it.
+- The AI picked its own definition of a term like "active user": state the definition yourself.
 
 ## Core idea
 
@@ -119,10 +185,6 @@ AI will happily compute a p-value on nonsense. Make these checks routine:
 8. **Simpson's paradox and selection effects.** A trend can reverse when you split by group; ask for the split.
 9. **Time.** Check time zones, partial periods (the current month is incomplete) and seasonality.
 10. **Charts.** Axis starting point, units, and whether the chart type fits (see [[data-science/data-visualization]]).
-
-## Explained simply
-
-Think of the AI as a very fast junior analyst who never gets tired and sometimes invents numbers. You would not forward their spreadsheet to the CEO without checking that the totals add up and that the query counts the right thing. You make them show their working (the code), and you check two or three numbers yourself.
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: null
 order: 30
 level: intermediate
 tags: [messaging, aws, sqs, queues]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/welcome.html
   - https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-visibility-timeout.html
@@ -18,6 +18,66 @@ sources:
 ## TL;DR
 
 **Amazon SQS (Simple Queue Service)** is a serverless, pull-based message queue: you create a queue, producers call `SendMessage`, consumers call `ReceiveMessage` and then `DeleteMessage`. **Standard queues** give nearly unlimited throughput with at-least-once delivery and best-effort ordering; **FIFO queues** give ordering per message group and 5-minute deduplication at lower throughput. A message that is received but not deleted before its **visibility timeout** ends reappears, which is how retries work.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Imagine a web shop. When a customer pays, you must send a receipt email, update stock and tell the warehouse. If the checkout code does all of that itself, the customer waits for every step, and if the email service is down the whole checkout fails. A better design: checkout drops a note, "order 17 was paid", into a **queue** and finishes immediately. Separate workers pick notes up later and do the slow jobs at their own pace. If a worker crashes, the note is not lost.
+
+A queue is just a waiting line for messages. You could run your own queue software, but then you must keep it running, patched and big enough. **Amazon SQS** (Simple Queue Service) is a queue AWS runs for you. There are no servers to manage, and you only call its API.
+
+### The picture to keep in your head
+
+SQS is a **lost-property office with a "borrow" rule**.
+
+- Items on the shelf are **messages**. A **producer** puts them there (`SendMessage`).
+- A worker (the **consumer**) asks for items (`ReceiveMessage`). When it takes one, a sign goes up: "being handled for 30 seconds". During that time nobody else can see the item. This hidden period is the **visibility timeout**, and the item is called **in flight**.
+- When the worker finishes, it tells the clerk "done", and the item is removed for good (`DeleteMessage`). The worker proves which item it means with the **receipt handle** it got when it received it.
+- If the worker vanishes, nobody says "done". The sign expires after the visibility timeout and the item goes back on the shelf for someone else. That is how retries happen: there is no separate "failed" button.
+- If an item has been borrowed too many times without ever being finished, the clerk moves it to the "problem items" room, the **dead-letter queue (DLQ)**, so one bad item cannot loop forever.
+- **FIFO queues** add numbered lanes. Items in the same lane (a **message group**) are handled strictly in order and one at a time. Different lanes run in parallel.
+
+### Step by step: one message that keeps failing
+
+Setup: the queue has a visibility timeout of 30 seconds and a dead-letter rule `maxReceiveCount = 3`. A message `order-17` has a bug that crashes the worker.
+
+| Time | What happens | State of `order-17` | Receive count |
+| --- | --- | --- | --- |
+| 0 s | Producer sends it | available | 0 |
+| 1 s | Worker A receives it, then crashes | in flight (hidden for 30 s) | 1 |
+| 31 s | Timeout expires, no delete arrived | available again | 1 |
+| 32 s | Worker B receives it, crashes | in flight | 2 |
+| 62 s | Timeout expires | available again | 2 |
+| 63 s | Worker A receives it, crashes | in flight | 3 |
+| 93 s | Timeout expires; the count has reached the limit | moved to the DLQ | n/a |
+
+An alarm on the DLQ's message count tells you something is wrong. After you fix the bug, a **redrive** moves the messages from the DLQ back to the source queue to be processed.
+
+Now the happy path. Worker A receives `order-18` at 1 s, finishes in 5 s and calls `DeleteMessage` with the receipt handle. The message is gone, and no retry ever happens.
+
+### Standard or FIFO
+
+- **Standard queue**: nearly unlimited throughput. Delivery is **at least once**, so a message may occasionally arrive twice, and order is only best effort. This is the default and fits high volume work where each step can safely be repeated (is **idempotent**).
+- **FIFO queue** (name must end in `.fifo`): strict order within each message group, and **deduplication**: if two messages with the same `MessageDeduplicationId` are sent within 5 minutes, the second is accepted but not delivered. Throughput is lower than standard.
+- A FIFO queue needs a `MessageGroupId`. Choose a fine-grained key such as a customer or order id. If you use one group id for everything, the whole queue is processed by one consumer at a time.
+- A failing message blocks the later messages in its group until it succeeds or is dead-lettered.
+
+### The settings that matter
+
+- **Visibility timeout**: default 30 seconds. Set it longer than your worker needs. Too short means duplicates and healthy messages wrongly counting toward the DLQ limit. A slow worker can extend it with `ChangeMessageVisibility`.
+- **Long polling**: set `WaitTimeSeconds` to 20. With short polling you may get empty answers even when messages exist, and you pay for every request. Long polling waits for a message to arrive.
+- **Batching**: you can send, receive and delete up to 10 messages per call, which cuts requests (and cost) about tenfold. Each entry succeeds or fails on its own, so check the per-entry failure list.
+- **Retention**: 4 days by default, up to 14 days. A DLQ's retention counts from the message's original enqueue time, so give the DLQ a longer retention.
+- **Lambda as consumer**: an event source mapping polls for you and calls your function with a batch. Turn on partial batch failure reporting so one bad record does not retry the whole batch, and set the queue's visibility timeout above the function timeout.
+
+### How you will use this
+
+- Decoupling slow or unreliable work (emails, image processing, webhooks) from a request: put a message on a queue and return quickly.
+- Writing a worker: receive with long polling, process, then delete only on success. Make the processing idempotent, because at-least-once delivery means repeats will happen ([[delivery-guarantees]]).
+- Seeing a message "reappear": the visibility timeout expired before the delete. Check processing time first.
+- Needing one event to reach many consumers: SQS delivers each message to one consumer, so put SNS in front ([[sns-eventbridge]]). Needing replay or streaming: use [[kafka]]. Needing JMS or AMQP clients: use [[amazon-mq]].
+- Quotas such as message size and FIFO throughput change over time. Check the AWS quota page (as of December 2026 the size limit is up to 1 MiB) before designing around an exact number.
 
 ## Core idea
 
@@ -120,10 +180,6 @@ flowchart LR
 ### Cost model
 
 You pay per request (each 64 KiB chunk of payload counts as one request), plus data transfer. Long polling, batching and avoiding empty receives are the main levers. First million requests per month are free. Check the pricing page for current rates rather than relying on remembered figures.
-
-## Explained simply
-
-SQS is a lost-property office with a "borrow" rule. When a worker takes an item to deal with, a sign goes up saying "being handled for 30 seconds". If the worker returns and says "done", the item is removed (delete). If the worker vanishes, the sign expires and the item goes back on the shelf for someone else. If one item has been borrowed five times and never finished, it gets moved to the "problem items" room (DLQ). FIFO adds numbered lanes: items in the same lane are handled strictly in order and one at a time, but different lanes run in parallel.
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: postgresql
 order: 30
 level: advanced
 tags: [postgresql, scaling, replication, partitioning]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.postgresql.org/docs/current/high-availability.html
   - https://www.postgresql.org/docs/current/logical-replication.html
@@ -18,6 +18,61 @@ sources:
 ## TL;DR
 
 Scale PostgreSQL in order of cost and complexity: fix queries and indexes, add memory and faster disks (**vertical scaling**), pool connections with PgBouncer, add **read replicas** for read-heavy load, **partition** huge tables, and only then **shard** (Citus or application-level). Replication comes in two kinds: **physical (streaming)**, which copies the whole cluster byte for byte, and **logical**, which copies selected tables as row changes.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A database starts life on one server, and that works until it does not. Pages get slow, reports time out, or the disk fills up. The temptation is to jump to the most dramatic fix (splitting data over many servers), but that fix is the hardest to live with. The sensible approach is a ladder: try the cheap, simple rungs first, and climb only when the current rung is not enough.
+
+First, two words. **Read-heavy** load means most requests only look at data. **Write-heavy** load means many requests change data. The difference matters because reads are easy to spread over copies, while writes are not: every copy must agree on the order of changes.
+
+### The picture to keep in your head
+
+Think of a busy restaurant kitchen. The head chef (the **primary** database) is the only one allowed to change the recipe book.
+
+1. **Better tools.** Fix slow recipes and buy a bigger stove and more counter space. In database terms: tune queries and indexes, then **vertical scaling** (more RAM, CPU and faster disks on the same server).
+2. **A host at the door.** The host lets only as many diners in as there are tables. This is **connection pooling** with PgBouncer: PostgreSQL gives each connection its own heavyweight process, so thousands of connections waste memory. A pooler lets many app connections share a few real ones.
+3. **Photocopies of the menu.** A second counter answers "what is on the menu?" questions from a copy of the recipe book. These are **read replicas** (also called standbys): servers that follow the primary and answer read-only queries. The copy can be slightly behind (**replication lag**), so a diner who just ordered may not see their order yet.
+4. **Split the pantry by shelf and month.** One huge shelf becomes many small labelled ones. This is **partitioning**: one logical table stored as several smaller physical tables.
+5. **Several kitchens.** Each kitchen serves certain customers. This is **sharding**: data spread over several primaries, for example by customer. It is the last rung, with permanent extra complexity.
+
+Where the picture breaks: a replica is not a backup. If someone deletes a table, the copy follows along and deletes it too.
+
+### Step by step: one write travelling to a replica
+
+Replication in PostgreSQL is built on the **WAL** (write-ahead log), a sequential file where every change is recorded before data files are touched.
+
+1. A client sends `INSERT` to the primary.
+2. The primary appends the change to its WAL and flushes it to disk. This is what makes the commit durable.
+3. The primary tells the client "committed". In the default **asynchronous** mode it does not wait for replicas.
+4. In the background, the standby streams the WAL records and replays them, so its data matches.
+5. A read sent to the standby in the next few milliseconds may not show the new row yet. That gap is the lag.
+6. With **synchronous** replication the primary would wait in step 3 for the standby to confirm. You then lose no committed data in a failover, but every write gets slower and depends on the standby being up.
+
+Practical fix for "I saved but cannot see it": for a short time after a user writes, send their reads to the primary.
+
+### Two kinds of replication
+
+- **Physical (streaming)** copies the WAL bytes, so the standby is a read-only, byte-identical copy of the whole cluster. Use it for high availability and read replicas.
+- **Logical** decodes the WAL into row changes for chosen tables, using a **publication** on the source and a **subscription** on the target. It can cross major versions, so it is the tool for zero-downtime upgrades and data feeds. It does not copy schema changes (DDL).
+
+PostgreSQL does not promote a new primary by itself. Tools such as Patroni do this, and need **fencing** so the old primary cannot keep accepting writes (otherwise you get **split brain**: two primaries with different data).
+
+### Partitioning and pooling in plain words
+
+**Partitioning** splits a table by a key. By range (for example one table per month) lets the planner skip months that cannot match, which is called **partition pruning**, and lets you delete old data by dropping a whole partition instead of running a huge `DELETE`. Rules: the partition key must be part of any primary key, and queries that do not mention the key must look in every partition. Partitioning does not add servers.
+
+PgBouncer in **transaction mode** lends a real connection only for one transaction. With `max_client_conn = 2000` and `default_pool_size = 20`, about 2,000 app connections share about 20 real backends. The catch: anything tied to a session (`SET`, advisory locks, temp tables, `LISTEN`) may land on a different backend next time.
+
+### How to spot it
+
+- Slow queries on a big table: fix indexes and queries before anything else.
+- Errors about too many connections: add a pooler, do not just raise the limit.
+- CPU high from dashboards and reports: add a read replica and route lag-tolerant reads there.
+- A table with years of history where you mostly query recent rows: range partitioning.
+- One primary cannot keep up with writes even after all this: that is when you consider sharding (Citus, or routing in your app), and the choice of shard key becomes the key decision.
+- Disk filling up on the primary: check for an abandoned replication slot.
 
 ## Core idea
 
@@ -122,10 +177,6 @@ Other routes: application-level sharding (own routing layer, simple but you carr
 | **Supabase, Neon, Crunchy Bridge** | Postgres platforms | Neon separates storage and compute with branching and scale-to-zero | Check each service's current limits |
 
 Cloud limits and pricing change; verify against provider docs before deciding.
-
-## Explained simply
-
-Imagine a busy restaurant kitchen (the primary). First you buy a bigger stove and train the cooks (tuning, vertical scale). Then you put a host at the door who only lets in as many diners as there are tables (PgBouncer). Next you copy the menu to a second counter that only answers "what is on the menu" questions (read replicas), though its copy is sometimes a minute out of date. If the pantry is overflowing you split it by shelf and month (partitioning), and if one kitchen simply cannot cook enough, you open several kitchens each responsible for certain customers (sharding).
 
 ## Example
 

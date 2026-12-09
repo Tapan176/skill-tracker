@@ -5,7 +5,7 @@ parent: null
 order: 10
 level: beginner
 tags: [career, ai, job-market]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.bls.gov/opub/ted/2026/artificial-intelligence-information-technology-and-employment-2024-34.htm
   - https://spectrum.ieee.org/ai-impact-on-job-market
@@ -17,6 +17,70 @@ sources:
 ## TL;DR
 
 AI automates **tasks**, not whole jobs, and software jobs are bundles of many tasks. Evidence as of December 2026 points to a mixed picture: official projections still show software developer employment growing, while payroll data suggests early-career hiring has been squeezed since late 2022. The practical response is to move up the value chain: specify, verify, own outcomes and understand a domain, rather than compete with a model at producing first-draft code.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Headlines about AI and software jobs swing between "programmers will all be replaced" and "nothing will change". Both are too simple, and neither helps you decide what to learn next. The reason is that they treat a job as one single thing that is either automated or not.
+
+A job is not one thing. It is a bundle of many smaller activities. A tool can take over some of them while the job itself changes shape, shrinks, or even grows. To think clearly about your own career you need to look at the pieces, at what the dated evidence actually says, and at where human work still matters.
+
+### The picture to keep in your head
+
+Imagine a restaurant kitchen that gets a machine that chops vegetables perfectly.
+
+- A **task** is one activity, such as chopping. An **occupation** (cook, software engineer) is a bundle of tasks.
+- The chopping task is **automated**: the machine does it end to end with little human involvement.
+- Restaurants do not stop needing cooks. They still need menu design, taste, timing, hygiene, handling a rush and dealing with a late supplier. Here the machine and the cook work together, which is **augmentation**: the AI and the human collaborate and the human stays in the loop.
+- The person hired only to chop is now in a worse position. The person who can run the whole kitchen is in a better one.
+
+Software is similar. Typing out code is the chopping. Knowing what to build, why, how it fails and who cares when it breaks is the kitchen. Economists therefore study automation task by task. Following a feature from request to operation, the tools today are strongest at "write code" and parts of "test". They are weakest at "clarify the problem", "design and trade-offs", "deploy and operate" and "learn and iterate", which depend on context, accountability and judgement.
+
+Where the analogy breaks: a kitchen machine does one fixed thing. AI tools keep widening the set of tasks they can do, so the line moves.
+
+### Step by step: break your own week into tasks
+
+This exercise turns a vague worry into a plan. List last week's work and tag each task with how much AI could take on, how much context it needs and what an error would cost.
+
+| Task | Time | AI role | Context needed | Error cost |
+| --- | --- | --- | --- | --- |
+| Write CRUD endpoint for orders | 3h | automate | low | low |
+| Debug flaky payment webhook test | 4h | augment | high | medium |
+| Meet PM to clarify refund rules | 1h | none | high | high |
+| Review teammate's migration PR | 1h | augment | high | high |
+| Write incident summary | 1h | augment | high | medium |
+
+Now read the table:
+
+1. The CRUD endpoint is low context and low error cost: expect automation. Do it faster, but do not build your identity on it. That is 3 of 10 hours.
+2. The PM meeting and the migration review are high context and high error cost: this is your durable zone. Spend deliberate effort getting better here.
+3. The three "augment" tasks (debugging, review, incident summary) total 6 hours, the largest share. This is where AI fluency pays: go faster with the tool while you keep the judgement.
+
+So, even in this made-up week, only a minority of hours is cleanly automatable. The risk is not that your week disappears, it is that the automatable part (often the junior-looking part) shrinks.
+
+### What the evidence says (dated snapshots)
+
+Treat each as a snapshot with a method and caveats, as of December 2026.
+
+- **Official projections still show growth.** A US Bureau of Labor Statistics article (16 July 2026) projects 15.8 percent employment growth for software developers over 2024 to 2034 (about 267,700 jobs). Projections are models with assumptions and can be wrong either way.
+- **Early-career employment fell.** A Stanford Digital Economy Lab paper (August 2025, ADP payroll data through July 2025) found falling employment for workers aged 22 to 30 in the most AI-exposed jobs, including software engineering, since late 2022, while mid-career and senior employment held steady or grew. Other forces, such as interest rates and post-2021 over-hiring, also matter. Correlation is not proof of cause.
+- **Adoption is high, trust is low.** The 2025 DORA report found about 90 percent adoption among software professionals, but only about a quarter report a lot of trust in AI output.
+- **Speed claims are contested.** A METR randomized trial (July 2025, 16 experienced developers, 246 real issues, early-2025 tools) found developers took 19 percent longer with AI while believing they were about 20 percent faster. It is a narrow setting, but it shows perceived and measured speed can differ.
+- **Coding usage leans towards delegation.** Anthropic's analysis (April 2025) classed 79 percent of Claude Code conversations as automation versus 49 percent on Claude.ai. It measures how tools are used, not job losses.
+
+### Why juniors feel it first, and where demand holds
+
+Many junior tasks are well specified and low context: small bug fixes, CRUD endpoints, tests, scripts. These are what the tools do best, and they were also how juniors learned. Some firms pause junior hiring while they rethink team structure. Counter-forces are real: teams that stop hiring juniors lose future seniors, and cheaper software can increase demand for it (the **Jevons paradox**, where cheaper use of a resource raises total use, though not guaranteed). The honest summary is that the entry ramp has narrowed and changed, not necessarily closed.
+
+Demand is more resilient where work has high consequence of error ([[production-ownership]]), heavy context ([[domain-expertise]]), ambiguity ([[problem-framing-product-thinking]]), building and operating AI systems ([[ai-resilient-roles]]), or human trust work ([[leadership-influence]]). Nobody knows which scenario plays out, so aim for a plan that does acceptably in all of them.
+
+### How you will use this
+
+- Run the task table above on your own week every few months and move effort toward the high-context, high-consequence rows.
+- Show verified, shipped work: one small deployed app used by 20 real people, with tests, a design note and a post on what broke, signals more than five AI-generated tutorial clones nobody can explain.
+- Do a weekly 20-minute market read: count recurring skills in five job postings for your target role, and note one thing an AI tool did well and one it got wrong.
+- Quote labour-market numbers only with their date and source, and re-check them first. Prefer the primary paper over a headline.
 
 ## Core idea
 
@@ -80,12 +144,6 @@ Based on the task view, demand is more resilient where the work has one or more 
 | Rapid broader automation | Large uncertainty across white-collar work | Adaptable skills, savings, network, optionality |
 
 Nobody knows which scenario occurs. A good plan performs acceptably in all three, which is what the rest of this roadmap aims at.
-
-## Explained simply
-
-Imagine a restaurant kitchen gets a machine that chops vegetables perfectly. The chopping job (a task) is automated. Restaurants do not stop needing cooks: they still need menu design, taste, timing, hygiene, handling a rush and dealing with a supplier who is late. But the person hired only to chop is in a worse position, and the person who can run the whole kitchen is in a better one.
-
-Software is similar. Typing out code is the chopping. Knowing what to build, why, how it fails and who cares when it breaks is the kitchen.
 
 ## Example
 

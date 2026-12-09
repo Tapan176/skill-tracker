@@ -5,7 +5,7 @@ parent: null
 order: 50
 level: beginner
 tags: [eda]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://www.itl.nist.gov/div898/handbook/eda/eda.htm
   - https://pandas.pydata.org/docs/user_guide/basics.html#descriptive-statistics
@@ -18,6 +18,62 @@ sources:
 ## TL;DR
 
 **Exploratory data analysis (EDA)** is getting to know a dataset before you trust it or model it. Follow the same checklist every time: (1) what question and what is one row, (2) data quality (types, missing, duplicates), (3) each variable on its own (**univariate**), (4) pairs of variables and the target (**bivariate**), (5) segments and time, (6) write down findings and next steps. Combine summary numbers with plots, because numbers alone hide shapes.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Imagine someone hands you a spreadsheet with 1,000 rows and says, "Build me something that predicts which orders get returned." The tempting move is to run a model straight away. But you do not yet know what a row is, whether prices are in dollars or cents, whether a whole month is blank, or whether one customer makes up 90% of the data. A model will happily learn from all of that and give you confident, wrong answers.
+
+**Exploratory data analysis (EDA)** is the habit of getting to know the data first. You are not testing a theory you already had. You are looking around to see what is there, what is broken and what is surprising. It costs an hour and saves days of confusion later.
+
+### The picture to keep in your head
+
+Think of a doctor's check-up before any treatment. Each step of the check-up matches one step of EDA.
+
+- **Who is the patient?** This is the **grain**: what one row of the table stands for (one order, one customer, one customer per day). If you get this wrong, you average the wrong things.
+- **Is the paperwork complete?** This is **data quality**: how many rows and columns, what type each column is (number, text, date), how many values are missing, and whether any rows are repeated.
+- **Each vital sign alone.** This is **univariate** analysis (one variable at a time): temperature, pulse and so on. For data, it means the typical value and the spread of each column.
+- **Vital signs in combination.** This is **bivariate** analysis (two variables at a time): is the pulse high because of the fever? For data, it means comparing one column with another, especially with the **target**, the thing you want to explain or predict.
+- **Compare with similar patients and last year.** These are **segments and time**: repeat the checks for each group (web, app, store) and across months.
+- **Write notes in the chart.** These are your **findings**, so the next person does not repeat the work.
+
+Where the picture breaks: a doctor has normal ranges to compare against. In data you often have to discover what "normal" looks like for this dataset yourself.
+
+### Step by step: seven orders by hand
+
+Suppose you have seven basket values, in dollars: 20, 22, 25, 28, 30, 35, 300.
+
+1. **Count and sort.** Seven values, already sorted. Nothing is missing.
+2. **Mean (the average).** Add them: 20 + 22 + 25 + 28 + 30 + 35 + 300 = 460. Divide by 7: about 65.7.
+3. **Median (the middle value).** With seven sorted values, the middle is the 4th one: 28.
+4. **Compare.** The mean (65.7) is more than double the median (28). A few huge values pull the mean upward, while the median stays near the pack. This pattern is called **right skew**: most values are small and a long tail stretches to the right. Money is often like this.
+5. **Spot the odd one.** Only the 300 is far from the others. It could be a real big order, a typo (30.0 entered as 300) or a bulk buyer. EDA does not delete it. It flags it as a question for whoever owns the data.
+6. **Quartiles.** The **25th percentile (Q1)** is the value with a quarter of the data below it, here about 23.5. The **75th percentile (Q3)** is about 32.5. The **IQR** (Q3 minus Q1) is 9. A common rule calls anything above Q3 + 1.5 x IQR = 46 an outlier, which flags only the 300.
+7. **Write the finding.** "Basket is right-skewed. Median is 28, mean is 65.7. One value of 300 needs checking. Use the median as the typical value."
+
+Now add a second column, the sales channel, and compare. If the first three orders (20, 22, 25) came from the web and the other four from stores, the web average is about 22.3 and the store average is 98.25, so you have a **bivariate** finding: channel seems to matter. That is a hypothesis to check, not a proof.
+
+### Why numbers alone are not enough
+
+Summary numbers squash a whole column into one or two figures, and different shapes can squash to the same figures. **Anscombe's quartet** is four small datasets with almost identical means, spreads and correlations that look completely different when drawn: a clean line, a curve, a line with one outlier, and a vertical stack with one far point. So the rule is to pair every summary with a plot, such as a **histogram** (bars showing how many values fall in each range) or a **scatter plot** (one dot per row, two columns on the axes).
+
+### Correlation in one paragraph
+
+**Correlation** is a number from -1 to +1 saying how strongly two columns move together. +1 means they rise together perfectly, -1 means one rises as the other falls, and 0 means no straight-line pattern. **Pearson** correlation measures straight-line patterns and is thrown off by outliers. **Spearman** correlation uses ranks instead of raw values, so it handles any steadily rising or falling pattern and is robust to outliers. A U-shaped relationship can be strong but score near 0, so always look at the scatter plot. And a high correlation never proves one thing causes the other.
+
+### Two traps worth knowing early
+
+- **Simpson's paradox.** A trend in the overall data can reverse inside every group. Checking each segment separately is how you catch it.
+- **Peeking at the test set.** If you will build a model, set aside the test rows before exploring. Otherwise your choices are tuned to the test data and the final score looks better than reality.
+
+### How you will use this
+
+- Start every new dataset with the same order: grain, quality, one column at a time, pairs, segments and time, written notes.
+- Look at mean versus median: a big gap means skew, so consider a log scale for plots.
+- Check missing values per column and whether they cluster in one segment.
+- Look for placeholder codes (0, 999, 1900-01-01) as spikes in a histogram.
+- Finish with a short list of data issues, patterns and next steps. See [[data-wrangling]] for fixing problems and [[data-visualization]] for choosing charts.
 
 ## Core idea
 
@@ -84,12 +140,6 @@ More detail in [[descriptive-statistics]].
 ### Numbers and pictures together
 
 The famous **Anscombe's quartet** is four small datasets with almost identical means, variances and correlations that look completely different when plotted (a line, a curve, a line with one outlier, a vertical cluster with one far point). Always plot. The chart choices are covered in [[data-visualization]]; this page focuses on the process and the numbers.
-
-## Explained simply
-
-EDA is what a good doctor does before prescribing anything. First, confirm who the patient is (the grain). Check the paperwork is complete and not mixed up with someone else's (data quality). Take each vital sign on its own: temperature, blood pressure, pulse (univariate). Then look at combinations: is the pulse high *because* of the fever? (bivariate). Compare with similar patients and with last year's check-up (segments and time). Finally, write notes in the chart so the next doctor knows what was found (findings).
-
-Skipping the check-up and going straight to surgery (modelling) works occasionally, but when it fails you will not know why.
 
 ## Example
 

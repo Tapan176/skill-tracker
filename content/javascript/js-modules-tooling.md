@@ -5,7 +5,7 @@ parent: null
 order: 70
 level: intermediate
 tags: [javascript, modules, bundlers, tooling]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Modules
   - https://nodejs.org/api/esm.html
@@ -19,6 +19,78 @@ sources:
 ## TL;DR
 
 A **module** is a file with its own scope that exports some names and imports others. Today the standard is **ES modules (ESM)** (`import`/`export`), with the older **CommonJS (CJS)** (`require`/`module.exports`) still common in Node. **Bundlers** (Vite, esbuild, webpack, Rollup) combine, optimise and transform many modules into files browsers can load quickly, using **tree shaking** to drop unused code and **code splitting** to load code on demand. `package.json` tells tools how to resolve and run your package.
+
+## Explained simply
+
+### The problem, before any jargon
+
+In the early days of the web, a page loaded several scripts one after another, and they all shared one global space. If two scripts both defined a variable called `user`, one silently overwrote the other. If script B needed a function from script A, A had to be listed first, and nothing warned you if you got the order wrong. As apps grew to thousands of files, this became unmanageable.
+
+A **module** fixes this. It is a file with its own private scope that says explicitly what it offers to others (**exports**) and what it needs from others (**imports**). With modules, the dependencies are written down, so tools can read them. That second part is what makes build tools possible: once a tool can see who needs what, it can combine files, drop unused code and load pieces on demand.
+
+### The picture to keep in your head
+
+Picture a big cookbook written by many authors.
+
+- Each **recipe** is a module. It lists the ingredients it borrows from other recipes (imports) and the dishes it offers to others (exports).
+- A **bundler** (Vite, esbuild, webpack, Rollup) is the print shop. It starts from the recipe you actually cook (the **entry point**), follows every reference to build a map of who depends on whom (the **module graph**), and prints a compact book.
+- **Tree shaking** is the print shop leaving out recipes nobody references, like shaking a tree so dead leaves fall off.
+- **Code splitting** is printing the book in volumes, so a reader fetches the dessert volume only when they open the dessert page.
+- **Transpiling** translates new dialects (TypeScript, JSX, brand-new syntax) into text the reader's browser understands. **Minifying** shortens names and removes spaces to save paper.
+- `package.json` is the cover page: title, edition number, which reference books are needed, and which chapter is the main entrance.
+
+Where the analogy breaks: real cookbook readers do not run the recipes. A bundler must be careful not to remove a recipe that does something just by being loaded (a **side effect**, such as registering a global handler), even if nothing references it by name.
+
+### Step by step: from three files to one small bundle
+
+Suppose you have three files:
+
+```js
+// math.js
+export function add(a, b) { return a + b; }
+export function mul(a, b) { return a * b; }
+
+// format.js
+export function money(n) { return "$" + n.toFixed(2); }
+
+// main.js (the entry point)
+import { add } from "./math.js";
+import { money } from "./format.js";
+console.log(money(add(1, 2)));
+```
+
+1. The bundler opens `main.js`, the entry point, and reads its two `import` lines. Because `import` is **static** (the paths are fixed text, decided before the code runs), it can do this without running anything.
+2. It follows those imports to `math.js` and `format.js`, reading their imports in turn. The graph is: main needs math and format.
+3. It records which names are actually used. `add` and `money` are used. `mul` is exported but nobody imports it.
+4. **Tree shaking:** `mul` is removed from the output, since it has no side effects and nobody uses it.
+5. It joins the remaining code into one file, **minifies** it (short names, no whitespace) and writes it with a hashed filename such as `app.3f9a1c.js`. The hash changes only when the content changes, so browsers can cache the file for a long time.
+6. If `main.js` used `const page = await import("./settings.js")`, the bundler would put `settings.js` in a separate **chunk** that is downloaded only when that line runs. That is code splitting.
+
+### ES modules versus CommonJS, in plain words
+
+Two module systems exist and you will meet both.
+
+- **ES modules (ESM)**: `import x from "x"` and `export const a`. This is the language standard. Imports are fixed at parse time (static), which is what enables tree shaking. Importers see **live** values: if the exporting file later changes an exported variable, importers see the new value. Loading is asynchronous, and top-level `await` is allowed.
+- **CommonJS (CJS)**: `const x = require("x")` and `module.exports = ...`. This is Node's older system. `require` runs at runtime and can use computed paths, so tools cannot always tell what will be loaded. You get a **copy** of the exports at the moment of the call.
+
+In Node, a `.js` file is CommonJS by default. It becomes ESM if the nearest `package.json` has `"type": "module"`, or if the file ends in `.mjs`. Mixing them is the usual source of errors such as "require is not defined" or "cannot use import statement outside a module". See [[nodejs/modules-esm-commonjs]].
+
+### What package.json tells tools
+
+- `type`: whether `.js` files are ESM or CommonJS.
+- `exports`: which files other code gets when it imports your package (with separate entries for `import` and `require`). This takes precedence over the older `main`.
+- `scripts`: named commands such as `dev`, `build`, `test`, run with `npm run <name>`.
+- `dependencies` versus `devDependencies`: needed at run time versus only for building and testing.
+- `sideEffects: false`: a promise to bundlers that unused files can be safely dropped.
+- Version ranges: `^1.2.3` allows minor and patch updates, `~1.2.3` patches only. The **lockfile** records exact versions, so commit it and use `npm ci` in CI for reproducible installs.
+
+### How you will use this
+
+- Starting a new React, Vue or Svelte app: use Vite. It serves files through native ESM in development (fast start) and bundles for production.
+- A bundle is too big: add a bundle analyser, check you import from ESM builds (`lodash-es`, not `lodash`), and load rarely used screens with `import()`.
+- Publishing a library: ship ESM, add an `exports` map, and mark `sideEffects` accurately.
+- Seeing "require is not defined in ES module scope" or "Cannot use import statement outside a module": you have a CommonJS/ESM mismatch. Check `"type"` and the file extension first.
+- Remember that transpiling rewrites syntax (optional chaining, JSX, TypeScript types), while polyfilling adds missing runtime features (`Array.prototype.at`). Syntax cannot be polyfilled and APIs cannot be transpiled.
 
 ## Core idea
 
@@ -172,10 +244,6 @@ A dual-package `exports` example:
   "sideEffects": false
 }
 ```
-
-## Explained simply
-
-Think of a big cookbook written by many authors. Each recipe (module) lists the ingredients it borrows from other recipes (imports) and which dishes it offers to others (exports). A bundler is the print shop: it follows every reference, throws away recipes nobody uses (tree shaking), splits the book into volumes you only fetch when needed (code splitting), translates old dialects (transpiling) and prints compact pages (minifying). `package.json` is the cover page listing the book's title, edition number, required reference books, and which chapter is the main entrance.
 
 ## Example
 

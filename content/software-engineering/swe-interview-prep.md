@@ -5,7 +5,7 @@ parent: null
 order: 140
 level: beginner
 tags: [interview, career, planning, dsa]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.techinterviewhandbook.org/
   - https://leetcode.com/explore/
@@ -17,6 +17,76 @@ sources:
 ## TL;DR
 
 A software engineering hiring loop is a funnel: resume screen, recruiter call, usually an online assessment or phone screen, then an "onsite" (often virtual) of 3 to 6 rounds covering **data structures and algorithms (DSA)**, **system design**, sometimes **low-level design (LLD)** and **behavioural** questions. Interviews test a narrow, learnable set of skills, so a structured plan (roughly 12 weeks of consistent practice, with mock interviews) beats random problem grinding.
+
+## Explained simply
+
+### The problem, before any jargon
+
+You have decent skills, but you walk into a software interview and freeze on a puzzle you have never seen, in front of a stranger, with a timer running. The interview is not a normal day of work. It is a short, artificial test that checks a narrow set of things, and the good news is that those things are learnable. Most people who fail were not unskilled. They were unfamiliar with the format, did not rehearse out loud, or never learned what the interviewer was scoring.
+
+This topic explains the format and a plan for preparing for it. It treats an interview like an exam with a published syllabus, not like a mystery.
+
+### The picture to keep in your head
+
+Think of preparing for a race.
+
+- **Base fitness** is the fundamentals: one programming language you know well, how to measure the speed of code (complexity), arrays, strings and hash maps.
+- **Specific workouts** are the **patterns**. Coding questions repeat about 15 shapes (two pointers, sliding window, binary search, trees, graphs, dynamic programming and so on). If you have seen the shape, a new problem feels familiar.
+- **Race simulations** are **mock interviews**: a friend or a platform plays interviewer, with a timer, while you talk out loud. Skipping these is the most common reason capable people underperform, because pressure exposes habits that solo practice hides.
+
+The race itself is a **hiring loop**, a funnel of stages: application or referral, resume screen, recruiter call, an online assessment or phone screen, then an "onsite" (often on video) of three to six rounds, then a debrief and, if all goes well, an offer. The whole process often takes 3 to 8 weeks (illustrative; it varies widely). The rounds have different jobs:
+
+- **DSA (data structures and algorithms) round**: solve a coding problem in a shared editor.
+- **System design (high-level design) round**: sketch the architecture of a large system and discuss trade-offs.
+- **Low-level design (LLD) round**: design classes and interfaces and write working code.
+- **Behavioural round**: tell short stories about conflict, failure, ownership and teamwork.
+- **Online assessment (OA)**: auto-graded problems against hidden tests.
+
+Where the analogy breaks: unlike a race, a single result is noisy. Interviewer style, problem choice and your mood that day all add randomness, so one rejection does not mean you are not good enough.
+
+### Step by step: one coding round, narrated
+
+Interviewers grade four things: **problem solving**, **communication**, **technical correctness** and **collaboration**. A silent, correct solution can score below a talkative, slightly flawed one with clear reasoning. So you follow the same routine every time: clarify, examples, brute force, optimise, code, test, analyse.
+
+The problem: given an array of integers and a target, return the indices of two numbers that add up to the target. Here is the round on `[2, 7, 11, 15]` with target 9.
+
+1. **Clarify.** Say it back: "Two numbers that sum to the target, return their indices." Ask: exactly one solution? Can an element be used twice? Is it sorted? Can it be empty?
+2. **Example by hand.** 2 + 7 = 9, so the answer is indices 0 and 1.
+3. **Brute force.** Check every pair. That is n times n comparisons, so O(n^2) time and O(1) extra space. Say it even though it is slow, because it shows you have a correct baseline.
+4. **Find the bottleneck.** The inner loop is searching for "the partner of x", which is target minus x. Searching a list is slow. A hash map (a structure with near-instant lookup by key) can do it faster.
+5. **Optimise by hand.** Walk the array once, keeping a map from value to index:
+
+| Step | x | partner (9 - x) | map before | partner in map? | action |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 2 | 7 | empty | no | store 2 at index 0 |
+| 2 | 7 | 2 | {2: 0} | yes, index 0 | answer: [0, 1] |
+
+6. **Code it**, with clear names.
+7. **Test** with your own cases: no match, negative numbers, and `[3, 3]` with target 6. This last case reveals the classic bug: check the map before you insert the current number, or you may pair a number with itself.
+8. **Analyse.** One pass, so O(n) time, and the map holds up to n entries, so O(n) space. You traded memory for speed.
+
+### The 12-week plan, in plain words
+
+Assume 10 to 15 hours a week. Weeks 1 to 2: language fluency, complexity, arrays, strings, hashing. Weeks 3 to 6: the core patterns, then trees and graphs. Weeks 7 to 8: dynamic programming and friends, and start reading about system design. Week 9: object-oriented design and LLD problems. Week 10: system design case studies, presented aloud. Week 11: behavioural stories and mocks. Week 12: full timed mock loops and rest. Start applying around week 8 to 10, not when you feel ready, because interviews are themselves practice and processes take weeks. Put dream companies after a few warm-up interviews.
+
+### How to practise so it sticks
+
+- Quality beats volume: 150 to 250 reviewed problems beat 600 skimmed ones. After each, write the pattern, the key insight and your mistake.
+- Re-solve failed problems after about 3 days, 2 weeks and a month, without looking.
+- Time yourself. If stuck for 20 to 30 minutes, read the hint, then redo it from scratch the next day.
+- Practise in a plain editor, since some assessments have no autocomplete.
+
+### How interviewers differ, and the AI question
+
+Big tech leans on DSA and structured rubrics. Startups lean on practical coding, take-home projects and pairing. Service companies lean on fundamentals and aptitude tests. Junior loops weight DSA, while senior loops add system design and impact stories. As of late 2026, policies on AI tools in interviews are in flux: some companies ban them, others allow or even test their use. Fundamentals are still tested, often with deeper follow-ups. Use AI as a tutor that quizzes you, but solve problems yourself first.
+
+### How you will use this
+
+- Pick one language and one weekly schedule, and stick to a daily hour rather than rare marathons.
+- Keep a log: problem, pattern, mistake, redo dates.
+- Do at least two mock interviews before your first real one.
+- Prepare 8 to 10 behavioural stories and a short intro about yourself.
+- Before every call, test your camera, internet and editor.
 
 ## Core idea
 
@@ -135,12 +205,6 @@ What this means for preparation:
 - Expect more weight on reading and debugging code, reviewing a diff, and system design, where judgement matters.
 - Practise with AI as a **tutor**: ask it to quiz you, critique your explanation, or generate mock behavioural follow-ups, but solve first yourself. See [[ai-productivity/ai-interview-prep]].
 - Be ready to talk about how you use AI at work responsibly (verification, privacy, review).
-
-## Explained simply
-
-Think of interviews as an exam with a published syllabus: about 15 patterns for coding questions, about 10 recurring system designs, a handful of design patterns for LLD, and 8-10 personal stories for behavioural rounds. You do not need to be a genius; you need to have seen the shapes before and to stay calm and communicative when the problem is new.
-
-The 12-week plan is like training for a race: base fitness (fundamentals), then specific workouts (patterns), then race simulations (mocks). Skipping simulations is the most common reason capable people underperform.
 
 ## Example
 

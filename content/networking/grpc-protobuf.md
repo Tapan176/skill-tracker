@@ -5,7 +5,7 @@ parent: null
 order: 100
 level: intermediate
 tags: [networking, grpc, protobuf, api]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://grpc.io/docs/what-is-grpc/core-concepts/
   - https://protobuf.dev/programming-guides/proto3/
@@ -18,6 +18,79 @@ sources:
 ## TL;DR
 
 **gRPC** is an RPC framework from Google: you describe services and messages in a `.proto` file, a compiler generates typed client and server code in many languages, and calls travel over **HTTP/2** with **Protocol Buffers** (compact binary) as the default encoding. It supports unary calls plus three streaming modes, built-in deadlines, cancellation and rich status codes. It shines for service-to-service traffic; browsers need gRPC-Web, and REST remains simpler for public APIs.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Two programs on different machines need to talk. The usual way is a REST API: the client builds a URL, sends JSON text, and the server parses it. That works, but it has friction. Nothing forces the client and server to agree on what the JSON looks like, so a renamed field breaks things only at runtime. JSON is also bulky and slow to parse, and every language needs hand-written code to build the requests.
+
+An **RPC (remote procedure call)** makes a call to another machine look like a normal function call: `product = client.GetProduct(id)`. **gRPC** is Google's open-source RPC system. It fixes the friction with one idea: write the contract once in a small file, and let a tool generate the client and server code for every language from that one file.
+
+### The picture to keep in your head
+
+Imagine two offices that speak different languages.
+
+- Instead of free-form letters (JSON), they agree on a **printed form with numbered boxes**. That form is the `.proto` file, written in **Protocol Buffers** (protobuf). Box 1 is the product id, box 2 the name, box 3 the price.
+- Each office owns a **rubber-stamp machine** that fills in and reads the form correctly. That is **code generation**: the tool turns the form into classes and a **stub** (a local object whose methods secretly call the remote office).
+- The filled form is sent as a compact code (binary), not prose. Only the box numbers and values travel, not the labels.
+- All calls share **one phone line** (one HTTP/2 connection) that carries many conversations at once.
+- Every call has a **stopwatch** (a deadline), and the line ends with a **status slip** (`grpc-status`) saying whether it worked.
+
+Where it breaks: unlike a form, binary data is not readable by eye, so you need tools like `grpcurl` to look at it.
+
+### Step by step: what 7 bytes mean
+
+Take this schema and a message with `id = "p1"` and `price_cents = 1500`.
+
+```proto
+message Product {
+  string id = 1;
+  string name = 2;
+  int64 price_cents = 3;
+}
+```
+
+On the wire, each field is a **tag** (the field number combined with a wire type) followed by its value:
+
+1. `id` is field 1, a length-delimited type. Tag byte: `0x0A`. Then the length `0x02`, then the two characters `p` and `1` (`0x70 0x31`). That is 4 bytes.
+2. `name` is empty, which is the default value, so proto3 sends nothing for it.
+3. `price_cents` is field 3, a **varint** type. Tag byte: `0x18`. The value 1500 does not fit in 7 bits, so a varint splits it into 7-bit groups, lowest first, setting the top bit of every byte except the last to say "more follows". 1500 becomes `0xDC 0x0B`. That is 3 bytes with the tag.
+
+Total: 7 bytes. The same data as JSON, `{"id":"p1","price_cents":1500}`, is 30 bytes. The field names never travel, only numbers, which is why you can rename a field freely but must **never reuse or renumber** a deployed field number.
+
+### How a call travels
+
+gRPC runs on HTTP/2. Each call is one HTTP/2 **stream**, always a `POST` to `/<package>.<Service>/<Method>`, for example `/shop.v1.Catalog/GetProduct`.
+
+1. The client sends headers (including a timeout as `grpc-timeout`) and then the request message, with a 5-byte prefix saying "compressed or not" and the message length.
+2. The server answers with headers (HTTP status 200), then the response message.
+3. Last, it sends **trailers** (headers that come after the body) with `grpc-status` and `grpc-message`.
+
+The HTTP status is almost always 200 even when the call failed. The real result is `grpc-status`, so a proxy that drops trailers breaks gRPC.
+
+### The four call shapes
+
+- **Unary**: one request, one response. The normal case.
+- **Server streaming**: one request, many responses (a feed, big result sets).
+- **Client streaming**: many requests, one response (uploading in chunks).
+- **Bidirectional streaming**: both sides send independently (chat).
+
+### Deadlines and status codes
+
+A **deadline** is the time by which a call must finish. Set one on every call, because the default is infinite, and pass it along so downstream calls share the same budget. Expiry gives `DEADLINE_EXCEEDED`. gRPC has its own 17 status codes; the useful starting set is `OK`, `INVALID_ARGUMENT` (bad input), `NOT_FOUND`, `PERMISSION_DENIED`, `UNAVAILABLE` (transient, retry with backoff) and `INTERNAL` (server bug). Retry only idempotent calls or `UNAVAILABLE`.
+
+### Why load balancers surprise people
+
+Because gRPC keeps one long-lived connection and sends many calls over it, a plain TCP (layer 4) load balancer picks a server once per connection. One client then sends every call to one server. Use client-side balancing or a proxy that understands HTTP/2 and balances per call.
+
+### How to spot it
+
+- A `.proto` file with `message` and `service` blocks: that is the contract.
+- Generated files named like `*_pb2.py` or `*.pb.go`: do not edit them.
+- Port numbers like 50051 and `grpcurl` in runbooks.
+- Browser clients failing: browsers cannot read HTTP/2 trailers, so you need gRPC-Web, Connect, or a REST gateway.
+- Public API for outside developers: REST is usually the simpler choice; gRPC shines between your own services.
 
 ## Core idea
 
@@ -170,10 +243,6 @@ Browsers do not expose HTTP/2 frames or trailers to JavaScript, so a normal gRPC
 | Best for | Internal microservices, polyglot, low latency, streaming | Public APIs, simple CRUD, browser clients |
 
 For the design side of REST see [[backend/rest-api-design]].
-
-## Explained simply
-
-Imagine two offices that speak different languages. Instead of writing free-form letters (JSON) that each side interprets, they agree on a printed form (the `.proto` file) with numbered boxes. Each side has a rubber stamp machine (code generation) that fills the form correctly. The form is sent as a compact code (binary) over one shared phone line (a single HTTP/2 connection) that can carry many conversations at once. Every call has a stopwatch (deadline) and the line ends with a status slip saying whether it worked (status code in the trailers).
 
 ## Example
 

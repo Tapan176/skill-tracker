@@ -20,6 +20,87 @@ sources:
 
 A WebSocket server is **stateful**: each client is pinned to one process for as long as the connection lives. Scaling means (1) raising per-node connection capacity (file descriptors, memory per socket), (2) spreading connections over many nodes with a load balancer, (3) moving messages between nodes with a pub/sub **backplane** so a message published on node A reaches clients on node B, and (4) handling deploys, reconnect storms, slow consumers and heartbeats without dropping users. The connection is a delivery channel; durable state lives elsewhere.
 
+## Explained simply
+
+### The problem, before any jargon
+
+A normal website is forgetful. You ask for a page, the server answers, and the server forgets you. Because it forgets, any of your 20 servers can answer any request, and adding a 21st server is easy.
+
+A WebSocket is the opposite. It is a phone call that stays open for minutes or hours. While it is open, one specific server process holds your end of the call, remembers who you are, and uses a little memory for you. That causes four new problems:
+
+1. **One server has a ceiling.** Each open call costs a file descriptor (the operating system's handle for an open connection) and some memory. So one machine can only hold so many calls.
+2. **Messages must find the right server.** If Alice is on server 1 and Bob is on server 2, a message from Alice to Bob has to cross between servers somehow.
+3. **Restarting a server hangs up on everyone on it at once.** All those people then try to reconnect at the same moment.
+4. **A slow listener can hurt the server.** If a phone on a bad network reads slowly, the messages waiting for it pile up in the server's memory.
+
+Scaling WebSockets means solving these four problems one by one.
+
+### The picture to keep in your head
+
+Picture a hotel with several **switchboards** (the **nodes**, meaning WebSocket server processes). Each guest's phone line plugs into exactly one switchboard and stays plugged in. A **front door attendant** (the **load balancer**) decides which switchboard a new guest plugs into.
+
+- Alice is plugged into switchboard 1, Bob into switchboard 2. They are both in "chat-7".
+- Alice says something. Switchboard 1 only knows its own guests, so it also shouts the message onto a **shared announcement wire** that runs to every switchboard. This wire is the **backplane**, usually Redis Pub/Sub or NATS.
+- Every switchboard that has a guest in chat-7 hears the shout and delivers it to its own guests.
+- The announcement wire has no memory: if a switchboard was not listening at that instant, it never hears the message. So the real record of messages goes in the **front-desk archive** (the database) first, and the shout only says "new letter available".
+
+Where the picture breaks: real switchboards would not drop a guest's call when repainted. Real WebSocket nodes do, so deploys need care (see below).
+
+### Step by step: one message across two nodes
+
+Setup: node 1 holds Alice, node 2 holds Bob. Both joined room `chat-7`, so each node has subscribed to the Redis channel `room:chat-7`.
+
+1. Alice sends `{"type":"say","text":"hi"}` over her socket to node 1.
+2. Node 1 writes the message to the database. The database returns a **sequence number**, a counter that only goes up, say `4021`.
+3. Node 1 publishes `{"seq":4021,"text":"hi"}` to `room:chat-7` on Redis.
+4. Redis hands that message to every subscriber: node 1 and node 2.
+5. Node 1 loops over its local sockets in chat-7 (Alice) and sends. Node 2 does the same (Bob).
+
+Now Bob's phone loses signal for ten seconds and misses message 4022. Redis Pub/Sub will not resend it. On reconnect Bob's client says "give me everything after 4021". The server reads rows with `seq > 4021` from the database, then goes back to live delivery. The sequence number is what makes this repair possible.
+
+### Raising what one node can hold
+
+Each open connection costs:
+
+- **A file descriptor.** Linux often defaults to 1024 per process, which is far too low. You raise it (`ulimit -n`, or `LimitNOFILE` in systemd).
+- **Memory.** An idle connection may take tens of kilobytes (roughly 10 to 50 KB in Node.js with the `ws` library, illustrative). With compression or per-user state it grows.
+- **CPU for TLS** (the encryption). Opening many connections at once is expensive, because each needs a handshake.
+
+A quick check: 50,000 connections at 30 KB each is 50,000 x 30 KB = 1.5 GB of RAM just for sockets. So a node's real limit is usually messages per second and memory, not idle connection count. Test with realistic traffic, and keep spare capacity: if one node dies, the others must absorb its users.
+
+### Choosing which node gets a new connection
+
+Once a WebSocket is open, the connection itself is the stickiness: you stay on that node. So the load balancer only decides at connect time. The best simple rule is **least connections** (send the newcomer to the node with the fewest open connections), because connection count is the real load. Round robin ignores how full each node is.
+
+**Sticky sessions** (always routing the same client to the same node) are needed only when a protocol makes several separate HTTP requests that share memory on one node. The classic case is Socket.IO when it starts with HTTP long-polling before upgrading. If you force the websocket-only transport, you do not need them.
+
+### Deploys without a reconnect stampede
+
+Say a node holds 50,000 users and you restart it. If it drops them all at once, 50,000 clients reconnect in the same second, and the other nodes get hit by handshakes, logins and TLS work together. This is a **thundering herd**.
+
+The gentle way:
+
+1. Tell the load balancer the node is unready, so no new users arrive.
+2. Close sockets gradually (for example over a minute) with close code `1012` (service restart).
+3. Clients reconnect after a random delay that grows each failure (**jittered exponential backoff**). "Jitter" just means randomness, so clients do not retry in sync.
+4. Each client sends its last sequence number and resumes.
+
+Illustrative arithmetic: 50,000 reconnects spread over 30 seconds is about 1,700 handshakes per second, which the other nodes can handle. All 50,000 in one second cannot be handled.
+
+### Slow listeners, heartbeats and big rooms
+
+- **Backpressure** is what you do when a client reads slower than you send. Check how many bytes are queued for that socket (`bufferedAmount`). Above a limit, drop low-value updates or close it. It will reconnect and resync.
+- **Heartbeats** are small "are you there?" pings (every 20 to 30 seconds). They detect dead connections and stop load balancers from closing idle ones.
+- **Fan-out** means delivering one event to many people. Serialize the message once and send the same bytes to everyone. For huge rooms, let a few edge nodes subscribe and relay locally, so the backplane carries one copy per node, not one per user.
+
+### How you will use this
+
+- Adding a second WebSocket server and seeing chat messages only reach half the users: you need a backplane.
+- Using Socket.IO: pick an adapter (Redis is the common one) and either turn on sticky sessions or set the transport to websocket only.
+- Seeing "Session ID unknown" errors behind a load balancer: sticky sessions are missing.
+- Messages vanishing after a brief disconnect: you relied on Pub/Sub for delivery. Persist with sequence numbers, or use [[redis/redis-streams]].
+- Planning a deploy: drain slowly, add jitter, cap new connections per second.
+
 ## Core idea
 
 ### The shape of the problem
@@ -166,10 +247,6 @@ Connections are long-lived, so the algorithm only decides placement at connect t
 | Power of two choices | Sampled load | No | Large fleets, low overhead |
 
 After a deploy or a node loss, new connections pile onto the emptiest nodes, so least connections plus reconnect jitter avoids reconnect storms.
-
-## Explained simply
-
-Think of a hotel switchboard. Each guest's phone line plugs into one switchboard (a node). A message for room 7 arrives at the wrong switchboard, so there is a shared announcements wire (backplane) between all boards: any board can shout "message for room 7" and the board that has room 7 plugged in delivers it. Letters (messages) are kept in the front-desk archive (database) because the shouting wire does not remember anything. If management needs to repaint a switchboard, they ask guests to move to another board a few at a time, not all at once, or the others would be swamped.
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: null
 order: 100
 level: beginner
 tags: [typescript, types, javascript]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.typescriptlang.org/docs/handbook/2/everyday-types.html
   - https://www.typescriptlang.org/docs/handbook/2/objects.html
@@ -17,6 +17,78 @@ sources:
 ## TL;DR
 
 **TypeScript** (TS) is JavaScript plus a static type system. You annotate (or let the compiler infer) the shape of your data; the compiler checks your code before it runs and then erases the types, leaving plain JavaScript. It catches typos, wrong arguments and missing `null` checks at build time, powers editor autocomplete, and is the default for serious JavaScript projects. Turn on `"strict": true`.
+
+## Explained simply
+
+### The problem, before any jargon
+
+JavaScript lets you pass anything to anything. If you write `user.nmae` instead of `user.name`, nothing complains: you just get `undefined`, and the bug shows up later, maybe in production, as a strange blank on a page or a crash several functions away. Calling `add("5", 2)` gives `"52"` instead of an error. In a big codebase, the only way to find these mistakes is to run every path and hope.
+
+**TypeScript** (TS) is JavaScript plus a checker that reads your code *before* it runs. You describe the shape of your data (a user has a number `id` and a string `name`), and the checker tells you at once when code does not fit. When the check passes, TypeScript deletes all the type notes and leaves plain JavaScript. So the types cost nothing at run time, and also protect nothing at run time (more on that below).
+
+### The picture to keep in your head
+
+Imagine a mailroom.
+
+- JavaScript hands you a stack of **unlabeled envelopes** and trusts you to open each one correctly.
+- TypeScript adds a **clerk** who checks every envelope against a **form** with labelled boxes ("Name: text", "Age: number") before anything leaves the building. If something does not match, the clerk stops you and says exactly which envelope and which box.
+- After inspection, the clerk's notes are removed, and the mail that goes out is the same plain JavaScript as before. The clerk is a build-time step, not part of the delivery.
+
+Terms that fit the picture:
+
+- A **type** is a rule for what values are allowed ("a string", "a number", "an object with `id` and `name`").
+- **Inference** is the clerk working out the label from the content: `let name = "Ada"` is automatically a string, so you do not have to write it.
+- **Structural typing** is how fit is judged: like a power plug, it does not matter what the plug is called, only that its pins fit the socket. Two differently named types with the same fields are interchangeable.
+- A **union** (`string | number`) means "either of these". A **literal type** (`"GET"`) is one exact allowed value, so `"GET" | "POST"` is a small fixed menu.
+
+Where the analogy breaks: the clerk only checks what you declared. If data arrives from a network and you *claim* it is a `User`, the clerk believes you. Nothing re-checks it when the program runs.
+
+### Step by step: the checker catching a bug
+
+```ts
+interface User {
+  readonly id: number;
+  name: string;
+  email?: string;            // optional
+}
+type Role = "admin" | "editor" | "viewer";
+
+function describe(user: User, role: Role): string {
+  const contact = user.email ?? "no email";
+  return `${user.name} (${role}): ${contact}`;
+}
+```
+
+1. `interface User` names a shape: an `id` that cannot be reassigned (`readonly`), a `name`, and an `email` that may be missing (`?`).
+2. `type Role` is a union of three literal strings, a small menu.
+3. Calling `describe({ id: 1, name: "Ada" }, "admin")`: the clerk checks the first argument. It has `id` (number) and `name` (string); `email` is optional so it may be missing. Fits. The second is `"admin"`, which is on the menu. Fits. Result: `"Ada (admin): no email"`.
+4. Calling `describe({ id: 2, name: "Bob" }, "owner")`: `"owner"` is not on the menu, so the checker reports an error, and your editor underlines it before you run anything.
+5. Inside the function, `user.email` has type `string | undefined`. The clerk will not let you call `user.email.toUpperCase()` directly, because it might be missing. The `??` operator supplies a fallback, which resolves the problem.
+
+### any, unknown and never
+
+These three confuse beginners, so here is one sentence each.
+
+- **`any`**: a box you promised never to check. The clerk gives up on anything it touches, and the lack of checking spreads. Avoid it.
+- **`unknown`**: a sealed box. Anything can be put in, but you must open and inspect it (narrow it, using `typeof` or similar) before using the contents. Use it for parsed JSON and `catch` variables.
+- **`never`**: a type with no possible values. It appears as the return type of a function that always throws, and in checks that prove you handled every case.
+
+### Settings that matter: strict mode
+
+A file named `tsconfig.json` configures the checker. The most important line is `"strict": true`. It switches on a family of checks. The biggest is `strictNullChecks`: with it, `null` and `undefined` are not allowed where a string or number is expected, which stops the most common JavaScript bug ("cannot read properties of undefined"). Also turn on `noUncheckedIndexedAccess` (not part of `strict`), which makes `array[i]` possibly `undefined`. With a bundler such as Vite, set `noEmit: true`, since the bundler produces the JavaScript and `tsc` only checks.
+
+### Two things types cannot do
+
+- **Check data at run time.** Types are erased, so `const user = (await res.json()) as User` verifies nothing. Validate external data with a schema library (Zod, Valibot) and derive the type from it.
+- **Replace JavaScript knowledge.** TypeScript only checks; it does not change how JavaScript behaves ([[js-basics]]).
+
+### How you will use this
+
+- Annotate function parameters and exported return types. Let the compiler infer local variables.
+- Use `interface` for object shapes you may extend, and `type` for unions and everything else. Consistency matters more than the choice.
+- Prefer a union of string literals to an `enum` for small fixed sets.
+- If you reach for `any` or `as` to silence an error, stop and ask whether `unknown` plus narrowing is a better fix ([[typescript-narrowing]]).
+- Next steps: reusable typed functions in [[typescript-generics]], and type-level tools in [[typescript-advanced-types]].
 
 ## Core idea
 
@@ -165,12 +237,6 @@ Typical setups: with a bundler or Next.js, the bundler emits JS and `tsc --noEmi
 ### Declaration files and the ecosystem
 
 `.d.ts` files declare types for JavaScript code. Many packages ship their own types; older ones use `@types/<name>` from DefinitelyTyped (`npm i -D @types/node`). Type-only imports: `import type { User } from "./user"`.
-
-## Explained simply
-
-Imagine a form with labeled boxes: "Name (text)", "Age (number)". JavaScript hands you a stack of unlabeled envelopes and trusts you to open them correctly. TypeScript is a clerk who checks every envelope against the form before anything goes out the door, then removes the clerk's notes so the final mail is plain.
-
-Structural typing is like a power plug: it does not matter what the plug is called, only that its pins fit the socket. `unknown` is a sealed box you must check before using; `any` is a box you promised never to check, which is how things break.
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: messaging-fundamentals
 order: 20
 level: intermediate
 tags: [messaging, patterns, outbox, saga]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.enterpriseintegrationpatterns.com/patterns/messaging/
   - https://microservices.io/patterns/data/transactional-outbox.html
@@ -18,6 +18,88 @@ sources:
 ## TL;DR
 
 Most real messaging designs reuse a small set of patterns: **competing consumers** to scale work, **fan-out** to broadcast events, **request-reply** to get an answer back over a queue, **priority** and **delayed** messages for scheduling, **claim check** for large payloads, the **transactional outbox** and **inbox** to make database writes and message publishing consistent, and **sagas** to coordinate multi-service workflows without distributed transactions.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Imagine two services, an Orders service and an Email service. The simplest design is for Orders to call Email directly. That works until Email is slow, down, or until a third service (Billing) also needs to hear about every order. Then Orders has to know about everybody, and one slow listener holds everyone up.
+
+A **message broker** (a middleware program that holds messages between services) fixes this: the sender drops a message in, and receivers pick it up when they can. But a broker alone does not answer the next questions. How do ten workers share one pile of jobs? How does one event reach five teams? How do you get an answer back? What if the message is huge? What if you must save to the database and also send a message, and the computer dies between the two? **Messaging patterns** are the named, reusable answers to those questions. This page walks through them with one running story: an online shop.
+
+### The picture to keep in your head
+
+Think of the shop's **mailroom**.
+
+- A **queue** is one pile of letters on a table. **Competing consumers** are several clerks taking letters from that pile. Each letter goes to exactly one clerk, so adding clerks means more letters per hour. The price: you lose strict order, because clerk 2 may finish letter 5 before clerk 1 finishes letter 4.
+- **Fan-out** is a photocopier. One memo goes in, and a copy lands in each department's own tray (**one queue per subscriber**). Each department works at its own speed and never blocks the others.
+- **Request-reply** is writing "reply to desk 7, reference ABC" on a letter. The **reply-to** header says where the answer goes, and the **correlation id** (ABC) lets the sender match the answer to the question.
+- **Claim check** is leaving a big package at the front desk and sending only the ticket number. The payload lives in object storage; the message carries the reference.
+- The **outbox** is writing "also mail this letter" in the same ledger line as the sale. Later a clerk (the **relay**) reads the ledger and mails whatever is marked.
+- A **saga** is booking flight, hotel and car one by one, and cancelling the earlier bookings if a later one fails.
+
+The analogy breaks in one place: real brokers can deliver a letter twice. A mailroom clerk would notice; software needs an explicit **inbox** (a list of already-handled ids) to do the same.
+
+### Step by step: the dual-write problem and the outbox
+
+The most important pattern to understand is the outbox. The problem: when a customer places an order, you must (a) save the order in the database and (b) publish an `OrderPlaced` event. These are two separate systems, so no single "commit" covers both.
+
+Naive code and what can go wrong:
+
+1. Save the order to the database. Commit succeeds.
+2. The server crashes (or the broker is down).
+3. The event is never published. Billing never hears about the order. Nobody notices.
+
+Swapping the order of steps only mirrors the problem: you publish, then the save fails, and Billing charges for an order that does not exist.
+
+The outbox fix uses only the one system that can commit atomically, the database:
+
+| Step | What happens | State afterwards |
+| --- | --- | --- |
+| 1 | Begin a database transaction | nothing saved yet |
+| 2 | Insert the row into `orders` | pending |
+| 3 | Insert a row into `outbox` with `event_id`, topic `order.placed`, the payload, `sent_at = NULL` | pending |
+| 4 | Commit | both rows exist, or neither does |
+| 5 | The relay selects outbox rows where `sent_at IS NULL` | finds the new row |
+| 6 | The relay publishes it to the broker | event is out |
+| 7 | The relay sets `sent_at = now()` | row marked done |
+
+If the server dies after step 4, the outbox row is still there and the relay will send it later. If the relay dies between steps 6 and 7, it will publish the same row again after restart. So the outbox guarantees **at-least-once** publishing: never lost, sometimes duplicated.
+
+### Why the inbox exists
+
+Duplicates are only harmless if the receiver can recognise them. The **inbox** pattern does this: the consumer stores each processed `event_id` in a table with a **unique constraint**, inside the same transaction as its own database changes. A second delivery of the same id violates the constraint, so the consumer skips it and acknowledges the message. Outbox on the sender plus inbox on the receiver gives **effectively-once** results, even though the broker itself only promises at-least-once.
+
+### The relay: two ways to build it
+
+- **Polling publisher**: a loop queries unsent rows every so often (for example 100 at a time), publishes them and marks them sent. Simple, but adds up to one poll interval of delay and constant load on the database.
+- **Change data capture (CDC)**: a tool such as Debezium reads the database's write-ahead log (the file where it records every change) and streams new outbox rows to Kafka. Low delay, no polling, but more infrastructure to run.
+
+### Sagas: a business transaction across services
+
+A **saga** handles a workflow that spans services, where no single database transaction can. Each service does its own local transaction, then sends a message. If a later step fails, earlier steps are undone by **compensating actions** (a refund is the compensation for a charge).
+
+Example: charge card, reserve stock. Stock is out. The system sends `RefundCard`, and the saga ends as failed. Two styles exist:
+
+- **Choreography**: each service reacts to the previous service's event. No central boss, but the whole flow is only visible by reading every service.
+- **Orchestration**: one coordinator sends commands and tracks state. Easier to follow and monitor, at the cost of one more component.
+
+A saga is **eventually consistent**, not isolated: during the flow other requests may see a half-finished order, so you typically show a "pending" status.
+
+### Other patterns in one sentence each
+
+- **Priority queues**: urgent messages jump ahead, either through native priority or by using separate queues (`jobs-high`, `jobs-low`). Beware starvation: constant high-priority traffic can block low priority forever.
+- **Delayed messages**: deliver later ("remind in 24 hours"), through broker delay features or a scheduler.
+- **Prefetch**: how many unacknowledged messages a worker may hold. Prefetch 1 hands out a job only after the last is acked, which keeps uneven jobs balanced.
+
+### How to spot it
+
+- Many workers, one queue, "scale by adding instances": competing consumers.
+- "When X happens, three other systems must know": fan-out, with one queue per subscriber.
+- A database write followed by a publish in the same function: you need an outbox.
+- Messages that blow past broker size limits: claim check.
+- A multi-step process across services with "undo" steps: saga.
+- Any consumer that must tolerate redelivery: inbox or idempotent handlers.
 
 ## Core idea
 
@@ -161,10 +243,6 @@ Sagas give **eventual consistency**, not isolation: other requests can see inter
 | DB write plus publish must agree | Transactional outbox | Outbox table plus relay or CDC |
 | Handle duplicates safely | Inbox | Unique processed-id in same transaction |
 | Multi-service business flow | Saga | Local transactions plus compensations |
-
-## Explained simply
-
-A company mailroom. **Competing consumers** are several clerks taking letters from one pile. **Fan-out** is a photocopier that sends a copy of the memo to each department's tray. **Request-reply** is writing "reply to desk 7, reference ABC" on a letter. **Claim check** is leaving your big package at the front desk and sending a ticket number instead. The **outbox** is writing "also mail this letter" in the same ledger entry as the sale itself; a clerk later reads the ledger and mails whatever is marked. A **saga** is booking flight, hotel and car one by one, and cancelling the earlier ones if a later one fails.
 
 ## Example
 

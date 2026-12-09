@@ -5,7 +5,7 @@ parent: null
 order: 20
 level: intermediate
 tags: [postgresql, sql, relational]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.postgresql.org/docs/current/
   - https://www.postgresql.org/docs/current/datatype.html
@@ -17,6 +17,72 @@ sources:
 ## TL;DR
 
 **PostgreSQL** (Postgres) is an open-source, ACID-compliant relational database known for standards compliance, rich types (arrays, JSONB, ranges, UUID), strong constraints and a large extension ecosystem. It runs as a **process per connection** around a shared memory area, writes changes to a **write-ahead log** before data files, and is the sensible default for most new applications.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Almost every application needs to store data so that it survives restarts, can be searched, can be changed by many users at once, and stays correct (no order for a customer who does not exist, no negative prices). Writing all that yourself on top of plain files is a huge job. A **relational database** does it for you: data lives in **tables** (rows and columns), you ask questions in **SQL**, and the database guarantees the rules. **PostgreSQL** (often called Postgres) is an open-source relational database that is the sensible default for most new applications.
+
+### The picture to keep in your head
+
+Picture a library.
+
+- The **postmaster** is the front desk. It listens on a port (5432 by default) and greets every visitor.
+- Each visitor (client connection) gets a personal librarian, called a **backend process**. This is the **process per connection** design: it isolates visitors, but each librarian costs memory, so a thousand visitors at once is heavy. That is why a **connection pooler** such as PgBouncer is common.
+- All librarians share one big reading room, **shared buffers**: a memory cache of 8 KB **pages** (the fixed-size blocks Postgres reads and writes). Popular books are already on the table. A sensible starting size is about 25% of RAM.
+- Before any librarian changes a book, they write the plan in a ledger, the **WAL** (write-ahead log). After a power cut, the ledger is replayed so nothing agreed is lost. This is how Postgres stays durable.
+- Night staff, called **autovacuum**, tidy up old copies of rows that nobody needs any more. Postgres keeps old versions of a row while someone might still be reading them (**MVCC**, multi-version concurrency control), which is why readers do not block writers.
+- The library's door rules are **constraints**: no book without a catalogue number (primary key), no loan pointing at a missing member (foreign key), no negative page count (check).
+
+Where the picture breaks: the ledger is written first so the database stays correct, not so the data is "safer in two places"; the data files are updated later in the background.
+
+### Step by step: a bad insert and a good one
+
+Create two tables with rules:
+
+```sql
+CREATE TABLE customers (
+  id    bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  email text NOT NULL UNIQUE
+);
+CREATE TABLE orders (
+  id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  customer_id bigint NOT NULL REFERENCES customers(id),
+  total       numeric(12,2) NOT NULL CHECK (total >= 0)
+);
+```
+
+1. `INSERT INTO customers (email) VALUES ('ada@example.com') RETURNING id;` The backend process checks `NOT NULL` and `UNIQUE`, writes the change to the WAL, updates a page in shared buffers, and returns `id = 1`.
+2. `INSERT INTO orders (customer_id, total) VALUES (1, 19.99);` Customer 1 exists, the total is not negative, so the row is accepted.
+3. `INSERT INTO orders (customer_id, total) VALUES (1, -5);` The `CHECK` rule fails and Postgres answers with an error naming the violated constraint. Nothing is stored.
+4. `INSERT INTO orders (customer_id, total) VALUES (99, 10);` Customer 99 does not exist, so the foreign key rejects it.
+
+The database refused bad data no matter which application, script or person sent it. That is the point of constraints.
+
+One thing Postgres does not do for you: it does not create an index on the `customer_id` column automatically. Without one, finding all orders for a customer scans the whole `orders` table, so add `CREATE INDEX ... ON orders (customer_id)`.
+
+### Types worth knowing early
+
+- Money: `numeric(12,2)`, never `float` (floats are approximate).
+- Time: `timestamptz`, which stores an exact moment (internally UTC), instead of `timestamp`, which has no zone and causes bugs.
+- Ids: `bigint` identity columns for large tables; `uuid` when you need ids created outside the database.
+- `jsonb` for flexible documents that you can still index, and arrays and ranges for special cases.
+
+### Extensions and the tools you will use
+
+An **extension** adds new types or features with `CREATE EXTENSION`. Examples: `pg_stat_statements` to find slow queries, PostGIS for maps, pgvector for similarity search, `pg_trgm` for fuzzy text.
+
+**psql** is the terminal client. Commands that start with a backslash are handled by psql itself: `\dt` lists tables, `\d orders` describes one, `\timing` shows query time, `\x` switches to expanded output.
+
+### How to spot it
+
+- "Too many connections" errors: the process-per-connection model is showing. Use a pooler.
+- A slow query: run `EXPLAIN (ANALYZE, BUFFERS)` and look for a scan of a whole table where you expected an index.
+- Money stored as float or times stored without a zone: change them now, not later.
+- A write rejected with a constraint name in the error: the database is protecting you, so fix the data or the code.
+- Deleted rows that never free disk space: look at autovacuum and long-running transactions.
+- Default settings (`shared_buffers` 128 MB) on a real server: tune from RAM and workload, one change at a time.
 
 ## Core idea
 
@@ -125,12 +191,6 @@ An **extension** packages new types, functions, index types or behaviour, instal
 - Does the jobs of several systems adequately: JSONB documents, full-text search, queues (`SKIP LOCKED`), vector search, geospatial.
 - Permissive licence, no vendor lock-in, available on every cloud.
 - Recent releases: 16 (logical decoding on standbys), 17 (incremental backup, `JSON_TABLE`, faster vacuum memory use), 18 (asynchronous I/O subsystem, `uuidv7()`, virtual generated columns, OAuth authentication; released in September 2025). Check the current supported major versions on the versioning policy page; each major gets about five years of support.
-
-## Explained simply
-
-Imagine a library. The **postmaster** is the front desk; every visitor gets a personal librarian (a backend process). All librarians share one big reading room (shared buffers) so popular books are already on the table. Before any librarian changes a book, they write the planned change in a ledger (the WAL). If the power fails, the ledger lets the library replay what was agreed. Night staff (autovacuum) tidy up outdated copies of books.
-
-Constraints are the library's rules at the door: no book without a catalogue number (primary key), no loan record pointing at a member who does not exist (foreign key), no negative page counts (check).
 
 ## Example
 

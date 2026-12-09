@@ -5,7 +5,7 @@ parent: null
 order: 90
 level: intermediate
 tags: [architecture, design, hexagonal]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://alistair.cockburn.us/hexagonal-architecture/
   - https://blog.cleancoder.com/uncle-bob/2012/08/13/the-clean-architecture.html
@@ -18,6 +18,76 @@ sources:
 ## TL;DR
 
 **Software architecture** is the set of big decisions that are expensive to change: how the system is divided, how the parts depend on each other, and how they communicate. Inside one codebase the main styles are **layered**, **hexagonal / clean / onion** (dependencies point inward to the domain), **modular monolith**, **event-driven**, **CQRS**, **pipes and filters** and **microkernel**. The right style depends on team size, domain complexity and change rate, not fashion. For deployment-level choices (monolith vs microservices vs serverless) see [[backend/architecture-styles]].
+
+## Explained simply
+
+### The problem, before any jargon
+
+Imagine a small shop app. At first, the code that handles a web request also contains the business rules ("an order cannot be paid twice") and the SQL that saves data. It works. Then the owner says: "Switch from MySQL to Postgres." Or: "Add a phone app next to the website." Or: "Test the payment rule without a real database running." Now every change means digging through code where rules, database calls and web details are tangled together, and one edit breaks three unrelated things.
+
+**Software architecture** is the set of big decisions that are expensive to change later: how the system is divided into parts, which part is allowed to depend on which, and how the parts talk to each other. A good architecture makes the changes you expect cheap. There is no single best style. Each style trades something for something else, and the right one depends on team size, how complicated the business rules are, and how fast things change.
+
+### The picture to keep in your head
+
+Think of a restaurant.
+
+- The **domain** (the business rules) is the head chef's craft: how a dish is made, what makes an order valid. It is the valuable, long-lived part.
+- A **port** is a standard socket on the kitchen wall, such as "a place to plug in an oven" or "a place to send a ticket to the dining room." The kitchen defines the sockets. In code, a port is an interface that the core owns, like `OrderRepository`.
+- An **adapter** is a particular appliance that fits the socket: a gas oven, an electric oven, a toy oven used for training. In code, a Postgres repository, an in-memory repository and an HTTP controller are all adapters.
+- The chef never asks which brand the oven is. That is the **dependency rule**: arrows of "knows about" point inward, toward the chef. The kitchen never imports a web framework or a database driver.
+
+This is **hexagonal architecture** (ports and adapters). **Clean** and **onion** architecture are the same idea drawn as rings: the domain at the centre, application use cases around it, frameworks and databases on the outside. Compare **layered** architecture, which is a stack of floors where each floor only calls the one below: top floor web, middle floor business rules, bottom floor database. Simple and familiar, but the business rules sit on top of the database, so they depend on it.
+
+Where the analogy breaks: a real kitchen can be rewired by hand, while in software the sockets (interfaces) must be designed up front, and that costs extra files and mapping code.
+
+### Step by step: one use case with a fake oven
+
+Here is the idea from the code in the Example, in words. The use case is `PayOrder`. It needs two things: a place to load and save orders (`OrderRepository`) and a way to charge money (`PaymentGateway`). Both are ports.
+
+**In a test:**
+
+1. Create `InMemoryOrders`, an adapter that keeps orders in a map. Save an order with id `A1`, total 5000 cents, unpaid.
+2. Create a fake `PaymentGateway` that just records that `charge` was called.
+3. Build `new PayOrder(inMemoryOrders, fakeGateway)` and call `execute("A1")`.
+4. The use case loads `A1` from the repository, asks the gateway to charge 5000 cents, marks the order paid, and saves it.
+5. The test checks: the fake gateway was called once with 5000, and the stored order now has `paid = true`.
+6. Call `execute("A1")` again. `order.pay()` throws "already paid." The rule lives in the domain, so it is enforced no matter who calls it.
+
+No database, no web server, no network. The test runs in milliseconds.
+
+**In production:** the same `PayOrder` class is used. An HTTP controller (a **driving** adapter, one that calls into the core) receives a request and calls `execute`. A SQL repository and a real payment client (**driven** adapters, called by the core) are plugged into the same two ports. Nothing in the core changed.
+
+### Where to put the boundaries
+
+The ports-and-adapters idea draws boundaries by technology. Another question is how to cut the system by business area.
+
+- A **modular monolith** is one deployable program split into **modules** (billing, catalogue, shipping). Each module owns its own data and exposes a small public API. Other modules may not reach into its internals or its tables. You get most of the maintainability of microservices without network calls, separate deployments or distributed consistency problems. Tools like import-linter or ArchUnit can fail the build when someone breaks a boundary.
+- **Microservices** make each module a separately deployed service. They help large organisations with independent teams, but add network failures and operational work. Starting modular and extracting later is usually safer.
+
+### Talking through events
+
+In **event-driven** architecture, parts do not call each other. A part announces a fact that happened (an **event**, like `OrderPlaced`) to a **broker**, and any interested part reacts. Orders publishes `OrderPlaced`, Payments reacts and publishes `PaymentCaptured`, Shipping reacts to that. Nobody needs to know who is listening, which keeps things loosely coupled. The price is **eventual consistency** (different parts agree a moment later, not instantly) and harder debugging, since a chain of reactions is hidden from view.
+
+**CQRS** (Command Query Responsibility Segregation) is a separate idea that often travels with events: use one model for changing data (commands) and another for reading it (queries). It pays off when reads and writes look very different, and is overkill for ordinary CRUD (create, read, update, delete) screens.
+
+### Two smaller styles worth one sentence each
+
+- **Pipes and filters**: data flows through a chain of independent steps, like Unix pipes or an ETL job.
+- **Microkernel**: a tiny core plus plug-ins, like VS Code or a browser with extensions.
+
+### How to choose
+
+- Simple CRUD app, small team: a layered monolith is fine. Do not add ceremony.
+- Rich business rules or a long-lived app: put a hexagonal or clean core inside a modular monolith.
+- Many teams or parts that need independent scaling: extract services and add events, but only when you feel that pain.
+- Always write down the decision and why (an Architecture Decision Record), and revisit it when constraints change.
+
+### How to spot it
+
+- Does a business class import a framework or a database driver? The dependency points the wrong way.
+- Can you test a business rule without starting a server or a database? If not, rules and infrastructure are tangled.
+- Do changes for one feature touch every layer? You may be split by technology where a split by business area would age better.
+- Do two "separate" modules share a database table? They are secretly one unit.
 
 ## Core idea
 
@@ -156,10 +226,6 @@ Decision factors: team size and Conway's law (system structure mirrors organisat
 | Pipes and filters | Along the pipeline | High | Low to medium | Data processing |
 | Microkernel | Plug-ins depend on core | High | Medium | Extensible products |
 | Microservices | Network calls and events | Per service | Very high | Large orgs with strong platform |
-
-## Explained simply
-
-Layered architecture is a stack of floors in a building: kitchen on the bottom, restaurant on top, each floor only talks to the next. Hexagonal architecture is a restaurant kitchen with standard sockets on the wall (ports): any appliance (adapter) that fits the socket works, and the chef (domain) never cares which brand the oven is. Event-driven is a kitchen with a ticket rail: waiters post tickets, cooks pick them up when ready, nobody shouts directly at anybody. A modular monolith is one restaurant with separate stations and rules about who may use whose ingredients.
 
 ## Example
 

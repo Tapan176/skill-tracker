@@ -5,7 +5,7 @@ parent: low-level-design
 order: 30
 level: advanced
 tags: [lld, concurrency, interview, design-patterns]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://refactoring.guru/design-patterns/state
   - https://www.postgresql.org/docs/current/explicit-locking.html
@@ -16,6 +16,75 @@ sources:
 ## TL;DR
 
 A movie booking system looks like a catalogue app but its real challenge is **concurrency**: two people must never buy the same seat. The standard design gives every seat in a show a small lifecycle (available, held, booked), makes the hold an atomic compare-and-set with an expiry, and confirms the booking only after payment succeeds. Classes are straightforward; the interview depth is in the lock or hold mechanism and what happens when payment fails or times out.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A movie booking site looks like a catalogue: list cities, theatres, movies and showtimes, then let people pick seats. The classes are easy. The hard part is that on a Friday night, hundreds of people want the same twenty good seats in the same show. The system must **never sell the same seat twice**. That is a correctness rule, not a speed target.
+
+Two more facts make it tricky:
+
+- People take several minutes to pay. While they are on the payment page, their seats must not be given to someone else.
+- People abandon the page. Those seats must come back automatically, or they stay blocked forever.
+
+So each seat needs a tiny life story, and the step "take this seat for me" must be impossible to do for two people at once.
+
+### The picture to keep in your head
+
+A cinema counter with a **clipboard**.
+
+- You say "seats A5 and A6". The clerk pencils your name next to them with a time limit. Anyone else asking for A5 hears "taken for the next 8 minutes". That pencil mark is a **hold**.
+- If you pay in time, the clerk inks it in. The seat is **booked**.
+- If the time runs out, the clerk rubs out the pencil. The seat is **available** again.
+
+So a seat has three states: **Available**, **Held**, **Booked**.
+
+The hard part in software: many clerks (servers) work at once. If two clerks both look at the clipboard, both see A5 free, and both write a name, you have double booked. "Look, then write" must be one **indivisible** step, called **atomic**. Atomic means it happens entirely or not at all, with nothing able to sneak in between.
+
+One modelling detail matters a lot. A physical **Seat** (row A, number 5, in Screen 2) exists forever. But whether it is free depends on the **show**. So availability lives on a record called **ShowSeat** (a seat in one specific show), with fields for status, who holds it, when the hold expires, and a version number. ShowSeat is the thing you lock.
+
+### Step by step: two people click the same seat
+
+Say Alice and Bob both click seat A5 in show 42 at the same instant. The database table `show_seat` has a row for (show 42, A5) with status `AVAILABLE`. Both servers run the same statement:
+
+```sql
+UPDATE show_seat
+   SET status = 'HELD', held_by = $user, hold_expires_at = now() + interval '8 minutes'
+ WHERE show_id = 42 AND seat_id = 10 AND status = 'AVAILABLE';
+```
+
+1. The database processes updates to one row one at a time.
+2. Alice's runs first. The row matched (`status` was `AVAILABLE`), so it reports **1 row affected**. Alice has the hold.
+3. Bob's runs second. The row now says `HELD`, so the `WHERE` clause matches nothing: **0 rows affected**.
+4. The server sees 0 and tells Bob "seat just taken", then shows a refreshed seat map.
+
+The `WHERE status = 'AVAILABLE'` condition does the check and the write in one atomic step. That is a **compare-and-set**. The application never says "if free, then write" in two separate steps.
+
+### The ways to make it atomic
+
+- **In-process lock** (a mutex): fine inside one program, useless with two servers, because each has its own lock.
+- **Database row lock** (`SELECT ... FOR UPDATE`): the database makes other buyers wait on those rows. Simple and correct, but locks are held and can **deadlock** (two transactions each hold a seat the other wants). Avoid it by always locking seats in sorted order.
+- **Conditional update with a version or status check** (the example above): no lock held while the user thinks. Usually the best database approach.
+- **Redis `SET key value NX EX 480`**: `NX` means "only if it does not exist", `EX 480` means "expire in 480 seconds". One caller wins, the rest get nothing, and expiry releases the seat with no cleanup job. Fast, but the database must stay the source of truth for booked seats.
+
+For several seats, make it **all-or-nothing**: if you get A5 but not A6, release A5. Otherwise a customer ends up with 3 of 4 seats.
+
+### The full booking flow
+
+1. User selects seats. The service tries the atomic hold. On failure, say so.
+2. On success, tell the user "held for 8 minutes".
+3. User pays. The service calls the payment gateway with an **idempotency key** (use the booking id). Idempotent means a repeated request has no extra effect, so a retried callback cannot charge or book twice.
+4. On payment success, in one transaction re-check that the hold still belongs to this user and has not expired, then mark the seats `BOOKED` and create the booking.
+5. On any failure, release the seats. A background **sweeper** also resets any hold whose `hold_expires_at` has passed.
+
+The tricky edge: payment succeeds but the hold already expired and someone else took the seat. You must refund automatically (a **compensating action**). You reduce the chance by extending the hold when payment starts.
+
+### How you will use this
+
+- In an interview, state the requirement "no double booking" first, then name `ShowSeat` and the three-state lifecycle, then say how Available to Held is made atomic. That is the part they are testing.
+- Spotting bugs: "read availability, then update" in two statements (a **check-then-act race**), holds with no expiry, locking `Seat` instead of `ShowSeat`, locking seats in random order, charging before holding.
+- Choosing a mechanism: one process, mutex; one database, conditional update; very high traffic, Redis hold plus durable database write at confirmation. For the larger distributed version see [[system-design/design-ticket-booking]].
 
 ## Core idea
 
@@ -184,10 +253,6 @@ Rules that make it correct:
 - **Check the hold at confirmation.** If the hold expired while the user was on the payment page, the seat may now belong to someone else. Re-verify `held_by == user && hold_expires_at > now()` inside the confirming transaction.
 - **Idempotency**: payment callbacks are retried. Use an idempotency key (the booking id) so a duplicate callback does not book twice or charge twice. See [[system-design/idempotency-exactly-once]].
 - **Release on failure** and by a background sweeper for any holds missed (`UPDATE ... SET status='AVAILABLE' WHERE status='HELD' AND hold_expires_at < now()`).
-
-## Explained simply
-
-Think of a cinema with a person at the counter holding a clipboard. When you say "seats A5 and A6", they pencil your name next to them with a time limit. Anyone else asking for A5 is told "taken for the next 8 minutes". If you pay in time, they ink it in. If the time runs out, they rub out the pencil. The hard part in software is that many counters work at once, so "check whether A5 is free, then write your name" must be a single indivisible step, otherwise two counters both see it free and both write a name.
 
 ## Example
 

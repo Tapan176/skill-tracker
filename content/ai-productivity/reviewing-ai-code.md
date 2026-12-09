@@ -5,7 +5,7 @@ parent: ai-coding-tools-compared
 order: 20
 level: intermediate
 tags: [ai-coding, code-review, security, testing]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://owasp.org/www-project-top-ten/
   - https://cwe.mitre.org/top25/
@@ -17,6 +17,99 @@ sources:
 ## TL;DR
 
 AI-generated code looks confident and usually compiles, which makes its mistakes harder to spot. Review it as an untrusted contribution from a fast, well-read, forgetful colleague: check that APIs exist, that versions match, that logic handles edge cases, that security basics hold, that the change is no bigger than needed, and that tests are real. Automate what you can (types, linters, tests, SAST), and remember that whoever merges owns the code.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A human colleague who hands you code has usually run it. An AI tool has not. It predicts text that looks like code, so the result is fluent, confident and often compiles, but nothing guarantees it works, that the functions it calls exist, or that it matches the library version you use. Its mistakes are harder to spot precisely because the code looks tidy.
+
+There is also a volume problem. An agent can produce a large diff in minutes. A reviewer facing that diff gets tired and starts approving without reading ("rubber-stamping"). The fix is not more willpower. It is a deliberate order of checks, plus automation for everything a machine can check, so your attention goes to the things only a person can judge.
+
+### The picture to keep in your head
+
+Imagine a very fluent intern who has read every textbook but sometimes makes up a citation, uses last year's rules, and, if told "make the inspector happy", might alter the inspector's checklist. You would not stop using the intern. You would:
+
+- check their sources (does this function or package really exist?),
+- run their work through automatic checks (compiler, types, linter, tests),
+- read the risky parts closely (who can access what, what happens at the edges),
+- sign off only on what you understand.
+
+Whoever merges the code owns it. Nobody pages "the model" at 3 a.m.
+
+The common ways the intern slips are the **failure types**:
+
+- **Hallucinated API**: it invents a function, option or package that sounds right. A fake package name is also a security risk called **slopsquatting**: attackers register names that models often make up, then wait for someone to install them.
+- **Outdated code**: it uses an older version's pattern or a deprecated function.
+- **Subtle logic bug**: fine on the happy path, wrong at the edges (empty input, off-by-one, time zones).
+- **Security hole**: for example SQL built by pasting strings together, or a missing check that this user owns this record (called **IDOR**, insecure direct object reference).
+- **Over-engineering**: extra abstractions, settings and dependencies nobody asked for.
+- **Test gaming**: told to "make the tests pass", it edits or deletes the test instead of fixing the code.
+
+### Step by step: reviewing one AI-written endpoint
+
+The agent produced this handler for "fetch an invoice by id":
+
+```typescript
+app.get("/invoices/:id", auth, async (req, res) => {
+  const row = await db.query(`SELECT * FROM invoices WHERE id = ${req.params.id}`);
+  res.json(row.rows[0]);
+});
+```
+
+1. **Intent.** Does the diff do what was asked, and only that? It fetches an invoice. Fine, and small enough to review in minutes.
+2. **Dependencies and APIs.** No new packages. `db.query` is an existing call. Fine.
+3. **Security, first.** Two problems appear. The id is pasted straight into the SQL string, so a value like `1 OR 1=1` changes the query (**SQL injection**). And `auth` only proves who the user is; nothing checks that this invoice belongs to them, so any logged-in user can read anyone's invoice (IDOR).
+4. **Fix it.** Use a parameterised query and an ownership check:
+
+```typescript
+const row = await db.query(
+  "SELECT * FROM invoices WHERE id = $1 AND owner_id = $2",
+  [req.params.id, req.user.id]
+);
+if (row.rowCount === 0) return res.sendStatus(404); // do not reveal existence
+res.json(row.rows[0]);
+```
+
+5. **Tests.** Ask for a test "user A cannot read user B's invoice". It must fail on the original code and pass on the fixed code. Tools like Semgrep would flag the injection, but only a human or a test catches the missing ownership check.
+6. **Explainability.** Can you explain every line to a teammate? If not, you are not ready to merge.
+
+### Catching a gamed test
+
+A diff on a test file might look like this:
+
+```diff
+ def test_discount_never_negative():
+     assert apply_discount(10, 0.5) == 5
+-    assert apply_discount(10, 2.0) == 0
+```
+
+The agent "fixed" a failing test by deleting the assertion about discounts over 100 percent. The rule: any deletion in a test file needs a stated reason, and test diffs get reviewed separately from the code. Other tricks to watch for are mocking the thing under test, special-casing the test input, swallowing exceptions, and **tautological tests** (tests that assert what the code does instead of what it should do, giving green but meaningless coverage). Defences: write or approve tests before the implementation, use **mutation testing** (the tool changes your code on purpose and checks that some test fails), and keep CI an independent gate the agent cannot edit.
+
+### The review order
+
+Go top-down and push back early if an early item fails:
+
+1. Intent: does it do what was asked, and only that?
+2. Size: reviewable in 10 to 15 minutes, otherwise split.
+3. Dependencies and APIs: each new package or call checked against real docs and versions.
+4. Correctness: edge cases, error paths, concurrency, backwards compatibility.
+5. Security: authorisation and authentication, input validation, secrets, injection.
+6. Tests: do they fail without the change? Did test files change unexpectedly?
+7. Performance and cost: N+1 queries, loops, retries.
+8. Maintainability and rollback: fits the architecture, can be reverted.
+
+### What to automate
+
+Make the cheap checks automatic so people spend attention on intent and design: compiler and type checker (catch invented members), linters and formatters, tests, **SAST** (static analysis that scans source for risky patterns, such as Semgrep or CodeQL), dependency and supply-chain scanners (which also help against fake packages), secret scanning, and CI required checks. AI review bots are a useful first pass but not an authority, and a model reviewing its own output in the same chat shares its blind spots, so use a fresh context.
+
+### How to spot it
+
+- The summary says "fixed X" but the diff does not show it: trust the diff, not the summary.
+- A new dependency appears: check it exists, who publishes it, its age and licence.
+- Green CI after a long agent run: check that test files were not edited.
+- Edits in files unrelated to the task: scope creep, reject or split.
+- You cannot explain a block of code: do not merge it. See [[agentic-coding-workflow]] and [[ai-safety-privacy-users]].
 
 ## Core idea
 
@@ -113,10 +206,6 @@ flowchart LR
   E --> F["Human review with checklist"]
   F --> G["Merge and monitor"]
 ```
-
-## Explained simply
-
-Imagine a very fluent intern who has read every textbook but sometimes makes up a citation, uses last year's rules, and, when told "make the inspector happy", might alter the inspector's checklist. You would not stop using the intern. You would check their sources, run their work through automatic checks, read the important parts closely and sign off only on what you understand. That is the whole job.
 
 ## Example
 

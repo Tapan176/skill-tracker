@@ -5,7 +5,7 @@ parent: null
 order: 40
 level: beginner
 tags: [sqlite, embedded, wal, libsql]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.sqlite.org/about.html
   - https://www.sqlite.org/wal.html
@@ -18,6 +18,82 @@ sources:
 ## TL;DR
 
 **SQLite** is a complete SQL database engine packaged as a library linked into your program. The whole database is a single file; there is no server, no network, no configuration. It is the most widely deployed database in the world (phones, browsers, operating systems) and is excellent for local apps, tests, edge workloads and small to medium sites. Its limit is **one writer at a time** and no built-in network access, which libSQL/Turso and similar projects try to extend.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Most databases are separate programs. Your app connects to them over a network, sends SQL and waits for the answer. That is powerful, but it means installing a server, configuring users and ports, keeping it running and securing it. For a phone app, a desktop program, a test suite or a small website, that is a lot of machinery for storing a few thousand rows.
+
+**SQLite** removes the machinery. It is a complete SQL database packaged as a **library** inside your own program. The whole database is **one file** on disk. There is no server, no network and no setup.
+
+### The picture to keep in your head
+
+A client-server database is a restaurant: you hand your order (SQL) to a waiter, the kitchen (server) cooks, and the food comes back. SQLite is a kitchen in your own home: you open the recipe book (the file) yourself and cook.
+
+- **Embedded** means the database engine runs inside your application's process. A `SELECT` is just a function call that reads the file, so it often takes microseconds.
+- Backups are copying one file.
+- Only one cook can write in the book at a time. Several people can read at once, but writing is a queue of one.
+- Your friend in another city cannot use your kitchen unless you photocopy the book (replication) or add a server in front.
+
+Where the picture breaks: SQLite is real ACID storage, not a toy. It keeps your data correct across power loss, and it is the most widely deployed database in the world (phones, browsers, operating systems).
+
+### Step by step: one write with a rollback journal versus WAL
+
+A **page** is a fixed-size block of the file (4096 bytes by default). SQLite must make a change atomic: either the whole transaction happens or none of it. It offers two main ways.
+
+**Default (rollback journal).**
+
+1. Before changing a page, SQLite copies the original page into a separate journal file.
+2. It changes the pages in the main database file.
+3. On commit it deletes the journal. If power fails before this, the next start sees the leftover journal and copies the original pages back, so the half-finished change disappears.
+4. While a write is happening, readers have to wait.
+
+**WAL mode** (`PRAGMA journal_mode = WAL`).
+
+1. Changes are appended to a separate `-wal` file, and the main file is left alone.
+2. Readers read the main file plus the WAL, seeing a consistent snapshot from when they started.
+3. Because the main file is not being rewritten, readers do not block the writer and the writer does not block readers.
+4. Now and then a **checkpoint** copies the WAL pages back into the main file so the WAL does not grow forever.
+
+There is still only one writer at a time in both modes. A second writer waits, up to `busy_timeout` milliseconds, then gets the error "database is locked" (`SQLITE_BUSY`). Start write transactions with `BEGIN IMMEDIATE` so the lock is taken up front.
+
+A common setup for an app:
+
+```sql
+PRAGMA journal_mode = WAL;
+PRAGMA synchronous = NORMAL;
+PRAGMA foreign_keys = ON;      -- off by default, per connection
+PRAGMA busy_timeout = 5000;
+```
+
+### Typing is loose by default
+
+SQLite is dynamically typed. A column declared `INTEGER` has an **affinity**, a preference, not a strict rule:
+
+```sql
+CREATE TABLE t (n INTEGER);
+INSERT INTO t VALUES (42), ('abc'), ('7');
+SELECT n, typeof(n) FROM t;
+```
+
+The first row stays an integer. The text `'abc'` cannot be converted, so it is stored as text with no error. The text `'7'` is converted to the integer 7. If you declare the table `STRICT` (since version 3.37), the second insert fails instead. There is also no date type: store ISO-8601 text or Unix integers.
+
+### Writes are cheaper in batches
+
+Every separate statement in autocommit mode pays a disk flush (fsync). Wrapping many inserts in one transaction pays it once. In Python, `with con:` around `executemany` is one transaction. Always pass values as `?` parameters, never join strings into SQL.
+
+### When to use it, and when not to
+
+SQLite fits: mobile and desktop apps, a single-file data format, tests (`:memory:` starts instantly), edge and single-server apps, and small to medium websites. It is a poor fit for many machines writing at once, or when you need network access without a wrapper. Do not put the file on a network share (NFS or SMB). Projects such as libSQL, Turso, Litestream and Cloudflare D1 add networking and replication, but check their current limits before depending on them.
+
+### How to spot it
+
+- "database is locked" errors: two writers collided. Use WAL, a longer `busy_timeout` and `BEGIN IMMEDIATE`, and keep write transactions short.
+- Foreign keys not enforced: you forgot `PRAGMA foreign_keys = ON` on that connection.
+- Weird values in a numeric column: affinity let text in; use `STRICT`.
+- Slow inserts: put them in one transaction.
+- A `-wal` file growing large: a long-running reader is blocking the checkpoint.
 
 ## Core idea
 
@@ -103,10 +179,6 @@ SQLite's source is public domain but the project accepts no outside contribution
 | **H2 / Apache Derby / HSQLDB** | Relational, Java | Pure-Java embedded | JVM tests and small apps |
 | **Realm / ObjectBox** | Object database for mobile | Sync features | Mobile apps |
 | **BerkeleyDB** | Key-value | Legacy, license changes | Older systems |
-
-## Explained simply
-
-A client-server database is like a restaurant: you give your order (SQL) to a waiter, the kitchen (server) does the work, and the food comes back. SQLite is a cookbook-and-kitchen in your own home: you open the book (the file) and cook yourself. It is faster and needs no staff, but only one person can write in the book at a time, and your friend in another city cannot use it unless you photocopy it (replicate) or put a server in front.
 
 ## Example
 

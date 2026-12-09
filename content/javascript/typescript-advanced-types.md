@@ -5,7 +5,7 @@ parent: typescript-basics
 order: 30
 level: advanced
 tags: [typescript, types, utility-types]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.typescriptlang.org/docs/handbook/utility-types.html
   - https://www.typescriptlang.org/docs/handbook/2/mapped-types.html
@@ -17,6 +17,87 @@ sources:
 ## TL;DR
 
 TypeScript has a small programming language at the type level. **Utility types** (`Partial`, `Pick`, `Omit`, `Record`, `ReturnType`...) are ready-made transformations; **`keyof`/`typeof`/indexed access** read types from values and objects; **mapped types** loop over keys; **conditional types** (`T extends U ? X : Y`) branch and, with **`infer`**, extract parts of a type; **template literal types** build string types; **`satisfies`** validates a value without widening it.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Suppose your app has a `User` type with `id`, `name`, `email` and `password`. You also need a type for "the user as sent to the browser" (no password), "the data to create a user" (no id), and "the data to update a user" (everything optional). Writing four separate types by hand means that when you add a field to `User`, you must remember to update all four. Forget one and the compiler cannot help, because each type is its own island.
+
+**Advanced types** solve this by letting you *derive* new types from existing ones with rules, so there is one source of truth. TypeScript's type system is a small programming language of its own: it has functions (generic types), loops (mapped types) and if statements (conditional types). You write programs that run at compile time and produce types.
+
+### The picture to keep in your head
+
+Normal types are **blueprints** for data. Advanced types are **tools that rewrite blueprints**.
+
+- A **utility type** is a ready-made tool from the toolbox. `Partial<User>` means "copy this blueprint but make every room optional". `Omit<User, "password">` means "copy it but remove the password room".
+- A **mapped type** is a photocopier that goes through every line of a blueprint and changes each line by a rule. The syntax `{ [K in keyof T]: ... }` reads "for each key K in T".
+- A **conditional type** is an `if` statement for types: `T extends string ? "yes" : "no"`. It picks one type or another depending on whether T fits.
+- **`infer`** is a highlighter inside a conditional type. It lets you grab a piece of whatever matched: "if this is a Promise of something, give me the something".
+- **`satisfies`** is a proofreader. It checks your value against a rulebook but leaves your original handwriting (the precise type) alone.
+
+Where the analogy breaks: all of this happens at compile time only. None of it exists when the program runs, so a type tool cannot protect you from bad data arriving from a server unless you also validate at run time.
+
+### Step by step: how a mapped type works
+
+Take this type and one rule:
+
+```ts
+type User = { id: number; name: string };
+type Optional<T> = { [K in keyof T]?: T[K] };
+type Result = Optional<User>;
+```
+
+1. `keyof User` produces the union of keys: `"id" | "name"`.
+2. The mapped type loops over each key. `K` is first `"id"`, then `"name"`.
+3. For `K = "id"`: the new property is `id?` and its type is `T["id"]`, which is `number`.
+4. For `K = "name"`: the new property is `name?` with type `string`.
+5. The result is `{ id?: number; name?: string }`. This is exactly what the built-in `Partial<User>` does.
+
+Two small edits give you other tools. Writing `-?` removes optionality (`Required`), and `-readonly` removes readonly. An `as` clause renames keys:
+
+```ts
+type Getters<T> = { [K in keyof T as `get${Capitalize<string & K>}`]: () => T[K] };
+// Getters<{ name: string; age: number }> is
+// { getName: () => string; getAge: () => number }
+```
+
+Here the loop turns `"name"` into `"getName"` using a **template literal type** (a string type built like a JavaScript template string, with `Capitalize` turning the first letter uppercase).
+
+### Step by step: how a conditional type with infer works
+
+```ts
+type ElementOf<T> = T extends (infer E)[] ? E : never;
+type X = ElementOf<string[]>;
+```
+
+1. TypeScript substitutes `T = string[]`.
+2. It asks: does `string[]` fit the pattern `(something)[]`? Yes.
+3. The `infer E` highlighter captures the "something" part: `E = string`.
+4. The condition is true, so the result is `E`, which is `string`.
+5. For `ElementOf<number>` the pattern does not fit (a number is not an array), so the result is the `never` branch.
+
+Built-in `ReturnType<F>` is the same idea: `F extends (...args: any[]) => infer R ? R : never` captures whatever sits in the return position.
+
+One behaviour surprises people. If T is a union such as `string | number`, a conditional type is applied to **each member separately** and the results are joined (this is called **distribution**). `Exclude<"a" | "b", "a">` works because of it. To switch it off, wrap both sides in brackets: `[T] extends [U] ? X : Y`.
+
+### satisfies, in one comparison
+
+```ts
+const palette = { red: [255, 0, 0], green: "#00ff00" } satisfies Record<string, string | number[]>;
+palette.green.toUpperCase();   // fine: green is still known to be a string
+```
+
+With an annotation (`const palette: Record<...> = ...`) every property would be widened to `string | number[]` and you could not call `toUpperCase` without checking. With `as` the compiler stops checking at all. `satisfies` gives validation (typos and wrong shapes are errors) and keeps the precise types.
+
+### How you will use this
+
+- Deriving request and response types from one model: `Omit`, `Pick`, `Partial`, `Record`. Changing the model updates everything.
+- Not duplicating a list: `const ROLES = ["admin", "user"] as const;` then `type Role = (typeof ROLES)[number]` gives `"admin" | "user"` from the same array the runtime uses.
+- Reading a function's types: `ReturnType<typeof fn>`, `Parameters<typeof fn>`, `Awaited<...>` for async results.
+- Typing event names, route params or getter names: mapped types with `as` and template literal types.
+- Config objects and lookup tables: `satisfies`.
+- Warning signs: error messages such as "Type instantiation is excessively deep", or a slow editor. These usually mean a type is too clever. Prefer a simple union or interface when it will do ([[typescript-basics]], [[typescript-generics]], [[typescript-narrowing]]).
 
 ## Core idea
 
@@ -189,10 +270,6 @@ flowchart LR
   T -->|"conditional + infer"| X["Extracted or chosen type"]
   K -->|"template literal"| S["String types"]
 ```
-
-## Explained simply
-
-If normal types are blueprints for data, advanced types are tools that rewrite blueprints. Utility types are pre-made tools ("copy this blueprint but make every room optional" is `Partial`). A mapped type is a photocopier that goes through every line of a blueprint and changes it by a rule. A conditional type is an `if` statement for types, and `infer` is a highlighter that lets you grab a piece of whatever matched ("if this is a Promise of something, give me the something"). `satisfies` is a proofreader: it checks your work against the rulebook but leaves your original handwriting alone.
 
 ## Example
 

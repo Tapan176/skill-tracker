@@ -5,7 +5,7 @@ parent: null
 order: 70
 level: intermediate
 tags: [testing, tdd, quality]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://martinfowler.com/articles/practical-test-pyramid.html
   - https://martinfowler.com/articles/mocksArentStubs.html
@@ -18,6 +18,73 @@ sources:
 ## TL;DR
 
 A **test strategy** decides which behaviour is verified at which level, so you get fast feedback and real confidence for the least maintenance cost. Many fast, focused **unit tests**, a healthy layer of **integration tests**, and a few **end-to-end** tests is the usual shape (pyramid or trophy). **TDD** (red, green, refactor) drives design with tests written first. Use **test doubles** carefully, prefer fakes to deep mocks, use **contract tests** between services, and treat code coverage as a smoke alarm, not a goal.
+
+## Explained simply
+
+### The problem, before any jargon
+
+You change one line of code and wonder: did I just break something? Without tests you either click through the app by hand every time (slow, and you will skip steps) or you hope for the best. With tests, a program checks for you in seconds.
+
+But "write tests" is not a strategy. You can write the wrong kind: thousands of slow tests that fail randomly and break whenever you tidy the code, or tests that pass while the real app is broken. A **test strategy** answers two questions: what behaviour should be checked, and at which level (one function, several parts together, or the whole app). The aim is fast feedback and real confidence for the least cost to write, run and maintain.
+
+### The picture to keep in your head
+
+Think of building a car.
+
+- On the bench you check each bolt and gear alone. This is a **unit test**: one small piece of code, with its helpers faked, running in milliseconds. You can do thousands.
+- Then you fit the engine to the gearbox and see that they mesh. This is an **integration test**: several real parts (your code plus a real database, for instance) working together. Slower, fewer.
+- Finally you drive the finished car around the track. This is an **end-to-end (E2E) test**: the whole system through the real UI or public API. It proves the user journey works, but it is slow and fragile, so you only do a few laps.
+
+Stacked up, that is the **test pyramid**: many unit tests at the base, fewer integration tests in the middle, very few E2E tests at the top. A rough guide from Google is about 70 percent small, 20 percent medium, 10 percent large. A popular frontend variant, the **testing trophy**, argues for a thicker middle of integration tests, because heavily faked unit tests can pass while the real parts do not fit. The shared rule: push each check down to the cheapest level that can still catch the bug. The shape to avoid is the **ice-cream cone**: mostly manual and E2E tests, few unit tests, slow and brittle.
+
+Where the analogy breaks: when the track test fails, you do not know which part is bad. That is the real reason to have the cheap tests below it, so a failure points to a small area.
+
+### Step by step: TDD with a shopping cart
+
+**TDD** (test-driven development) is a loop of three moves: **Red** (write a small test that fails), **Green** (write the simplest code that passes), **Refactor** (clean up while the tests stay green). Seeing a test fail first proves it can fail. Walk it by hand for a `Cart`, with prices in cents so there is no rounding drift.
+
+1. **Red.** Write `test_empty_cart_total_is_zero`: `Cart().total()` must equal 0. `Cart` does not exist yet, so the test fails.
+2. **Green.** Create `Cart` with a `total()` that returns 0. Test passes.
+3. **Red.** Add a test: add a book at 1000 cents times 2, and a pen at 250 times 1. Expected total: 1000 * 2 + 250 * 1 = 2250. It fails, because `total()` returns 0.
+4. **Green.** Store lines as (name, price, qty) and make `total()` return the sum of price times qty. Both tests pass.
+5. **Red.** Add a coupon test: one book at 1000, `apply_coupon(percent=10)`, expect 900. It fails.
+6. **Green.** Keep a percent field, and compute `gross * (100 - percent) // 100`. Check: 1000 * 90 // 100 = 900. Passes.
+7. **Red then Green.** Add a test that `apply_coupon(percent=101)` raises `ValueError`, then add the range check.
+8. **Refactor.** Rename things, remove duplication. Run all four tests again: still green, so behaviour is intact.
+
+You ended with working code and a safety net, and the tests nudged the design toward small, easy-to-test pieces.
+
+### Test doubles: what to put in place of a real helper
+
+A **test double** is a stand-in for a real collaborator, so a unit test does not need a database or a mail server. The five kinds differ in how much they do:
+
+- **Dummy**: filler for a parameter that is never used (`null`).
+- **Stub**: returns canned answers (a clock that always says noon).
+- **Spy**: a stub that also records how it was called.
+- **Mock**: pre-programmed with expectations and fails if they are not met ("`send` must be called once with this address").
+- **Fake**: a real, simplified implementation, such as an in-memory repository instead of Postgres.
+
+Use mocks carefully. A test that checks exactly which methods were called is tied to the current implementation, so a harmless refactor breaks it. Prefer fakes and checking results (state), and reserve mocks for real side effects like "an email was sent".
+
+### Why numbers like "90% coverage" mislead
+
+**Code coverage** reports which lines ran during tests. It tells you what is definitely not tested, not what is well tested. A test with no assertions can give 100 percent coverage. Better signals are **mutation testing** (a tool changes your code and checks that your tests fail), how often bugs escape to production, and whether you dare to refactor.
+
+### Other kinds of test, one sentence each
+
+- **Contract tests**: each consumer records what it needs from a service, and the provider checks it still delivers, so you avoid slow cross-service E2E tests.
+- **Property-based tests**: generate many random inputs and check a rule that must always hold.
+- **Snapshot tests**: compare output to a stored copy (easy to overuse).
+- **Smoke tests**: a few quick checks that a fresh deploy is alive.
+- **Regression tests**: any test that locks in a fixed bug.
+
+### How to spot it
+
+- Tests that fail randomly (**flaky**): look for shared state, real clocks, random data or async races. Inject clocks, isolate data, wait on conditions instead of sleeping.
+- A refactor that keeps behaviour but breaks many tests: too many mocks tied to implementation.
+- A suite that takes 40 minutes: too many tests at the top of the pyramid.
+- Green tests but a broken app: not enough integration coverage.
+- Every bug fix should start with a test that fails because of the bug.
 
 ## Core idea
 
@@ -109,10 +176,6 @@ In a microservice system, E2E tests across services are slow and flaky. **Consum
 ### Flaky tests and test hygiene
 
 A **flaky test** passes and fails without code changes: causes are shared state, real time, random data, ordering, network, async races (see [[concurrency-concepts]]). Fixes: inject clocks and seeds, isolate data per test, wait on conditions not sleeps, quarantine and fix quickly. Follow **FIRST**: Fast, Isolated, Repeatable, Self-validating, Timely. Structure tests as **Arrange, Act, Assert** (or given-when-then), one behaviour per test, with names that state the behaviour: `rejects_expired_coupon`.
-
-## Explained simply
-
-Imagine building a car. You check each bolt and gear on the bench (unit tests: cheap, many). Then you check that the engine and gearbox fit together (integration tests). Then you take the finished car round the track a few times (E2E: expensive, so only a few runs). If the track test fails, you want the bench tests to have already told you which part is bad. TDD is writing the inspection checklist for a part before you machine it. Mocks are crash-test dummies standing in for real people; fakes are a driving simulator, cheaper than a real road but still behaving like one.
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: swe-interview-prep
 order: 20
 level: beginner
 tags: [resume, job-search, portfolio, negotiation]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.techinterviewhandbook.org/resume/
   - https://www.techinterviewhandbook.org/negotiation/
@@ -17,6 +17,67 @@ sources:
 ## TL;DR
 
 A good engineering resume is one page of **impact bullets** ("did X, measured by Y, by doing Z"), real projects with working demos, and a clean GitHub. Most hires come through **referrals** and direct outreach more than cold applications, so build relationships while applying widely, track everything in a spreadsheet, and when an offer arrives, negotiate politely using data and competing offers.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Imagine you are a decent engineer, and you send 100 applications. Nobody replies. Is your skill the problem? Usually not. The problem is that a company gets hundreds of applications for one job, and the first look at yours lasts maybe 6 to 30 seconds. Nobody has time to dig for your best work. If it is not visible at a glance, it does not exist.
+
+So a resume is not a life story or a list of duties. It has exactly one job: **win a conversation**, the first call with a recruiter. Everything else on this page (projects, GitHub, referrals, tracking) exists to support that one job, and then to help you handle the offer that follows.
+
+### The picture to keep in your head
+
+Think of the whole process as running a small shop that sells one product: you.
+
+- The **resume** is the shop window. Passers-by decide in seconds whether to walk in. A window with a clear sign and your best goods works. A window crammed with everything you own does not.
+- A **bullet** is one price tag: "I did this, it made things this much better, here is how." A tag that says only "stuff" tells nobody anything.
+- **Projects** and **GitHub** are the sample table inside the door. Visitors can touch and taste the goods and see they are real.
+- A **referral** is a friend of the shop owner walking a customer in. Same shop, same goods, but the customer is treated as a guest, not a stranger.
+- The **tracking spreadsheet** is your sales ledger. It tells you where customers drop off, so you fix the right thing.
+
+Two more terms. An **ATS** (applicant tracking system, such as Greenhouse, Lever or Workday) is software that stores every application and lets recruiters search it by keyword. So your resume has two readers: a parser that wants plain structure and the right words, and a tired human who wants the impact visible fast. Where the analogy breaks: a shop can invent its own prices, but your numbers must be true, because an interviewer will ask how you measured them.
+
+### Step by step: turning a weak bullet into a strong one
+
+Meet Dana, a backend developer with two years of experience. Her resume says: "Worked on the backend of the payments app." Here is how she fixes it using the **XYZ formula**: "Accomplished [X], as measured by [Y], by doing [Z]."
+
+1. **Find the outcome (X).** What got better because of her work? She remembers the payment API used to be slow. X = "made the payment API faster."
+2. **Find the measure (Y).** How slow, and how fast after? She checks her monitoring: the 95th percentile response time (p95, meaning 95 percent of requests were faster than this) went from 900 ms to 180 ms. That is a number.
+3. **Find the method (Z).** What did she actually do? She added Redis caching and fixed repeated database queries (called N+1 queries, where the code runs one query per item instead of one query for all).
+4. **Add scale.** The API served about 2 million requests a day. Scale tells the reader how big the job was.
+5. **Start with a strong verb and join it up.** "Cut payment API p95 latency from 900 ms to 180 ms by adding Redis caching and fixing N+1 queries, serving about 2M requests/day."
+
+The same trick works without work experience. If you have no real metrics, use honest proxies: users, requests, team size, hours saved. Never invent a number you cannot defend. Check the arithmetic too: 900 ms to 180 ms is an 80 percent cut, so say "80%" if you use a percentage.
+
+### What goes on the page, and what stays off
+
+Keep it to one page unless you have many years of experience. Use one column, standard headings (Experience, Projects, Skills, Education), a standard font and a PDF file. Leave out photos, tables, text boxes and skill-rating bars, because parsers read them badly. The usual order is: header with contact links, experience (or projects first if you are a student), two or three projects, a skills list, then education.
+
+List only skills you can discuss. Anything on your resume is fair game for a question. Tailor it per job: copy the important words from the job description into your bullets where they are honestly true, and put the most relevant bullets first. Keep a long master resume and cut a one-page version from it each time.
+
+### Projects and GitHub: proof, not claims
+
+A project convinces when a stranger can verify it in two minutes: a live demo link, a README that states the problem, the design and the trade-offs, some tests, and honest limitations. Two or three deeper projects beat ten tutorial copies. On GitHub, pin four to six repositories, write clear READMEs, and never commit secrets (use environment variables and a `.gitignore`). If a key ever leaked, rotate it.
+
+### Where jobs actually come from
+
+Cold applications on job boards are the highest volume and the lowest response. **Referrals** (an employee submits you through an internal system) convert far better. To ask for one, message someone you have genuinely spoken to, include the role link, your resume, and two lines on why you fit, and make it easy to say no. Direct outreach to a recruiter or engineer with a link and a clear ask also works. Communities, meetups and open source are slow but compound.
+
+### Running the search like a funnel
+
+Keep a spreadsheet: company, role, link, date applied, channel, contact, status, next action date, notes. Follow up after 5 to 7 days. Then measure your own funnel: applications, then recruiter screens, then interviews, then offers. The weakest step tells you what to fix. No screens means the resume or targeting is the problem. Screens but no offers means practise interviews. Apply to practice-tier companies first so your dream-company interviews come after you are warmed up.
+
+### When an offer arrives
+
+An offer has parts: **base salary**, **bonus**, **equity** (shares or options that **vest**, meaning you earn them gradually, sometimes after a **cliff** before any vest), a **sign-on bonus** and benefits. Compare total compensation per year, not base alone. Be warm, say thanks, then ask politely whether there is flexibility. Avoid giving the first number early if you can. Competing offers are your strongest leverage, and you should get everything in writing before you resign.
+
+### How you will use this
+
+- Before applying: rewrite each bullet until it has a verb, a number and a method.
+- Before sending: mirror two or three keywords from the posting, export to PDF, proofread dates.
+- Weekly: update the tracker, send follow-ups, ask one person for a warm introduction.
+- When stuck: look at your funnel numbers and fix the weakest step, not the one you like fixing.
 
 ## Core idea
 
@@ -132,10 +193,6 @@ Principles:
 - **Be honest**: do not invent offers.
 
 See [[career/career-strategy-negotiation]] for deeper strategy.
-
-## Explained simply
-
-Think of your resume as an advertisement and each bullet as a one-line pitch: "I made something better, here is how much, here is how." Projects are your proof, GitHub is your portfolio shelf, and referrals are a warm introduction instead of knocking on a locked door. Job searching is a funnel; you improve it by measuring where people drop out.
 
 ## Example
 

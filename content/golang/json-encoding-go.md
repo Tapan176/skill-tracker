@@ -5,7 +5,7 @@ parent: http-servers-go
 order: 20
 level: intermediate
 tags: [golang, json, backend]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://pkg.go.dev/encoding/json
   - https://go.dev/blog/json
@@ -17,6 +17,87 @@ sources:
 ## TL;DR
 
 `encoding/json` turns Go values into JSON text (`json.Marshal`, **marshalling**) and back (`json.Unmarshal`, **unmarshalling**). Only **exported** struct fields are visible, and **struct tags** such as `` `json:"user_id,omitempty"` `` control names and omission. For HTTP bodies and files prefer the streaming `json.NewDecoder` and `json.NewEncoder`. Implement `MarshalJSON` or `UnmarshalJSON` for custom formats, and use `json.RawMessage` to delay decoding part of a document. A new `encoding/json/v2` exists; v1 stays supported.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Programs on different machines need to swap data, and they do not share memory. A browser, a phone app and your Go server can only send each other **text**. **JSON** is the text format almost every web API uses: it looks like `{"id": 7, "name": "Ada"}`. Inside your Go program, though, the same information lives in typed values such as a `User` struct. So you need a translator in two directions: Go value to JSON text, and JSON text back to a Go value. The standard library package `encoding/json` is that translator.
+
+The translation is not trivial, because JSON has only a few types (object, array, string, number, true/false, null) while Go has many (`int`, `time.Time`, pointers, your own structs). Someone has to decide which JSON key matches which Go field and what to do with a missing or extra key.
+
+### The picture to keep in your head
+
+Think of shipping parcels with a label on each.
+
+- Your struct is the **parcel**, with named compartments (fields).
+- The JSON text is the **label** that describes the parcel's contents.
+- **Marshalling** (`json.Marshal`) means writing the label from the parcel. **Unmarshalling** (`json.Unmarshal`) means unpacking a parcel by reading a label.
+- A **struct tag** is a sticky note on a compartment, such as `` `json:"user_id"` ``. It says "on the label, call this compartment `user_id`". Adding `,omitempty` says "if this compartment is empty, leave its line off the label".
+- Only **exported** fields (names starting with a capital letter) can be seen by the label printer. Lowercase fields are locked compartments: they are silently skipped. This is because the package works through **reflection**, which means inspecting types while the program runs, and Go only lets other packages touch exported names.
+
+Where the analogy breaks: when reading a label, the package matches keys to compartments ignoring upper and lower case, so `"NAME"` still fills a field tagged `name`.
+
+### Step by step: one round trip
+
+```go
+type User struct {
+	ID    int    `json:"id"`
+	Name  string `json:"name"`
+	Email string `json:"email,omitempty"`
+	Pass  string `json:"-"`
+	Nick  *string `json:"nick"`
+}
+u := User{ID: 7, Name: "Ada", Pass: "secret"}
+b, _ := json.Marshal(u)
+```
+
+1. `Marshal` looks at each exported field of `u` in order.
+2. `ID` is 7, tag says key `id`: writes `"id":7`.
+3. `Name` is `"Ada"`: writes `"name":"Ada"`.
+4. `Email` is empty and has `omitempty`: skipped.
+5. `Pass` is tagged `-`: never written, so the password cannot leak.
+6. `Nick` is a nil pointer, with no `omitempty`: written as `null`.
+7. Result: `{"id":7,"name":"Ada","nick":null}`.
+
+Going back:
+
+```go
+var back User
+err := json.Unmarshal([]byte(`{"id": 9, "NAME": "Grace", "extra": true}`), &back)
+```
+
+1. You pass `&back`, a **pointer**, because `Unmarshal` must write into your variable. Passing a non-pointer returns an error.
+2. Key `id` fills `ID` with 9.
+3. Key `NAME` matches `name` ignoring case, so `Name` becomes `"Grace"`.
+4. Key `extra` matches no field. By default it is **ignored** without any error.
+5. Fields with no key in the text (`Email`, `Nick`) keep their zero values.
+
+### Reading from a stream instead of a whole slice
+
+`Marshal` and `Unmarshal` work on a complete `[]byte` that is already in memory. A web request body or a file is a stream (an `io.Reader`). For those, use `json.NewDecoder(r)` and `json.NewEncoder(w)`.
+
+- `dec.Decode(&v)` reads **one** JSON value from the stream. Call it in a loop to read several values one after another, until it returns `io.EOF` (end of input).
+- `enc.Encode(v)` writes one value followed by a newline.
+- `dec.DisallowUnknownFields()` turns the "ignore extra keys" default into an error, which is usually what you want for an API.
+
+The belt analogy: `Unmarshal` is a whole box delivered at once, a `Decoder` is a conveyor belt that hands you one label at a time.
+
+### The few things that surprise people
+
+- **Absent versus zero.** A plain `int` field cannot tell "the client sent 0" from "the client sent nothing". Use a pointer (`*int`): `nil` means missing or `null`, a non-nil pointer to 0 means explicitly zero. This matters for PATCH requests.
+- **Numbers inside `any`.** If you decode into `any` (a value of unknown type), every JSON number becomes a `float64`, which loses precision for integers above 2^53. Decode into typed fields instead.
+- **`omitempty` and times.** `omitempty` never omits a struct, so a zero `time.Time` is still written. Since Go 1.24 the tag option `omitzero` handles this.
+- **Custom formats.** If a type needs its own text form (a duration written as `"1m30s"`), give it `MarshalJSON` and `UnmarshalJSON` methods, and the package will call them for you.
+- **Delaying work.** `json.RawMessage` keeps a part of the document as unparsed bytes, so you can read a `type` field first and decode the `payload` afterwards.
+
+### How you will use this
+
+- Writing an HTTP handler: decode `r.Body` with a `Decoder`, wrap the body in `http.MaxBytesReader` to cap its size, and return `400 Bad Request` if decoding fails ([[http-servers-go]]).
+- A field is missing from the output: check it is capitalised and that its tag is spelled `json:"..."` with no spaces around the colon.
+- A date or ID looks wrong: check the field type and whether you are going through `any`.
+- Front end gets `null` where it expected `[]`: a nil slice becomes `null`, an empty (non-nil) slice becomes `[]`.
+- Errors such as `*json.SyntaxError` or `*json.UnmarshalTypeError` can be inspected with `errors.As` to build helpful messages ([[error-handling-go]]).
 
 ## Core idea
 
@@ -148,10 +229,6 @@ flowchart LR
   GV -.-> MJ["MarshalJSON hook"]
   JT -.-> UJ["UnmarshalJSON hook"]
 ```
-
-## Explained simply
-
-Think of JSON as a shipping label format and your struct as the parcel. Marshalling is writing the label from the parcel; unmarshalling is unpacking a parcel based on its label. Struct tags are sticky notes on each compartment saying what to call it on the label and when to leave it off. Unexported (lowercase) compartments have a lock, so the label printer cannot see inside. `omitempty` is "do not write a line for empty compartments". A `Decoder` is a conveyor belt that hands you one label at a time, where `Unmarshal` is a whole box delivered at once.
 
 ## Example
 

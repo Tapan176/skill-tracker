@@ -5,7 +5,7 @@ parent: null
 order: 50
 level: intermediate
 tags: [lld, oop, design-patterns, interview]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.uml-diagrams.org/class-diagrams-overview.html
   - https://mermaid.js.org/syntax/classDiagram.html
@@ -16,6 +16,70 @@ sources:
 ## TL;DR
 
 A **low-level design (LLD)** round asks you to design the classes, interfaces and interactions for a small system (parking lot, elevator, chess, ATM) and write clean code for the core. Follow a fixed routine: clarify requirements, list entities and relationships, sketch a **UML class diagram**, choose patterns only where they pay off, code the main flows, then discuss extensibility and concurrency. Interviewers grade structure, naming, [[solid-principles]] and your reasoning, not a perfect diagram.
+
+## Explained simply
+
+### The problem, before any jargon
+
+In a low-level design (LLD) interview you get a small, familiar system, such as a parking lot, an elevator or an ATM. You are not asked how to scale it to millions of users. You are asked: "Which classes would you create, what does each one do, and how do they work together? Then write the core of it."
+
+People fail this round in predictable ways. They start typing code before they understand what is being asked. They create one giant class that does everything. Or they sprinkle design pattern names with no reason. The fix is a repeatable routine, and a small amount of drawing notation to explain your classes.
+
+### The picture to keep in your head
+
+Planning a design is like planning a **house before building it**.
+
+1. You ask the family what they need (**requirements**).
+2. You list the kinds of room (**entities**, the things in the problem).
+3. You decide which rooms connect (**relationships**).
+4. You draw the floor plan (**class diagram**).
+5. You pick standard fixtures from a catalogue only where they fit (**design patterns**).
+6. You build one room completely, so there is proof it works (**code the core flow**).
+7. You ask "what if there is a third child, or a power cut?" (**extensions and concurrency**).
+
+Where the picture breaks: a house plan is mostly fixed, while software must keep changing. That is why the interviewer cares about extension questions at the end.
+
+**Low-level design** zooms inside one program: classes, methods, interfaces. **High-level design** (system design) is about whole machines: services, databases, queues. Different questions, different answers.
+
+### Step by step: designing a tiny notification service
+
+Prompt: "Send a message to a user by email or SMS."
+
+1. **Clarify.** Ask: who uses it? Can users choose channels? Will more channels come (push)? Should failures be retried? In memory only? Write down the assumptions: users choose preferred channels, more channels will come, retry on failure, one process.
+2. **Find the nouns.** `User`, `Notification`, `Channel`, `NotificationService`. Underline the verbs too: *send* and *retry* become methods.
+3. **Spot the part that varies.** The way you send (email vs SMS vs push) varies, but "loop over a user's channels and retry" does not. Put the varying part behind an **interface** (`Channel` with a `send` method). That is the **Strategy pattern**: you justify it by naming the force, "new channels will arrive and I do not want to edit the service each time".
+4. **Draw the classes.** `EmailChannel` and `SmsChannel` implement `Channel`. `NotificationService` holds a map from channel type to `Channel`. `User` has a list of preferred channel types.
+5. **Code the core flow.** Interface first, then the two channels, then the service with a retry loop. The service is given its channels through its constructor, so a test can pass in fakes.
+6. **Run one scenario.** `notify(user u1 with ["email","sms"], "Your order shipped")` prints one email line and one sms line.
+7. **Extension talk.** Add `PushChannel` by writing one new class. Move retry into a `RetryingChannel` wrapper. Make sending asynchronous with a queue. Persist notifications for audit.
+
+### Reading a class diagram (UML)
+
+**UML** is a standard drawing notation. A class box has a name, **attributes** (fields) and **operations** (methods). Visibility markers: `+` public, `-` private. The relationship between boxes is what trips people up. From weakest to strongest:
+
+- **Dependency** (dashed arrow): "uses temporarily", such as a method parameter.
+- **Association** (solid line): "knows about" through a field.
+- **Aggregation** (hollow diamond): whole and parts, but the parts can live alone. A team has players.
+- **Composition** (filled diamond): whole and parts, and the parts die with the whole. A house has rooms.
+- **Inheritance** (solid line with hollow triangle): "is a", one class extends another.
+- **Realisation** (dashed line with hollow triangle): a class implements an interface.
+
+A quick test for aggregation versus composition: if you delete the whole, does the part still make sense? If not, it is composition. Numbers on the lines (multiplicity), like `1` and `1..*`, say how many.
+
+### Rules of thumb that score well
+
+- Use **enums** for fixed sets (vehicle types), and use an interface when each value needs different behaviour.
+- Entities hold state, services hold behaviour. Prefer "tell, don't ask": call `spot.park(vehicle)` rather than poking the spot's fields from outside.
+- Prefer composition (has-a) over inheritance (is-a) unless it is a true is-a.
+- Avoid the God class (one class with 40 methods) and the opposite, a pile of tiny classes with no behaviour.
+- When the prompt says "multiple users at once", there is shared state. Name the **race condition** (two threads read and write shared data and the result depends on timing) and show where the lock or atomic operation goes. See [[lld-movie-ticket-booking]].
+
+### How you will use this
+
+- Open the round with a 45-second plan: "I will confirm requirements, list entities, draw classes, code the core flow, then discuss extensions." Interviewers score that structure.
+- Protect this order if time runs short: requirements, entities, class diagram, one working flow. Extensions can be discussed aloud, a missing flow cannot.
+- Every pattern you name needs the reason: "Strategy, because fee rules vary". A pattern with no force behind it reads as memorising.
+- Practise on the standard problems: [[lld-parking-lot]], [[lld-elevator-system]], [[lld-movie-ticket-booking]]. Use [[solid-principles]] as your checklist when judging your own design.
 
 ## Core idea
 
@@ -141,10 +205,6 @@ flowchart TD
   S --> X["Extensibility and edge cases"]
   S --> T["Communication"]
 ```
-
-## Explained simply
-
-Designing a system in an LLD interview is like planning the rooms of a house before building. First you ask the family what they need (requirements). Then you list the kinds of room (entities). You decide which rooms connect to which (relationships), draw a floor plan (class diagram), pick standard fixtures from a catalogue where they fit (patterns), and only then start building one room completely (core code). Finally you ask, "What if they have a third child, or a power cut?" (extensions and failure cases).
 
 ## Example
 

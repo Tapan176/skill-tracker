@@ -5,7 +5,7 @@ parent: typescript-basics
 order: 10
 level: intermediate
 tags: [typescript, narrowing, unions]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.typescriptlang.org/docs/handbook/2/narrowing.html
   - https://www.typescriptlang.org/docs/handbook/2/everyday-types.html#union-types
@@ -16,6 +16,96 @@ sources:
 ## TL;DR
 
 A value of union type (`string | number`, `Circle | Square`) only allows what all members share. **Narrowing** is the compiler following your runtime checks (`typeof`, `instanceof`, `in`, `===`, custom guards) and refining the type inside each branch. **Discriminated unions** (objects with a shared literal tag such as `kind`) plus an **exhaustive `switch` ending in `never`** give safe, refactor-friendly state modeling.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Some values can be one of several types. A function might receive `string | string[]` (a string or a list of strings), or a `Circle | Square`. TypeScript is cautious about such a **union**: until it knows which one you have, it only lets you do what is safe for *all* the possibilities. So `x.length` works (both strings and arrays have one), but `x.toUpperCase()` is an error, because arrays have no such method.
+
+To use the value properly you have to find out which kind it is. In JavaScript you already do that with an `if` ("is this a string?"). **Narrowing** is TypeScript noticing those checks and *remembering the answer*: inside the branch where you proved it is a string, the type is just `string`.
+
+### The picture to keep in your head
+
+You have a box labelled "fruit or vegetable". You cannot say "peel it" until you look inside.
+
+- Every `if` that looks inside the box and says "it is an apple" lets the compiler relabel the box as "apple" for the code in that branch. That relabelling is **narrowing**.
+- The checks the compiler understands are ones that really run: `typeof x === "string"`, `x instanceof Date`, `"swim" in animal`, `x === null`, `Array.isArray(x)`. Types are erased when the program runs, so a check has to exist at run time.
+- A **tag on the lid** makes the look-inside instant. A **discriminated union** is a union of object types that each carry a tag property with a different exact value, such as `kind: "circle"` or `kind: "square"`. The tag is the **discriminant**. Checking `shape.kind` narrows the whole object to exactly one member.
+- A **final inspector** (the `never` trick) stands at the end of the line. If you have handled every kind of fruit, nothing is left, and the inspector's type is `never` ("no value can be here"). If someone later adds a new kind and forgets to handle it, the inspector finds something left over and the build fails.
+
+Where the analogy breaks: the compiler trusts your checks completely. If your check is wrong (or you cast with `as`), it relabels the box wrongly, and the label is a lie.
+
+### Step by step: following the compiler's reasoning
+
+```ts
+function pad(value: string | number | null, width: number): string {
+  if (value === null) return " ".repeat(width);
+  if (typeof value === "number") value = String(value);
+  return value.padStart(width);
+}
+```
+
+| After this line | Type of `value` | Why |
+| --- | --- | --- |
+| function start | `string \| number \| null` | the declared type |
+| `if (value === null) return ...` | `string \| number` | the `null` case left the function, so it cannot reach later lines |
+| inside `typeof value === "number"` | `number` | the check proved it |
+| after `value = String(value)` | `string` | assignment narrows to what was assigned |
+| after the `if` (both paths join) | `string` | one path was already a string, the other was converted |
+
+So `value.padStart(width)` is allowed. The compiler follows every `if`, `return`, `throw` and assignment like this. This is called **control flow analysis**.
+
+### Step by step: a discriminated union
+
+```ts
+type Shape =
+  | { kind: "circle"; radius: number }
+  | { kind: "square"; size: number };
+
+function area(s: Shape): number {
+  switch (s.kind) {
+    case "circle": return Math.PI * s.radius ** 2;
+    case "square": return s.size ** 2;
+    default: { const _check: never = s; return _check; }
+  }
+}
+```
+
+1. At the top, `s` is a `Shape`. You can read `s.kind` because both members have it, but not `s.radius`.
+2. In `case "circle"`, the compiler knows `kind` is `"circle"`, so `s` is the circle member and `s.radius` is allowed.
+3. In `case "square"`, `s` is the square member and `s.size` is allowed.
+4. In `default`, every member has been handled, so `s` has type `never`. Assigning it to a `never` variable is fine.
+5. Now add `| { kind: "rect"; width: number; height: number }` to `Shape`. In `default`, `s` is now the rect member, which is not assignable to `never`, so the compiler reports an error at that line, telling you exactly where to add the missing case.
+
+This is the standard way to model state. Instead of `{ loading: boolean; data?: User; error?: Error }` (which allows nonsense such as loading with an error), write `{ status: "idle" } | { status: "loading" } | { status: "success"; data: User } | { status: "error"; error: Error }`. Each state carries only what makes sense for it.
+
+### Writing your own check
+
+When built-in checks are not enough, write a **type guard**: a function whose return type says what a `true` result proves.
+
+```ts
+function isItem(v: unknown): v is Item {
+  return typeof v === "object" && v !== null
+    && typeof (v as Record<string, unknown>).id === "number";
+}
+```
+
+The return type `v is Item` is called a **type predicate**. When the function returns `true`, the argument is `Item` in that branch. The compiler does not verify that the body really tests for an `Item`, so you carry the responsibility. A related form is an **assertion function** (`asserts v is string`), which throws on failure and narrows everything after the call.
+
+### Where narrowing stops working
+
+- **Inside callbacks.** A `let` variable narrowed outside may be changed before a callback runs, so the compiler forgets the narrowing. Copy the value to a `const` first.
+- **Truthiness checks.** `if (count)` also rejects a valid `0`. Compare explicitly: `count !== undefined`.
+- **`typeof null`** is `"object"`, so check for `null` before treating something as an object.
+- **Data from outside** (`JSON.parse`, network responses) has no trustworthy type. Take it as `unknown` and narrow it with guards or a schema library ([[typescript-basics]]).
+
+### How you will use this
+
+- Reading an `unknown` or union value safely: use `typeof`, `in`, `instanceof` or `Array.isArray`, then use the value inside the branch.
+- Modelling any thing with several states (request status, form step, actions in a reducer): use a discriminated union with a `kind`, `type` or `status` tag, and end the `switch` with a `never` check.
+- Filtering out `undefined`: `arr.filter((x) => x !== undefined)` produces a clean `T[]` in TypeScript 5.5 and later. Before that, write `(x): x is T => x !== undefined`.
+- If you reach for `as` to quiet an error, try narrowing first. See also [[typescript-generics]] and [[typescript-advanced-types]].
 
 ## Core idea
 
@@ -193,10 +283,6 @@ Alternatives: `const _exhaustive: never = s;`, the `satisfies never` operator, o
 - **Index access**: `arr[i]` and `obj[key]` do not narrow across statements unless the key is a literal or a `const` (use a local variable).
 - **Destructuring**: since TS 4.6, destructured discriminated unions narrow together (`const { kind, ...rest } = s` only when from a parameter/const).
 - **`switch (true)`** narrows from case expressions since TS 5.3.
-
-## Explained simply
-
-You have a box labeled "fruit or vegetable". You cannot say "peel it" until you check what is inside. Every `if` that looks inside the box and says "it is an apple" lets the compiler label the box "apple" for the code in that branch. A tag on the lid (the discriminant) such as `kind: "apple"` makes this check fast and unambiguous. The `never` trick is a final inspector: if all kinds of fruit are handled and the inspector finds something left over, the build fails and tells you a new kind was added.
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: null
 order: 20
 level: beginner
 tags: [system-design, estimation, capacity]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://static.googleusercontent.com/media/research.google.com/en//people/jeff/stanford-295-talk.pdf
   - https://colin-scott.github.io/personal_website/research/interactive_latency.html
@@ -16,6 +16,76 @@ sources:
 ## TL;DR
 
 **Back-of-the-envelope estimation** means getting an answer within a factor of two or ten using round numbers and simple arithmetic, to decide what architecture a problem needs. Memorise a handful of numbers (powers of two, latency orders of magnitude, seconds per day), convert users into **QPS** (queries per second), storage and bandwidth, and use the results to justify choices such as caching, sharding or a CDN. Precision is not the goal; the order of magnitude is.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Someone says: "Design a photo app for 200 million users." Before you draw a single box, you need to know the size of the problem. Will one server cope, or do you need a thousand? Does the data fit on one disk, or does it need a fleet of machines? Requests per second of 100 and 100,000 need completely different designs.
+
+You cannot look up the answer, and you do not need an exact one. **Back-of-the-envelope estimation** means getting an answer that is right within a factor of two or ten, using round numbers and simple arithmetic. The difference between 4,000 and 5,000 requests per second almost never changes the design. The difference between 5 and 5,000 changes everything. The skill is knowing which kind of difference you are looking at.
+
+### The picture to keep in your head
+
+Think of planning school lunch. You do not count sandwiches one by one. You say: "500 students, one lunch each, so about 500 lunches. The kitchen makes about 100 an hour, so I need five staff for an hour." If the real answer is 5 or 6 staff, nothing changes. If it were 500 staff, you would build a different kitchen.
+
+The estimate has three outputs, which map onto the three questions of any design:
+
+- **Throughput**: how many requests per second. The common unit is **QPS** (queries per second).
+- **Storage**: how many bytes you must keep per year. This decides the database and whether you must split data across machines (**sharding**).
+- **Bandwidth and memory**: how much data moves over the network each second, and how much a **cache** (a fast copy of hot data kept in memory) must hold.
+
+If your numbers fit on one machine, you do not have a distributed-systems problem at all.
+
+### Step by step: a small app on paper
+
+Take an app with 1 million **DAU** (daily active users, the people who use it on a given day; **MAU** is the monthly count). Say each user does 10 actions a day, 1 in 10 of those actions creates a new post, and a post is about 500 bytes.
+
+1. **Requests per day.** 1,000,000 users x 10 actions = 10,000,000 requests per day.
+2. **Average QPS.** A day has 86,400 seconds, but round it to 100,000 (10^5) for speed. 10,000,000 / 100,000 = 100 per second. The exact figure is about 116, same ballpark. The shortcut to memorise: **1 million requests per day is about 12 per second**.
+3. **Peak QPS.** Traffic is not flat. Multiply by 2 to 5 (here 3): about 350 per second at peak. You size for peak, not average.
+4. **New posts per day.** 10,000,000 x 1/10 = 1,000,000 posts.
+5. **Storage per day.** 1,000,000 x 500 bytes = 500 MB.
+6. **Storage per year.** 500 MB x 365 is about 182 GB.
+7. **Add overhead.** Replication (keeping copies for safety) is commonly 3x: about 550 GB. Add 10 to 30 percent for indexes. Roughly 600 to 700 GB.
+8. **Bandwidth.** If a typical reply is 10 KB, 116 requests/s x 10 KB is about 1.2 MB/s, roughly 9 megabits per second.
+9. **The decision.** 350 QPS and under a terabyte of data fits comfortably on a single modest database plus a standby. No sharding, no giant cache. The honest answer is "keep it simple."
+
+Now rerun it for a photo app with 100 million DAU, each viewing 50 photos a day: that is 5 billion views a day, or about 58,000 QPS, and about 175,000 at peak (x3). That is a different animal and needs caches, CDNs and replicas. Same method, different conclusion.
+
+### The numbers worth memorising
+
+**Seconds**: 1 day is 86,400 (call it 10^5), 1 year is about 30 million (3 x 10^7).
+
+**Sizes**: a thousand bytes is a KB, a million a MB, a billion a GB, a trillion a TB, a quadrillion a PB (using the decimal approximation everyone uses in interviews).
+
+**Latency ratios** matter more than exact digits (they drift with hardware, so treat them as orders of magnitude):
+
+- Main memory read: about 100 nanoseconds.
+- SSD random read: about 16 to 100 microseconds, roughly 1,000 times slower than memory.
+- Disk (HDD) seek: about 2 to 10 milliseconds, about 100,000 times slower than memory.
+- Round trip inside one data centre: about 0.5 ms.
+- Round trip across continents: about 150 ms.
+
+These ratios produce the design rules: cache hot data in memory, avoid chatty calls between services, and put data near users with CDNs and regional replicas (see [[cdn-and-edge]]). Sequential reads are far cheaper than random ones, which is why logs are fast.
+
+### Rules of thumb for one machine
+
+These depend heavily on workload, so confirm them with a load test. A simple web server handles thousands to tens of thousands of requests per second. An app server that calls a database handles hundreds to low thousands. One database handles thousands to tens of thousands of simple queries per second. One Redis instance does on the order of 100,000 simple operations per second. A 1 Gbps link carries about 125 MB per second at best. If your estimate is within one order of magnitude of these, plan to scale out. Far below, one instance and a standby are enough.
+
+### How to talk while you estimate
+
+- Say each assumption out loud and round it: "300 million users, call it 3 x 10^8."
+- Carry units on every line (requests/s, GB/day).
+- Sanity-check the end: "20 PB for a startup sounds too big, I probably assumed too many uploads."
+- Finish with a decision: "10 TB a year means we will need sharding in a few years, not on day one."
+
+### How you will use this
+
+- At the start of any design question: put numbers on QPS, storage and bandwidth before choosing components.
+- To justify a cache (read QPS is high and data is hot) or a CDN (egress is huge).
+- To reject over-engineering when the numbers are small.
+- To catch absurd claims, in an interview or a design review, in under a minute.
 
 ## Core idea
 
@@ -133,10 +203,6 @@ If your estimated QPS is within one order of magnitude of these numbers, plan fo
 - Keep units in every line (requests/s, GB/day).
 - Sanity-check at the end ("20 PB of photos for a startup seems high; I probably over-assumed upload rate").
 - Point to the decision: "10 TB per year means sharding is needed in a few years but not on day one."
-
-## Explained simply
-
-Think of planning a school lunch. You do not count each sandwich; you say "500 students, each eats one lunch, so around 500 lunches; the kitchen can prepare 100 an hour, so I need five staff for an hour". If the answer is 5 staff or 6, nothing changes. If the answer is 5 versus 500, everything changes. Back-of-the-envelope estimation applies the same rounding to servers: you only need to know whether you need one server, ten or ten thousand.
 
 ## Example
 

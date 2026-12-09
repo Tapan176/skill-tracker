@@ -5,7 +5,7 @@ parent: null
 order: 50
 level: advanced
 tags: [realtime, webtransport, quic, http3]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://developer.mozilla.org/en-US/docs/Web/API/WebTransport_API
   - https://www.w3.org/TR/webtransport/
@@ -18,6 +18,73 @@ sources:
 ## TL;DR
 
 **WebTransport** is a browser API (with a matching protocol) for low-latency client-server communication over **HTTP/3**, which runs on **QUIC**. One connection carries many independent **streams** (reliable, ordered, no head-of-line blocking between them) and **datagrams** (unreliable, unordered, like UDP). It fills the gap WebSockets leave: WebSockets are one ordered reliable byte stream over TCP, so one lost packet stalls everything behind it. WebTransport is newer, has a more complex server story, and should be chosen only when you actually need streams plus datagrams.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A WebSocket gives a browser one long pipe to a server. Everything you send goes through that single pipe in order, and delivery is guaranteed. That is great for chat. It is bad for something like a multiplayer game that sends a player's position 60 times a second.
+
+Why bad? The pipe runs on TCP, which promises that bytes arrive in order. If one packet is lost on the network, TCP holds back everything after it until the lost one is re-sent. This is **head-of-line blocking**: one stuck item at the front of the queue blocks all the items behind it. For a position update, the old, lost position is useless anyway, but the new ones are stuck waiting for it.
+
+What a game wants is: "send this, and if it gets lost, never mind, the next one is coming". Browsers could not do that with a normal client-server connection. (WebRTC data channels can, but they bring peer-to-peer machinery you do not need for a plain server.)
+
+**WebTransport** is a browser feature that fixes this. It gives you one connection to a server with many independent lanes plus a "throw it, do not wait" mode.
+
+### The picture to keep in your head
+
+A WebSocket is a **single-lane road**. If one car breaks down, everyone behind waits.
+
+WebTransport is a **multi-lane highway** plus a **toss-it-out-the-window** option:
+
+- The highway is one connection built on **QUIC**, a modern transport protocol that runs on top of UDP and has encryption (TLS 1.3) built in. It carries **HTTP/3**, the newest version of HTTP.
+- Each lane is a **stream**: reliable and in order inside that lane. A breakdown in one lane stops only that lane.
+- Tossing things out the window is a **datagram**: one small message, sent once, with no guarantee it arrives and no guarantee of order. Nobody waits for it.
+
+So WebTransport has three building blocks:
+
+| Building block | Guaranteed? | Use |
+| --- | --- | --- |
+| Bidirectional stream | Yes, ordered inside the stream | A request and its answer, a chat channel |
+| Unidirectional stream | Yes, ordered inside the stream | One side pushes something one way (a file, a log batch) |
+| Datagram | No, may be lost or reordered | Game positions, voice samples, cursor movement |
+
+Where the picture breaks: a datagram is small. It must fit in one network packet (roughly 1,200 bytes). Anything bigger has to go on a stream or be cut into pieces by you.
+
+### Step by step: from connection to first messages
+
+1. The browser runs `new WebTransport("https://rt.example.com:4433/game")`.
+2. It opens a QUIC connection to that server. Encryption is set up as part of this (TLS 1.3 is mandatory, so the server needs a certificate).
+3. It sends one special HTTP/3 request called an **extended CONNECT** with the protocol set to `webtransport`.
+4. The server answers `200`. That request now becomes the **session**: the container for everything that follows. Several sessions can share one connection.
+5. `await wt.ready` finishes. You are connected.
+6. You send a datagram: `wt.datagrams.writable.getWriter().write(bytes)`. It goes out once.
+7. You open a stream: `wt.createBidirectionalStream()`, write `hello`, close the writer. The server reads it and can answer on the same stream.
+8. If a packet carrying the datagram is lost, nothing waits. If a packet carrying part of the stream is lost, only that stream pauses until it is re-sent. Other streams carry on.
+
+Check with numbers (illustrative): a game sends a position every 16 ms, round-trip time is 80 ms. A lost TCP packet freezes later updates for at least about 80 ms, which is 5 frames (80 / 16). With datagrams, the lost one is skipped and the next arrives 16 ms later.
+
+### What the API gives you
+
+The browser object has: a `ready` promise (connected) and a `closed` promise, a `datagrams` property for the unreliable messages, methods to create streams, and lists of streams the server opened toward you. It is built on the standard **Streams API** (`ReadableStream` and `WritableStream`), which gives you **back-pressure**: if the receiver is slow, the writer is told to slow down instead of filling memory.
+
+Opening a stream is cheap, so you can use one stream per message or per video frame. You can also cancel a stream if the data is no longer worth sending.
+
+### Where it fits and where it does not
+
+- It is **client to server only**. If you need peer-to-peer or audio and video between browsers, use [[webrtc]].
+- If the server only sends updates to the browser, [[server-sent-events]] is simpler.
+- For ordinary chat, dashboards and notifications, [[websockets-protocol]] is still the usual answer.
+- Server support is thinner: you need an HTTP/3 and QUIC stack (for example Go with `quic-go`, Rust with `wtransport`, Python with `aioquic`). Many load balancers and proxies cannot yet forward it.
+- Some networks block UDP. WebTransport can fall back to HTTP/2, but then you lose datagrams and the lane benefit.
+- Browser support is newer and uneven (see the topic's support notes, as of December 2026). Always feature-detect and keep a WebSocket fallback.
+- There is no automatic reconnect, authentication or message format. You build those yourself.
+
+### How you will use this
+
+- You are building a game, live media, remote desktop, or a high-rate telemetry feed and measured that head-of-line blocking or lost-packet stalls hurt.
+- You read about **Media over QUIC (MoQ)**, which builds live media delivery on WebTransport.
+- You are choosing between WebSocket, SSE, WebRTC and WebTransport: ask "do I need unreliable datagrams or many independent streams?". If not, pick the simpler tool.
 
 ## Core idea
 
@@ -113,10 +180,6 @@ flowchart TD
   F -->|"yes"| G["WebTransport with WebSocket fallback"]
   F -->|"no"| H["WebSocket"]
 ```
-
-## Explained simply
-
-A WebSocket is a single-lane road: if one car breaks down, everyone behind it waits. WebTransport is a multi-lane highway, where each stream is a lane, so a breakdown blocks only its own lane. It also has a "toss it out the window" mode (datagrams), where packages might be lost but nobody waits for them. This matters when freshness beats completeness, like a player's position, where the latest update is the only one that counts.
 
 ## Example
 

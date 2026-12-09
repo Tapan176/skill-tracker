@@ -5,7 +5,7 @@ parent: null
 order: 40
 level: beginner
 tags: [learning, ai-tools, productivity, study]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://academy.claude.com/courses/claude-101
   - https://academy.claude.com/courses/ai-fluency-framework-foundations
@@ -17,6 +17,66 @@ sources:
 ## TL;DR
 
 AI can explain anything instantly, which feels like learning but often is not. Real learning comes from effort: retrieving, explaining and applying ideas, and spacing practice over days. Use AI to create that effort (quiz me, interrogate my explanation, give me a plan, review my attempt) instead of to skip it. Anthropic's free Claude Academy courses give a structured starting point.
+
+## Explained simply
+
+### The problem, before any jargon
+
+AI can explain almost anything, instantly and clearly. That is exactly the trap. When you read a perfect explanation, it feels as if you understand. The next day, or the next time you face a problem without the AI open, the understanding is often gone.
+
+Cognitive science separates two things. **Performance** is what you can do right now, with help. **Learning** is what you can do later, without help. A smooth explanation raises performance and gives you the **illusion of competence**: it felt clear, so you assume you know it. Studies of memory keep finding the same thing: effortful methods beat re-reading. The effort is not a side effect of learning, it is the mechanism.
+
+So the question is not "can AI teach me?" but "can AI make me do the effortful things?" Used that way it is a very good study partner. Used to skip the effort, it feels productive and builds almost nothing. A rule of thumb: if you did not struggle, you probably did not learn.
+
+### The picture to keep in your head
+
+Learning is like going to the gym. Watching someone lift does not build your muscles. An AI that explains everything is an instructor who lifts the weights for you. Use it as a **spotter** instead. The four effortful methods map onto what a spotter does:
+
+- **Retrieval practice**: recalling something from memory, with no notes. The spotter says "you lift it". In study terms, the AI sets questions and you answer before seeing anything.
+- **Self-explanation**: saying why something works in your own words. The spotter watches your form. The AI plays a confused student or a strict examiner and finds the gaps.
+- **Spaced repetition**: revisiting material at growing intervals, just before you would forget. The spotter schedules your next session. You use a flashcard tool such as Anki, with the AI drafting the cards.
+- **Interleaving**: mixing different problem types in one session instead of doing fifty of the same, so you must work out which tool applies.
+
+If you leave the session not tired, you did not train.
+
+### Step by step: a 30-minute session on "HTTP caching"
+
+1. **Minutes 0 to 5, attempt first.** Close the AI. Write everything you know about HTTP caching from memory. This is retrieval, and it also shows you what you do not know.
+2. **Minutes 5 to 10, find the gaps.** Prompt: "Compare my notes to the MDN HTTP caching guide. List gaps. Do not rewrite my notes." The AI points at missing ideas; you do the fixing.
+3. **Minutes 10 to 20, get quizzed.** Prompt: "Ask me 8 questions on Cache-Control, ETag and validation, one at a time, escalating difficulty. Grade each 0 to 3." You answer before seeing any key. Suppose you score 3, 3, 1, 2, 0, 3, 1, 3.
+4. **Minutes 20 to 25, cards from misses only.** Prompt: "Make 10 Anki cards from my missed questions only." You read and edit each card (editing is itself learning) and delete weak ones.
+5. **Minutes 25 to 30, summarise cold.** Write a three-sentence summary without looking. Add a calendar reminder to review in 3 days.
+
+You leave with fixed gaps, cards aimed at the weak spots and a review date.
+
+Spacing is just date arithmetic. With a simple fixed schedule of 1, 3, 7, 14 and 30 days after first learning on 2026-12-08, the reviews fall on 2026-12-09, 2026-12-11, 2026-12-15, 2026-12-22 and 2027-01-07. Tools such as Anki adapt the intervals to how well you recalled each card, which is better, but the fixed list shows the idea.
+
+### Prompts that make you do the work
+
+**Socratic tutor.** Tell the AI not to answer: "Do not give the answer or code until I have tried. Ask one question at a time. If I am stuck for two turns, give a hint, not the solution. After I solve it, summarise what I got right and wrong." Claude Academy's API course shows this with a math-tutor system prompt that turns Claude from solving into guiding.
+
+**Explain-back (the Feynman technique).** Explain the concept in simple words as if teaching a beginner, notice where you stumble, then return to the source. With AI: "I will explain how database indexes work. Play a curious beginner. After my explanation list what I got right, what I got wrong or skipped, and three follow-up questions. Do not teach me yet." You write your explanation first, then compare.
+
+**Practice questions.** Give your notes and ask for ten questions of mixed types (definition, compare, debug this, predict the output, "why") with no answers shown. Have it grade you and name the missing idea. Check the answer key against your source, because generated keys can be wrong.
+
+**Worked examples with fading.** Ask for one fully solved problem, then a similar one with one step blanked, then one with only the problem.
+
+**Roadmaps.** Give goal, current level, weekly hours and deadline, and ask for milestones with one project each. Then pressure-test it: ask what you can skip, cross-check with an official syllabus, and tell it "do not invent URLs; mark each resource as official docs, course, or your suggestion to verify". Re-plan every two weeks from results, not feelings.
+
+**Build, then review.** Write the code yourself first, then ask the AI to review it and explain trade-offs. For an unfamiliar repo: "Walk me through how a request flows from the route to the database. Then quiz me."
+
+### Where to find structured courses
+
+Claude Academy (academy.claude.com) is Anthropic's free learning site. As of December 2026, a sensible order for a software engineer is Claude 101, AI capabilities and limitations, the AI Fluency framework, Claude Code 101, Claude Code in action, then the AI-native SDLC playbook. Catalogues change, so check the site for the current list.
+
+### How to spot real learning versus the illusion
+
+- You can explain it aloud with no notes, and it holds up when someone asks "why?".
+- You can solve a new variant of the problem with the AI switched off.
+- You predict what code will print before you run it.
+- If you can follow an explanation but cannot produce it yourself, that is a **fluency trap**. Go back to retrieval.
+- A good learning prompt makes you produce something (an answer, an explanation, code) before the AI says anything. If the AI speaks first, you are mostly reading.
+- Keep a log of your mistakes and ask the AI to find the pattern, and run a periodic no-AI check. Related: [[ai-interview-prep]], [[ai-research-workflows]].
 
 ## Core idea
 
@@ -135,10 +195,6 @@ flowchart TD
 Self-tests for real understanding: explain it aloud with no notes; solve a new variant with AI off; teach someone; predict what code will print before running it; write the test first. Check for **fluency traps**: you can follow an explanation but cannot produce it.
 
 Also use AI honestly in graded or hiring settings: follow your school's or employer's rules, and never use it covertly in a live interview ([[ai-interview-prep]]). Skills you outsource entirely will atrophy ([[ai-safety-privacy-users]]); the career case for keeping them is in [[career/learning-how-to-learn]].
-
-## Explained simply
-
-Learning is like going to the gym: watching someone lift does not build your muscles. An AI that explains everything is a gym instructor who lifts the weights for you. Use it as a spotter instead: it sets exercises (quiz me), watches your form (review my explanation), adjusts the plan (roadmap) and reminds you when to come back (spaced repetition). If you leave the session not tired, you did not train.
 
 ## Example
 

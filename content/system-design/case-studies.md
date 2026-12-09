@@ -5,7 +5,7 @@ parent: null
 order: 200
 level: intermediate
 tags: [system-design, interview, case-studies]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://github.com/donnemartin/system-design-primer
   - https://dataintensive.net/
@@ -16,6 +16,79 @@ sources:
 ## TL;DR
 
 Every system design interview prompt ("design X") is built from the same small set of **building blocks**: load balancer, cache, database, queue, blob store, CDN, search index, ID generator. Case studies teach you which blocks to pick and why. Use one repeatable framework (requirements, estimates, API, data model, high-level design, deep dives, trade-offs), practise each case until you can draw it in 35 minutes, and notice the patterns that repeat.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A system design interview prompt sounds enormous: "Design a chat app for 500 million users." There is no single right answer, and nobody expects you to know one. People who freeze usually think they must invent something brand new on the spot, or that they must have memorised the exact diagram for this exact product.
+
+Neither is true. Almost every "design X" prompt is built from the same small set of parts, combined under different constraints. A **case study** is practice at the combining: it fixes a product, forces you to make decisions (which database, where does the cache go, what breaks at ten times the load), and teaches you to pick parts for reasons. The goal is a way of thinking you can reuse on a prompt you have never seen.
+
+### The picture to keep in your head
+
+Think of planning a restaurant.
+
+- First you ask who will eat and how many (**requirements** and **estimates**).
+- Then you decide the menu (the **API**: what customers can ask for) and how the pantry is organised (the **data model**).
+- Then you draw the kitchen: stations, the pass, who hands plates to whom (the **high-level design**).
+- Finally you decide how to survive Saturday night: the rush, a broken oven, a missing cook (**scaling, trade-offs and failures**).
+
+The kitchen equipment is the **building blocks**, and there are only a dozen or so kinds:
+
+- **Load balancer**: spreads requests across servers ([[load-balancing]]).
+- **API gateway**: one front door for auth, limits and routing ([[api-gateway-service-discovery]]).
+- **Cache**: a fast copy of hot data to cut latency and database load.
+- **Relational database**: transactions and joins, strong consistency.
+- **Wide-column or key-value store**: huge write throughput, access by key.
+- **Message queue or log**: decouples parts, buffers bursts and retries (Kafka, SQS).
+- **Blob store**: cheap, durable storage for large files ([[storage-blob-and-file]]).
+- **CDN**: serves static files and video from locations near users ([[cdn-and-edge]]).
+- **Search index**: text search, filters, ranking ([[search-and-indexing-at-scale]]).
+- **ID generator**: unique, sortable IDs ([[unique-id-generation]]).
+
+Where the analogy breaks: a restaurant has a fixed menu, but in a design interview the interviewer will change a constraint mid-way ("now we need strong consistency", "100 times the writes") to see whether you understand why each box is there.
+
+### Step by step: a new prompt in two minutes
+
+The prompt: "Design a service that shortens file-share links and expires them after 7 days." Apply the seven-step framework.
+
+1. **Requirements.** Functional (what it does): create a link, redirect, expire after 7 days. Non-functional (how well): redirect p99 (99 percent of requests) under 100 ms, 99.9 percent availability, links must not be guessable. Write down what is out of scope.
+2. **Estimates.** Assume 10 million new links a day. 10,000,000 / 86,400 is about 115 writes per second. If reads outnumber writes 100 to 1, that is about 11,500 reads per second. Storage: 10M links/day x 7 days x 500 bytes = 35 GB of live data. That is tiny.
+3. **API.** Two calls: `POST /links` (returns a short code) and `GET /{code}` (redirects).
+4. **Data model.** Key is the short code, value is the target URL plus expiry time. Access is always by key, so a key-value store fits.
+5. **High-level design.** Client, load balancer, app servers, a cache in front of a key-value store.
+6. **Deep dives.** The two hard parts. Guessability: use random 8-plus-character codes, not sequential numbers. Cleanup: use the store's built-in expiry (DynamoDB TTL or Redis EXPIRE).
+7. **Trade-offs and failures.** What if the cache is empty after a restart? What if one region goes down? What changes at 10x?
+
+Notice what happened. The prompt was new, but the estimates showed that one sharded key-value store plus a cache is enough, and pattern recognition did the rest: this is [[design-url-shortener]] plus a time-to-live.
+
+### Patterns that keep reappearing
+
+A handful of ideas show up across the designs:
+
+- **Cache-aside plus TTL**: read from the cache, fall back to the database on a miss, and let entries expire. Used in the URL shortener and the news feed.
+- **Hash-based sharding**: pick a machine by `hash(key) mod N` or by consistent hashing ([[consistent-hashing]]).
+- **Fanout on write versus on read**: precompute each follower's feed when someone posts, or build it when the follower opens the app ([[design-news-feed]]).
+- **Queue for async work**: accept the request quickly, process it later, retry on failure (notifications, video transcoding).
+- **Idempotency keys**: make retries safe so nothing happens twice ([[idempotency-exactly-once]]).
+- **Token bucket**: a counter that refills over time, used for rate limits ([[design-rate-limiter]]).
+- **Reservation with expiry**: hold a scarce thing temporarily ([[design-ticket-booking]]).
+
+### The choices behind almost every deep dive
+
+- Consistency versus availability and latency. Money and stock want strong consistency. Likes and feeds tolerate being a little stale.
+- Read-heavy versus write-heavy. Read-heavy: cache, replicas, precompute. Write-heavy: partition, append-only logs, batching.
+- Latency versus cost. Precomputing is fast but uses storage.
+- Push versus pull. Who does the work, and when.
+- Simple versus scalable. Start with the simplest design that meets your numbers, and scale the part that breaks.
+
+### How you will use this
+
+- On any new prompt: say the seven steps aloud in order, and spend most of your time on the two hardest components.
+- Study each case in a four-day rhythm: read it and redraw the diagram from memory, redo the estimates, explain the hardest part aloud in five minutes, then redo the whole design in 35 minutes a week later.
+- Never say "use Redis" and stop. Say which structure, what time-to-live, what happens on a miss, and what you give up.
+- Before the end, name failure modes (a dead node, a full queue, a lost region) and what you would change at 10x.
 
 ## Core idea
 
@@ -106,10 +179,6 @@ Almost every deep dive reduces to one of these choices:
 | [[design-payment-system]] | Advanced | Correctness with money | Idempotency, ledger, reconciliation |
 | [[design-typeahead-leaderboard]] | Intermediate | Low-latency ranking structures | Tries, sorted sets, top-K |
 | [[design-ticket-booking]] | Advanced | Contention on scarce inventory | Holds, locks, queues |
-
-## Explained simply
-
-Designing a system is like planning a restaurant. First ask who will eat and how many (requirements and estimates). Then decide the menu (API) and the pantry layout (data model). Then draw the kitchen: stations, passes, who hands plates to whom (high-level design). Finally decide how to survive Saturday night: what if the fryer breaks, what if 300 people arrive at once (deep dives and failure modes). The case studies are 12 different restaurants; once you have planned a few, you notice they all have a pantry, a prep station and a pass, just arranged differently.
 
 ## Example
 

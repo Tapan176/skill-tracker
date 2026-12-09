@@ -5,7 +5,7 @@ parent: scalability-basics
 order: 20
 level: intermediate
 tags: [system-design, cdn, caching, edge]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Caching
   - https://www.rfc-editor.org/rfc/rfc9111
@@ -17,6 +17,65 @@ sources:
 ## TL;DR
 
 A **CDN** (content delivery network) is a global fleet of cache servers (**points of presence**, PoPs) that serve content from near the user, cutting latency and shielding your **origin** server from load. Most CDNs are **pull**: they fetch from origin on first request and cache by a **cache key** according to `Cache-Control` headers. Invalidation is the hard part, solved best with versioned (fingerprinted) URLs. Modern CDNs also run code at the **edge** and deliver video as cached chunks.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Your website runs on one server in Virginia. A user in Sydney opens it. Light in fibre takes roughly 5 ms per 1,000 km one way, and cables are not straight, so a single round trip between Sydney and Virginia costs 200 ms or more before your server has done any work. A page needs several round trips (DNS lookup, TCP connection, TLS handshake, the HTTP request itself), so the page feels slow however fast your code is.
+
+There is a second problem: bandwidth. If a 5 MB image is requested 100 million times, your one server has to send 500 TB, and it will be overwhelmed, and the bandwidth bill will hurt. Distance and load are the two problems a **CDN** (content delivery network) solves.
+
+### The picture to keep in your head
+
+A publisher in one city prints a book, and every reader in the country orders it by post from that city. It is slow, and the warehouse is swamped. A CDN is a chain of local bookshops.
+
+- The **origin** is the publisher's warehouse: your real server or storage bucket, where the original content lives.
+- A **PoP** (point of presence, also called an **edge** server) is a local bookshop: a cache server placed in a city near users, found all around the world.
+- A **pull** CDN works like this: the first time someone in a town asks for a title, the local shop orders it from the warehouse and keeps a copy on the shelf. Everyone after that gets it instantly. (A **push** CDN is when you ship copies to the shops in advance, useful for big, rarely changing files like game patches.)
+- A **cache hit** is "the shop had it". A **cache miss** is "the shop had to order it". The **cache hit ratio** (hits divided by all requests) is the main score; aim for 90 percent or more on static content.
+- An **origin shield** is a regional depot between the shops and the warehouse. When many shops miss at once, they ask the depot, so the warehouse sees one request instead of one per shop.
+
+Users find the nearest shop either through DNS that returns a nearby address, or through **anycast**, where every PoP announces the same IP address and the network routes each user to the closest one.
+
+Where the analogy breaks: books do not change. Web content does, which is why the hardest part of a CDN is knowing when a copy is stale.
+
+### Step by step: one file, three visits
+
+A site serves `/assets/app.3f9a1c.js` with the header `Cache-Control: public, max-age=31536000, immutable`. (`max-age` means any cache may reuse the file for that many seconds, here one year. `immutable` says the file never changes while fresh. `public` allows shared caches such as the CDN.)
+
+1. **Visit 1, Sydney user.** Browser has nothing. It asks the Sydney PoP. The PoP has no copy (miss). It asks the origin shield, which also misses, so it fetches from the origin in Virginia. This one request is slow. The file travels back, and the PoP and shield each keep a copy.
+2. **Visit 2, another Sydney user a minute later.** The Sydney PoP has the file (hit). It replies within a few milliseconds. The origin never hears about it.
+3. **Visit 3, a user in Singapore.** Singapore's PoP misses, but asks the shield, which has the file from step 1. The origin is still untouched.
+4. **You deploy a new version.** The bundler produces `app.7b2e04.js`. The HTML page, which has a short cache time, now points to the new name. Because the filename contains a content hash (a fingerprint), the old URL is never reused and never needs to be purged. That is why this is the best form of **invalidation** (making cached copies go away): change the URL, not the copy.
+
+Now the HTML itself. It changes more often, so give it `Cache-Control: public, max-age=0, s-maxage=60, stale-while-revalidate=600`. `s-maxage` is the CDN's lifetime (60 seconds). `stale-while-revalidate` lets the CDN serve a slightly old copy for up to 10 minutes while it refreshes in the background, so users never wait.
+
+### What counts as "the same request": the cache key
+
+The **cache key** decides when two requests share one cached copy. By default it is host plus path plus query string. This causes trouble: `?utm_source=email` and `?utm_source=ad` request identical content, but create two separate cache entries and wreck the hit ratio. Fix it by ignoring tracking parameters. A `Vary` header or cookies can also split the cache into near-useless pieces, so strip cookies on static routes.
+
+### The headers you choose
+
+- `no-store`: never cache (sensitive data).
+- `private`: only the browser may cache, not the CDN (user-specific data).
+- `no-cache`: store it, but ask the origin whether it changed before reusing.
+- `ETag` and `Last-Modified`: let a cache ask "has this changed?" and get a cheap `304 Not Modified`.
+
+If you must remove something right now, use an explicit **purge** through the CDN API, ideally by tag, which can take from a second to tens of seconds to spread. Purging a hugely popular object can cause a **thundering herd**, where every PoP hits the origin at once. Origin shield and request collapsing (merging simultaneous misses into one fetch) soften that.
+
+### Beyond caching: video and edge code
+
+Video is delivered as many small files. It is converted to several resolutions, each cut into short segments of 2 to 10 seconds, plus a manifest listing them. The player downloads the manifest and then the segments over plain HTTP, switching quality as bandwidth changes. Since segments are ordinary static files, any CDN can cache them.
+
+**Edge computing** runs your code in the PoPs: redirects, A/B tests, token checks before reaching the origin. It is fast only if the data it needs is also nearby (a function in Tokyo that queries a single database in Virginia loses the benefit).
+
+### How you will use this
+
+- Static files: fingerprint the filename, compress, set a one-year immutable cache.
+- Public pages: a short `s-maxage` plus `stale-while-revalidate`.
+- Per-user pages and APIs: `private` or `no-store`, never shared.
+- Slow in far-away regions or a big egress bill: check hit ratio first, then cache keys, then add a shield.
 
 ## Core idea
 
@@ -143,10 +202,6 @@ Large streaming companies go further by placing caching appliances inside ISP ne
 | Public API reads | Good | 1 to 60 s TTL, vary carefully |
 | Per-user pages and APIs | Poor | Cache only fragments, or `private` |
 | Writes (POST, PUT) | Not cached | Still benefits from edge TLS and routing |
-
-## Explained simply
-
-A publisher in one city prints a book and every reader orders it by post from that city: slow and the warehouse is swamped. A CDN is a chain of local bookshops. The first time someone in a town asks for a title, the local shop orders it from the warehouse (pull) and keeps copies on the shelf. Later customers get it instantly. If the publisher prints a new edition with the same cover title, shops may still sell the old one, so the best trick is to give each edition a new ISBN (versioned URL) so nobody asks for the wrong one.
 
 ## Example
 

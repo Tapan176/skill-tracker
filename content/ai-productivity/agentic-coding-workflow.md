@@ -5,7 +5,7 @@ parent: ai-coding-tools-compared
 order: 10
 level: intermediate
 tags: [ai-coding, agents, workflow, claude-code]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://docs.claude.com/en/docs/claude-code/common-workflows
   - https://docs.claude.com/en/docs/claude-code/memory
@@ -18,6 +18,82 @@ sources:
 ## TL;DR
 
 Agents write code fast; the quality comes from your process. Run a loop of **explore, plan, implement, verify**, give the agent durable context (`CLAUDE.md` or `AGENTS.md`), state acceptance criteria, make tests the guardrail, keep diffs small, and use git worktrees to run agents in parallel. Automate repeated steps with hooks, slash commands and skills. You stay the engineer: you specify and review.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A coding agent is a program that reads your code, edits files, runs commands and tests, and keeps going until it thinks the job is done. It is fast and it never gets tired. It is also very literal, and at the start of every session it knows nothing about your project: not your folder layout, not your conventions, not which test command to run.
+
+If you type "add rate limiting per API key" and walk away, the agent will do something. It may invent a new structure that fights your existing one, change fifty files at once, "fix" a failing test by deleting it, and tell you it is done. The code arrives faster than you can judge it. So the quality does not come from the agent. It comes from the process around it: what the agent reads first, what you approve before it writes, and what checks decide whether it is finished.
+
+### The picture to keep in your head
+
+Treat the agent like a fast, literal new hire on day one. You would not say "go build the feature" and leave. You would do this:
+
+1. Have them **read the code first** (**explore**), with no editing allowed.
+2. Ask them to **tell you how they would do it** (**plan**): which files, what risks, which tests. You approve or redirect.
+3. Let them **make small changes** (**implement**), one logical step at a time.
+4. Have them **show proof it works** (**verify**): tests, linter and type checker passing, and then you read the diff yourself.
+
+The rest of the workflow supports those four phases:
+
+- The **team handbook** is a **memory file** in the repo root: `CLAUDE.md` for Claude Code, `AGENTS.md` as an open convention many agents read. It is loaded automatically at the start of each session, so the agent is not starting blind.
+- The **definition of done** is a short **spec** (what to build) with **acceptance criteria** (checks that decide it is finished).
+- A **test** is the objective pass or fail signal the agent can run on its own and iterate against.
+- A **git worktree** is a separate desk: an extra working directory on its own branch that shares the same repository, so two agents do not edit the same files.
+- A **hook** is a turnstile at the door: a shell command that runs automatically at a lifecycle event (for example after every edit) whether or not anyone remembers.
+
+Where it breaks: a human new hire would push back on a vague task. The agent usually just guesses and keeps going.
+
+### Step by step: one feature, start to finish
+
+Scenario: your web API needs a per-API-key rate limit. You use a terminal agent.
+
+1. **Handbook check.** `CLAUDE.md` already says: run one test with `pnpm test --run`, lint with `pnpm lint`, routes live in `src/routes`, middleware in `src/middleware`, never edit generated files.
+2. **Explore.** You say: "Explore only. Where is rate limiting implemented and how are limits configured? Do not edit files." The agent reads and reports: `src/middleware/rateLimit.ts`, configured by `config/limits.yaml`.
+3. **Plan.** You say: "Plan adding a per-API-key limit. List files to touch, tests to add, risks." It answers with three files, four tests and one risk (too many Redis keys). You read it like a design. Rejecting a bad plan costs seconds; rejecting a bad diff costs minutes.
+4. **Write the checks first.** You give acceptance criteria and ask for failing tests only: "Write failing tests, then stop and show me." Four tests fail, as they should. You read them yourself, because tests are what you will trust later.
+5. **Implement.** "Implement until the tests pass. Run `pnpm test --run` and `pnpm lint`." The agent edits, runs, sees all four pass, lint clean.
+6. **Review and commit.** You read the diff (including any change to test files), then commit. One concern, tests included, about ten minutes to review. If the plan had turned out wrong at step 5, you would go back to explore, not keep patching.
+
+For a bug, flip step 4: first have the agent write a test that reproduces the bug and fails, then fix it. Never let it weaken a test to get green; say so explicitly and watch the test-file diffs.
+
+### What goes in the handbook
+
+The memory file should hold only what the agent cannot guess:
+
+- Commands: install, build, run one test, run all tests, lint, typecheck.
+- A five to ten line map of the architecture.
+- Conventions that differ from defaults (error handling, logging, naming).
+- Hard rules: do not edit generated files, never run destructive commands, always add a test for a bug fix.
+- Gotchas: flaky tests, required environment variable names (never the values).
+
+Keep it under about 100 lines and review it like code. When the agent makes the same mistake twice, add a rule. Long sessions also degrade, so start a new session per task and keep plans in a file such as `PLAN.md` so they survive. See [[context-projects-memory]].
+
+### Running several agents at once
+
+Worktrees let you run agents in parallel:
+
+```bash
+git worktree add ../app-feature-a -b feature-a
+git worktree add ../app-bugfix-b -b bugfix-b
+```
+
+Each directory is its own branch, each gets its own agent. The tasks must touch different files, each needs its own dependency install, and ports and databases must not collide. You are the integrator: review and merge each branch separately.
+
+### Instructions versus hooks
+
+The memory file is advice, and a model can forget advice when a task gets long. A hook is code, so it runs every time. Use hooks for things that must never be skipped (run the formatter after each edit, block writes to `.env`). Other building blocks: a **slash command** is a saved prompt you invoke by name, a **skill** is a packaged procedure the agent loads when relevant, a **subagent** is a separate agent with its own context for a sub-task that returns a summary, and an **MCP server** connects an outside tool or data source.
+
+### How to spot it
+
+- The agent's diff touches files you did not expect: you skipped explore or plan.
+- A pull request is thousands of lines: the task was too big. Slice by behaviour.
+- Tests went green suspiciously: check whether tests were edited, mocked away or special-cased.
+- The agent repeats a mistake across sessions: it belongs in the memory file, or in a hook.
+- The agent cannot tell if it succeeded: you gave it no command to run. Provide one.
+- Permissions: keep approval on for unfamiliar repos, allow-list safe commands such as test and lint, use a sandbox for autonomous runs, and never hand over production credentials.
 
 ## Core idea
 
@@ -125,10 +201,6 @@ Agents ask permission before risky actions by default. Tighten or loosen deliber
 ### Managing context
 
 Long sessions degrade. Use `/clear` or a new session per task, compact or summarise when needed, store plans and decisions in files, and delegate heavy reading to subagents so the main context stays clean ([[ai-engineering/agent-memory-context]]).
-
-## Explained simply
-
-Treat the agent like a fast, literal new hire. On day one you would not say "go build the feature". You would have them read the code first (explore), tell you how they would do it (plan), make small changes (implement) and show that the tests pass (verify). You would give them a team handbook (`CLAUDE.md`), a clear definition of done (acceptance criteria), and a separate desk for each new hire so they do not edit the same file (worktrees). Automatic checks that always run (hooks) are the building's turnstiles: nobody has to remember them.
 
 ## Example
 

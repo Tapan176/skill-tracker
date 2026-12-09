@@ -5,7 +5,7 @@ parent: prompting-everyday-work
 order: 10
 level: beginner
 tags: [context, ai-tools, productivity]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://academy.claude.com/courses/claude-101/introduction-to-projects
   - https://academy.claude.com/tutorials/getting-started-with-claude
@@ -16,6 +16,71 @@ sources:
 ## TL;DR
 
 A model only knows its training data plus whatever sits in its **context window** right now. Everything else (your codebase, your team's conventions, your preferences) must be supplied. Tools give you layers of standing context: custom instructions and styles, **projects** with knowledge files, **memory**, attached files and repo access. Give the right context, keep it clean, and never share what policy or common sense forbids.
+
+## Explained simply
+
+### The problem, before any jargon
+
+An AI model knows two things: what it learned during training, and whatever is in front of it right now, in its **context window** (the text it can see at once: your messages, its replies, attached files and tool results). It does not know your codebase, your team's conventions, your preferences or what you decided last week. Between separate conversations it remembers nothing, unless a feature stores something for it.
+
+When a fact is missing, the model does not say "I cannot see that". It guesses, and a confident guess is a **hallucination**. So "give the AI the right context" is the main way to improve results. The second half of the lesson is just as important: too much or stale context also hurts. Irrelevant files distract the model, cost more, and make quality drop as the window fills with noise (sometimes called **context rot**).
+
+### The picture to keep in your head
+
+Imagine you are briefing a consultant who has no memory between meetings. Each tool feature maps onto something you would do:
+
+- **Custom instructions** are the sticky note on their desk about you: "backend engineer, assume I know the basics, lead with the answer". It applies to every meeting.
+- A **project** is a folder you hand them for one client: standing instructions plus **knowledge files** (README, API spec, schema, decision records). Every chat inside the project starts with that folder open.
+- **Memory** is the notebook they keep about you across meetings. You can read it and tear pages out of it. Stale pages (an old employer, a retired project) quietly distort answers, so review it.
+- An **attachment** is a document you slide across the table for this meeting only.
+- **Repo files** such as `CLAUDE.md` or `AGENTS.md` are the project folder for coding tools: build commands, architecture map, rules, loaded every session.
+
+Context hygiene is the habit of not burying the consultant under a hundred irrelevant documents, and of starting a new meeting when the subject changes.
+
+### Step by step: setting up a project and using it
+
+Scenario: you work on a payments service (Python 3.12, FastAPI, Postgres 16) and want accurate answers about it.
+
+1. **Create a project** named `payments-service`.
+2. **Add knowledge files**: `README.md`, `openapi.yaml`, `schema.sql` and `ADR-012-idempotency.md` (a decision record, dated).
+3. **Write short project instructions:** "Answer using the attached files and cite the file name. If the files do not cover it, say so before using general knowledge. Never invent endpoints. When proposing schema changes, include a reversible migration."
+4. **Open a new chat inside the project** and ask: "Why does POST /refunds need an Idempotency-Key, and what happens on a replay?"
+5. **The result:** an answer that cites `ADR-012-idempotency.md` and `openapi.yaml`, not a generic essay about idempotency, because the facts were in the window.
+6. **Later, the chat gets long and muddled.** Ask: "Summarise this conversation as goal, decisions and why, constraints, open questions and current code state, under 300 words." Paste that summary as the first message of a fresh chat. Now the window holds only what matters.
+
+Where the files are bigger than the window, many apps switch to **retrieval**: they search the files and insert only the relevant parts. That is why naming a specific file or section gets better answers than a vague question ([[ai-engineering/rag]]).
+
+### Ways to put things in the window
+
+- **Paste text**: exact, good for logs and short snippets. Quote the error, do not describe it ("it errors out" tells the model nothing).
+- **Upload a file** (PDF, CSV, image): good for documents and screenshots; scanned PDFs may parse badly.
+- **Repo access in a coding agent**: the agent searches and reads files itself. Watch out: it can also read secrets in the tree, so exclude `.env` files with ignore rules and permissions.
+- **Connectors or MCP tools**: live data from Drive, Jira or GitHub. Their permissions are broad ([[ai-safety-privacy-users]]).
+- **Web search**: current facts, with variable source quality.
+
+A good repo instruction file is short (tens of lines): commands (install, test, lint), a small architecture map, conventions and a "do not" list (do not edit generated files, do not read `.env*`). A bloated file costs tokens every session and its important rules get lost ([[agentic-coding-workflow]]).
+
+### Context hygiene, in seven habits
+
+1. One task per chat. Start fresh when the topic changes.
+2. Summarise and restart when a chat gets long.
+3. Put stable facts in standing context and volatile facts in the message.
+4. Quote, do not describe.
+5. Delimit inputs with headings or tags so instructions and data do not blur.
+6. Prune and date knowledge files. An outdated doc produces confident wrong answers.
+7. State precedence: "If the file and my message disagree, trust my message." Conflicting instructions across account, project and message make results unpredictable.
+
+### What not to share
+
+Share the minimum needed. Never paste passwords, API keys, private keys, tokens or session cookies. Do not paste customer personal data, health or financial identifiers, confidential code or documents your employer has not approved for the tool, or anything under an NDA. Use placeholders such as `$API_KEY` and `customer_123`. Check whether your plan uses chats for training and what the retention is. Names and exact features differ across Claude, ChatGPT and Gemini and change often, so check the current help pages.
+
+### How to spot it
+
+- The answers are generic about your code: the model cannot see it. Supply files, errors and conventions.
+- It confidently mentions things from an old project: check memory and stale knowledge files.
+- A new chat knows nothing about yesterday: nothing stored it. Use a project or memory, or paste a summary.
+- Quality drops late in a long chat: start fresh with a summary.
+- You uploaded 40 files "just in case" and answers got vaguer: add only what answers the question.
 
 ## Core idea
 
@@ -100,10 +165,6 @@ Hygiene means keeping the window small and relevant.
 ### What not to share
 
 Share the minimum needed. Do not paste: passwords, API keys, private keys, tokens, session cookies; customer personal data or health, financial and government identifiers; confidential source code or documents your employer has not approved for the tool; unreleased financials; anything covered by an NDA or regulation unless your organisation has an approved, contractually protected deployment. Replace real values with placeholders (`$API_KEY`, `customer_123`). Check whether your plan uses chats for training and what retention applies. More in [[ai-safety-privacy-users]].
-
-## Explained simply
-
-Imagine briefing a consultant who has no memory between meetings. Custom instructions are the sticky note on their desk about you. A project is a folder you hand them for one client. Memory is the notebook they keep about you, which you can read and tear pages out of. An attachment is a document you slide across the table for this meeting only. Context hygiene is not burying them under a hundred irrelevant documents and starting a new meeting when the subject changes.
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: null
 order: 60
 level: beginner
 tags: [clean-code, refactoring, design]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://refactoring.guru/refactoring/catalog
   - https://refactoring.guru/refactoring/smells
@@ -17,6 +17,88 @@ sources:
 ## TL;DR
 
 **Clean code** is code that a teammate can read, understand and change safely without asking you what it does. **Refactoring** is changing the internal structure of code without changing its observable behaviour, done in tiny steps protected by tests. Good names, small focused functions, and spotting **code smells** (symptoms of deeper design trouble) get you most of the way. DRY, KISS and YAGNI are heuristics, not laws.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Writing code is a small part of a programmer's life. Most of the time goes into reading existing code and changing it: fixing a bug, adding a rule, working out why something behaves oddly. If the code is confusing, every one of those jobs takes longer and carries more risk, because you might break something you did not understand.
+
+**Clean code** means code that a teammate (or you, six months later) can read, understand and change safely without asking the author what it does.
+
+**Refactoring** means improving the internal structure of code *without changing what it does from the outside*. You are not adding features. You are making the code easier to work with, one small step at a time, with tests to prove nothing broke.
+
+### The picture to keep in your head
+
+Think of a working **kitchen**.
+
+- **Names** are the labels on the jars. A jar labelled `d` is a mystery; one labelled `elapsedDays` tells you what is inside.
+- **Small functions** are one tool per job: a peeler peels, a knife cuts. A single gadget that peels, cuts and boils is hard to use and hard to clean.
+- **Comments that explain why** are the note on the recipe: "rest the dough 30 minutes because it shrinks otherwise". A comment that says "add flour" next to the step "add flour" is noise.
+- A **code smell** is the smell of old milk. It is not an illness yet, but it tells you to look. (The term is from Kent Beck and Martin Fowler.) Examples: a very long function, the same block copy-pasted, five-plus parameters.
+- **Refactoring** is tidying the kitchen while the restaurant stays open: one drawer at a time, checking after each drawer that the stove still lights. The stove check is your **tests**.
+
+Where the picture breaks: a messy kitchen is obvious at a glance. Messy code often looks fine until you try to change it.
+
+### Step by step: refactor one small function
+
+Start with this (it works, but it is hard to read):
+
+```ts
+function proc(o: any) {
+  let t = 0;
+  for (let i = 0; i < o.items.length; i++) {
+    t += o.items[i].p * o.items[i].q;
+  }
+  if (o.cust.type == 2) { t = t * 0.9; }
+  if (t > 1000) { t = t - 50; }
+  return t;
+}
+```
+
+Take a test case first. An order with items (price 600, quantity 2) and (price 100, quantity 1), customer type 2:
+
+- subtotal: 600 x 2 + 100 x 1 = 1300
+- type 2 gets 10% off: 1300 x 0.9 = 1170
+- above 1000, so minus 50: 1120
+
+The expected answer is **1120**. Write that as a test. Now change the code in tiny steps, re-running the test after each:
+
+1. **Rename.** `proc` becomes `orderTotal`, `t` becomes `total`, `p` becomes `price`, `q` becomes `quantity`. Run the test: 1120.
+2. **Replace magic numbers with named constants.** `0.9` becomes `1 - PREMIUM_DISCOUNT` with `PREMIUM_DISCOUNT = 0.1`; `1000` becomes `BULK_THRESHOLD`; `50` becomes `BULK_REBATE`. Also replace `type == 2` with `tier === "premium"`. Run the test: 1120.
+3. **Extract functions.** `subtotal(items)`, `applyTierDiscount(amount, customer)`, `applyBulkRebate(amount)`. Now `orderTotal` reads like a sentence: take the subtotal, apply the tier discount, apply the bulk rebate. Run the test: 1120.
+
+If any step turns the test red, undo that step and try a smaller one. Commit after each green step. Do not add a new feature in the same commit.
+
+### The common smells in one sentence each
+
+- **Long function**: you scroll or need section comments. Cut it into named pieces (Extract Function).
+- **Long parameter list**: more than about three. Bundle related values into one object.
+- **Duplicated code**: the same logic pasted in several places. Extract it (but see DRY below).
+- **Feature envy**: a method uses another object's data more than its own. Move it there.
+- **Primitive obsession**: plain strings and numbers for money or emails. Make small types for them.
+- **Repeated `switch` on a type**: replace with polymorphism, so adding a new type means adding a class, not editing every switch.
+- **Dead code and magic numbers**: delete the first, name the second.
+
+### The slogans, and why not to obey them blindly
+
+- **DRY** (Don't Repeat Yourself): each piece of *knowledge* should live in one place. It is about duplicated rules, not similar-looking text. Two blocks that look the same but change for different reasons should stay separate. A handy habit is the **rule of three**: tolerate copying twice, abstract on the third time, when the real pattern is visible.
+- **KISS** (Keep It Simple): pick the design with the fewest moving parts that solves the problem.
+- **YAGNI** (You Aren't Gonna Need It): do not build flexibility for imagined future needs. You usually guess wrong, and you pay to maintain it. This does not mean "write messy code".
+
+These sometimes pull against each other (DRY adds an abstraction, YAGNI says wait). They are heuristics, not laws.
+
+### Before you refactor
+
+You can only claim "behaviour did not change" if something checks it. If there are no tests, first write **characterization tests**: tests that record what the code does *today*, even if you do not love it. Then refactor. Do not refactor code you are about to delete, and keep each change small enough to review.
+
+### How you will use this
+
+- Naming: ask "would a stranger understand this name?" Use the business's words (`invoice`, not `bill` in one file and `receipt` in another).
+- Code review: look for functions you cannot summarise without "and", boolean flag arguments like `render(true)`, and deep nesting (flatten it with early returns).
+- Before a feature: spend a short, separate commit tidying the area you are about to touch.
+- Warning sign to stop: your "refactor" changed behaviour, or you cannot say how you would know. Go back and write the test.
+- Related reading: [[solid-principles]], [[testing-strategy]], [[oop-principles]].
 
 ## Core idea
 
@@ -124,10 +206,6 @@ flowchart LR
 ### When not to refactor
 
 Without tests you cannot be sure behaviour is preserved, so first add **characterization tests** that pin down current behaviour (see [[testing-strategy]]). Do not refactor code you are about to delete, and do not start a refactor right before a release. Keep the change set small enough to review.
-
-## Explained simply
-
-Think of a kitchen. A clean kitchen has labelled jars (names), one tool per job (small functions), and a recipe that says why you rest the dough rather than "rest dough" next to every step (comments explaining why). Smells are the smell of old milk: not yet an illness, but a sign something needs attention. Refactoring is tidying the kitchen while service continues, one drawer at a time, and checking after each drawer that the stove still works (tests).
 
 ## Example
 
