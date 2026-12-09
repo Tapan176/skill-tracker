@@ -5,7 +5,7 @@ parent: null
 order: 40
 level: intermediate
 tags: [messaging, aws, amazon-mq, activemq, rabbitmq]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://docs.aws.amazon.com/amazon-mq/latest/developer-guide/welcome.html
   - https://docs.aws.amazon.com/amazon-mq/latest/developer-guide/amazon-mq-broker-architecture.html
@@ -108,6 +108,22 @@ flowchart TD
 5. Load-test: managed brokers have connection and throughput limits that depend on instance size.
 
 Once migrated, many teams gradually move edge flows to SQS/SNS or EventBridge and keep Amazon MQ only for the protocol-bound core ([[sns-eventbridge]]).
+
+### ActiveMQ destination and broker kinds
+
+Amazon MQ runs **ActiveMQ Classic** (not Artemis, the newer sibling engine, which is not offered). Inside it you choose among destination kinds, which map to the messaging models in [[messaging-fundamentals]]:
+
+- **Queue**: point-to-point; each message goes to one of the competing consumers. Example: `queue://orders`.
+- **Topic**: publish/subscribe; every active subscriber gets a copy. Non-durable subscribers miss messages sent while offline; **durable subscriptions** keep them.
+- **Virtual topic**: publishers write to `VirtualTopic.Orders`, and each consuming application reads its own queue `Consumer.A.VirtualTopic.Orders`. Gives pub/sub fan-out with per-consumer load balancing and persistence; the usual choice for clustered consumers.
+- **Composite destination**: one send delivered to several named destinations at once.
+
+| Kind | Delivery | Consumers scale by | Use |
+| --- | --- | --- | --- |
+| Queue | One consumer per message | Adding consumers | Work distribution |
+| Topic | All live subscribers | Not safely (duplicates) | Broadcast, ephemeral |
+| Durable topic subscription | All, including offline ones | Single subscriber per name | Must not miss events |
+| Virtual topic | One queue per application | Consumers per queue | Fan-out to multiple apps |
 
 ## Explained simply
 

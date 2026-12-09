@@ -5,7 +5,7 @@ parent: null
 order: 30
 level: beginner
 tags: [system-design, scalability, availability]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://sre.google/sre-book/service-level-objectives/
   - https://12factor.net/processes
@@ -156,6 +156,31 @@ Each extra nine costs roughly an order of magnitude more effort and money. Choos
 - **Denormalisation** and precomputation: trade write cost and storage for cheap reads.
 - **Backpressure and load shedding**: reject or queue excess work to protect the system (see [[backend/resilience-patterns]]).
 - **Autoscaling**: add or remove stateless instances from metrics like CPU or queue depth, with cooldowns to avoid flapping.
+
+### Types of scaling: the scale cube and elasticity
+
+Beyond "up versus out", there are several distinct ways to scale. The **AKF scale cube** names three axes you can combine:
+
+| Axis | Name | What it does | Example | Cost |
+| --- | --- | --- | --- | --- |
+| X | **Horizontal duplication** | Run identical clones behind a load balancer | 20 copies of the same stateless API | Cheap, but does not help with data size |
+| Y | **Functional decomposition** | Split by function or service | Separate auth, search and checkout services | Operational and team complexity |
+| Z | **Data partitioning** | Each instance owns a slice of the data | Users A to M on shard 1, N to Z on shard 2 ([[sharding-partitioning]]) | Cross-shard queries, resharding |
+
+There is also **diagonal scaling**: scale up a node until it is no longer cost-effective, then scale out. Databases often follow it (big primary, then replicas, then shards).
+
+Scaling can also be classified by what grows: **load scalability** (more requests), **data scalability** (more stored bytes), **geographic scalability** (users in more regions, see [[cdn-and-edge]]) and **organisational scalability** (more teams working without blocking each other).
+
+Autoscaling policies come in several kinds:
+
+| Policy | Trigger | Good for | Weakness |
+| --- | --- | --- | --- |
+| **Reactive (metric based)** | CPU, queue depth, requests per instance crossing a threshold | Unpredictable traffic | Lags behind spikes by the instance boot time |
+| **Scheduled** | Clock (scale up at 08:00, down at 22:00) | Known daily or weekly patterns | Useless for surprises |
+| **Predictive** | Forecast from history | Recurring but ramping traffic | Needs history, can mis-forecast |
+| **Manual / pre-warmed** | Operator action before a launch | Big events (sales, broadcasts) | Human error, costs while idle |
+
+Redundancy for failover also has temperatures: **hot standby** (running and in sync, takes over in seconds), **warm standby** (running but lagging or scaled down, takes minutes) and **cold standby** (provisioned from backups on demand, takes hours but costs least).
 
 ## Explained simply
 

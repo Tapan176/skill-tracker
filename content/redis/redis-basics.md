@@ -5,7 +5,7 @@ parent: null
 order: 10
 level: beginner
 tags: [redis, in-memory, valkey, fundamentals]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://redis.io/docs/latest/develop/get-started/
   - https://redis.io/docs/latest/develop/reference/protocol-spec/
@@ -134,6 +134,19 @@ Because the protocol is request/response, a naive client pays one **network roun
 - In **May 2025**, Redis 8 added **AGPLv3** as a third license option, so Redis 8 is again available under an OSI-approved license (alongside RSALv2 and SSPLv1). Redis 8 also folded formerly separate modules (JSON, search, time series, probabilistic structures) into the core distribution.
 
 For learning purposes the core commands are identical on Redis 7.x/8 and Valkey 7.2/8. They diverge in newer features, so when you pick a managed service or a Docker image, check which engine and version you actually get. AWS ElastiCache, for example, offers both Redis OSS and Valkey engines.
+
+### Deployment topologies
+
+Redis can run in four shapes. Pick the simplest that meets your availability and size needs.
+
+| Topology | What it is | Failover | Scales | Use when |
+| --- | --- | --- | --- | --- |
+| **Standalone** | One instance | None; restart or restore | Vertical only | Dev, cache you can rebuild |
+| **Primary-replica** | One writer, async copies for reads and backup | Manual promotion | Reads | Read-heavy, simple HA by hand |
+| **Sentinel** | Replication plus monitors that elect a new primary | Automatic | Reads | One dataset that fits one machine, needs HA |
+| **Cluster** | Keys sharded over 16384 hash slots across primaries, each with replicas | Automatic per shard | Reads and writes, memory | Dataset or throughput beyond one node |
+
+Managed services (ElastiCache, Azure Cache, Redis Cloud, Memorystore) offer these same modes. Details: [[redis-replication-sentinel]] and [[redis-cluster]].
 
 ## Explained simply
 

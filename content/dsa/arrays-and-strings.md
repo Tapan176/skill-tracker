@@ -5,7 +5,7 @@ parent: null
 order: 30
 level: beginner
 tags: [dsa, arrays, strings, matrix]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://docs.python.org/3/tutorial/datastructures.html
   - https://wiki.python.org/moin/TimeComplexity
@@ -75,6 +75,32 @@ Common traversals:
 - **Spiral:** maintain four boundaries `top, bottom, left, right`, walk the edge, shrink the boundary.
 - **Diagonals:** cells on the same diagonal share `r - c`; on the same anti-diagonal they share `r + c`.
 - **Rotate 90 degrees clockwise in place:** transpose (swap `m[i][j]` with `m[j][i]`), then reverse each row.
+
+### Kinds of arrays and string representations
+
+"Array" covers several variants; name the one you mean.
+
+| Kind | What it is | Example | Use when |
+| --- | --- | --- | --- |
+| Static (fixed) array | length fixed at creation, contiguous | C `int a[10]`, Java `int[]` | size known, tight memory |
+| Dynamic array | growable buffer with length and capacity | Python `list`, Java `ArrayList`, C++ `vector` | default choice, unknown size |
+| Multi-dimensional array | one flat block indexed by `r * cols + c` | NumPy `ndarray` | dense grids, images |
+| Jagged array | array of arrays with different row lengths | Java `int[3][]` | triangular or ragged data |
+| Sparse array | stores only non-default entries, usually in a hash map | `{index: value}` | mostly zeros, huge index range |
+| Circular (ring) buffer | fixed array with wrapping head and tail | `buf[(head + i) % cap]` | queues, streaming windows |
+| Bit array (bitset) | one bit per flag, packed into words | Python `int` as bitmask, C++ `bitset` | many booleans, sieve, subsets |
+| Parallel arrays | several arrays sharing one index | `names[i]`, `ages[i]` | cache-friendly columns |
+
+String representations differ too:
+
+- **ASCII / single-byte**: one byte per character, `s[i]` is O(1). Fine for lowercase-letter problems (use a 26-slot count array).
+- **UTF-8**: variable 1 to 4 bytes per code point, so byte index and character index differ (Go strings, Rust `str`).
+- **UTF-16**: 2 or 4 bytes per code point (JavaScript, Java); characters outside the basic plane use two code units (a surrogate pair).
+- **UTF-32 / code point arrays**: fixed 4 bytes, O(1) indexing, memory heavy (Python picks 1, 2 or 4 bytes per character internally).
+- **Rope**: a balanced tree of string chunks giving O(log n) concatenation and insertion in the middle; used by text editors.
+- **Mutable builders** (`StringBuilder`, list of characters): for repeated edits, then convert once.
+
+Example: `len("héllo")` is 5 in Python (code points) but 6 in Go (bytes). Choose a plain array for fixed dense data, a dynamic array by default, a bitset for flag sets, and a hash map for sparse data.
 
 ## Explained simply
 

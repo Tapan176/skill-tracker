@@ -5,7 +5,7 @@ parent: null
 order: 10
 level: beginner
 tags: [networking, osi, tcp-ip, fundamentals]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.rfc-editor.org/rfc/rfc1122
   - https://www.rfc-editor.org/rfc/rfc1958
@@ -114,6 +114,31 @@ The "layer" labels for load balancers come directly from this table; see [[proxi
 ### Peers talk "horizontally", data moves "vertically"
 
 Logically, the HTTP client talks to the HTTP server, the TCP stack to the TCP stack, IP to IP. Physically, every message goes down the sender's stack, across links, and up the receiver's stack. Routers in the middle only go up to layer 3 and back down. This is the **end-to-end principle** (RFC 1958 and Saltzer, Reed, Clark): put intelligence such as reliability at the endpoints; keep the network core simple and fast.
+
+### Kinds of networks, topologies and switching
+
+Networks are classified by **scope**, by **shape** and by how they carry data.
+
+| Scope | Name | Reach | Example |
+| --- | --- | --- | --- |
+| PAN | Personal area network | A few metres | Bluetooth earbuds |
+| LAN | Local area network | Room, building, campus | Office Ethernet and Wi-Fi |
+| MAN | Metropolitan area network | City | City-wide fibre ring |
+| WAN | Wide area network | Countries and continents | ISP backbone, the internet, corporate MPLS or SD-WAN |
+| SAN | Storage area network | Data centre | Fibre Channel or iSCSI to disk arrays |
+
+| Topology | Shape | Trade-off |
+| --- | --- | --- |
+| **Bus** | All hosts on one shared cable | Cheap, one fault or collision domain (historic) |
+| **Star** | Every host to a central switch | Standard today; the switch is a single point of failure |
+| **Ring** | Each host to two neighbours | Predictable, but one break hurts (Token Ring, FDDI, historic) |
+| **Mesh** (full or partial) | Many direct links | Resilient but costly; the internet core is a partial mesh |
+| **Tree / hierarchical** | Core, distribution, access layers | Office campus design |
+| **Leaf-spine** | Every leaf connects to every spine | Data centres: uniform hop count, easy to scale ([[ethernet-arp-switching]]) |
+
+**Switching methods**: **circuit switching** reserves a dedicated path for the whole call (old telephone network, predictable but wasteful when idle); **packet switching** splits data into independently routed packets that share links (the internet, efficient but variable delay and loss). **Virtual circuits** (MPLS, ATM) sit in between: a path is set up, but the capacity is still shared.
+
+**Transport protocols at layer 4** are another family worth recognising: **TCP** (reliable ordered stream, see [[tcp]]), **UDP** (unreliable datagrams, low overhead; DNS, VoIP, games), **QUIC** (reliable multiplexed streams over UDP with built-in TLS; HTTP/3) and **SCTP** (message-oriented, multi-stream, multi-homed; telecom signalling and WebRTC data channels).
 
 ## Explained simply
 

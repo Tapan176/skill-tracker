@@ -5,7 +5,7 @@ parent: null
 order: 80
 level: beginner
 tags: [dsa, sorting, divide-and-conquer]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://docs.python.org/3/howto/sorting.html
   - https://github.com/python/cpython/blob/main/Objects/listsort.txt
@@ -117,6 +117,32 @@ Any comparison sort can be modelled as a binary decision tree in which each leaf
 - **Go**: `sort.Slice` is not stable; `sort.SliceStable` is. `slices.Sort` uses pattern-defeating quicksort.
 
 Rule of thumb: use the built-in unless the problem is *about* sorting. In interviews, state its complexity (O(n log n)) and whether its stability matters.
+
+### More sorts and how to classify them
+
+Sorts can be grouped along several axes, which is useful when an interviewer asks "which sort would you use here?".
+
+- **Comparison vs non-comparison**: comparison sorts (merge, quick, heap, insertion, shell) are bounded by O(n log n); counting, radix and bucket exploit key structure.
+- **Internal vs external**: internal sorts fit in memory; **external** sorts (external merge sort) sort chunks, spill them to disk, and k-way merge.
+- **Stable vs unstable**, **in-place vs not**, **adaptive vs not** (see vocabulary above).
+- **Online vs offline**: insertion sort is online (it can sort a stream as items arrive); most others need all the data first.
+
+Extra algorithms worth knowing:
+
+| Sort | Idea | Time | Stable | When |
+| --- | --- | --- | --- | --- |
+| Shell sort | insertion sort over shrinking gaps (n/2, n/4, ... 1) | about O(n^1.3) to O(n^2) by gap sequence | No | medium arrays, embedded code, no recursion |
+| Cocktail (bidirectional bubble) | bubble pass forward then backward | O(n^2) | Yes | teaching |
+| Gnome / comb sort | swap-based; comb uses a shrinking gap ratio of about 1.3 | O(n^2), comb about O(n log n) average | Gnome yes, comb no | simplicity |
+| Tree sort | insert into a BST, read inorder | O(n log n) average, O(n^2) worst | Yes (with care) | streaming with ordered output |
+| Bucket sort | spread values into ranges, sort each bucket | O(n) expected, uniform data | Yes | floats in [0, 1) |
+| MSD radix sort | sort by the most significant digit first, recurse into groups | O(d * n) | Yes | variable-length strings |
+| LSD radix sort | least significant digit first, stable passes | O(d * (n + b)) | Yes | fixed-width integers |
+| Timsort | find runs, merge with insertion sort for short runs | O(n) best, O(n log n) worst | Yes | real-world, partly sorted data |
+| Introsort | quicksort that falls back to heapsort | O(n log n) worst | No | C++ `std::sort` |
+| Bogo sort | shuffle until sorted | O(n * n!) expected | No | a joke; never use |
+
+Example: shell sort on `[9, 8, 3, 7, 5, 6, 4, 1]` with gap 4 first compares 9 with 5 and 8 with 6, moving small values far in one swap, so the final gap-1 insertion pass has little left to do. Choose by data: nearly sorted gives insertion or Timsort, small integer range gives counting, uniform floats gives bucket, huge data on disk gives external merge sort, and anything else the built-in.
 
 ## Explained simply
 

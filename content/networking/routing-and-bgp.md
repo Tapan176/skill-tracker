@@ -5,7 +5,7 @@ parent: ip-addressing-subnetting
 order: 20
 level: intermediate
 tags: [networking, routing, bgp, ospf, anycast]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.rfc-editor.org/rfc/rfc4271
   - https://www.rfc-editor.org/rfc/rfc2328
@@ -120,6 +120,27 @@ Defences: **RPKI** with **ROAs** (route origin authorisations: a signed statemen
 ### Putting it together on the way out
 
 A packet from your laptop reaches your ISP's router (default route), then goes through the ISP's IGP to its border router, across eBGP-learned paths between ASes (each AS forwards to the next hop of its best BGP route), into the destination AS, through its IGP to the server's subnet, and finally ARP finds the server's MAC. `traceroute` shows these hops.
+
+### Routing types and protocol families compared
+
+Routing can be classified by **who builds the table**, by **how routers learn**, and by **scope**:
+
+| Kind | Examples | Notes |
+| --- | --- | --- |
+| **Static** | Admin-entered routes, `0.0.0.0/0` default route | Predictable, no protocol overhead, no automatic failover |
+| **Default** | "Anything unknown goes to the ISP" | Typical for edge and stub networks |
+| **Dynamic** | RIP, OSPF, IS-IS, EIGRP, BGP | Adapts to failures, costs CPU and configuration |
+| **Policy-based** | Route by source or application rather than destination | Multi-ISP selection, traffic steering |
+| **Multicast and anycast** | PIM, BGP anycast | Replicate or pick nearest |
+
+| Family | Example | What a router knows | Metric | Convergence | Scale |
+| --- | --- | --- | --- | --- | --- |
+| **Distance vector** | RIP (hop count, max 15) | Only neighbours' summaries | Hops | Slow, count-to-infinity risk | Small |
+| **Link state** | OSPF, IS-IS | Full topology map | Cost (bandwidth) | Fast | One AS, with areas |
+| **Advanced distance vector** | EIGRP | Neighbours' tables plus loop-free guarantees (DUAL) | Composite bandwidth and delay | Fast | Enterprise (Cisco) |
+| **Path vector** | BGP | Full AS path per prefix | Policy then AS path length | Slow (minutes), by design | The internet |
+
+BGP sessions also come in kinds. **eBGP** crosses AS boundaries; **iBGP** distributes external routes inside an AS and needs a full mesh, **route reflectors** or confederations because iBGP does not re-advertise iBGP routes. Message types are **OPEN**, **UPDATE**, **KEEPALIVE** and **NOTIFICATION**. Common attributes: **AS_PATH** (loop prevention, length), **NEXT_HOP**, **LOCAL_PREF** (prefer exit inside your AS), **MED** (hint to a neighbour about which entry to prefer) and **communities** (tags that trigger policy). Peering relationships are **transit** (customer pays provider), **settlement-free peering** (equal exchange) and **IXP** peering over a shared exchange fabric.
 
 ## Explained simply
 

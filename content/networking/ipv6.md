@@ -5,7 +5,7 @@ parent: ip-addressing-subnetting
 order: 40
 level: intermediate
 tags: [networking, ipv6, ndp, slaac]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.rfc-editor.org/rfc/rfc8200
   - https://www.rfc-editor.org/rfc/rfc4291
@@ -124,6 +124,23 @@ flowchart TD
 - Listen on `::` (dual-stack socket accepts IPv4 via mapped addresses depending on `IPV6_V6ONLY`) rather than `0.0.0.0` only. See [[sockets-and-ports]].
 - Log parsers, regexes for IPs and "X-Forwarded-For" handling must handle colons and brackets.
 - Kubernetes supports dual-stack clusters (stable since v1.23) and IPv6-only clusters; AWS VPCs support IPv6 CIDR blocks (a /56 from Amazon) and egress-only internet gateways.
+
+### IPv6 address types in detail
+
+| Type | Prefix | Scope | Notes |
+| --- | --- | --- | --- |
+| **Global unicast (GUA)** | `2000::/3` (today mostly `2001::/16`, `2a00::/12`...) | Internet | Publicly routable, the normal address |
+| **Unique local (ULA)** | `fc00::/7` (in practice `fd00::/8`) | Private network | Like RFC 1918 but with a random 40-bit prefix to avoid overlap; not routed on the internet |
+| **Link-local** | `fe80::/10` | One link | Auto-created on every interface; used by NDP and as next hop |
+| **Loopback** | `::1/128` | Host | Like 127.0.0.1 |
+| **Unspecified** | `::/128` | Host | "No address yet", used as source during DAD |
+| **Multicast** | `ff00::/8` | Flag and scope bits | `ff02::1` all nodes, `ff02::2` all routers (link scope), `ff05::` site scope, `ff0e::` global scope |
+| **Solicited-node multicast** | `ff02::1:ff00:0/104` plus last 24 bits | Link | Replaces ARP broadcast |
+| **Anycast** | Taken from unicast space | Any | Same address on several nodes (subnet-router anycast, DNS) |
+| **IPv4-mapped** | `::ffff:0:0/96` | Host | Dual-stack sockets showing IPv4 peers as `::ffff:203.0.113.7` |
+| **Documentation** | `2001:db8::/32` | None | Examples only |
+
+Interfaces typically hold several addresses at once: a link-local, one or more stable global addresses, and rotating **temporary** addresses for outbound privacy. Address **lifetimes** (preferred and valid) let a renumbering fade old prefixes out gracefully.
 
 ## Explained simply
 

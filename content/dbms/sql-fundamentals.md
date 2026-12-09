@@ -5,7 +5,7 @@ parent: null
 order: 40
 level: beginner
 tags: [dbms, sql, queries]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.postgresql.org/docs/current/sql-select.html
   - https://www.postgresql.org/docs/current/functions-comparison.html
@@ -111,6 +111,32 @@ Key rules:
 - **Set operators**: `UNION [ALL]`, `INTERSECT`, `EXCEPT`.
 - **Expressions**: `CASE`, `CAST`, string/date functions.
 - **Subqueries**: queries inside queries (scalar, row, table); see [[sql-joins]].
+
+### Data type families and set operators
+
+Types fall into families, each with its own pitfalls.
+
+| Family | Types | Use when | Watch out |
+| --- | --- | --- | --- |
+| Exact numeric | `smallint`, `int`, `bigint`, `numeric(p,s)` | Counts, ids, money | Integer division truncates in some engines |
+| Approximate numeric | `real`, `double precision` | Scientific values | `0.1 + 0.2 <> 0.3`; never for money |
+| Character | `char(n)`, `varchar(n)`, `text` | Names, codes | `char(n)` pads with spaces; collation affects sorting |
+| Boolean | `boolean` | Flags | Three values: true, false, NULL |
+| Date and time | `date`, `time`, `timestamp`, `timestamptz`, `interval` | Events, durations | Time zones; store UTC with `timestamptz` |
+| Binary | `bytea`, `blob` | Files, hashes | Large blobs bloat tables; prefer object storage |
+| Semi-structured | `json`, `jsonb`, arrays, `xml` | Flexible attributes | Harder to constrain and index |
+| Identifier | `uuid`, serial/identity | Surrogate keys | Random UUIDs hurt index locality |
+
+**Set operators** combine the results of two queries with the same number and compatible types of columns.
+
+| Operator | Result | Duplicates | Example |
+| --- | --- | --- | --- |
+| `UNION` | rows in either query | removed | `SELECT city FROM customer UNION SELECT city FROM supplier` |
+| `UNION ALL` | rows in either query | kept (faster, no sort or hash) | same, but every row |
+| `INTERSECT` | rows in both | removed | customers who are also suppliers |
+| `EXCEPT` (`MINUS` in Oracle) | rows in the first only | removed | customers who are not suppliers |
+
+Use `UNION ALL` unless you truly need deduplication. MySQL added `INTERSECT` and `EXCEPT` only in 8.0.31.
 
 ## Explained simply
 

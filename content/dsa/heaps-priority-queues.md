@@ -5,7 +5,7 @@ parent: null
 order: 110
 level: intermediate
 tags: [dsa, heap, priority-queue, top-k]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://docs.python.org/3/library/heapq.html
   - https://mitpress.mit.edu/9780262046305/introduction-to-algorithms/
@@ -110,6 +110,25 @@ flowchart LR
 - **Kth largest in a stream**: size-k min-heap.
 - **Reorganize string / rearrange**: max-heap of character counts.
 - **Sliding window median**: two heaps with lazy deletion, or a sorted structure.
+
+### Kinds of heaps
+
+The array-based **binary heap** is the interview default, but other heaps trade simplicity for better bounds on specific operations.
+
+| Heap | Idea | insert | pop-min | merge | decrease-key | Use when |
+| --- | --- | --- | --- | --- | --- | --- |
+| Binary heap | complete binary tree in an array | O(log n) | O(log n) | O(n) | O(log n) with index map | default, library `heapq` |
+| d-ary heap | each node has d children (shallower tree) | O(log_d n) | O(d log_d n) | O(n) | O(log_d n) | many decrease-keys, cache-friendly (d = 4) |
+| Binomial heap | forest of binomial trees, like binary addition | O(1) amortised | O(log n) | O(log n) | O(log n) | frequent merges |
+| Fibonacci heap | lazy forest of trees, consolidates on pop | O(1) | O(log n) amortised | O(1) | O(1) amortised | dense-graph Dijkstra and Prim in theory |
+| Pairing heap | simple tree, merge by linking roots | O(1) | O(log n) amortised | O(1) | about O(log n) | fast in practice, simple |
+| Leftist / skew heap | tree biased to be right-light, merge is the core op | O(log n) | O(log n) | O(log n) | O(log n) | mergeable priority queue, simple code |
+| Min-max heap | levels alternate min and max, both ends accessible | O(log n) | O(log n) | O(n) | O(log n) | double-ended priority queue |
+| Treap / balanced BST | BST that also supports ordered queries | O(log n) | O(log n) | O(n) | O(log n) | need delete, rank or range too |
+
+Also distinguish by order: **min-heap** and **max-heap** (flip the comparison or negate keys), and by element semantics: plain heap, **indexed heap** (supports update by id), and **lazy-deletion heap** (stale entries skipped on pop).
+
+Example: a min-max heap holding `[1, 9, 8, 2]` lets you read both `min = 1` and `max = 9` in O(1), useful for a bounded cache that evicts either extreme. In practice use a binary heap; reach for a d-ary heap when decrease-key dominates and for Fibonacci or pairing heaps mostly for theory or very large graph workloads.
 
 ## Explained simply
 

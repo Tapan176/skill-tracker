@@ -5,7 +5,7 @@ parent: react-state
 order: 10
 level: intermediate
 tags: [react, rendering, fiber, reconciliation]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://react.dev/learn/render-and-commit
   - https://react.dev/learn/preserving-and-resetting-state
@@ -125,6 +125,26 @@ Render must be pure. Anything that touches the outside world runs after the rend
 - Warns about deprecated APIs.
 
 None of this happens in production builds. In React 19, during the second render React reuses the memoised results (`useMemo`, `useCallback`) from the first render. "My `console.log` prints twice" is almost always StrictMode; React DevTools can dim the second log.
+
+### Where rendering happens: CSR, SSR, SSG, ISR, streaming, RSC
+
+"Render" above means calling components; React can do that in different places and at different times. Full trade-offs are in [[rendering-strategies]].
+
+- **Client-side rendering (CSR)**: the browser downloads JS, renders into an empty `<div id="root">`. Simple hosting; slow first content and poor for crawlers. Use for logged-in apps.
+- **Server-side rendering (SSR)**: the server renders HTML per request, the browser shows it, then React **hydrates** (attaches handlers and reuses the DOM). Fast first paint, needs a server.
+- **Static site generation (SSG)**: HTML rendered once at build time and served from a CDN. Fastest; content is stale until rebuilt. Use for docs and marketing pages.
+- **Incremental static regeneration (ISR)**: SSG pages re-rendered in the background after a time or on demand. Good for catalogs and blogs.
+- **Streaming SSR**: the server sends HTML in chunks and fills `<Suspense>` boundaries as data arrives, so slow parts do not block the page.
+- **React Server Components (RSC)**: components that run only on the server (no client JS, direct data access) and send a serialised result; interactive parts are marked with `"use client"`.
+
+| Mode | Rendered | HTML on first load | Needs server at request time | Hydration |
+| --- | --- | --- | --- | --- |
+| CSR | Browser | Empty shell | No | Not applicable |
+| SSR | Server per request | Full | Yes | Yes |
+| SSG | Build time | Full | No | Yes |
+| ISR | Build plus background | Full | Occasionally | Yes |
+| Streaming SSR | Server, in chunks | Progressive | Yes | Selective |
+| RSC | Server (server parts) | Full, no JS for server parts | Yes, or at build | Client parts only |
 
 ## Explained simply
 

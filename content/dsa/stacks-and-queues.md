@@ -5,7 +5,7 @@ parent: null
 order: 60
 level: beginner
 tags: [dsa, stack, queue, deque]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://docs.python.org/3/library/collections.html#collections.deque
   - https://docs.python.org/3/tutorial/datastructures.html
@@ -109,6 +109,27 @@ Design a stack that also returns the minimum in O(1). Store, with each element, 
 ### Classic problem 4: BFS with a queue
 
 BFS explores a graph level by level: the queue holds the **frontier**. Start with the source; repeatedly dequeue a node, enqueue its unvisited neighbours. Because FIFO order processes all distance-d nodes before distance-(d+1) nodes, BFS finds shortest paths in **unweighted** graphs. Mark nodes visited when you enqueue (not when you dequeue) to avoid duplicate entries. Full treatment in [[graphs-basics]].
+
+### Kinds of stacks and queues
+
+Besides the plain LIFO and FIFO shapes, several variants show up in practice.
+
+| Variant | Rule | Backing structure | Example | Use when |
+| --- | --- | --- | --- | --- |
+| Array stack | LIFO, grows at the end | dynamic array | Python `list` | default stack |
+| Linked stack | LIFO, push and pop at head | singly linked list | functional languages | no resizing spikes |
+| Simple (linear) queue | FIFO | linked list or two-index array | BFS frontier | general FIFO |
+| Circular queue | FIFO in a fixed array, indices wrap with modulo | ring buffer | keyboard buffer, `ArrayDeque` | bounded memory, no shifting |
+| Deque | push and pop at both ends | block list or ring buffer | sliding window maximum | both stack and queue behaviour |
+| Input-restricted deque | insert at one end only, remove at both | deque | scheduling variants | rare, exam favourite |
+| Output-restricted deque | insert at both ends, remove at one | deque | rare, exam favourite | rare |
+| Priority queue | removes the highest priority first, not oldest | heap (see [[heaps-priority-queues]]) | Dijkstra, task schedulers | order by importance |
+| Monotonic stack / deque | keeps elements sorted by popping violators | stack or deque | next greater element ([[monotonic-stack-queue]]) | nearest bigger or smaller |
+| Blocking queue | producers wait when full, consumers when empty | bounded buffer plus locks | Java `BlockingQueue`, Go channels | thread hand-off |
+| Concurrent / lock-free queue | many threads add and remove safely | CAS-based linked list | `ConcurrentLinkedQueue` | high-throughput servers |
+| Message queue | durable, distributed FIFO with acknowledgements | broker | see [[backend/message-queues]] | decoupling services |
+
+Circular queue example with capacity 4: after `enqueue(1), enqueue(2), enqueue(3), dequeue()` then `enqueue(4), enqueue(5)`, the tail wraps to index 0 using `tail = (tail + 1) % 4`; keep a `size` counter (or leave one slot empty) to tell full from empty.
 
 ## Explained simply
 

@@ -5,7 +5,7 @@ parent: null
 order: 40
 level: intermediate
 tags: [networking, tcp, transport, interview]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.rfc-editor.org/rfc/rfc9293
   - https://www.rfc-editor.org/rfc/rfc6298
@@ -159,6 +159,34 @@ An idle TCP connection sends nothing, so a crashed peer or a NAT that dropped st
 - **Listen backlog**: `listen(fd, backlog)` and `net.core.somaxconn` bound the accept queue; overflow drops SYN or ACK, leading to client retries and slow connects.
 - **MPTCP** (RFC 8684): one connection over multiple paths (used by iOS for Siri, and on Linux since 5.6).
 - **Limits of TCP**: head-of-line blocking (one lost segment stalls all later bytes), a handshake cost and ossification by middleboxes; motivations for [[http3-quic]].
+
+### Open and close variants, RST causes and timers
+
+The textbook three-way handshake is the common case, but TCP defines others:
+
+| Variant | What happens | Where seen |
+| --- | --- | --- |
+| **Normal open** | Client SYN, server SYN-ACK, client ACK | Almost always |
+| **Simultaneous open** | Both ends send SYN at once and both reach SYN_RCVD, then ESTABLISHED (four segments) | NAT hole punching, rare |
+| **TCP Fast Open** (RFC 7413) | Data rides in the SYN with a cookie from a previous connection, saving one RTT | Limited by middlebox support |
+| **SYN cookies** | Server encodes state in its sequence number and keeps no half-open entry | Defence against SYN floods |
+| **Graceful close** | FIN and ACK in each direction | Normal teardown |
+| **Half-close** | One side sends FIN (`shutdown(SHUT_WR)`) but still reads until the peer finishes | Protocols that signal "end of request" then wait for the reply |
+| **Simultaneous close** | Both send FIN at once; both pass through CLOSING | Rare |
+| **Abortive close** | RST discards pending data | Crashed app, `SO_LINGER` 0, closed port |
+
+Common causes of a **RST**: connecting to a port nobody listens on, data arriving for a connection the host no longer knows (after reboot or NAT timeout), a firewall or load balancer injecting resets on idle timeout, and an application closing a socket with unread data.
+
+TCP runs several **timers**:
+
+| Timer | Purpose | Typical value |
+| --- | --- | --- |
+| **Retransmission (RTO)** | Resend unacknowledged data | Starts near RTT, min 200 ms on Linux, doubles each retry |
+| **Delayed ACK** | Wait to piggyback or batch ACKs | Up to 40 ms on Linux (200 ms on some stacks) |
+| **Persist** | Probe a zero window | Exponential backoff |
+| **Keepalive** | Test an idle peer | 2 hours by default on Linux, configurable |
+| **TIME_WAIT (2 x MSL)** | Absorb stray segments, resend final ACK | 60 s on Linux |
+| **Connection establishment** | Give up on SYN retries | About 127 s with default retries on Linux |
 
 ## Explained simply
 

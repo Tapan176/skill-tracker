@@ -5,7 +5,7 @@ parent: null
 order: 20
 level: beginner
 tags: [redis, data-structures, commands]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://redis.io/docs/latest/develop/data-types/
   - https://redis.io/docs/latest/commands/
@@ -136,6 +136,20 @@ Classic uses: **leaderboards** (score = points), **priority or delayed queues** 
 ### Inspecting types and encodings
 
 `TYPE key` tells you the type; `OBJECT ENCODING key` shows the internal representation (`int`, `embstr`, `raw`, `listpack`, `quicklist`, `hashtable`, `intset`, `skiplist`). Memory-saving encodings switch to heavier ones when thresholds in `redis.conf` are exceeded; `MEMORY USAGE key` reports the actual bytes (see [[redis-memory-eviction]]).
+
+### Internal encodings by type
+
+Each type has several internal representations. Small values use compact ones and convert to the general form when thresholds are exceeded, so the same type can differ widely in memory.
+
+| Type | Compact encoding | General encoding | Converts when |
+| --- | --- | --- | --- |
+| String | `int` (64-bit integer), `embstr` (up to 44 bytes, one allocation) | `raw` | Value is not an integer, or is edited or longer than 44 bytes |
+| List | `listpack` | `quicklist` (linked nodes of listpacks) | Exceeds `list-max-listpack-size` |
+| Hash | `listpack` | `hashtable` | More than 128 fields or a value over 64 bytes |
+| Set | `intset` (integers only), `listpack` (Redis 7.2+) | `hashtable` | More than 512 entries or a non-integer member |
+| Sorted set | `listpack` | `skiplist` plus hash table | More than 128 members or a member over 64 bytes |
+
+Example: `SET n 100` then `OBJECT ENCODING n` returns `int`; `APPEND n x` flips it to `raw`. Use this to explain surprising memory use, and keep objects small enough for the compact form. Other types (streams, bitmaps, HyperLogLog, geo, JSON) are in [[redis-advanced-structures]] and [[redis-streams]].
 
 ## Explained simply
 

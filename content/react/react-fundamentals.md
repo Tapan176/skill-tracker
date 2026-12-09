@@ -5,7 +5,7 @@ parent: null
 order: 10
 level: beginner
 tags: [react, jsx, components, props]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://react.dev/learn
   - https://react.dev/learn/writing-markup-with-jsx
@@ -163,6 +163,25 @@ flowchart LR
   B --> C["React matches by key"]
   C --> D["Minimal DOM updates"]
 ```
+
+### Kinds of components
+
+- **Function components**: plain functions returning JSX; the standard since hooks (16.8). Everything else in these notes uses them.
+- **Class components**: `class X extends React.Component` with `render()` and lifecycle methods. Legacy but still supported; the one place you still need a class is an **error boundary** (`componentDidCatch`).
+- **Presentational vs container components**: a convention, not an API. Presentational components only turn props into JSX; containers fetch data or hold state and pass it down. Hooks mostly replaced the container layer.
+- **Higher-order components (HOCs)**: a function that takes a component and returns an enhanced one (`withRouter(Page)`). Mostly replaced by hooks.
+- **Controlled vs uncontrolled components**: whether React state (controlled) or the DOM (uncontrolled) owns an input's value.
+- **Fragments and wrappers**: `<>...</>` groups children without an extra DOM node; **portals** render children elsewhere in the DOM (modals).
+- **Server vs client components**: server components run only on the server and ship no JS; client components (`"use client"`) run in the browser and can use state and effects.
+- **Memoized components**: `memo(Component)` skips re-rendering when props are unchanged.
+
+| Kind | State and hooks | Runs where | Use today |
+| --- | --- | --- | --- |
+| Function | Yes | Client (or server) | Default |
+| Class | `this.state` | Client | Error boundaries, legacy code |
+| HOC | Wraps others | Client | Rare; prefer hooks |
+| Server component | No | Server | Data-heavy, non-interactive UI |
+| Client component | Yes | Browser | Interactive UI |
 
 ## Explained simply
 

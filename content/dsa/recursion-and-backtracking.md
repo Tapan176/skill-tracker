@@ -5,7 +5,7 @@ parent: null
 order: 90
 level: intermediate
 tags: [dsa, recursion, backtracking]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://docs.python.org/3/library/sys.html#sys.setrecursionlimit
   - https://docs.python.org/3/library/itertools.html
@@ -129,6 +129,37 @@ Backtracking is acceptable when the answer set is itself exponential (listing al
 | DFS on a graph | Graph nodes with a visited set | Reachability; see [[graphs-basics]] |
 | Dynamic programming | Subproblems cached | Overlapping subproblems, optimisation/counting |
 | Branch and bound | Backtracking plus a bound on best result | Optimisation (knapsack, TSP) |
+
+### Kinds of recursion
+
+Recursion is classified by how and where the call happens.
+
+| Kind | Shape | Example | Notes |
+| --- | --- | --- | --- |
+| Direct | function calls itself | `fact(n) = n * fact(n-1)` | the common case |
+| Indirect (mutual) | `f` calls `g`, `g` calls `f` | `is_even(n)` and `is_odd(n)` | harder to trace, still needs base cases |
+| Linear | at most one recursive call per invocation | list sum, factorial | depth n, O(n) stack |
+| Tail | recursive call is the last action, nothing left to do after it | accumulator-style `sum(n, acc)` | loop-equivalent; no TCO in Python/JS |
+| Head (non-tail) | work happens after the recursive call returns | print list in reverse | builds up pending work on the stack |
+| Binary / tree | two recursive calls | naive Fibonacci, tree traversal | exponential unless subproblems are cached |
+| Multiple (k-way) | k calls per step | subsets, permutations | branching factor k drives cost |
+| Nested | argument is itself a recursive call | Ackermann function `A(m-1, A(m, n-1))` | grows extremely fast |
+| Divide and conquer | split input, solve parts, combine | merge sort, binary search | recurrence `T(n) = aT(n/b) + f(n)` |
+| Memoised (top-down DP) | recursion plus a cache | Fibonacci with a dict | leads to [[dynamic-programming]] |
+
+Example of tail versus head recursion:
+
+```python
+def count_down(n):          # head: prints on the way back, in reverse
+    if n == 0: return
+    count_down(n - 1)
+    print(n)                # prints 1 2 3 ...
+
+def total(n, acc=0):        # tail: result carried in acc, nothing pending
+    return acc if n == 0 else total(n - 1, acc + n)
+```
+
+Pick linear recursion for lists and chains, tree recursion for branching structures, divide and conquer when halves are independent, memoisation when subproblems repeat, and a loop with an explicit stack when depth could exceed the recursion limit.
 
 ## Explained simply
 

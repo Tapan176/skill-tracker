@@ -5,7 +5,7 @@ parent: null
 order: 100
 level: beginner
 tags: [dsa, tree, dfs, bfs]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://mitpress.mit.edu/9780262046305/introduction-to-algorithms/
   - https://leetcode.com/problems/binary-tree-inorder-traversal/
@@ -138,6 +138,30 @@ If both sides return non-null, the current node is the split point. Time O(n), s
 - **Build tree from preorder + inorder**: the preorder head is the root; its position in inorder splits left and right subtrees; use a hash map for O(n).
 - **Invert tree**: swap children recursively.
 - **Morris traversal**: inorder in O(1) extra space by temporarily threading pointers; good to know exists.
+
+### Kinds of trees
+
+Beyond the shape names above, trees come in several families, each tuned to a job.
+
+| Tree | Defining rule | Example use | Search cost |
+| --- | --- | --- | --- |
+| General (n-ary) tree | any number of children | file system, DOM, org chart | O(n) |
+| Binary tree | at most 2 children | expression trees, parsing | O(n) |
+| Binary search tree | left < node < right ([[binary-search-trees]]) | ordered lookup | O(h) |
+| Self-balancing BST (AVL, red-black) | BST with enforced height bound | `TreeMap`, `std::map` | O(log n) |
+| Heap | parent beats children, complete shape ([[heaps-priority-queues]]) | priority queues | O(n) for arbitrary key |
+| B-tree / B+ tree | many keys per node, all leaves at one depth | database and filesystem indexes | O(log_m n) |
+| Trie (prefix tree) | one edge per character; path spells a key | autocomplete, spell check | O(L) for key length L |
+| Segment tree | node stores an aggregate of a range | range min, sum with updates | O(log n) |
+| Fenwick tree (BIT) | implicit tree of partial sums | prefix sums with updates | O(log n) |
+| Union-find forest | each node points to its parent set representative | connected components | almost O(1) amortised |
+| Suffix tree / array | all suffixes of a string | substring search | O(m) |
+| k-d tree / quadtree | split space by coordinates | nearest-neighbour, maps, games | O(log n) average |
+| Merkle tree | each node is a hash of its children | Git, blockchains, sync | O(log n) proof |
+| Decision / game tree | nodes are choices or states | ML models, minimax | varies |
+| Spanning tree | tree that connects all nodes of a graph ([[graphs-basics]]) | networks, MST | n/a |
+
+Example: a trie for `["car", "cat", "dog"]` shares the prefix `ca`, so checking whether any word starts with `ca` follows two edges regardless of how many words are stored. Use a plain binary tree for hierarchical data, a BST for ordered keys, a trie for prefixes, a segment or Fenwick tree for range queries with updates, and a B+ tree when data lives on disk.
 
 ## Explained simply
 

@@ -5,7 +5,7 @@ parent: websockets-protocol
 order: 10
 level: advanced
 tags: [realtime, websockets, scaling, architecture]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://socket.io/docs/v4/redis-adapter/
   - https://socket.io/docs/v4/using-multiple-nodes/
@@ -144,6 +144,28 @@ Also useful: blue/green with connection migration, a **connection limit per node
 - Newer **connection state recovery** can restore rooms and missed packets after a short disconnect, depending on adapter support.
 
 Alternatives for different needs: raw `ws` (Node) or `uWebSockets.js` (high performance), Go with `gorilla/websocket` or `coder/websocket`, Elixir Phoenix Channels (built-in clustered pub/sub), and managed services ([[realtime-managed-services]]). Check each library's current maintenance status before adopting.
+
+### Load balancing algorithms for WebSockets
+
+Connections are long-lived, so the algorithm only decides placement at connect time; after that the load cannot move without a reconnect.
+
+- **Round robin**: hands connections to nodes in turn. Simple, but ignores that some nodes already hold more connections. Example: nginx default.
+- **Weighted round robin**: like round robin but bigger nodes get proportionally more. Use for mixed instance sizes.
+- **Least connections**: picks the node with the fewest open connections. Best default for WebSockets, because connection count is the real load.
+- **IP hash**: hashes the client IP to a node. Gives rough stickiness without cookies, but NATs and mobile networks skew it.
+- **Consistent hash (on room, user or session key)**: maps a key to a node on a hash ring, so everyone in one room lands together and only a few keys move when nodes join or leave. Use for per-room state in memory (games, collaborative editing).
+- **Random with two choices**: sample two nodes, pick the less loaded. Near-optimal spread with little coordination.
+
+| Algorithm | Spreads by | Sticky | Best for |
+| --- | --- | --- | --- |
+| Round robin | Turn order | No | Short, uniform connections |
+| Weighted round robin | Turn order and capacity | No | Mixed node sizes |
+| Least connections | Open connection count | No | General WebSocket fleets |
+| IP hash | Client address | Roughly | Socket.IO polling fallback without cookies |
+| Consistent hash | Application key | Yes, by key | Room-affine in-memory state |
+| Power of two choices | Sampled load | No | Large fleets, low overhead |
+
+After a deploy or a node loss, new connections pile onto the emptiest nodes, so least connections plus reconnect jitter avoids reconnect storms.
 
 ## Explained simply
 

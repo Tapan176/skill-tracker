@@ -5,7 +5,7 @@ parent: null
 order: 20
 level: beginner
 tags: [react, state, hooks, events]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://react.dev/learn/state-a-components-memory
   - https://react.dev/learn/state-as-a-snapshot
@@ -171,6 +171,32 @@ React ties state to a component's **position in the tree**. Same component type 
 ```tsx
 <Profile key={userId} userId={userId} />   // new userId => fresh state, no manual reset code
 ```
+
+### Kinds of state
+
+Not all state belongs in `useState`. Choose by who needs it and where it comes from:
+
+- **Local component state** (`useState`, `useReducer`): UI details used by one component, such as an open dropdown. Example: `const [open, setOpen] = useState(false)`.
+- **Lifted state**: owned by the nearest common parent of the components that need it (see below).
+- **Derived state**: computed during render from other state or props, never stored. Example: `const total = items.reduce(...)`.
+- **Shared app state via context** (`useContext`): theme, current user, rarely changing values passed deep without props. See [[react-context-reducer]].
+- **External store state** (Redux, Zustand, `useSyncExternalStore`): many distant components read and update it, or it lives outside React.
+- **URL state** (path, query string): anything that should survive a refresh or be linkable, such as filters and pagination. The URL is the source of truth.
+- **Server state** (cached remote data via TanStack Query, SWR, framework loaders): data owned by a server, with loading, staleness and refetching concerns.
+- **Form state**: uncontrolled inputs (the DOM holds the value, read on submit or via a ref) versus controlled inputs (React state holds each value); libraries and form actions help for big forms.
+- **Ref values** (`useRef`): mutable data that must not trigger a render. See [[react-refs]].
+
+| Kind | Lives in | Survives refresh | Triggers render |
+| --- | --- | --- | --- |
+| Local | Component | No | Yes |
+| Derived | Not stored | n/a | Follows its inputs |
+| Context | Provider | No | Yes, for consumers |
+| External store | Outside React | Optional | Yes, for subscribers |
+| URL | Address bar | Yes | Yes, via router |
+| Server | Server plus client cache | Yes (server) | Yes, on cache update |
+| Ref | Component instance | No | No |
+
+Rule of thumb: start local, derive what you can, lift only when two components must agree, and reach for URL or server-state tools before a global store.
 
 ## Explained simply
 

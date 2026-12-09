@@ -5,7 +5,7 @@ parent: null
 order: 30
 level: beginner
 tags: [networking, ip, subnetting, cidr]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.rfc-editor.org/rfc/rfc791
   - https://www.rfc-editor.org/rfc/rfc4632
@@ -130,6 +130,31 @@ Procedure to subnet `192.168.10.0/24` into 4 equal subnets:
 ### IPv6 in one page
 
 **IPv6** uses **128-bit** addresses written as eight groups of four hex digits, with `::` replacing one run of zero groups: `2001:db8:0:0:0:0:0:1` is `2001:db8::1`. The convention is a **/64** for every subnet (64-bit network, 64-bit interface ID), a /48 per site and a /32 for an ISP. There is no broadcast and (normally) no NAT; hosts self-configure. `2001:db8::/32` is reserved for documentation, `fe80::/10` is link-local and `::1` is loopback. Details in [[ipv6]].
+
+### Delivery types and address classes
+
+An IPv4 destination can be reached in four ways:
+
+| Type | Destination | How it works | Example |
+| --- | --- | --- | --- |
+| **Unicast** | One host | Normal address, routed hop by hop | `203.0.113.7` |
+| **Broadcast** | All hosts on a subnet | Host bits all ones (directed) or `255.255.255.255` (limited); routers do not forward it | DHCP discover, ARP request |
+| **Multicast** | A group of subscribers | `224.0.0.0/4`; hosts join via IGMP, routers replicate along a tree | Service discovery (mDNS 224.0.0.251), IPTV |
+| **Anycast** | The nearest of several hosts sharing one address | Same prefix announced from many places ([[routing-and-bgp]]) | Public DNS 1.1.1.1 |
+
+Addresses are also described by **assignment**: **static** (set by hand, for servers and routers), **dynamic** (leased through DHCP) and **link-local** (self-assigned `169.254.0.0/16`). By **visibility** they are **public** (globally routable) or **private** (RFC 1918, needs NAT).
+
+Before CIDR, addresses were split into fixed **classes** by the leading bits. You still meet the names in exams and old documentation:
+
+| Class | First octet | Default mask | Hosts per network | Use |
+| --- | --- | --- | --- | --- |
+| A | 1 to 126 | /8 | about 16.7 million | Very large networks |
+| B | 128 to 191 | /16 | 65,534 | Medium networks |
+| C | 192 to 223 | /24 | 254 | Small networks |
+| D | 224 to 239 | n/a | n/a | Multicast |
+| E | 240 to 255 | n/a | n/a | Reserved |
+
+Classful addressing wasted space (a company needing 300 hosts took a class B). **CIDR** removed the fixed boundaries, which is why you now subnet with arbitrary prefix lengths.
 
 ## Explained simply
 

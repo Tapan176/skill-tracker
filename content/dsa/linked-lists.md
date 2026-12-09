@@ -5,7 +5,7 @@ parent: null
 order: 50
 level: beginner
 tags: [dsa, linked-list, pointers, lru]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://leetcode.com/problems/reverse-linked-list/
   - https://leetcode.com/problems/linked-list-cycle-ii/
@@ -66,6 +66,22 @@ To merge two sorted lists, keep a `tail` pointer starting at a dummy, and repeat
 ### LRU cache preview
 
 A **least recently used (LRU)** cache evicts the entry that was used longest ago. Needed operations `get` and `put` in O(1). A hash map gives O(1) key to node lookup; a doubly linked list keeps nodes ordered by recency, with O(1) move-to-front and O(1) removal of the tail. The full design is in [[design-data-structures]]; the idea mirrors what real caches do (see [[backend/caching]]).
+
+### Kinds of linked lists
+
+| Kind | Structure | Strength | Cost | Where it appears |
+| --- | --- | --- | --- | --- |
+| Singly linked | `val`, `next` | smallest, simple reversal and merge | no backward walk; delete needs predecessor | stacks, hash chains |
+| Doubly linked | `val`, `prev`, `next` | O(1) delete of a known node, walk both ways | extra pointer, more updates | LRU cache, browser history, `LinkedList` in Java |
+| Circular singly | tail's `next` is the head | loop forever from any node, O(1) append with tail pointer | careful termination checks | round-robin scheduling |
+| Circular doubly | circular with `prev` too | fast ops at both ends | most pointer upkeep | Linux kernel lists, playlists |
+| Sentinel (dummy) list | permanent head (and tail) node | removes null special cases | one extra node | library implementations |
+| Skip list | layers of sorted linked lists with random express lanes | O(log n) expected search, simple concurrency | extra memory | Redis sorted sets, LevelDB memtable |
+| Unrolled list | each node holds a small array of items | fewer pointers, better cache use | more complex splits | text buffers |
+| XOR linked list | one field stores `prev XOR next` | doubly-linked behaviour with one pointer | unsafe in managed languages, hard to debug | memory-tight C code |
+| Self-organising list | accessed nodes move toward the head | speeds up skewed access | O(n) worst search | small caches |
+
+Example: a skip list with express lanes `1 -> 9 -> 20` above the base list `1 -> 3 -> 9 -> 12 -> 20` finds 12 by jumping 1 to 9 then stepping down, skipping 3. Use a singly linked list by default in interviews, a doubly linked list when you must remove arbitrary nodes in O(1), a circular list for cyclic scheduling, and a skip list when you want a sorted structure without tree rotations.
 
 ## Explained simply
 

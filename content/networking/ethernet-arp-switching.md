@@ -5,7 +5,7 @@ parent: ip-addressing-subnetting
 order: 10
 level: intermediate
 tags: [networking, ethernet, arp, vlan, switching]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://standards.ieee.org/ieee/802.3/7071/
   - https://www.rfc-editor.org/rfc/rfc826
@@ -124,6 +124,28 @@ Uses: segmentation (guests vs staff, IoT vs servers), reducing broadcast scope a
 - **Link aggregation (LACP, 802.1AX)** bundles several links into one logical link.
 - **PoE** delivers power over Ethernet cables for access points and cameras.
 - **Wi-Fi** adds association, encryption (WPA2/WPA3) and shared-medium contention (CSMA/CA), but the frames the IP layer sees look like Ethernet frames.
+
+### Frame delivery types, forwarding modes and STP variants
+
+An Ethernet frame is addressed in one of three ways, and the switch handles each differently:
+
+| Type | Destination MAC | Switch behaviour |
+| --- | --- | --- |
+| **Unicast** | One device | Forward to the learned port; if the MAC is not in the table (**unknown unicast**), flood to all ports in the VLAN |
+| **Broadcast** | `ff:ff:ff:ff:ff:ff` | Always flooded within the broadcast domain (ARP, DHCP discover) |
+| **Multicast** | Group MAC (`01:00:5e:...` for IPv4, `33:33:...` for IPv6) | Flooded by default, or sent only to subscribers with **IGMP/MLD snooping** |
+
+Switches also differ in how they forward:
+
+| Mode | How it works | Trade-off |
+| --- | --- | --- |
+| **Store-and-forward** | Receive the whole frame, check the CRC, then send | Drops corrupt frames; adds latency; the usual default |
+| **Cut-through** | Start sending once the destination MAC is read | Lowest latency (data centres, trading); may forward corrupt frames |
+| **Fragment-free** | Read the first 64 bytes, then forward | Compromise, mostly historic |
+
+Loop prevention has several flavours: classic **STP (802.1D)** converges in 30 to 50 seconds, **RSTP (802.1w)** in about a second, **MSTP (802.1s)** maps groups of VLANs to separate trees, and Cisco's **PVST+** runs one tree per VLAN. Alternatives avoid blocked links: **LACP** bundles, **MLAG** across two switches, and routed leaf-spine fabrics with ECMP.
+
+VLAN-related variants: **access** vs **trunk** ports (above), **voice VLANs** for IP phones, **private VLANs** to isolate hosts inside one subnet, and **QinQ (802.1ad)** stacking two tags for service providers.
 
 ## Explained simply
 

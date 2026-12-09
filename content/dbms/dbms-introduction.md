@@ -5,7 +5,7 @@ parent: null
 order: 10
 level: beginner
 tags: [dbms, architecture, fundamentals]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.postgresql.org/docs/current/overview.html
   - https://www.postgresql.org/docs/current/query-path.html
@@ -129,6 +129,34 @@ flowchart TB
 ### Roles of people
 
 The **DBA** (database administrator) handles installation, backups, tuning and security; **database designers** model the data; **application developers** write queries; **end users** use the apps. In modern teams one engineer often plays all four.
+
+### Types of DBMS by data model
+
+The data model decides what you store and how you query it. Each family grew from a different problem.
+
+- **Hierarchical** (IBM IMS, 1960s): records form a tree; each child has exactly one parent. Fast for tree-shaped data, awkward for many-to-many. Example: a bank customer with nested accounts. Today it survives in LDAP directories and the Windows registry.
+- **Network** (CODASYL, IDMS): records linked by pointers in a graph, so a child can have several parents. You navigate record by record in code. Powerful but tightly coupled to physical links.
+- **Relational** (PostgreSQL, MySQL, Oracle, SQL Server, SQLite): data in tables, linked by keys, queried declaratively with SQL. Example: `SELECT * FROM orders JOIN customer USING (customer_id)`. Use it by default for structured business data with integrity needs.
+- **Object-oriented / object-relational**: store objects with methods and inheritance (db4o) or extend tables with custom types, arrays and JSON (PostgreSQL). Use when data is nested and tied to application classes.
+- **Document** (MongoDB, Couchbase): JSON-like documents grouped in collections, flexible schema. Example: a product with varying attributes in one document. Use for aggregate-shaped data read as a unit.
+- **Key-value** (Redis, DynamoDB, etcd): a key maps to an opaque value; get/put by key only. Use for caches, sessions, counters ([[redis/redis-basics]]).
+- **Wide-column** (Cassandra, HBase, Bigtable): rows hold sparse, dynamic column families, partitioned for huge write throughput. Use for time series and event logs at massive scale.
+- **Graph** (Neo4j, Amazon Neptune): nodes and edges with properties; traversals are cheap. Example: "friends of friends who bought X". Use for social networks, fraud rings, recommendations.
+- **Time-series, search and vector** engines (TimescaleDB, InfluxDB, Elasticsearch, pgvector): specialised for timestamped metrics, full-text relevance and similarity search.
+- **NewSQL** (CockroachDB, Google Spanner, TiDB): relational model and SQL with horizontal scaling and distributed ACID transactions.
+
+By workload, systems are also split into **OLTP** (many small transactions, current data) and **OLAP** (few heavy analytical scans over history); see [[oltp-olap]]. By deployment, a DBMS is embedded, client-server, distributed or cloud-managed (see below).
+
+| Model | Structure | Query style | Strength | Weakness |
+| --- | --- | --- | --- | --- |
+| Hierarchical | Tree | Navigation | Fast parent-child reads | No many-to-many |
+| Network | Graph of records | Navigation | Flexible links | Complex, pointer-bound |
+| Relational | Tables | Declarative SQL | Integrity, joins, maturity | Rigid schema, harder horizontal scale |
+| Document | JSON documents | Key or field queries | Flexible schema | Weak cross-document joins |
+| Key-value | Key to value | Get/put | Speed, simplicity | No rich queries |
+| Wide-column | Partitioned sparse rows | Partition-key queries | Write scale | Limited ad hoc queries |
+| Graph | Nodes and edges | Traversal | Relationship queries | Poor for bulk aggregation |
+| NewSQL | Tables, distributed | SQL | SQL plus scale-out | Latency and operational cost |
 
 ## Explained simply
 

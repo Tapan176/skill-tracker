@@ -5,7 +5,7 @@ parent: sql-fundamentals
 order: 20
 level: intermediate
 tags: [dbms, sql, window-functions, cte]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.postgresql.org/docs/current/tutorial-window.html
   - https://www.postgresql.org/docs/current/functions-window.html
@@ -107,6 +107,28 @@ Related grouping extensions: `ROLLUP`, `CUBE`, `GROUPING SETS` produce subtotals
 6. **Gaps and islands** (consecutive runs): `value - ROW_NUMBER()` is constant within a run of consecutive values, so group by that difference.
 7. **Employees earning more than their manager**: self join (see [[sql-joins]]).
 8. **Consecutive days of activity**, **sessionization** (new session when gap above 30 minutes): `LAG` + running `SUM` of a "new session" flag.
+
+### Window frame modes and GROUP BY extensions
+
+**Frame modes.** The frame unit changes what "n rows away" means.
+
+| Mode | Counts | Example | Notes |
+| --- | --- | --- | --- |
+| `ROWS` | physical rows | `ROWS BETWEEN 2 PRECEDING AND CURRENT ROW` (3-row moving average) | Deterministic; use for running totals |
+| `RANGE` | value distance in the `ORDER BY` key, peers included | `RANGE BETWEEN INTERVAL '7 days' PRECEDING AND CURRENT ROW` | Needs one numeric or date sort key for offsets |
+| `GROUPS` | peer groups (sets of equal sort keys) | `GROUPS BETWEEN 1 PRECEDING AND CURRENT ROW` | PostgreSQL 11+, SQLite 3.28+ |
+
+Frame bounds are `UNBOUNDED PRECEDING`, `n PRECEDING`, `CURRENT ROW`, `n FOLLOWING`, `UNBOUNDED FOLLOWING`. Window functions also include **distribution** functions (`CUME_DIST`, `PERCENT_RANK`) and **aggregate** ones used over a frame.
+
+**Grouping extensions.** These produce subtotals in one pass instead of several `UNION ALL` queries.
+
+| Clause | Produces | Example |
+| --- | --- | --- |
+| `GROUPING SETS ((a), (b), ())` | exactly the listed groupings | totals by region, by product, and grand total |
+| `ROLLUP (year, month)` | hierarchy: (year, month), (year), () | yearly and monthly subtotals plus grand total |
+| `CUBE (region, product)` | every combination of the columns | all cross-tab subtotals |
+
+`GROUPING(col)` returns 1 on subtotal rows where `col` is rolled up, to tell them apart from real NULLs. MySQL supports `WITH ROLLUP` only.
 
 ## Explained simply
 

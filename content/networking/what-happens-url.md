@@ -5,7 +5,7 @@ parent: null
 order: 20
 level: beginner
 tags: [networking, http, dns, interview]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://developer.mozilla.org/en-US/docs/Web/Performance/Guides/How_browsers_work
   - https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Overview
@@ -152,6 +152,32 @@ JavaScript may then fetch more data (`fetch`, WebSocket), repeating HTTP steps o
 | Request to first byte | RTT + server time | CDN, caching, faster backend |
 | Download | size / bandwidth | Compression (br, gzip), image formats, HTTP caching |
 | Render | CPU-bound | Less JS, critical CSS, defer scripts |
+
+### Kinds of DNS records, resolvers and HTTP versions involved
+
+The DNS step returns different **record types** depending on what is asked:
+
+| Record | Holds | Used for |
+| --- | --- | --- |
+| **A** / **AAAA** | IPv4 / IPv6 address | The address the browser connects to |
+| **CNAME** | Alias to another name | `www` pointing at a CDN hostname; cannot sit at the zone apex |
+| **NS** | Delegated nameservers | Walking from root to TLD to the domain's servers |
+| **MX** | Mail servers | Email routing (not used for web) |
+| **TXT** | Free text | SPF, DKIM, domain verification |
+| **HTTPS / SVCB** | Service parameters (HTTP/3, ECH keys) | Lets the browser skip discovery |
+| **SOA**, **PTR**, **SRV**, **CAA** | Zone metadata, reverse lookup, service location, allowed certificate authorities | Operations and security |
+
+Servers also differ by role: a **stub resolver** (in the OS) forwards to a **recursive resolver**, which queries **root**, **TLD** and **authoritative** servers **iteratively**, following referrals. Queries can travel over classic UDP/53, TCP/53, or encrypted transports (**DoH**, **DoT**) that hide the question from the local network.
+
+The HTTP version in step 6 changes the connection pattern:
+
+| Version | Transport | Key traits |
+| --- | --- | --- |
+| HTTP/1.1 | TCP (+ TLS) | Text, one in-flight request per connection, keep-alive, about 6 parallel connections |
+| HTTP/2 | TCP + TLS | Binary multiplexed streams, HPACK headers; TCP head-of-line blocking remains |
+| HTTP/3 | QUIC over UDP | Per-stream loss recovery, 0-RTT and 1-RTT setup, connection migration ([[http3-quic]]) |
+
+Redirects also come in kinds: `301` and `308` are permanent (cached by the browser), `302` and `307` are temporary; `307` and `308` preserve the HTTP method while `301` and `302` historically let clients change POST to GET.
 
 ## Explained simply
 

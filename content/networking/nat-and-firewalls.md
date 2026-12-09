@@ -5,7 +5,7 @@ parent: ip-addressing-subnetting
 order: 30
 level: intermediate
 tags: [networking, nat, firewall, vpn, wireguard]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.rfc-editor.org/rfc/rfc3022
   - https://www.rfc-editor.org/rfc/rfc4787
@@ -120,6 +120,29 @@ A **VPN (Virtual Private Network)** creates an encrypted **tunnel**: packets are
 **WireGuard** model: each peer has a **key pair** (Curve25519). A config lists peers with their **public key**, **AllowedIPs** (which destination IPs to route through that peer, and which source IPs to accept from it: this works as both routing table and ACL), and an optional **Endpoint** (IP:port). It uses the Noise protocol framework with ChaCha20-Poly1305, is silent to unauthenticated packets and re-handshakes about every couple of minutes. `PersistentKeepalive` (for example 25 seconds) keeps NAT mappings alive for peers behind NAT.
 
 VPN tunnels cost MTU: encapsulation adds overhead (WireGuard about 60-80 bytes), so tunnel MTU is lower than 1500; this causes "large packets hang" bugs if MSS clamping or PMTU discovery fails.
+
+### NAT behaviour types, NAT traversal and VPN topologies
+
+Besides SNAT and DNAT, NAT implementations differ in how they **allocate** and **filter** mappings.
+
+| Kind | Mapping | Use |
+| --- | --- | --- |
+| **Static NAT** | Fixed 1:1 private-to-public | Servers that must keep one public IP |
+| **Dynamic NAT** | Private hosts borrow from a pool of public IPs, 1:1 while in use | Older enterprise setups |
+| **PAT / NAPT** | Many hosts share one IP via ports | Home routers, cloud NAT gateways |
+
+For UDP and peer-to-peer apps, the **NAT behaviour** (RFC 4787, older "cone" names) matters:
+
+| Type | Inbound rule | P2P friendliness |
+| --- | --- | --- |
+| **Full cone** | Any outside host may send to the mapped public port | Easiest |
+| **Address-restricted cone** | Only IPs the inside host already contacted | Good |
+| **Port-restricted cone** | Only IP and port already contacted | Needs hole punching |
+| **Symmetric** | A different mapping per destination | Direct P2P usually fails; needs a relay |
+
+**NAT traversal** techniques: **UDP hole punching** (both peers send to each other's mapped address at the same time), **STUN** (discover your public address and NAT type), **TURN** (relay traffic when direct fails), and **ICE** (try direct, then STUN-derived, then relay candidates; used by WebRTC). Also relevant: **hairpin NAT** (inside host reaching an inside server via its public IP), **UPnP/NAT-PMP** (a host asks the router to open a port) and **ALGs** (the router rewrites addresses embedded in FTP or SIP payloads).
+
+VPNs also come in topologies: **remote access** (one user to a network), **site-to-site** (network to network), **hub-and-spoke** vs **full mesh** (as in Tailscale), and **full tunnel** (all traffic through the VPN) vs **split tunnel** (only corporate prefixes). Firewalls can be **host-based** (iptables, Windows Firewall), **network** appliances at a perimeter, **cloud-native** (security groups), or **next-generation** with application awareness, intrusion prevention and TLS inspection.
 
 ## Explained simply
 

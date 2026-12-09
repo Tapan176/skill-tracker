@@ -5,7 +5,7 @@ parent: sql-fundamentals
 order: 30
 level: intermediate
 tags: [dbms, sql, views, triggers]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.postgresql.org/docs/current/sql-createview.html
   - https://www.postgresql.org/docs/current/sql-creatematerializedview.html
@@ -117,6 +117,22 @@ Behavioural subtleties:
 | Audit trail of every change | Trigger (or logical decoding / CDC) |
 | Business workflow with external calls | Application layer |
 | Bulk transformation near the data | Procedure or set-based SQL |
+
+### Trigger types compared
+
+Combining timing and granularity gives the practical trigger types.
+
+| Type | Fires | Sees | Typical use |
+| --- | --- | --- | --- |
+| `BEFORE ... FOR EACH ROW` | before each row is written | `NEW` (modifiable), `OLD` | Normalise or validate values, set `updated_at`, veto with an error |
+| `AFTER ... FOR EACH ROW` | after each row is written | final `NEW`, `OLD` | Audit log, update a summary table |
+| `BEFORE ... FOR EACH STATEMENT` | once, before the statement | no rows | Permission or maintenance-window checks |
+| `AFTER ... FOR EACH STATEMENT` | once, after the statement | transition tables (PostgreSQL) | Bulk-efficient auditing, refresh flags |
+| `INSTEAD OF` (row, on views) | replaces the operation | `NEW`, `OLD` | Make a join view writable |
+| DDL / event triggers | on `CREATE`, `ALTER`, `DROP` | command info | Schema audit (PostgreSQL event triggers, SQL Server DDL triggers) |
+| Constraint triggers | at end of statement or transaction | row | Deferred cross-row rules (PostgreSQL) |
+
+Similarly, routines come in kinds: **scalar** functions return one value, **table-valued / set-returning** functions return rows (usable in `FROM`), **aggregate** functions fold many rows (custom `SUM`-like), and **procedures** are called with `CALL`.
 
 ## Explained simply
 

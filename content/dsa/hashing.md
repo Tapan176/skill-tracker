@@ -5,7 +5,7 @@ parent: null
 order: 40
 level: beginner
 tags: [dsa, hashing, hash-map, hash-set]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://docs.python.org/3/library/stdtypes.html#mapping-types-dict
   - https://wiki.python.org/moin/TimeComplexity
@@ -90,6 +90,41 @@ Hash tables do not keep keys sorted, so "smallest key", "keys in a range" or "ne
 4. **Grouping by canonical key.** Map a signature (sorted letters, tuple of counts) to a list of items.
 5. **Index lookup.** Map value to index for O(1) position retrieval.
 6. **Prefix-state map.** Map a running state (prefix sum, balance) to its first or latest index; this powers [[prefix-sums]] subarray problems.
+
+### Hash function families and table variants
+
+Hash functions by purpose:
+
+| Family | How it works | Example | Use when |
+| --- | --- | --- | --- |
+| Division | `h(k) = k mod m` (prime `m` spreads best) | `k % 97` | simple integer keys |
+| Multiplication | take the fractional part of `k * A`, scale by `m` | Knuth, `A` near 0.618 | any `m`, power of 2 is fine |
+| Polynomial rolling | `h = s[0]*p^(L-1) + ... + s[L-1] mod M` | Rabin-Karp substring search | strings, sliding hashes |
+| Universal / randomised | pick `h(k) = ((a*k + b) mod p) mod m` at random per table | `a, b` random | defends against adversarial keys |
+| Non-cryptographic fast | mix bits quickly, not collision-proof against attackers | SipHash (Python), MurmurHash, xxHash | hash tables, sharding |
+| Cryptographic | collision and preimage resistant, slower | SHA-256 | integrity, signatures, never plain table lookups |
+| Locality-sensitive / perceptual | similar inputs give similar hashes | SimHash, MinHash | near-duplicate detection |
+
+Hash table designs beyond plain chaining and probing:
+
+- **Robin Hood hashing**: open addressing where a probing entry that is farther from its home slot steals the slot from a closer one, keeping probe lengths even.
+- **Cuckoo hashing**: two (or more) hash functions, each key lives in one of two slots; an insert may kick the occupant to its alternative slot. Worst-case O(1) lookups (at most 2 probes).
+- **Perfect hashing**: for a fixed key set, build a collision-free table (two-level scheme); O(1) worst-case lookup, used for keyword lists and compilers.
+- **Consistent hashing**: maps keys onto a ring so adding or removing a node moves only about `1/n` of the keys (distributed caches, see [[backend/caching]]).
+- **Extendible and linear hashing**: grow a disk-based table incrementally without rehashing everything.
+
+Related containers built on the same idea:
+
+| Container | Stores | Order | Example |
+| --- | --- | --- | --- |
+| Hash set | keys only | none | Python `set`, Java `HashSet` |
+| Hash map | key to value | none (insertion order in Python 3.7+) | `dict`, `HashMap` |
+| Linked / ordered hash map | key to value plus a linked list | insertion or access order (LRU) | `LinkedHashMap`, JS `Map` |
+| Multiset / counter | key to count | none | `collections.Counter` |
+| Tree map | key to value in a balanced BST | sorted by key | `TreeMap`, `std::map` (see [[binary-search-trees]]) |
+| Bloom filter | bit array and k hashes; "maybe present" or "definitely absent" | none | cache pre-checks, databases |
+
+Pick a plain hash map for speed, a tree map when you need sorted or range queries, and a Bloom filter when memory matters more than exactness (false positives, no false negatives).
 
 ## Explained simply
 

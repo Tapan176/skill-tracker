@@ -5,7 +5,7 @@ parent: null
 order: 10
 level: beginner
 tags: [system-design, interview, architecture]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://github.com/donnemartin/system-design-primer
   - https://sre.google/sre-book/table-of-contents/
@@ -134,6 +134,25 @@ A 45-minute slot, roughly:
 | 40 to 45 | Wrap-up: bottlenecks, monitoring, future work |
 
 If the interviewer is happy to jump to a deep dive early, follow them. The skeleton is a safety net, not a script.
+
+### Common problem archetypes
+
+Most interview prompts are variations on a handful of shapes. Recognising the shape tells you which building blocks to reach for first.
+
+| Archetype | Typical prompts | Dominant challenge | First tools to reach for |
+| --- | --- | --- | --- |
+| **Read-heavy lookup** | URL shortener, pastebin, key-value store | Low-latency reads, unique ID generation | Cache, read replicas, CDN, hash partitioning |
+| **Feed and fan-out** | News feed, timeline, notifications | Fan-out on write vs on read, celebrity hot keys | Queues, precomputed feeds, hybrid push/pull |
+| **Real-time messaging** | Chat, presence, live comments | Persistent connections, ordering, delivery guarantees | WebSockets, pub/sub, per-conversation partitioning |
+| **Storage and sync** | File storage, photo sharing, video upload | Large blobs, chunking, dedup, metadata vs data split | Object store, CDN, resumable uploads |
+| **Streaming and media** | Video platform, live streaming | Bandwidth, transcoding pipeline, adaptive bitrate | CDN, async workers, segment-based formats |
+| **Search and ranking** | Typeahead, search engine, recommendations | Index build, relevance, freshness | Inverted index, tries, offline batch plus online serving |
+| **Write-heavy ingestion** | Metrics, logging, analytics, IoT | Sustained write throughput, aggregation | Log-based queue (Kafka), batching, time-series or column stores, sharding |
+| **Transactional and consistent** | Payments, booking, inventory | Correctness, idempotency, no double-spend | ACID database, idempotency keys, sagas, strong consistency |
+| **Geospatial and matching** | Ride sharing, nearby places | Spatial indexing, real-time location updates | Geohash or quadtree, in-memory stores |
+| **Infrastructure components** | Rate limiter, distributed lock, ID generator, scheduler | Correctness under concurrency and failure | Token bucket, consensus store, leases |
+
+In the first minute say which archetype you think it is, and which requirement (read ratio, consistency, latency) will drive the design. Many real prompts blend two, for example a ride-sharing app is geospatial plus transactional.
 
 ## Explained simply
 
