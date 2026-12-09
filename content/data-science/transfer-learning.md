@@ -5,7 +5,7 @@ parent: deep-learning
 order: 45
 level: intermediate
 tags: [data-science, deep-learning, transfer-learning, pytorch, huggingface]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://docs.pytorch.org/tutorials/beginner/transfer_learning_tutorial.html
   - https://docs.pytorch.org/vision/stable/models.html
@@ -18,6 +18,76 @@ sources:
 ## TL;DR
 
 **Transfer learning** means starting from a model already trained on a large dataset and adapting it to your smaller task. You either keep the pretrained layers frozen and train only a new output layer (**feature extraction**), or you continue training some or all of the layers at a small learning rate (**fine-tuning**). It usually gives better accuracy with far less data, time and compute than training from scratch. The main risks are a mismatch between the pretraining data and yours (**domain shift**) and destroying useful knowledge with too aggressive training.
+
+## Explained simply
+
+### The problem, before any jargon
+
+You want a model that sorts photos of 5 kinds of flowers, and you have 400 labelled photos. Training an image network from nothing on 400 photos goes badly: it has millions of adjustable numbers (its **weights** or **parameters**) and far too few examples to set them well, so it memorises your photos and fails on new ones. Good image models are trained on millions of pictures over days of GPU time, which you do not have.
+
+But someone already did that work. A network trained on **ImageNet** (about 1.28 million photos in 1,000 categories) has learned to see edges, textures, shapes and object parts. Those skills are just as useful for flowers. **Transfer learning** means starting from such a **pretrained model** and adapting it to your task, instead of starting from random weights.
+
+### The picture to keep in your head
+
+Think of hiring an experienced software engineer for your company.
+
+- They arrive with ten years of general skills: version control, debugging, reading documentation. Those are the **pretrained weights**, learned on a big earlier job (the **source task**).
+- Most of their brain is general know-how. In a network, the layers that turn raw input into useful features are the **backbone**. Early layers hold very general skills (edges, colours); later layers hold more specialised ones (shapes of particular objects).
+- The part that is specific to their old job (the forms and procedures of their previous employer) is the **head**: the final layer that maps features to the old answers, such as 1,000 ImageNet categories. You throw that away and give them a fresh, blank one for your answers (5 flower types).
+- Telling them "keep all your habits, just learn our forms" is **feature extraction**: you **freeze** the backbone (its weights are not allowed to change) and train only the new head.
+- Letting them also adjust their habits to your codebase, gently, is **fine-tuning**: some or all backbone layers keep training, with small steps.
+- Rewriting all their instincts in the first week makes them forget what made them valuable. That is **catastrophic forgetting**, usually caused by a **learning rate** (the size of each training step) that is too high.
+- If the new job is a different field entirely (a software engineer asked to read medical scans), their experience helps less. That mismatch between the old data and yours is **domain shift**.
+
+Where the analogy breaks: a person decides what to forget; a network just follows the gradient, so you control forgetting only through what you freeze and how big the steps are.
+
+### Step by step: adapting ResNet-18 to 5 flower classes
+
+**ResNet-18** is a common pretrained image network. Its last layer turns 512 features into scores for 1,000 classes.
+
+1. **Count what you start with.** The whole model has **11,689,512** parameters. The old head has 512 x 1,000 weights plus 1,000 biases = **513,000**. The backbone is the rest: **11,176,512**.
+2. **Swap the head.** Replace it with a new layer from 512 features to 5 classes: 512 x 5 + 5 = **2,565** parameters, starting random. The model now has 11,176,512 + 2,565 = **11,179,077** parameters.
+3. **Freeze the backbone.** Mark every backbone parameter as not trainable. Now only **2,565** numbers will change, about **0.02%** of the model. That is why feature extraction works with a few hundred photos and trains in minutes.
+4. **Preprocess like the original.** Resize, crop and normalise each photo exactly as the pretrained model saw images during its training. The library ships these settings with the weights.
+5. **Phase 1: train the head.** A few passes over the data with a normal learning rate for a new layer, such as `1e-3` (0.001). Record the validation score. This is your baseline.
+6. **Phase 2, only if it helps: unfreeze the top.** Allow the last stage of the backbone (`layer4`) to train as well. Trainable parameters jump to **8,396,293** (about 75% of the model, since the later layers are the largest), but the early, general layers stay fixed.
+7. **Use two learning rates.** Keep `1e-3` for the head, and give `layer4` a rate 10 times smaller, `1e-4`, so it changes gently. Different rates for different layer groups are called **discriminative learning rates**.
+8. **Watch validation and stop early.** If validation loss starts rising, stop and keep the best checkpoint. Fine-tuning overfits quickly on small datasets.
+
+| Stage | Trainable parameters | Learning rate |
+| --- | --- | --- |
+| Head only | 2,565 | head 1e-3 |
+| Head + layer4 | 8,396,293 | head 1e-3, layer4 1e-4 |
+
+Why train the head first? A random head sends large, random corrections backwards. If the backbone were unfrozen at that moment, those random corrections would damage the good pretrained weights.
+
+### Picking how much to unfreeze
+
+Two questions decide it: how much labelled data do you have, and how similar is it to the pretraining data?
+
+- **Little data, similar images** (everyday photos): feature extraction.
+- **Little data, different images** (X-rays, satellite pictures): freeze the early layers, fine-tune the later ones.
+- **Plenty of data**: fine-tune everything at a small rate, longer if the domain is different.
+- **Very large models** (language models with billions of parameters): train small add-on modules instead of all weights. This is **parameter-efficient fine-tuning**, and **LoRA** is the best-known method.
+
+Always start with the cheapest option, record its score, and unfreeze more only if validation results improve.
+
+### A trap with "frozen" layers
+
+Freezing stops weight updates, but some layers also keep running averages of the data they see. **Batch normalisation** (BatchNorm) layers do this whenever the model is in training mode. So a "frozen" backbone can still drift. The fix: also put frozen parts in evaluation mode (`model.eval()` in PyTorch), and re-apply it after every switch back to training mode.
+
+### Where domain shift bites
+
+**Domain shift** comes in three flavours: inputs look different (photos versus grayscale X-rays), class proportions differ (a rare disease is 50% of your training set but 1% in real life), or the right label itself changes (a word that is positive in one industry and negative in another). Counter it by fine-tuning more layers, augmenting your data to mimic real conditions (blur, lighting, noise), and, above all, validating on data from the real target setting.
+
+### How you will use this
+
+- Any image or text task with limited labels: start from a pretrained model, not from scratch.
+- Get models from **torchvision** or the **Hugging Face Hub**, and read the model card for licence, training data and known biases.
+- Use the preprocessing or tokeniser that matches the exact checkpoint.
+- Build the optimiser after deciding what is frozen, and pass it only trainable parameters.
+- Typical step sizes: around `1e-3` for a new head, `1e-4` to `1e-5` for a CNN backbone, `1e-5` to `5e-5` for transformer fine-tuning.
+- Scores collapse early in fine-tuning: lower the backbone learning rate or unfreeze fewer layers.
 
 ## Core idea
 
@@ -120,12 +190,6 @@ Practical responses:
 - Use **continued pretraining** (also called domain-adaptive pretraining): keep training a language model on unlabeled domain text (legal, medical, code) before supervised fine-tuning.
 - Look into **domain adaptation** methods when you have lots of unlabeled target data but few labels.
 - Monitor in production; shift often arrives later (new camera, new customers). See [[mlops]].
-
-## Explained simply
-
-Hiring a new employee is a good picture. A person who has spent ten years in general software engineering already knows version control, debugging and how to read documentation. You do not teach them to type. You teach them your company's codebase.
-
-Feature extraction is giving the experienced hire a short briefing and having them only fill in a form specific to your company, while everything else they know stays untouched. Fine-tuning is letting them also adjust their habits to your codebase, gently. If you push too hard and rewrite all their instincts in the first week (a high learning rate), they forget useful habits (catastrophic forgetting). If the new job is a completely different field (domain shift), such as a software engineer asked to read medical scans, their old habits help less and they need more retraining, starting with the later, more specialised skills.
 
 ## Example
 

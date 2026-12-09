@@ -5,7 +5,7 @@ parent: nextjs-app-router
 order: 20
 level: advanced
 tags: [nextjs, caching, react, ssr]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://nextjs.org/docs/app/getting-started/caching
   - https://nextjs.org/docs/app/getting-started/revalidating
@@ -17,6 +17,69 @@ sources:
 ## TL;DR
 
 In the App Router you fetch data directly inside async **Server Components**. What gets cached is decided by one of two models. As of December 2026 (Next.js 16), the recommended model is **Cache Components**: you opt functions or components into caching with the `"use cache"` directive, set a lifetime with `cacheLife`, tag entries with `cacheTag`, and invalidate with `revalidateTag`, `updateTag` or `revalidatePath`. Everything not cached either streams behind `<Suspense>` at request time or is prerendered. The older model (`fetch` options, `unstable_cache`, route segment config) still works when `cacheComponents` is off.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A product page on a shop needs the list of products from a database. If the server asks the database on every single visit, a thousand visitors a minute means a thousand identical queries a minute, slow pages and a big database bill, all to fetch a list that changes a few times a day. If instead the server keeps a saved copy forever, the page is fast but a new product never appears.
+
+**Caching** means keeping a saved copy of a result so you can reuse it instead of recomputing it. The hard part is never the saving. It is deciding *what* to save, *for how long*, and *how to throw the copy away* when the real data changes. In Next.js this matters a lot, because the framework can save whole pieces of a page, not just data. This topic is about how Next.js 16 (current as of December 2026) lets you make those three decisions.
+
+### The picture to keep in your head
+
+Think of a restaurant.
+
+- The **static shell** is the table settings and printed menu: prepared before opening, identical for everyone, ready the instant a guest sits down. In Next.js, any part of a page that does not depend on the visitor or on changing data is rendered once ahead of time (**prerendering**) and sent immediately.
+- The **soup of the day** is cooked in a big pot once and ladled to everyone. That is a function or component marked with the **`"use cache"` directive**: a string at the top of the function that tells Next.js "save my result and reuse it".
+- The **label on the pot** says how long the soup is good for. That is **`cacheLife`**, which sets the lifetime (for example the `"hours"` profile).
+- A **sticker on the pot** saying "contains: products" is **`cacheTag`**. Later you can say "everything tagged products is out of date" without knowing where it is used.
+- A **steak ordered fresh** is personal data, such as anything based on the visitor's cookies. It cannot come from the shared pot. The table is set and the guest is seated, and the steak arrives when ready: that is **streaming**, done by wrapping the slow part in React's `<Suspense>` with a placeholder (the **fallback**).
+
+All this runs inside **Server Components**: React components that run only on the server, can be `async`, and can query a database directly. The whole approach is called **Cache Components**, switched on with `cacheComponents: true` in `next.config.ts` (on by default in new apps).
+
+### Step by step: one cached product list over a day
+
+Take this helper from the page:
+
+```ts
+export async function getProducts() {
+  "use cache";
+  cacheLife("hours");
+  cacheTag("products");
+  return db.query("SELECT * FROM products");
+}
+```
+
+The `"hours"` profile has three clocks: **stale** 5 minutes (how long a browser may reuse its own copy without asking), **revalidate** 1 hour (after this, serve the saved copy but refresh it in the background), **expire** 1 day (after this, the copy is thrown away and the next visitor waits for a fresh one).
+
+1. **09:00, build.** Next.js runs `getProducts()` once and saves the result. The page's shell includes the list.
+2. **09:30, a visitor arrives.** The saved copy is 30 minutes old, under 1 hour. Served instantly, no database query.
+3. **10:10, another visitor.** The copy is 70 minutes old, past the 1-hour revalidate clock. This visitor still gets the old copy instantly, and Next.js runs the query in the background. The saved copy is now fresh as of 10:10. This pattern is called **stale-while-revalidate**: nobody waits, but one visitor may see slightly old data.
+4. **10:20, an admin adds a product** through a form handled by a **Server Action** (a server function a form can call). The action calls `updateTag("products")`. That expires the entry at once, so the admin's next page load waits for a fresh query and shows the new product. This is "read your own writes".
+5. **Alternative at 10:20:** the product came from an external system, which calls a webhook route. Routes cannot use `updateTag`, so it calls `revalidateTag("products", "max")`. The next visitor still sees the old list but triggers a background refresh, like step 3.
+6. **If nobody visits for more than a day,** the entry passes its expire clock. The next visitor waits for a fresh query, like an uncached page.
+
+Notice what you never wrote: no timers, no manual cache deletes. You stated a lifetime and a tag, then told Next.js when the tag's data changed.
+
+### What can and cannot be cached
+
+A cached function's **cache key** is built from its arguments, so `getUser("a")` and `getUser("b")` are saved separately. Because the result is shared between visitors, a plain `"use cache"` function is not allowed to read `cookies()` or `headers()` itself. Read the cookie outside, in an uncached component, and pass the value in as an argument, so it becomes part of the key. Forgetting this is how one user's data leaks to another.
+
+Anything that is neither cached nor static (an uncached database call, anything reading cookies) must sit inside `<Suspense>`. If you forget, the development overlay reports a "blocking route" error. The result is **Partial Prerendering**: a static shell sent at once, with dynamic holes that stream in.
+
+### The older model you will still meet
+
+Before Next.js 16 (and in 16 with `cacheComponents` off), caching was set per `fetch` call (`cache: "force-cache"`, `next: { revalidate: 3600 }`) or for a whole route (`export const dynamic = "force-dynamic"`). One `cookies()` call made the entire page dynamic. Also, Next.js 14 cached `fetch` by default and Next.js 15 stopped doing so, which is why old tutorials disagree with new ones. Always check which version and which model a codebase uses.
+
+### How you will use this
+
+- Shared, slow-changing data (product lists, blog posts, CMS pages): a `"use cache"` helper with an explicit `cacheLife` and a `cacheTag`.
+- A form where the user must see their own change: `updateTag` in the Server Action.
+- A CMS webhook: `revalidateTag(tag, "max")` in a Route Handler.
+- Anything personal: read cookies outside, stream it behind `<Suspense>`, or pass the value as an argument.
+- The same query called by both a layout and a page in one request: wrap it in React's `cache()`, which lasts for that one request only.
+- Running on serverless or several servers: the default in-memory store is lost between instances, so look at `"use cache: remote"`.
 
 ## Core idea
 
@@ -198,12 +261,6 @@ Interviewers often ask about the four layers named in Next.js 13-15 docs. They a
 | Router Cache | Browser, in memory | Session / time based | Reuse visited and prefetched route payloads for instant navigation |
 
 Cache Components folds these ideas into the `"use cache"` store plus the prerendered shell plus the client-side `stale` window.
-
-## Explained simply
-
-Think of a restaurant. The **static shell** is the printed menu cover and table settings: prepared before opening, identical for everyone. **`"use cache"`** is the soup of the day, cooked in a big pot once an hour (`cacheLife`) and ladled to everyone. **Streaming with Suspense** is a steak ordered fresh: the table is already set, and the steak arrives when ready. **`revalidateTag`** is the chef noticing the pot is low and starting a new batch while still serving from the old one. **`updateTag`** is a customer who just changed their own order: you throw out the old ticket and make it again right away so they see their change.
-
-The rule of thumb: cache what is the same for everyone and tolerates being a little old; stream what is personal or must be fresh; invalidate by tag when the underlying data changes.
 
 ## Example
 

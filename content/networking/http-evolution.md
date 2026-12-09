@@ -5,7 +5,7 @@ parent: null
 order: 80
 level: intermediate
 tags: [networking, http, http2, http3]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.rfc-editor.org/rfc/rfc9110
   - https://www.rfc-editor.org/rfc/rfc9112
@@ -18,6 +18,65 @@ sources:
 ## TL;DR
 
 HTTP started as a one-line text protocol over a new TCP connection per request. Each version attacked the same bottleneck: **latency from too many round trips and queued requests**. HTTP/1.1 added persistent connections and the `Host` header, HTTP/2 added binary multiplexing and header compression over one TCP connection, and HTTP/3 moved to QUIC over UDP to remove TCP head-of-line blocking. The semantics (methods, status codes, headers) stayed the same; only how messages travel changed.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Every time your browser loads a web page, it asks a server for files: the HTML, then the stylesheets, scripts and images it mentions. A modern page can need 80 or more of these. The rules for asking and answering are **HTTP**. The words of the conversation (`GET /page`, status `200 OK`, headers like `Content-Type`) have barely changed since the 1990s. What changed, version by version, is *how* those messages travel.
+
+The enemy was always the same: waiting. Light takes time to cross the planet, so every message to a server and back costs a **round trip time (RTT)**, often 50 to 100 ms. Each HTTP version found a way to waste fewer round trips and to stop one slow file from holding up the others.
+
+### The picture to keep in your head
+
+Think of ordering food at a counter, where every trip between you and the cook takes 100 ms.
+
+- Before you can order, you must queue and introduce yourself. That is the **TCP handshake** (setting up a reliable connection, 1 RTT) plus, for `https://`, the **TLS handshake** (agreeing on encryption; 2 RTTs with TLS 1.2, 1 RTT with TLS 1.3).
+- **HTTP/1.0** (1996): order one dish, receive it, leave, queue again for the next dish. One **connection** per file.
+- **HTTP/1.1** (1997): stay at the counter for several orders. This is a **persistent connection** (keep-alive). But the cook still serves strictly one order at a time on that counter, so a slow dish blocks the quick ones behind it. Browsers cheat by opening about **6 counters** per website at once.
+- **HTTP/2** (2015): one counter, but you shout all your orders at once and the cook hands dishes over in pieces as they are ready, mixed together. Each order is a **stream**, and mixing them on one connection is **multiplexing**. You also stop repeating your full name and address with every order: the cook keeps a shorthand list. That is **header compression** (called **HPACK**).
+- The catch with HTTP/2: every dish travels on one conveyor belt that must deliver trays in exact order. That belt is TCP. If one tray falls off (a lost network **packet**), the belt stops until it is replaced, even for dishes that have nothing to do with it.
+- **HTTP/3** (2022): each order gets its own lane. It runs on **QUIC**, a newer transport built on **UDP** (a simpler, no-guarantees way to send packets), which does its own loss recovery per stream. A dropped tray now only delays its own lane. QUIC also combines the introduction and the encryption setup into a single round trip.
+
+The general name for "one slow item at the front of a queue holds up everything behind it" is **head-of-line (HOL) blocking**. HTTP/1.1 suffers it at the HTTP level (one response at a time per connection). HTTP/2 fixes that, but still suffers it at the TCP level (one lost packet stalls every stream). HTTP/3 fixes both.
+
+### Step by step: one small page, four versions
+
+A page needs 1 HTML file and then 6 small images it refers to. Assume RTT = 100 ms, files small enough that each request-and-response takes one RTT, no packet loss, and TLS 1.2 (2 RTTs) on the TCP-based versions, matching this topic's examples. Count only waiting time, not download speed.
+
+1. **HTTP/1.0, one request at a time.** Each file needs TCP (100) + TLS (200) + request (100) = **400 ms**. Seven files: 7 × 400 = **2,800 ms**.
+2. **HTTP/1.1, one keep-alive connection.** Pay the handshakes once: 300 ms. Then 7 requests one after another: 7 × 100 = 700 ms. Total **1,000 ms**.
+3. **HTTP/2, one connection.** Handshakes 300 ms, HTML 100 ms, then all 6 image requests sent together and answered together: 100 ms. Total **500 ms**.
+4. **HTTP/3.** QUIC sets up transport and encryption (TLS 1.3 built in) in 1 RTT: 100 ms. HTML 100 ms, then 6 images together 100 ms. Total **300 ms**. On a return visit, **0-RTT** resumption can send the first request with the setup, saving another 100 ms.
+
+| Version | Setup | Requests | Total |
+| --- | --- | --- | --- |
+| HTTP/1.0 (serial) | 7 × 300 ms | 7 × 100 ms | 2,800 ms |
+| HTTP/1.1 keep-alive | 300 ms | 7 × 100 ms | 1,000 ms |
+| HTTP/2 | 300 ms | 2 × 100 ms | 500 ms |
+| HTTP/3 | 100 ms | 2 × 100 ms | 300 ms |
+
+Real browsers blur this (HTTP/1.1 browsers open 6 parallel connections, and HTTP/2 is usually paired with TLS 1.3), but the shape is right: each version removes a layer of waiting.
+
+5. **Now add packet loss.** Suppose one packet carrying part of image 2 is lost. On HTTP/2, TCP holds back every byte after the gap, so images 3 to 6 wait too, even though their data already arrived. On HTTP/3, only image 2 waits; the others are handed to the browser immediately. On a lossy mobile network, this is the difference users feel.
+
+### What stayed the same
+
+The meaning of a request is identical on all three modern versions: same methods (`GET`, `POST`), same status codes, same headers. Since 2022 the standards say this explicitly: one document (RFC 9110) defines the **semantics**, and separate documents define how HTTP/1.1, HTTP/2 and HTTP/3 put those messages on the wire. HTTP/1.1 is readable text; HTTP/2 and HTTP/3 chop messages into binary **frames**. Your application code does not change.
+
+### How a browser picks a version
+
+- For `https://`, the browser and server agree on HTTP/1.1 or HTTP/2 during the TLS handshake using **ALPN** (a short list of supported protocol names: `http/1.1`, `h2`, `h3`).
+- HTTP/3 runs over UDP, so it cannot be offered that way. The server advertises it in a response header, `Alt-Svc: h3=":443"`, or a DNS record, and the browser tries QUIC next time, falling back to TCP if a network blocks UDP.
+- Plain `http://` stays on HTTP/1.1 in browsers.
+
+### When you will meet this
+
+- `curl --http1.1`, `--http2` and `--http3` with `-w "%{http_version}"` show which version a server speaks.
+- Old HTTP/1.1 tricks (spreading files across `static1.` and `static2.` hostnames, bundling everything into one huge file) can hurt on HTTP/2.
+- A site that is fast on office Wi-Fi but stalls on mobile may benefit from HTTP/3.
+- An interview question "HTTP/1.1 vs 2 vs 3": answer with connection reuse, multiplexing, and the two kinds of head-of-line blocking.
+- Corporate firewalls that block UDP silently push clients back to HTTP/2.
 
 ## Core idea
 
@@ -113,10 +172,6 @@ HTTP headers are repetitive: every request repeats `User-Agent`, `Accept`, and o
 - Plain `http://` with no TLS stays HTTP/1.1 in browsers.
 
 Version usage on the open web (as of late 2026, approximate figures from public surveys such as W3Techs and Cloudflare Radar): HTTP/2 is used by a majority of sites, HTTP/3 by a substantial and growing minority, and HTTP/1.1 remains common for APIs, internal traffic, bots and older clients. Treat exact percentages as moving targets.
-
-## Explained simply
-
-Picture ordering food at a counter. **HTTP/1.0** is walking up, ordering one dish, paying, and leaving, then queuing again for the next dish. **HTTP/1.1 keep-alive** is staying at the counter for several orders, but the cook handles them strictly one after another. Browsers open six counters at once to go faster. **HTTP/2** is one counter where the cook works on all your dishes at once and hands them over as they finish, written on a shorthand menu (HPACK) so you do not repeat your full name each time; but all dishes travel on one conveyor belt (TCP), and if one tray falls off, the whole belt stops until it is replaced. **HTTP/3** gives each dish its own lane (QUIC streams), so a dropped tray only delays that lane.
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: null
 order: 30
 level: beginner
 tags: [dbms, er-model, schema-design]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.postgresql.org/docs/current/ddl.html
   - https://mermaid.js.org/syntax/entityRelationshipDiagram.html
@@ -16,6 +16,70 @@ sources:
 ## TL;DR
 
 The **entity-relationship (ER) model** (Peter Chen, 1976) describes data as **entities** (things), **attributes** (their properties) and **relationships** (how things connect), with **cardinality** (1:1, 1:N, M:N) and **participation** (mandatory or optional) constraints. You draw it first, then **map** it mechanically to tables: entity to table, 1:N to a foreign key on the "many" side, M:N to a junction table, weak entity to a table whose key includes the owner's key.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A database stores facts in tables, and once real data is in those tables, changing their shape is painful. Yet the most common way people start is to open an editor and type `CREATE TABLE` straight away. A week later they discover that a customer can have two delivery addresses, that a course can be taught by two teachers, or that a phone number column is holding three numbers separated by commas. Each discovery means migrating data, fixing queries and apologising.
+
+Most of these mistakes come from not asking simple questions early: what are the *things* we store facts about, what identifies each one, and how many of one can be connected to how many of another? **Entity-relationship (ER) modelling**, introduced by Peter Chen in 1976, is a way of answering those questions on paper, as a diagram, before any table exists. Once the diagram is right, turning it into tables is almost mechanical.
+
+### The picture to keep in your head
+
+Describe the business as short sentences, and treat the grammar as the design.
+
+- The **nouns** are **entities**: the things you keep data about, like Customer, Order, Pizza. Each individual customer is one entity; the collection of all customers is an **entity set**, which later becomes a table, with one row per entity.
+- The **adjectives** are **attributes**: facts about a noun, like a customer's name or a pizza's price. An attribute that is guaranteed to be different for every entity, like an email address or an ID number, is a **key**: it lets you point at exactly one row.
+- The **verbs** are **relationships**: how nouns connect, like "a customer *places* an order".
+- For every verb you ask "how many?" on both sides. The answer is the **cardinality**: **1:1** (one to one), **1:N** (one to many), or **M:N** (many to many).
+- You also ask "must it happen?". If every order must have a customer, that side has **total participation** (mandatory). If a customer may exist with no orders yet, that is **partial participation** (optional).
+
+Some attributes need extra care. One with parts, like a full name made of first and last, is **composite**: store the parts as separate columns. One that can hold many values for the same entity, like several phone numbers, is **multi-valued**: it needs its own table. One you can calculate, like age from birth date, is **derived**: compute it instead of storing it.
+
+Diagrams draw all this in **crow's foot notation**: a line between two boxes, with marks at each end. `||` means exactly one, `o{` means zero or many, `|{` means one or many, `|o` means zero or one.
+
+### Step by step: a small pizza shop
+
+Requirements, in the owner's words: "Customers place orders. An order can have several kinds of pizza, and for each one we note how many. Some orders are delivered by one of our drivers; pick-up orders have no driver."
+
+1. **Find the nouns.** Customer, Order, Pizza, Driver. Each gets a key: `customer_id`, `order_id`, `pizza_id`, `driver_id`.
+2. **Attach attributes.** Customer: name, email. Pizza: name, price. Order: placed_at. Driver: name. Quantity is not a fact about the order alone, nor about the pizza alone; it is a fact about *this pizza in this order*. Keep it aside for step 4.
+3. **Find the verbs.** Customer *places* Order. Order *contains* Pizza. Driver *delivers* Order.
+4. **Ask "how many?" for each verb, from both sides.**
+
+| Relationship | One A has how many B? | One B has how many A? | Cardinality |
+| --- | --- | --- | --- |
+| Customer places Order | many orders | exactly one customer | 1:N |
+| Order contains Pizza | one or more pizzas | many orders | M:N, with attribute `qty` |
+| Driver delivers Order | many orders | zero or one driver | 1:N, optional |
+
+5. **Ask "must it happen?".** Every order must have a customer (total). An order must contain at least one pizza (total). A driver is optional for an order (partial).
+6. **Map to tables** using fixed rules:
+   - Each entity becomes a table: `customer`, `orders`, `pizza`, `driver`.
+   - For each **1:N**, put a **foreign key** (a column holding the other table's key) on the **many** side. So `orders` gets `customer_id NOT NULL`, because every order has exactly one customer, and `driver_id` that may be NULL, because delivery is optional.
+   - The **M:N** cannot be a single column on either side, since an order would need a list of pizzas and a pizza a list of orders. It becomes its own **junction table**, `order_item(order_id, pizza_id, qty)`, whose key is the pair `(order_id, pizza_id)`. That is exactly where `qty` lives.
+
+Result: five tables, no lists hidden in columns, and every fact stored once. Changing a pizza's price touches one row.
+
+### Two special shapes
+
+- A **weak entity** has no key of its own and only makes sense attached to an **owner**. Line 3 of order 501 is unique only inside order 501. Its table's key is the owner's key plus its own **partial key**: `(order_id, line_no)`. Delete the order and its lines go too (`ON DELETE CASCADE`).
+- **Specialization** splits one entity into subtypes, such as Person into Student and Teacher, which share a name but have different extra facts. You can store that as one table with a `type` column, as one base table plus a table per subtype, or as fully separate tables. Each choice trades NULL columns against extra joins.
+
+### Questions that settle most arguments
+
+- *Entity or attribute?* If the thing has facts of its own or is shared (an address with street and city used by several people), make it an entity.
+- *Relationship or entity?* If the relationship collects several attributes or links to other things (an enrollment with a grade, a term and a payment), promote it to an entity.
+- *Does history matter?* If you need old values (past addresses), you need a separate table with dates, not a single column.
+
+### When you will meet this
+
+- Starting a new app or feature: sketch the diagram from the requirements before writing migrations.
+- A column holding comma-separated values: a multi-valued attribute or an M:N that was never given its own table.
+- A table where you must pick between two foreign keys pointing "the wrong way": re-ask the "how many?" question.
+- Reading an unfamiliar schema: draw its ER diagram to see the cardinalities at a glance.
+- Interviews and exams: "map this ER diagram to tables" is a standard question, answered with the rules in step 6.
 
 ## Core idea
 
@@ -132,12 +196,6 @@ flowchart LR
 - **Relationship or entity?** If a relationship has many attributes and itself relates to other things (an Enrollment with grade, term, a payment), promote it to an entity. This is also how you handle M:N with history.
 - **Time**: "current" vs "historical" values. A person's address over time requires a table with `valid_from`/`valid_to` (a temporal design).
 - **Notation**: Chen (diamonds for relationships), crow's foot (the one used by most tools and Mermaid), UML class diagrams. They express the same ideas.
-
-## Explained simply
-
-Imagine writing the plot of a school as a story: *Students* join *Courses* and get *grades*; each *Course* is taught by one *Teacher*; each *Teacher* belongs to a *Department*. The nouns (Student, Course, Teacher, Department) are your **entities**. The verbs (join, teach, belong to) are **relationships**. The adjectives (name, credits, hire date) are **attributes**.
-
-Then ask two questions about every verb: "how many?" and "must it exist?". A student can join many courses and a course has many students: **many-to-many**, so you need a bridge list (a table of student-course pairs, which is also where the grade goes because the grade belongs to the *pair*, not to the student or the course alone). A course is taught by exactly one teacher but a teacher teaches many courses: **one-to-many**, so each course row simply stores a teacher id.
 
 ## Example
 

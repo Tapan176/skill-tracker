@@ -5,7 +5,7 @@ parent: null
 order: 110
 level: advanced
 tags: [system-design, probabilistic, bloom-filter, hyperloglog]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://redis.io/docs/latest/develop/data-types/probabilistic/
   - https://redis.io/docs/latest/commands/pfadd/
@@ -18,6 +18,60 @@ sources:
 ## TL;DR
 
 **Probabilistic data structures** answer questions about huge data sets using a small, fixed amount of memory, accepting a small, controllable error. A **Bloom filter** says "definitely not present" or "probably present". **HyperLogLog** estimates how many distinct items you have. **Count-Min Sketch** estimates how often each item occurred. They show up in cache-penetration defence, unique-visitor counts, heavy-hitter detection and database internals.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Some questions about big data sets look easy but get expensive when the data is huge. "Have I seen this ID before?" "How many different visitors came today?" "How many times did this IP address hit us?" The exact answer needs a list of every item, and with a billion items that list takes tens of gigabytes. It will not fit on every server, and it is too slow to consult on every request.
+
+Very often you do not need the exact answer. A cache that is wrong 1 time in 100 still saves 99% of database lookups, and a dashboard saying "about 1.2 million unique visitors" is as useful as "1,203,417". **Probabilistic data structures** make that trade: they use a small, fixed amount of memory and give an answer with a small error you choose in advance.
+
+All of them rely on a **hash function**: a function that turns any input (a name, a URL) into a number that looks random but is always the same for the same input. "cat" always maps to the same number, and different inputs spread evenly across the range.
+
+### The picture to keep in your head
+
+Picture the door staff of a very busy club, who are not allowed to keep a guest list.
+
+- **The bouncer's light switches (Bloom filter).** On the wall is a row of `m` switches, all off. For each guest admitted, the bouncer runs the name through `k` hash functions, each giving a switch number, and flips those switches on. Later, to check "was this person admitted?", he looks at the same `k` switches. If any is off, the answer is **definitely not**. If all are on, the answer is **probably yes**, because other guests may have turned those switches on. A wrong "probably yes" is a **false positive**. A wrong "definitely not" can never happen (a **false negative**), as long as no switch is ever turned off.
+- **Guessing the crowd from a lucky streak (HyperLogLog).** Each guest flips a fair coin until it lands tails. Getting 10 heads in a row happens about once in 2^10 = 1,024 tries, so if the longest streak tonight is 10, about a thousand different people probably came. One streak is a noisy guess, so the staff split guests into many groups by the first part of their hash, record the longest streak per group (each record is a **register**), and average the groups. Because the same person always produces the same hash, counting them twice changes nothing. The number of distinct items is called the **cardinality**, and that is what HyperLogLog estimates.
+- **Shared tally boards (Count-Min Sketch).** To count how many drinks each guest ordered, there are `d` small boards, each with `w` columns. Each board has its own hash function that sends a name to one column. Each order adds one mark to that name's column on every board. Different names sometimes share a column, so a column can only have *extra* marks, never fewer. To read a name's count, take the **minimum** across the boards: the least crowded column is the best guess, and it is never below the true number.
+
+Where the analogy breaks: real structures use a handful of fast hash functions rather than coins, and the error rate is set by the maths of the sizes, not by luck alone.
+
+### Step by step: a tiny Bloom filter
+
+Ten switches numbered 0 to 9, `k = 3` hash functions. The hash outputs below are made up for the example; a real hash would produce them from the name.
+
+| Step | Action | Hash positions | Switches on afterwards |
+| --- | --- | --- | --- |
+| 1 | add "cat" | 2, 4, 7 | 2, 4, 7 |
+| 2 | add "dog" | 1, 4, 8 | 1, 2, 4, 7, 8 |
+| 3 | check "fox" | 3, 4, 7 | switch 3 is off: definitely not added |
+| 4 | check "cat" | 2, 4, 7 | all on: probably added (correct) |
+| 5 | check "cow" | 2, 7, 8 | all on: probably added (wrong, false positive) |
+
+"cow" was never added, but "cat" turned on 2 and 7 and "dog" turned on 8. That is how false positives happen. The more items you add to a fixed number of switches, the more switches are on and the more often this happens, so you size the filter for the largest number of items you expect.
+
+### How big they need to be
+
+- **Bloom filter**: about 9.6 bits per item for a 1% false-positive rate, with 7 hash functions. For 1 million items that is about 9.6 million bits, or 1.2 MB. For 0.1% it is 14.4 bits per item and 10 hash functions.
+- **HyperLogLog**: Redis uses 16,384 registers in up to 12 KB per key and gets about 0.81% standard error, whether you count a thousand or a billion items.
+- **Count-Min Sketch**: with columns `w = ceil(e / epsilon)` and boards `d = ceil(ln(1 / delta))`, the estimate is too high by at most epsilon times the total count, with probability at least 1 minus delta. With epsilon 0.001 and delta 0.01 that is 2,719 columns by 5 boards, about 13,600 counters, no matter how many different items you count.
+
+### What each one cannot do
+
+- A plain Bloom filter cannot delete, because turning a switch off might erase other items. A **counting Bloom filter** (counters instead of switches) or a **cuckoo filter** supports deletes.
+- HyperLogLog cannot list the members or remove one. It can **merge**: take the larger value of each register, and you get the distinct count of the combined sets. That is how daily counts become a weekly count.
+- Count-Min Sketch is good at large counts (**heavy hitters**) and poor at rare items, where the extra marks swamp the true count.
+
+### When you will meet this
+
+- **Cache penetration**: requests for IDs that do not exist skip the cache and hammer the database. A Bloom filter of valid IDs in front rejects "definitely not" instantly.
+- **Databases built on LSM trees** (Cassandra, RocksDB): a Bloom filter per file lets reads skip files that cannot contain the key.
+- **Unique visitors, distinct search terms**: HyperLogLog via Redis `PFADD`, `PFCOUNT`, `PFMERGE`, or `APPROX_COUNT_DISTINCT` in BigQuery.
+- **Trending hashtags, top talkers, hot keys**: Count-Min Sketch plus a small heap of the top K.
+- **Web crawlers** asking "have I seen this URL?" with a Bloom filter.
 
 ## Core idea
 
@@ -113,10 +167,6 @@ Best at finding **heavy hitters** (large counts); poor for rare items because th
 | HyperLogLog | How many distinct? | Relative error about 1.04 / sqrt(m) | Kilobytes | Yes (max) | No |
 | Count-Min Sketch | How often is x? | Overestimates | Fixed, w x d counters | Yes (add) | Limited |
 | Top-K | Which are the heavy hitters? | Approximate ranks | Small | Complex | n/a |
-
-## Explained simply
-
-A club bouncer has a few light switches instead of a guest list. For each guest he flips three switches chosen by their name. To check someone later, he looks at their three switches: if any is off, they were never admitted. If all are on, they probably were (other guests might have flipped those switches). He never wrongly turns away an admitted guest, but he sometimes lets a stranger in. HyperLogLog is guessing a crowd size from the rarest thing you saw: if someone in the crowd flipped heads 10 times in a row, you probably watched around a thousand people flip coins. Count-Min Sketch is a few tally boards where names share lines; you read the lowest tally for a name, since sharing can only add extra marks.
 
 ## Example
 

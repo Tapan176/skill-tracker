@@ -5,7 +5,7 @@ parent: null
 order: 40
 level: intermediate
 tags: [react, context, usereducer, state-management]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://react.dev/learn/passing-data-deeply-with-context
   - https://react.dev/learn/extracting-state-logic-into-a-reducer
@@ -18,6 +18,64 @@ sources:
 ## TL;DR
 
 **Context** lets a component provide a value to its whole subtree so any descendant can read it with `useContext` (or `use`) without passing props through every layer. **`useReducer`** moves state update logic into a pure function `(state, action) => newState`, making complex transitions explicit and testable. Together, with separate contexts for state and `dispatch`, they give a small built-in store. Context is not a performance-optimised state manager: every consumer re-renders when the value changes.
+
+## Explained simply
+
+### The problem, before any jargon
+
+In React, data normally flows down through **props**: a parent component passes values to its children as arguments. That is clear and predictable, until a value is needed far down the tree. Suppose the top-level `App` knows the current theme (light or dark), and a button five levels deep needs it. Every component in between must accept `theme` and pass it on, though none of them uses it. That chain is called **prop drilling**. It makes code noisy, and every new deep consumer means editing all the layers above it.
+
+A second problem appears inside a single component. A shopping cart or todo list starts with one `useState`, then grows to five, and each click handler updates three of them in slightly different ways. The rules for "what happens when the user does X" end up scattered across many handlers.
+
+**Context** solves the first problem. **`useReducer`** solves the second. Combined, they give you a small, built-in store for state shared across part of your app.
+
+### The picture to keep in your head
+
+Picture an office building.
+
+- **Prop drilling** is a memo from the CEO handed down through every floor manager until it reaches the intern who needs it.
+- **Context** is the building's announcement system. You create a channel with **`createContext`**. A **provider** (in React 19, `<ThemeContext value={theme}>`) broadcasts a value to everything inside it. Any component below can tune in with **`useContext(ThemeContext)`** and hear the value directly, with no managers in between. A component hears the **nearest provider above it**, so a nested provider can override the value for one floor.
+- The cost: when the announcement changes, everyone tuned in to that channel stops and listens (**re-renders**: React runs that component again to redraw it), even if they only cared about part of the message. There is no way to tune in to half a channel.
+- A **reducer** is a **clerk with a rulebook**. Instead of everyone editing the ledger with their own pen (many `setState` calls), people hand the clerk a form describing what happened: an **action**, such as `{ type: "added", text: "Buy milk" }`. Handing in the form is **`dispatch(action)`**. The clerk follows the rulebook, the **reducer** function `(state, action) => newState`, and produces a new ledger. The clerk never scribbles on the old ledger (that would be **mutation**); they always write a fresh copy.
+
+The rulebook must be **pure**: the same ledger and the same form always produce the same new ledger, with no phone calls, no dice rolls and no clock-reading along the way. React may run the reducer twice in development to check this.
+
+### Step by step: a todo list through the clerk
+
+Take the tasks reducer from this page, which understands three kinds of form: `added`, `toggled` and `deleted`. The state is a list of tasks, starting empty.
+
+1. **Start.** State is `[]`.
+2. **The user clicks Add.** The handler calls `dispatch({ type: "added", id: 1, text: "a" })`. React calls `tasksReducer([], action)`. The `added` rule returns a new list: `[{ id: 1, text: "a", done: false }]`. Call it `s1`.
+3. **React stores `s1` and re-renders** the components that read the tasks.
+4. **The user clicks the task.** The handler calls `dispatch({ type: "toggled", id: 1 })`. The `toggled` rule copies the list, and for the task with id 1 makes a copy with `done` flipped. The new state `s2` is `[{ id: 1, text: "a", done: true }]`.
+5. **The old state is untouched.** `s1[0].done` is still `false`. Because the reducer made copies, React can compare old and new and see something changed.
+6. **A typo, `dispatch({ type: "toogled", id: 1 })`.** The reducer has no rule for it, reaches `default` and throws "Unknown action", so the mistake shows up at once instead of silently doing nothing. (With TypeScript, the typo would not even compile.)
+
+You can run steps 2 to 5 without React at all, as plain function calls, which is why reducers are so easy to test.
+
+### Putting the two together
+
+The pattern the React docs recommend for shared state such as a cart, a task list or auth:
+
+1. A **provider component** (`TasksProvider`) holds `useReducer`.
+2. It broadcasts on **two channels**: one for the state (`TasksContext`), one for `dispatch` (`TasksDispatchContext`).
+3. **Custom hooks** (`useTasks`, `useTasksDispatch`) read each channel and throw a clear error if no provider is above, instead of quietly returning an empty default.
+
+Why two channels? `dispatch` never changes from one render to the next. An "Add" button that only sends forms listens to the dispatch channel only, so it does not re-render every time the task list changes. The list itself listens to the state channel.
+
+### Why context can be slow, and how to avoid it
+
+React compares the old and new provider value with `Object.is`, which for objects means "is this the very same object?". Writing `value={{ user, setUser }}` builds a brand-new object every time the provider renders, so every listener re-renders even when `user` did not change. Fixes: wrap the object in `useMemo`, keep the provider's own re-renders rare, or split one big context into several by how often each part changes. Wrapping a consumer in `React.memo` does not help: a context change reaches it anyway.
+
+Context is a delivery system, not a high-speed store. For values that change many times a second (mouse position, each keystroke), or when many components need different slices, a store library such as Zustand or Redux Toolkit with selectors fits better. For data fetched from a server, use a library such as TanStack Query.
+
+### When you will use this
+
+- Theme, language, the logged-in user, feature flags: context, because many components need them and they change rarely.
+- A component with many related `useState` calls and handlers that update several at once: move the logic into a reducer.
+- State shared across a section of the app, like a cart or a wizard: reducer plus two contexts plus custom hooks.
+- Only two levels of drilling: try passing the deep component as `children` (composition) before reaching for context.
+- In Next.js: providers need `"use client"`, because Server Components cannot use context.
 
 ## Core idea
 
@@ -132,12 +190,6 @@ flowchart TD
 ### When context is not enough
 
 Context is a transport mechanism, not a state store. Warning signs: the provider value changes many times per second (mouse position, form input), many consumers need different slices, you need middleware, persistence or devtools, or the data is **server state** (cached remote data). For those use [[data-fetching-tanstack-query]] for server state and a store library for complex client state ([[state-management]]). In Next.js, context providers need the `"use client"` directive; Server Components cannot use context ([[react-server-components]]).
-
-## Explained simply
-
-Imagine a big office building. **Prop drilling** is handing a memo from the CEO down through every floor manager until it reaches the intern who needs it. **Context** is a loudspeaker announcement system: anyone in the building who tunes in to "Theme channel" hears it directly. The cost: when the announcement changes, everyone tuned in stops and listens, even if the change does not concern them, and there is only one channel per topic, not a way to listen to half of it.
-
-**A reducer** is a **clerk with a rulebook**. Instead of everyone editing the ledger directly with their own pen (many `setState` calls), people hand the clerk a form saying what happened ("customer added item X") and the clerk, following the rules, produces the new ledger. You can read the stack of forms to see exactly how the ledger got here.
 
 ## Example
 

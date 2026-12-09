@@ -5,7 +5,7 @@ parent: null
 order: 150
 level: advanced
 tags: [migrations, backups, postgresql, operations]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.postgresql.org/docs/current/sql-altertable.html
   - https://www.postgresql.org/docs/current/sql-createindex.html
@@ -18,6 +18,72 @@ sources:
 ## TL;DR
 
 A migration is zero-downtime when the old and new application versions both work against every intermediate schema state, and no DDL statement holds a heavy lock for long. The recipe is **expand, migrate, contract**: add the new structure, move data in small batches, switch the code, then remove the old structure later. Backups are the other half of safety: take base backups plus continuous WAL for **point-in-time recovery (PITR)**, and prove they work with regular restore drills.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Sooner or later every application needs to change the shape of its database: add a column, rename one, add an index, make a field required. On a laptop this takes a second. On a live system with millions of rows and thousands of requests a second, the same command can freeze the site for minutes, or crash half the servers, for two reasons.
+
+First, while a change runs, the database may stop everyone else from reading or writing that table. Second, during a deploy the old version and the new version of your app run side by side for a while, both talking to the same database. If the database changes in a way the old version does not understand (say a column it uses disappears), the old servers start throwing errors before they are replaced.
+
+A change is **zero-downtime** when neither problem happens: no long freeze, and every intermediate state of the database works with both the old and the new code. The second half of this topic is the safety net when something goes wrong anyway: **backups** you can actually restore.
+
+### The picture to keep in your head
+
+Think of replacing a bridge while traffic keeps crossing.
+
+- You never close the road. You first build a new lane beside the old one. That is the **expand** step: add the new column or table, empty and optional, so nothing breaks.
+- You move cars across a few at a time. That is the **backfill**: copying existing rows into the new structure in small batches.
+- You repaint the signs so new cars use the new lane. That is **switching** the code to read the new column.
+- Only when nobody uses the old lane do you demolish it. That is the **contract** step: drop the old column, in a later release.
+- To work on a lane, the crew sometimes needs a barrier across the whole bridge. In PostgreSQL the strongest barrier is the **ACCESS EXCLUSIVE lock**: while it is held, no other query can touch the table. Good schema changes hold it only for an instant.
+
+The nasty surprise is the **lock queue**. Imagine the crew is waiting at the barrier for one slow truck (a query that has been running for five minutes) to finish. While they wait, every new car lines up behind the crew, not behind the truck. The bridge looks closed even though no work has started. The defence is a setting called **`lock_timeout`**: if the crew cannot get the barrier within, say, 3 seconds, they give up, traffic flows again, and you retry later.
+
+### Step by step: renaming `fullname` to `display_name`
+
+The one-line way, `ALTER TABLE users RENAME COLUMN fullname TO display_name`, is instant, yet it breaks every old server still reading `fullname`. Here is the safe sequence from the topic, with what each running version of the app sees.
+
+| Step | Database has | Old code (uses `fullname`) | New code |
+| --- | --- | --- | --- |
+| 1. Expand | both columns, `display_name` empty | works | not deployed yet |
+| 2. Dual write | both | works | writes both columns |
+| 3. Backfill | both, old rows copied in batches | works | writes both |
+| 4. Switch reads | both | still running somewhere? still works | reads `display_name`, writes both |
+| 5. Stop writing old | both | gone | uses only `display_name` |
+| 6. Contract | only `display_name` | gone | works |
+
+At every row of the table, whatever code is running finds the columns it needs. And until step 6 you can roll back to the previous release without losing anything. Step 6 is the only one you cannot undo, so it waits until you are confident, often a full release cycle later.
+
+### Why a backfill must be done in small bites
+
+Step 3 looks like one `UPDATE` statement. On a big table, a single update touching every row holds locks for its whole run, writes a huge amount to the database's change log, slows down the copies of the database (**replicas**) that read from that log, and leaves behind old row versions that need cleaning. It can run for hours.
+
+So the backfill is a separate background job that works in batches: take the next 1,000 rows by id where the new column is still empty, update them, commit, sleep briefly, remember the last id, repeat. Because each batch commits on its own, locks are short. Because it only picks rows that are still empty, you can stop and restart it safely.
+
+Similar tricks exist for other changes. Indexes are built with `CREATE INDEX CONCURRENTLY` so writes continue. Constraints are added as `NOT VALID` first (instant, applies only to new rows) and checked against old rows later with a lighter lock. MySQL has online schema change tools such as **gh-ost**, which copy the table in the background and swap it in at the end.
+
+### Backups: the photo album and the diary
+
+A **backup** is a copy you can rebuild the database from. A replica is not one: if someone runs a bad `DELETE`, the replica deletes the same rows a moment later.
+
+- A **base backup** is a full photo of the database files, taken, say, every night.
+- PostgreSQL also writes every change to a log before applying it, the **WAL** (write-ahead log). MySQL's equivalent is the **binlog**. Saving every piece of that log as it is produced is **continuous archiving**: a diary of every change since the last photo.
+- **Point-in-time recovery (PITR)**: open last night's photo, then replay the diary up to any moment you choose.
+
+Walk through it. Someone deletes the orders table's rows at 12:03 on 8 December. You restore the nightly base backup to a new server, replay archived WAL up to 12:02:30, pause, check that the rows are there, and then copy them back or switch over. Two numbers describe how good this is. **RPO** (recovery point objective) is how much data you can lose: daily dumps alone mean up to 24 hours; with WAL archiving it is seconds to minutes. **RTO** (recovery time objective) is how long recovery takes, which you only know by timing a real restore.
+
+That is why teams run **restore drills**: on a schedule, restore the latest backup into an isolated environment, run sanity checks, and record how long it took. An untested backup is a hope.
+
+### How you will use this
+
+- Every migration session starts with a short `lock_timeout` (the topic uses 3 seconds) and a plan to retry.
+- Any rename, type change or drop is split across releases: expand, dual write, backfill, switch, contract.
+- Backfills run as resumable background jobs in batches, never inside the deploy.
+- Indexes and constraints use the online forms (`CONCURRENTLY`, `NOT VALID` then `VALIDATE`).
+- Migrations are tried on a production-sized copy, because 1 ms on a dev database can be minutes on a 500 GB table.
+- Backups combine base backups with archived WAL, live in a separate account or region, and are proven by timed restore drills.
 
 ## Core idea
 
@@ -161,12 +227,6 @@ Tools: PostgreSQL: `pg_basebackup`, **pgBackRest**, **WAL-G**, Barman. MySQL: Xt
 ### Restore drills
 
 An untested backup is a hope. A **restore drill** restores the latest backup (and PITR to a recent timestamp) into an isolated environment on a schedule, runs sanity queries and row counts, records the time taken (your real RTO), and alerts on failure. Automate it, and include a game day where someone restores to a time chosen at random. Also monitor backup freshness and WAL archive lag as alerts in their own right.
-
-## Explained simply
-
-Changing a live database is like replacing a bridge while traffic keeps crossing. You do not close the road: you build the new lane beside the old one (expand), move cars over a few at a time (backfill), point the signs at the new lane (switch), and only once nobody uses the old lane do you demolish it (contract). If anything looks wrong, you can still send cars back to the old lane.
-
-Backups are the photo album plus a diary. A base backup is a full photo taken each night; the WAL archive is the diary that records every change since. To go back to 12:03, you open the last photo and read the diary up to 12:03. And a restore drill is checking that the album really opens before you need it.
 
 ## Example
 

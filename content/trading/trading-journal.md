@@ -5,7 +5,7 @@ parent: null
 order: 110
 level: beginner
 tags: [trading, journal, review, python, pandas]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://pandas.pydata.org/docs/reference/api/pandas.read_csv.html
   - https://pandas.pydata.org/docs/user_guide/groupby.html
@@ -17,6 +17,82 @@ sources:
 ## TL;DR
 
 A **trading journal** is a structured record of every trade: what you planned, what you did, what happened and how you felt. Without one you only remember the vivid trades and you cannot tell whether a strategy works or whether *you* are the problem. Record the plan (setup, entry, stop, target, size) before entry, the result in **R-multiples** after exit, and tags for setup, mistakes and emotions. Review weekly: compute win rate, expectancy, profit factor and drawdown per setup, and check how often you followed your rules. A CSV file and a few lines of pandas are enough.
+
+## Explained simply
+
+### The problem, before any jargon
+
+After a month of trading, most people can tell you about two trades: the big win and the painful loss. The 30 ordinary trades in between are a blur, and the reasons behind them get rewritten in memory to sound smarter than they were. That makes two basic questions impossible to answer: "does my strategy actually make money?" and "when I lose, is it the strategy's fault or mine?"
+
+A **trading journal** is a written record of every trade, kept as you go: what you planned, what you actually did, what happened, and how you felt. It turns a blur of memories into data you can count and sort.
+
+### The picture to keep in your head
+
+Think of a cricket coach with a scorebook and a video camera.
+
+- Every trade is an **innings**. The coach writes it down every time, not only the memorable ones.
+- The shot the batter played is the **setup tag**: a short, fixed label for the kind of trade, such as "pullback" (buying a dip inside an uptrend) or "breakout" (buying as price pushes through a recent high).
+- Before the ball is bowled, the batter has a plan. In trading, the plan is the **entry** (the price you intend to buy at), the **stop** (the price where you admit you are wrong and get out) and the **quantity**. The money you would lose if the stop is hit is your **risk**, called **1R**.
+- The score is the **R-multiple**: the result divided by the risk. Made twice what you risked? That is +2R. Lost exactly what you planned? That is −1R. Because R ignores currency and position size, a ₹10,000-risk trade on an Indian stock and a $250-risk trade on a US stock can sit in the same column.
+- How the batter got out is the **mistake tag**, again a fixed label: "late entry", "moved stop", "oversized".
+- The weekly session with the coach is the **weekly review**, where the numbers are added up and one thing is chosen to fix.
+
+The key idea the coach brings: a good shot that gets caught on the boundary is still a good shot, and a wild slog that happens to go for six is still a bad habit. A journal lets you grade the decision separately from the result.
+
+### Step by step: logging two trades and reviewing a week
+
+Take trade 1 from this topic's example: buy RELIANCE at ₹1,500, stop at ₹1,460, 250 shares.
+
+1. **Before entry, write the plan.** Risk per share is 1,500 − 1,460 = ₹40. Risk for the trade, 1R, is 40 × 250 = **₹10,000**. Setup tag: pullback. Emotion: calm.
+2. **After exit, write the result.** You sold at ₹1,580 and paid ₹120 in fees. Profit = (1,580 − 1,500) × 250 − 120 = **₹19,880**.
+3. **Convert to R.** 19,880 ÷ 10,000 = **+1.99R**. Followed plan: yes. No mistake tag.
+
+Now trade 7: buy NVDA at $150, stop at $145, 50 shares.
+
+4. **Plan.** 1R = (150 − 145) × 50 = **$250**. Setup: breakout. Emotion: revenge (trying to win back an earlier loss).
+5. **Result.** Instead of exiting at $145, the trader moved the stop down and finally sold at $142, paying $2 fees. Loss = (142 − 150) × 50 − 2 = **−$402**.
+6. **Convert to R.** −402 ÷ 250 = **−1.61R**. Followed plan: no. Mistake tag: moved stop. A loss worse than −1R is a red flag that a rule was broken.
+
+At the end of the week the journal holds eight trades. Add them up in order:
+
+| Trade | Setup | Followed plan | R | Running total (R) |
+| --- | --- | --- | --- | --- |
+| 1 | pullback | yes | +1.99 | 1.99 |
+| 2 | breakout | yes | −1.01 | 0.98 |
+| 3 | breakout | no | −1.18 | −0.20 |
+| 4 | pullback | yes | +1.99 | 1.79 |
+| 5 | breakout | yes | −1.01 | 0.78 |
+| 6 | pullback | yes | +1.98 | 2.76 |
+| 7 | breakout | no | −1.61 | 1.15 |
+| 8 | pullback | yes | +1.49 | 2.64 |
+
+7. **Overall.** Total +2.64R over 8 trades, so the average per trade (the **expectancy**) is 2.64 ÷ 8 = **+0.33R**.
+8. **By setup.** Pullbacks: +1.99 + 1.99 + 1.98 + 1.49 = **+7.45R**. Breakouts: −1.01 − 1.18 − 1.01 − 1.61 = **−4.81R**. Every breakout lost.
+9. **By discipline.** The two rule-breaking trades (3 and 7) cost −1.18 − 1.61 = **−2.79R**, more than the whole week's profit.
+10. **One change.** "No trade without a completed checklist; no moving stops." Write it down, and check next week whether it helped.
+
+Eight trades is far too few to be sure of anything. These are hypotheses to keep testing, not conclusions.
+
+### The numbers a journal gives you
+
+- **Win rate**: winning trades divided by all trades. Here 4 of 8, so 50%. On its own it means little: you can win 30% of the time and still make money if winners are big.
+- **Expectancy**: the average R per trade. Positive means the method pays over time; this is the headline number.
+- **Profit factor**: total winning R divided by total losing R (ignoring the minus sign). Here 7.45 ÷ 4.81 = **1.55**. Above 1 means you are net profitable.
+- **Max drawdown**: the biggest fall of the running total from a previous high. In the table it peaks at 1.99 after trade 1 and drops to −0.20 after trade 3, a drawdown of **2.19R**. This is the pain you must be able to sit through.
+- **Plan-compliance rate**: trades where you followed the plan divided by all trades. Here 6 of 8, or 75%.
+
+### Why judge decisions, not results
+
+Each trade falls into one of four boxes: followed the plan and won, followed the plan and lost, broke the plan and lost, or broke the plan and won. The first two are normal: losses are the cost of doing business. The third is a deserved loss. The fourth, the **lucky win**, is the dangerous one, because it rewards a bad habit and makes you more likely to repeat it. The "followed plan" and "mistake" columns exist so you can tag a winning trade as a mistake anyway.
+
+### How you will use this
+
+- Write the plan (setup, entry, stop, quantity, reason, emotion) before you click buy, and the result the same day, not from memory later.
+- Pick tags from a fixed list, so "breakout", "break out" and "BO" do not become three separate groups.
+- Record fees in every row and work in R, so you see net results and can compare trades of any size or currency.
+- Spend 30 to 45 minutes a week grouping results by setup, mistake and emotion, and change only one thing at a time.
+- Keep journaling during losing streaks; that is when the data is most useful.
+- A CSV file and a few lines of Python (the pandas library) are enough to do the sums for you.
 
 ## Core idea
 
@@ -109,12 +185,6 @@ Monthly or quarterly, look at larger samples: rolling expectancy, max drawdown, 
 | Plan-compliance rate | trades with followed_plan = yes ÷ all trades | Discipline, measurable |
 | Cost of mistakes | total R of trades with a given mistake tag | Which habit costs most |
 | Average slippage | actual entry/exit vs planned | Execution quality |
-
-## Explained simply
-
-A trading journal is like a cricket coach's video and scorebook. A batter who only remembers "I got out cheaply a few times" learns nothing. A coach who notes every dismissal ("caught behind, driving at a wide ball outside off stump, 6 of the last 10 innings") can see the pattern and fix it in the nets.
-
-Your trades are the innings. The setup tag is the shot you played, the R-multiple is the score, the mistake tag is how you got out, and the weekly review is the session with the coach. Over a season, the numbers tell you which shots to keep and which to drop, and whether you're losing because the shot is bad or because you keep playing it at the wrong ball.
 
 ## Example
 

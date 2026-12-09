@@ -5,7 +5,7 @@ parent: null
 order: 100
 level: intermediate
 tags: [backend]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://fastapi.tiangolo.com/
   - https://fastapi.tiangolo.com/tutorial/dependencies/
@@ -21,6 +21,95 @@ sources:
 ## TL;DR
 
 A **web framework** turns HTTP requests into calls to your Python functions and turns their return values into HTTP responses, handling the plumbing (URL routing, parsing, errors, security) so you write only the logic. **Flask** is a small, flexible core you extend yourself. **FastAPI** builds JSON APIs from type hints: it validates input with Pydantic, supports `async`, and generates interactive API docs automatically. **Django** is "batteries included": ORM, migrations, admin site, auth, forms and templates in one coherent package. Pick FastAPI for typed APIs and async I/O, Django for database-backed products with admin and users, Flask for small apps or when you want to choose every piece.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A browser or another program talks to your service by sending a message over the network. The message arrives as raw text: "GET /books/1", a few lines of metadata, maybe some JSON. Your business logic is a normal Python function like `get_book(book_id)`. Something has to sit in between: read the raw text, work out which function to call, turn "1" into the integer 1, reject nonsense like a negative price, catch crashes, and turn your return value back into a properly formatted reply.
+
+Writing that glue by hand for every endpoint is slow and easy to get wrong (and mistakes here are often security holes). A **web framework** is a library that does the glue for you, so you only write the functions.
+
+### The picture to keep in your head
+
+Picture a restaurant.
+
+- A customer's order is an **HTTP request**. It has a **method** (the kind of action: GET to read, POST to create, PUT or PATCH to update, DELETE to remove), a **path** (which dish, like `/books/1`), **headers** (notes such as "I am sending JSON" or an API key), and sometimes a **body** (the details, often JSON).
+- The dish that goes back is the **HTTP response**: a **status code** (200 OK, 201 Created, 404 Not Found, 422 for invalid input, 500 for a server crash), headers and a body.
+- The front door and the host who lets guests in is the **application server**. It listens on a network port and hands each request to your app. It is a separate program, such as **Gunicorn** or **Uvicorn**.
+- The head waiter is the **framework**. It reads each order, looks up which cook handles it (**routing**: matching method plus path to a function), converts the order into ingredients the cook understands (**request parsing**), and plates the result (**response building**).
+- Each cook is a **view** (also called a **handler**): your Python function.
+- Staff who touch every order on the way in and out (checking ID, logging, adding headers) are **middleware**.
+
+The three main Python frameworks are three styles of restaurant:
+
+- **Flask** is a food truck: a small core (routing, request object, responses, templates) and you pick your own suppliers for databases, forms and logins.
+- **FastAPI** is a counter with a strict typed order form: the waiter checks every box before the cook sees it, and a printed menu on the wall (interactive API docs) updates itself.
+- **Django** is a full-service restaurant with its own pantry (a database layer), manager's office (an admin site), reservation book (user accounts) and door security, all included.
+
+### Step by step: one request through FastAPI
+
+Here is a cut-down endpoint from a bookshop API:
+
+```python
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel, Field
+
+app = FastAPI()
+
+class BookIn(BaseModel):
+    title: str
+    price: float = Field(gt=0)      # price must be greater than 0
+
+BOOKS = {1: {"title": "Dune", "price": 9.99}}
+
+@app.get("/books/{book_id}")
+def get_book(book_id: int):
+    if book_id not in BOOKS:
+        raise HTTPException(status_code=404, detail="Book not found")
+    return BOOKS[book_id]
+```
+
+Follow three requests:
+
+1. **`GET /books/1`.** Uvicorn receives the bytes and calls the app. FastAPI's router finds the pattern `/books/{book_id}` with method GET. The path piece is the text "1". Because the parameter is annotated `book_id: int`, FastAPI converts it to the integer 1, then calls `get_book(book_id=1)`. The function returns a dict; FastAPI turns it into JSON and sends status **200** with `{"title":"Dune","price":9.99}`.
+2. **`GET /books/abc`.** Routing matches the same pattern, but "abc" cannot become an int. FastAPI never calls your function. It replies **422** with a message saying which field failed and why.
+3. **`GET /books/99`.** Conversion works (99), the function runs, finds no book and raises `HTTPException`. FastAPI turns that exception into a **404** with `{"detail":"Book not found"}`.
+
+| Request | Routed to | Converted value | Your code runs? | Status |
+| --- | --- | --- | --- | --- |
+| `GET /books/1` | `get_book` | 1 | yes | 200 |
+| `GET /books/abc` | `get_book` | fails | no | 422 |
+| `GET /books/99` | `get_book` | 99 | yes, raises | 404 |
+
+Now a POST whose parameter is typed as `BookIn`. A class that inherits from **Pydantic**'s `BaseModel` describes a JSON shape with types and rules. FastAPI reads the request body into it. If the body is `{"title": "Bad", "price": -5}`, the rule `gt=0` fails and the client gets a 422 saying `price` should be greater than 0, again without a line of validation code from you.
+
+In Flask you would read `request.get_json()` and write those checks yourself. In Django you would use a form or a serializer.
+
+### WSGI and ASGI: how the server talks to the framework
+
+The server and the framework need an agreed way to hand requests over. Python has two standards.
+
+- **WSGI** is the original one. Each request occupies a worker until the reply is ready. If the view waits 200 ms for a database, that worker does nothing else for 200 ms. Flask and (by default) Django use WSGI, usually run by Gunicorn.
+- **ASGI** is the newer, asynchronous one. A view written as `async def` can say "I am waiting on the network", and the same worker serves other requests meanwhile. It also supports long-lived connections such as WebSockets. FastAPI is built for ASGI and usually runs on Uvicorn; Django supports ASGI too.
+
+The catch: inside an `async def` view you must not call slow blocking code (like `time.sleep` or a synchronous database driver), because it freezes every request on that worker. FastAPI runs plain `def` views in a thread pool to avoid this.
+
+In production you run several worker processes behind a **reverse proxy** (such as Nginx or a cloud load balancer) that handles encryption (TLS) and static files.
+
+### What each framework gives you for free
+
+- **Flask**: routing, request and response objects, HTML templates, a development server. Validation, database access and login come from extensions you choose.
+- **FastAPI**: type-hint-driven parsing and validation, response filtering by return type (so you never leak fields like password hashes), automatic API docs at `/docs`, and **dependency injection**: a view declares "I need a database session" with `Depends(...)`, FastAPI supplies it for each request, and tests can swap it for a fake.
+- **Django**: an **ORM** (a layer that turns Python classes into database tables and Python method calls into SQL), **migrations** (scripted schema changes), the admin site, user accounts, forms, and security protections switched on by default.
+
+### How you will use this
+
+- Building a JSON API, especially one with typed input or lots of waiting on other services (for example, serving a machine learning model)? Reach for FastAPI.
+- Building a product with users, a relational database and a back-office admin? Django saves months.
+- Writing a tiny service, a prototype, or learning how web apps work? Flask keeps everything visible.
+- Seeing a 422 response? Input failed validation before your code ran; read the error's `loc` field to see which part.
+- Deploying? Never use the development server (`flask run`, `fastapi dev`, `manage.py runserver`); use Gunicorn or Uvicorn with several workers.
 
 ## Core idea
 
@@ -137,12 +226,6 @@ flowchart TD
   G -->|yes| H[Flask]
   G -->|no| F
 ```
-
-## Explained simply
-
-A web app is a **restaurant**. The application server is the front door and the host who seats guests. The framework is the **head waiter**: reads each order (request), sends it to the right cook (routing to a view), and brings the dish back plated correctly (response).
-
-**Flask** is a food truck: one hatch, a small menu, and you choose your own suppliers. **FastAPI** is a modern counter with a strict order form: you tick typed boxes, and a form with "price: minus five" is handed straight back with a note saying what's wrong (automatic validation), while a printed menu on the wall is always up to date (auto-generated docs). **Django** is a full-service restaurant with its own pantry system (ORM), a manager's office (admin site), reservations (auth) and a security guard at the door (CSRF and friends), all included the day you open.
 
 ## Example
 

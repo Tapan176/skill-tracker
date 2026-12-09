@@ -5,7 +5,7 @@ parent: case-studies
 order: 80
 level: advanced
 tags: [system-design, key-value, dynamo, case-study]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.allthingsdistributed.com/files/amazon-dynamo-sosp2007.pdf
   - https://cassandra.apache.org/doc/latest/cassandra/architecture/dynamo.html
@@ -17,6 +17,69 @@ sources:
 ## TL;DR
 
 A distributed key-value store spreads `put(key, value)` and `get(key)` over many machines. The Dynamo design chooses **availability over strong consistency**: keys are placed on a consistent-hashing ring, each key is copied to N replicas, reads and writes need only R and W replicas (tunable quorum), conflicts are detected with vector clocks, failures are masked with hinted handoff, and replicas are repaired in the background with Merkle trees and gossip.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A **key-value store** is the simplest database there is: you `put(key, value)` and later `get(key)`. Think of a dictionary in Python, where the key might be `"cart-7"` and the value the contents of that shopping cart. On one machine this is easy. The trouble starts when the data is too big for one machine, or when the business cannot accept the store being down for even a minute (Amazon's shopping cart was the original case).
+
+Spreading data over many machines raises a chain of questions. Which machine holds which key? What happens when a machine dies: is that data gone? If you keep copies, how many must confirm a write before you tell the user "saved"? If two copies disagree, which is right? How do machines even learn that another one has died, with no boss machine in charge?
+
+The **Dynamo** design (from a 2007 Amazon paper, followed closely by Cassandra and Riak) answers each question, and it makes one big choice up front: **stay available**. It would rather accept a write during a failure and sort out disagreements later than refuse the write. Systems that make this choice are called **AP** systems, and the data is **eventually consistent**: copies may briefly differ but converge.
+
+### The picture to keep in your head
+
+Picture a city library spread over many branches, with no head office.
+
+- Each book's title is run through a fixed formula (a **hash function**) that turns it into a number. Branches are placed at numbers around a circle, and a book belongs to the first branch clockwise from its number. This is **consistent hashing** on a **ring**. When a branch opens or closes, only the books next to it on the circle move, not the whole collection.
+- To spread the load evenly, each real branch takes many spots on the circle, say 128. Those spots are **virtual nodes**.
+- Every book is kept at **N** branches, usually 3: its home branch and the next two distinct branches clockwise. That list is the book's **preference list**, and each copy is a **replica**.
+- The branch that receives your request and runs it is the **coordinator**.
+- When you drop off a new edition, you only wait until **W** branches confirm. When you ask for a book, you only wait for **R** branches to answer. If **R + W > N**, the branches you read from always include at least one that took the latest write. This is a **quorum**, and you can tune R and W per request.
+- If a branch on the list is closed, a neighbouring branch keeps the copy with a sticky note: "belongs to branch Z, hand over when it reopens". That is **hinted handoff**, and accepting writes at stand-in branches is a **sloppy quorum**.
+- Each copy carries a little table of edit counters, one per branch that edited it. That is a **vector clock**. Comparing two tables tells you whether one edition is simply newer, or whether two people edited at the same time without seeing each other (a **conflict**).
+- Branches compare compact fingerprints of whole shelves to find differences cheaply (**Merkle trees**, used for **anti-entropy** repair), and they chat with random other branches every second about who is open (**gossip**).
+
+Where the picture breaks: real branches have clocks you could trust; servers do not, which is why Dynamo counts edits instead of comparing timestamps.
+
+### Step by step: a write during a failure
+
+Setup: N = 3, W = 2, R = 2, so R + W = 4 > 3. Key `cart-7` has preference list X, Y, Z. The next healthy node clockwise after Z is Q.
+
+| Step | Event | X | Y | Z | Q | Client told |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | `put(cart-7, [book])`, all up | v1 | v1 | v1 | | success after 2 acks |
+| 2 | Z crashes | v1 | v1 | down | | |
+| 3 | `put(cart-7, [book, pen])`; coordinator sends to X, Y and, in Z's place, Q | v2 | v2 | down | v2 + hint "for Z" | success (X, Y acked) |
+| 4 | `get(cart-7)` asks 2 live replicas, X and Y | v2 | v2 | down | v2 + hint | `[book, pen]` |
+| 5 | Z restarts; gossip spreads the news; Q sends its hinted copy and deletes the hint | v2 | v2 | v2 | | |
+
+The store never refused a request, even with a replica down. Now a harder case: a network split puts the client's two browser tabs on different sides.
+
+1. Both sides start from version `{X:2}` (X has coordinated two edits).
+2. Tab 1 adds a mug via X: the new version is `{X:3}`.
+3. Tab 2 adds a hat via Y: the new version is `{X:2, Y:1}`.
+4. When the split heals, compare: X's counter is higher in the first, Y's counter is higher in the second. Neither is greater-or-equal everywhere, so they are **concurrent**. Both are kept as **siblings**.
+5. The next read returns both. For a cart the application merges them by union, `[book, pen, mug, hat]`, and writes the result back, producing a version that descends from both.
+
+A simpler store would use **last-write-wins**: keep the version with the latest timestamp. That avoids siblings but silently drops one tab's change, and clock drift between servers can even pick the older one.
+
+### Finding differences without comparing everything
+
+Hints only cover short outages. Over weeks, replicas drift (lost hints, failed disks). Comparing billions of keys one by one between two machines would be far too slow. Instead each machine builds a **Merkle tree** per range of keys: each leaf is a hash (fingerprint) of one key's data, and each parent is a hash of its children. Two replicas compare their top hashes. If equal, the whole range matches, settled in one comparison. If not, they descend only into the branches that differ and copy just the few keys that are out of date. Reads also fix things on the side: if a read sees a stale replica, the coordinator writes the newer value back (**read repair**).
+
+### Underneath each node
+
+Each machine stores its share in a write-friendly local engine, usually an **LSM tree**: writes are appended to a log and an in-memory table, which is flushed to sorted files and merged in the background. That gives very fast writes, which suits a store promising "always writable".
+
+### When you will meet this
+
+- System design interviews: "design a key-value store" expects exactly this chain of ring, replicas, quorums, conflicts, hints, repair, gossip.
+- Configuring Cassandra: consistency levels `ONE`, `QUORUM`, `ALL` are R and W by another name; `nodetool repair` is Merkle-tree anti-entropy.
+- Choosing R and W: `QUORUM` on both (2 of 3) tolerates one node down while keeping read and write sets overlapping.
+- Debugging "I wrote it and then read the old value": a read at `ONE` after a write at `ONE` (1 + 1 is not greater than 3).
+- Remembering that AWS DynamoDB, the product, is built differently from the 2007 Dynamo paper.
 
 ## Core idea
 
@@ -167,10 +230,6 @@ Write: client to coordinator, coordinator hashes key, finds the preference list,
 | Single-node in-memory | Memcached | n/a | n/a | n/a |
 
 Be careful: **DynamoDB** (the AWS service) is not the same as the 2007 Dynamo paper; the managed service uses a different architecture with leader-based replicas per partition (Paxos) and offers strongly consistent reads as an option. Cassandra and Riak follow the paper more directly.
-
-## Explained simply
-
-Picture a library whose books are spread over many branches. A librarian computes a number from the book's title and uses it to find its home branch. To be safe, three branches keep a copy. When you add a book, you only wait until two branches confirm, and the third catches up later. If a branch is closed for the day, a neighboring branch holds the copy with a sticky note "return to branch 7"; that is hinted handoff. If two people change the same book's notes at different branches at once, each version carries a stamp showing who edited what (the vector clock), so the library can see both and merge them. Every night, branches compare checksums of shelves and fix the shelves that differ, which is anti-entropy. Branches also gossip about which ones are open.
 
 ## Example
 

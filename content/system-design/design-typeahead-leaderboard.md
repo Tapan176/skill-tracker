@@ -5,7 +5,7 @@ parent: case-studies
 order: 110
 level: intermediate
 tags: [system-design, typeahead, leaderboard, redis, case-study]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://redis.io/docs/latest/develop/data-types/sorted-sets/
   - https://redis.io/docs/latest/commands/zrange/
@@ -17,6 +17,82 @@ sources:
 ## TL;DR
 
 Both systems answer "give me the top K of something, fast". **Typeahead** returns the best few completions for a prefix in under about 100 ms: precompute the top-K suggestions per prefix (a trie with cached top-K, or a prefix-keyed key-value store), updated from query logs offline. A **leaderboard** ranks players by score: a Redis sorted set gives O(log N) updates and rank lookups; when one structure is too hot or big, shard by score range or user, and use approximate counters for very high write rates.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Both systems in this topic answer the same kind of question: "out of a huge pile of things, give me the best few, right now".
+
+**Typeahead** (autocomplete) is the list of suggestions that appears under a search box while you type. You type "ho" and see "how to tie a tie". The catch is speed. People type several characters a second, so a fresh answer is needed for every keystroke, and anything slower than about 100 ms feels laggy. Searching hundreds of millions of past queries for every keystroke is far too slow.
+
+A **leaderboard** ranks players by score: the top 100, and "you are number 48,213". The catch here is that scores change all the time and every player wants to know their own position. A plain database can list the top 100 quickly, but "what is my rank?" means counting everyone above you, which touches millions of rows on every request.
+
+The shared trick: do the expensive sorting work ahead of time, or keep the data in a structure that stays sorted as it changes, so each request is a quick lookup.
+
+### The picture to keep in your head
+
+For typeahead, picture a **cheat sheet** with one page per prefix (a **prefix** is the start of a word: "h", "ho", "how"). On the "ho" page someone has already written the five most popular searches that start with "ho". When you type, the server just turns to that page and reads it out. Overnight (or every hour), a clerk recounts the search log and rewrites the pages.
+
+- The book of pages is a **trie** (prefix tree): a tree where each step down adds one character, so the node you reach after "h", "o" represents the prefix "ho".
+- The list written on each page is the **cached top-K**: the K best queries below that node (K is a small number like 5).
+- The clerk's recount is the **offline build**: a background job reads the search logs, counts queries, builds a new tree, and swaps it in.
+
+For the leaderboard, picture a **queue of players standing in score order** where a newcomer can find their spot by repeatedly jumping to the middle of the remaining stretch, instead of walking past everyone. That self-ordering queue is a **Redis sorted set**: an in-memory structure that keeps members ordered by a number, so adding a score and asking for a rank each take about log N steps (around 27 steps for 100 million players), not N.
+
+### Step by step: building and querying a tiny trie
+
+Take the four queries from the topic's example, with their counts: "how to tie a tie" (90), "how to cook rice" (70), "hotel deals" (55), "house prices" (40). Use K = 5.
+
+1. Insert "how to tie a tie". Walk down `h`, `ho`, `how`, ... creating nodes. Every node on the path adds (90, "how to tie a tie") to its top list.
+2. Insert "how to cook rice". It shares `h`, `ho`, `how`, `how `, `how t`, `how to`, `how to ` with the first query, so those nodes now hold both entries, sorted by count.
+3. Insert "hotel deals". It shares only `h` and `ho`, then branches to `hot`.
+4. Insert "house prices". It shares `h` and `ho`, then branches to `hou`.
+
+Now the cached lists look like this:
+
+| Node | Cached top list (highest first) |
+| --- | --- |
+| `h` | tie a tie 90, cook rice 70, hotel 55, house 40 |
+| `ho` | tie a tie 90, cook rice 70, hotel 55, house 40 |
+| `how` | tie a tie 90, cook rice 70 |
+| `hot` | hotel 55 |
+| `hou` | house 40 |
+
+5. The user types "ho". The server walks two steps (`h`, then `o`) and returns the stored list. It never looks below that node. The work depends only on the length of what was typed, not on how many queries exist.
+6. The user types "w". Two keystrokes later the server walks three steps to `how` and returns two suggestions.
+
+Without the cached lists, step 5 would have to visit every node under "ho" to find the best ones. For a one-letter prefix like "a", that is a big chunk of the whole tree.
+
+### Step by step: a five-player leaderboard
+
+Scores: Ana 1500, Ben 1200, Cai 1800, Dev 900, Eli 1350. They go into a sorted set called `board` with `ZADD`.
+
+1. Sorted high to low, the set is: Cai 1800, Ana 1500, Eli 1350, Ben 1200, Dev 900.
+2. `ZRANGE board 0 2 REV` returns the top 3: Cai, Ana, Eli.
+3. `ZREVRANK board Ben` returns 3. Ranks count from 0 at the top, so Ben is 4th.
+4. Ben finishes a game worth 400 points: `ZINCRBY board 400 Ben`. His score becomes 1600 and the set moves him automatically.
+5. `ZREVRANK board Ben` now returns 1: he is 2nd, behind Cai.
+6. "Around me" for Ben with one neighbour either side: take his rank (1) and ask for positions 0 to 2. Result: Cai, Ben, Ana.
+
+Each of these is a single quick command. No step scans the whole list.
+
+### When one machine is not enough
+
+Both systems eventually outgrow a single server, and they split differently.
+
+- **Typeahead** splits the trie by the first one or two letters, with a lookup table so busy letters like "s" do not overload one machine. Each piece is copied to several servers for read capacity. Popular prefixes are also cached by the browser and the CDN (servers near the user that keep copies of responses), and the browser waits about 150 ms after the last keystroke before asking (**debounce**).
+- **A leaderboard** can split players by a hash of their id. Then the global top 3 is found by asking each piece for its own top 3 and merging, and your rank is the sum of "how many players beat this score" from every piece. Or it can split by score band (0 to 999, 1000 to 4999, ...), so your rank is your position in your band plus the size of every higher band.
+
+Two related tools show up in the topic. A **sharded counter** spreads one very busy number (like a viral post's likes) over several keys and adds them up on read. A **Count-Min Sketch** is a small grid of counters that gives approximate counts for a firehose of items (trending hashtags) using fixed memory, at the cost of sometimes overestimating.
+
+### How to spot it
+
+- The question is "top K by some score" and must be answered on every request: precompute or keep it sorted.
+- Results may be a bit stale but must be fast (suggestions): build offline, swap in, serve from memory.
+- Scores change constantly and users need their own position (games, contests): a sorted set.
+- One key gets thousands of writes a second: shard the counter.
+- Too many distinct items to count exactly (trends over a stream): approximate structures like Count-Min Sketch.
 
 ## Core idea
 
@@ -201,12 +277,6 @@ When counting items in a stream (trending hashtags, hot queries) with huge cardi
 - Combine: a Count-Min Sketch for counts plus a min-heap of size K for the current top-K. See [[probabilistic-data-structures]].
 
 This is also how typeahead's trending component can be computed on a stream with bounded memory.
-
-## Explained simply
-
-Typeahead is a cheat sheet. Instead of searching all queries when you type "ho", someone has already written on the "ho" page the five most popular queries starting with "ho", and the cheat sheet is refreshed every hour from the search log. The server only flips to the page and reads it out.
-
-A leaderboard is a scoreboard where everyone stands in a line sorted by score. A sorted set is a special line where a newcomer can find their place by halving the line repeatedly (like binary search) instead of walking down it. If the line gets too long, you split it into groups: either alphabetically by name (then you merge the tops of each group) or by score band (then you add up the group sizes to know your place).
 
 ## Example
 

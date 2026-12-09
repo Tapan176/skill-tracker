@@ -5,7 +5,7 @@ parent: null
 order: 40
 level: intermediate
 tags: [backend]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://redis.io/docs/latest/develop/use/client-side-caching/
   - https://redis.io/docs/latest/commands/set/
@@ -18,6 +18,86 @@ sources:
 ## TL;DR
 
 A **cache** is a fast, temporary copy of data that is slow or expensive to produce. You check the cache first, and only go to the database (or API, or computation) on a miss. Caching can cut latency and load dramatically, but every cache can serve **stale** data, so you must decide how data gets in (cache-aside, write-through), how long it stays (TTL, eviction) and how it gets removed when the source changes (invalidation).
+
+## Explained simply
+
+### The problem, before any jargon
+
+Your shop's product page runs a database query that takes about 40 milliseconds. That is fine for one visitor. Now a sale starts and the same page is requested a thousand times a second. The database does the same work a thousand times, for an answer that has not changed, and it starts to slow down for everyone, including checkout.
+
+The fix sounds obvious: remember the answer and reuse it. That is **caching**. The hard part is not storing the copy, it is everything around it: what happens the first time nobody has the answer, how long the copy may be trusted, what happens when the price changes, and what happens when the copy disappears at the worst possible moment.
+
+### The picture to keep in your head
+
+Think of a busy café.
+
+- The beans are kept in a storeroom at the back. The storeroom is the **source of truth**: the system that owns the real data, usually your database.
+- Walking to the storeroom for every order is slow, so the barista keeps a small jar of beans on the counter. The jar is the **cache**: a fast, temporary copy.
+- Reaching into the jar and finding beans is a **hit**. Finding it empty and walking to the back is a **miss**. The share of orders served straight from the jar is the **hit ratio**.
+- If the café switches to a new bean but the jar still holds the old ones, the jar is serving **stale data**.
+- A sticker on the jar saying "throw out after 5 minutes" is a **TTL** (time to live): an automatic expiry.
+- Emptying the jar on purpose when the storeroom changes is **invalidation**.
+- The counter only has room for so many jars. Removing the one nobody has used for longest to make room is **eviction**, here with the **LRU** (least recently used) policy.
+- The most common way to run the jar is **cache-aside**: the barista checks the jar, and on a miss fetches from the storeroom and refills the jar. The storeroom itself knows nothing about the jar.
+
+Where the analogy breaks: real systems have many jars at once (the user's browser, a CDN near the user, each server's memory, a shared Redis server), and each one can be stale in its own way.
+
+### Step by step: one product, from cold cache to price change
+
+A product page uses cache-aside with Redis, a key named `product:42`, and a TTL of 300 seconds. The database query takes 40 ms; a Redis lookup takes about 1 ms.
+
+| Time | Event | Cache holds | Result |
+| --- | --- | --- | --- |
+| 0 s | Request 1: `GET product:42` | nothing | miss: query DB (40 ms), then `SET product:42 ... EX 300` |
+| 1 s | Request 2 | price 25.99 | hit (1 ms) |
+| 2 to 60 s | Thousands more requests | price 25.99 | all hits, DB untouched |
+| 61 s | Admin changes the price to 19.99 in the DB | price 25.99 | cache is now stale |
+| 61 s | App runs `DEL product:42` right after the update | nothing | next reader will reload |
+| 62 s | Next request | nothing | miss: DB returns 19.99, cache refilled |
+
+If the app had forgotten the `DEL`, visitors would see 25.99 until the TTL ran out at 300 s, almost four minutes of a wrong price. That is why you **always set a TTL even when you also invalidate**: it limits how long any bug can last.
+
+Why delete instead of writing the new value into the cache? If two updates race, the slower one might write an older value into the cache last, and it would stay there until expiry. Deleting just costs one extra miss.
+
+### What the hit ratio buys you
+
+Take 1,000 requests with a 90% hit ratio:
+
+- 900 hits at 1 ms, 100 misses at 1 ms (the failed lookup) plus 40 ms (the query).
+- Average time: 0.9 × 1 + 0.1 × 41 = 0.9 + 4.1 = **5 ms**, instead of 40 ms with no cache.
+- Database queries: **100** instead of 1,000.
+
+At a 20% hit ratio the average is 0.2 × 1 + 0.8 × 41 = 33 ms, barely better than no cache, plus another system to run. A cache only pays off when a small set of keys (the **hot set**) gets most of the reads.
+
+### Other ways to fill the jar
+
+- **Read-through**: the cache library itself fetches from the database on a miss, so your code only talks to the cache.
+- **Write-through**: every write goes to both the cache and the database at once. Written data is always fresh, but writes are slower and you cache things nobody reads.
+- **Write-behind**: writes go to the cache and reach the database later. Very fast, but if the cache dies first, the data is lost.
+- **Refresh-ahead**: popular keys are refreshed shortly before they expire.
+
+Cache-aside is the usual default for web backends because it is simple and a cache outage only makes things slower, not broken.
+
+### When the jar empties at the worst moment
+
+A hot key expires, and 500 requests arrive in the same instant. All 500 miss, and all 500 run the same 40 ms query together. The database that was relaxed a moment ago is suddenly flooded. This is a **cache stampede** (also called thundering herd). The common defences:
+
+- **One fetcher at a time**: the first request takes a short lock (in Redis, `SET lock:key 1 NX EX 10` succeeds only if nobody holds it), the others wait a moment or keep serving the old value.
+- **TTL jitter**: instead of exactly 300 s, use 270 to 330 s, so keys filled together do not expire together.
+- **Stale-while-revalidate**: keep serving the old copy while one worker refreshes it.
+
+### What not to put in the jar
+
+Account balances, stock levels at checkout, and anything else that must be exactly right at this moment. Data for one user stored under a shared key (one customer may see another's details). Very large values, which cost network time and memory on every hit.
+
+### How to spot it
+
+- The same slow query appears thousands of times in database logs: a cache candidate.
+- Users see an old price or name for a few minutes after an edit: a missing invalidation, with the TTL cleaning up later.
+- Database load spikes at regular intervals: many keys expiring together; add jitter.
+- A sudden database overload right after a popular key expires or Redis restarts: a stampede.
+- Redis rejects writes with an out-of-memory error: it is running the default `noeviction` policy; a pure cache usually wants `allkeys-lru` or `allkeys-lfu`.
+- Different servers return different values for the same thing: each has its own in-process cache.
 
 ## Core idea
 
@@ -115,12 +195,6 @@ When Redis reaches `maxmemory` it applies `maxmemory-policy`. For a pure cache, 
 ### What not to cache
 
 Cache data that is read often, expensive to compute and tolerant of slight staleness. Be careful with: per-user data under shared keys (data leaks between users), anything needing strong consistency (account balances, inventory at checkout), and very large values (network and memory cost).
-
-## Explained simply
-
-Think of a busy café. The coffee beans are stored in the back room (the database). Walking to the back room for every order is slow, so the barista keeps a small jar of beans on the counter (the cache). Most orders are served from the jar. When the jar is empty (a miss), the barista fetches more from the back room and refills it.
-
-But what if the café switches to a new bean? The jar still holds the old beans (stale data). The barista can either empty the jar whenever the beans change (invalidation) or simply throw the jar out every morning (TTL). And if the jar empties at the exact moment twenty customers order, you do not want twenty baristas running to the back room at once (stampede); one goes, and the others wait a moment.
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: brokers-and-platforms
 order: 10
 level: intermediate
 tags: [trading, execution, margin, leverage, risk]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.investor.gov/additional-resources/news-alerts/alerts-bulletins/investor-bulletin-understanding-margin-accounts
   - https://www.finra.org/investors/insights/margin-calls
@@ -17,6 +17,70 @@ sources:
 ## TL;DR
 
 **Margin** is money you put up so that you can control a position bigger than your cash; the rest is borrowed from the broker or is simply exposure you have not paid for (futures, options writing, CFDs). **Leverage** is position size divided by your own money. With 5x leverage a 5% price move becomes a 25% gain or loss on your capital, and a 20% adverse move wipes you out. When your equity falls below the **maintenance margin**, you get a **margin call**; if you do not add money, the broker **liquidates** your position, usually at a bad price. Leverage does not improve a strategy's edge; it only scales its outcomes, including ruin.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Suppose you have $5,000 and you are confident a stock will rise. With your own cash you can buy $5,000 of it, so a 10% rise earns $500. Brokers offer a way to buy more than your cash allows: they lend you the difference, or let you hold a contract worth far more than the deposit you put down. Now the same 10% rise might earn $1,000 or more.
+
+The catch is symmetric. The borrowed money does not shrink when the price falls, so every loss also lands, multiplied, on *your* part of the money. And because the broker is now exposed to your losses, it watches your account constantly and will sell your position without asking if your cushion gets too thin. This topic explains how that works, how to calculate the price where the broker steps in, and why multiplying outcomes never improves a strategy.
+
+### The picture to keep in your head
+
+Think of buying a flat with a home loan: a ₹10 lakh flat, ₹2 lakh of your own money and an ₹8 lakh loan.
+
+- Your own ₹2 lakh is the **margin**: the part of the position you fund yourself.
+- What your stake is worth right now (the flat's value minus what you owe) is your **equity**.
+- The size of the position compared with your own money is **leverage**: 10 ÷ 2 = **5x**. A 10% rise in the flat (to ₹11 lakh) lifts your stake from ₹2 lakh to ₹3 lakh, **+50%**. A 10% fall cuts it to ₹1 lakh, **−50%**. A 20% fall makes it zero, and the bank still wants its ₹8 lakh.
+
+Now add the part that makes trading different. Imagine the bank revalued the flat every minute (**mark-to-market**). It requires that your equity never falls below a set share of the flat's value: the **maintenance margin**. If it does, it phones you demanding more money (a **margin call**). If you do not pay in time, it sells the flat on the spot to whoever is bidding (**liquidation**, called forced square-off in India). The share you needed to put in at the start is the **initial margin**.
+
+Two flavours exist. In a **borrowing** margin account (a US margin account, India's MTF), the broker really lends you cash and you pay interest. In futures and option selling, nothing is borrowed: the margin is a **good-faith deposit** against possible losses, settled in cash every day.
+
+### Step by step: one US margin trade
+
+You buy 100 shares of a hypothetical stock at $100, so $10,000 of stock. US rules (Regulation T) let you borrow up to 50%, so you put in $5,000 and borrow $5,000. Leverage is 10,000 ÷ 5,000 = **2x**. The minimum maintenance margin is **25%** (FINRA's floor; brokers often demand more).
+
+Equity is always "stock value minus loan", and the loan stays at $5,000 whatever the price:
+
+| Price | Stock value | Equity | Equity ÷ value | Change in your $5,000 |
+| --- | --- | --- | --- | --- |
+| $100 | $10,000 | $5,000 | 50% | 0% |
+| $110 | $11,000 | $6,000 | 54.5% | +20% |
+| $90 | $9,000 | $4,000 | 44.4% | −20% |
+| $80 | $8,000 | $3,000 | 37.5% | −40% |
+| $66.67 | $6,667 | $1,667 | 25% (margin call) | −66.7% |
+| $45 | $4,500 | −$500 | negative | −110% |
+
+1. A 10% move in the stock moved your own money by 20%: that is the 2x.
+2. At $66.67 your equity is exactly 25% of the value: the broker issues a margin call. You must add cash or sell.
+3. Where does $66.67 come from? The loan is $50 per share. The call comes when that loan is 75% of the price (since equity is the other 25%): 50 ÷ 0.75 = **$66.67**. In general, **call price = entry × (1 − initial margin) ÷ (1 − maintenance margin)**. With a stricter 30% house rule: 50 ÷ 0.70 = **$71.43**.
+4. If bad news hits overnight and the stock opens at $45, the broker cannot sell at $66.67: that price never traded. The position is sold around $45, the $4,500 does not repay the $5,000 loan, and you owe the broker $500 on top of losing your $5,000. This is **gap risk**.
+
+### The one formula to remember
+
+If the price moves by a fraction *r* and your leverage is *L*, your return on your own money is roughly **L × r**, and the move that wipes you out completely is **1 ÷ L**:
+
+- 1x (no leverage): wiped out only by a 100% fall.
+- 2x: a 50% fall.
+- 5x: a 20% fall.
+- 10x: a 10% fall.
+- 100x (common in crypto): a 1% fall.
+
+Interest on borrowed money and trading costs make every one of these slightly worse.
+
+### Leverage hiding inside Indian futures
+
+Futures do not look leveraged because you never "borrow", but they are. Using the page's figures: at a hypothetical Nifty level of 25,000 and a lot of 65 units, one contract controls 25,000 × 65 = ₹16,25,000. If the exchange margin is about 12%, you deposit about ₹1,95,000, which is roughly **8.3x** leverage. A 2% fall in the index (500 points × 65) is a ₹32,500 loss, about 16.7% of your deposit, debited the same day. In India, SEBI rules (as of December 2026) require margins to be collected upfront and cap intraday leverage on cash shares at about 5x (a minimum 20% margin).
+
+### How you will use this
+
+- Before any leveraged trade, compute the margin call price, and the 1 ÷ L wipeout move, and ask whether a normal bad week could reach them.
+- Treat "5x buying power" as a ceiling, not a target. Size each trade from how much you lose if your stop is hit.
+- Expect earnings, results and overnight news to jump past your call price; leveraged positions held through them can end below zero.
+- Count interest: margin and MTF loans charge it daily, so a flat trade becomes a losing one.
+- Remember the base rate: SEBI found about 91% of individual equity derivatives traders made net losses in FY2024-25. Leverage scales outcomes; it does not create an edge.
 
 ## Core idea
 
@@ -84,16 +148,6 @@ stateDiagram-v2
   Liquidated --> [*]
   Debit --> [*]: you owe the broker
 ```
-
-## Explained simply
-
-Imagine buying a ₹10 lakh flat with ₹2 lakh of your own money and an ₹8 lakh loan.
-
-- If the flat's price rises 10% to ₹11 lakh, your stake goes from ₹2 lakh to ₹3 lakh: **+50%** on your money from a 10% move. That is 5x leverage.
-- If it falls 10% to ₹9 lakh, your stake drops to ₹1 lakh: **−50%**.
-- If it falls 20% to ₹8 lakh, your stake is zero. The bank still wants its ₹8 lakh.
-
-Now imagine the bank revalues the flat **every minute** and, if your stake falls below 25% of the value, phones you demanding money, and if you don't answer in time, sells the flat on the spot to whoever is bidding. That is a margin account. Property feels safe partly because nobody marks it to market every minute; trading accounts do.
 
 ## Example
 

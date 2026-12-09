@@ -5,7 +5,7 @@ parent: agents
 order: 40
 level: beginner
 tags: [agents]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://academy.claude.com/courses/building-effective-human-agent-teams
   - https://code.claude.com/docs/en/best-practices
@@ -17,6 +17,68 @@ sources:
 ## TL;DR
 
 Treat an AI agent like a fast, capable new teammate: give it a clear goal, the context it needs in writing, a defined role, and a way to check its own work. Keep people in charge of decisions that need judgement and accountability. Start with low autonomy (the agent drafts, a person decides) and widen it only as the agent proves reliable on that kind of task. Teams that write things down and work in shared spaces get far more out of agents than individuals prompting alone.
+
+## Explained simply
+
+### The problem, before any jargon
+
+An AI **agent** is a model that can use tools on its own, in a loop, to finish a multi-step job: read files, run commands, open a pull request, write a report. That is more than a chatbot answering a question. Once software is doing real work that other people depend on, a new kind of problem appears, and it is a management problem rather than a technical one.
+
+Typical ways it goes wrong: someone asks the agent to "fix the signup bug" and it confidently fixes the wrong thing. Nobody knows whether the agent or a colleague was supposed to write the release notes, so both do or neither does. The agent cannot follow a team rule because the rule lives only in someone's head. Someone gives it permission to deploy in week one, and a small mistake reaches every customer before anyone notices. None of these is about the model being weak. They are what happens when a very fast new teammate joins a team with no structure.
+
+### The picture to keep in your head
+
+Imagine a busy restaurant that hires a brilliant, tireless kitchen assistant who has never worked there before.
+
+- The assistant can only cook from what is posted on the wall. Recipes and house rules that exist only in the head chef's memory might as well not exist. This is **information access**: for an agent, context must be written down in a shared place it can read.
+- Each station has a named owner: the assistant, a cook, or "assistant prepares, cook approves". These are **clear roles**.
+- On the board it says "100 covers tonight, a food critic at table 7". That shared, written goal is the **north star**. Knowing it, the assistant might notice the critic's dish is running late without being told to look.
+- At first the head chef tastes every sauce before it leaves the kitchen. After a week of perfect sauces, they taste only a few. After a burnt batch, they go back to tasting every one. This is **gradual autonomy**: freedom that grows with a track record and shrinks after a costly mistake.
+- The head chef still writes the menu and answers for every plate. People keep **accountability** and the decisions that need judgement.
+
+Where the analogy breaks: a human assistant remembers yesterday's lesson. An agent often starts each session fresh, so a lesson only sticks if you write it into its shared instructions (for example a project `CLAUDE.md` file).
+
+### Step by step: delegating one bug fix
+
+Here is a realistic scenario using the topic's example: new users on mobile Safari see a blank page after submitting the signup form, and a marketing email goes out Thursday.
+
+1. **Decide whether to delegate.** The task is well specified (a known symptom), checkable (a test can reproduce it), and recoverable (the fix lands on a branch, not in production). Good candidate.
+2. **Write the brief, not just the wish.** "Fix the signup bug" becomes five parts: the **goal** (signup works on Safari before Thursday), the **context** (form in `src/signup/`, handler in `api/users.ts`, error reports in issue #412), the **definition of done** (a failing test that reproduces the bug, then a fix, then `npm test` green with the output shown), the **boundaries** (do not change the database schema; stop and ask if the fix needs other folders), and the **deliverable** (a branch plus a short root-cause summary).
+3. **Let the agent work out how.** It searches the two folders, writes a test that fails, fixes the code and reruns the suite.
+4. **It reports with evidence.** Something like: "Root cause: `FormData` field name mismatch on Safari; added test `signup.safari.test.ts`; 128 tests passed", plus the test output.
+5. **Review against the spec.** A person reads the diff and the test output, not just the summary. For bigger changes, a second reviewer (another person, or a fresh agent session that did not see how the code was written) checks it.
+6. **Close the loop.** If the agent had made a mistake the team has corrected before, someone writes the rule into the shared instructions so it does not happen again.
+
+| Step | Who | What changes if it is skipped |
+| --- | --- | --- |
+| Brief | Person | Agent stops when work merely looks done |
+| Work | Agent | (this is the part that saves time) |
+| Evidence | Agent | "All tests pass" cannot be trusted |
+| Review | Person | Errors ship at machine speed |
+| Lessons written down | Person | Same mistake next week |
+
+### The three ways to split a job
+
+Every recurring job falls into one of three modes, and it is worth naming which one in writing:
+
+- **Human-led**: a person does the work and asks the agent for help. Use it for negotiation, hiring, anything sensitive.
+- **Agent drafts, human decides**: the agent produces a draft and a named person edits and approves it. Release notes and weekly reports fit here.
+- **Agent-led**: the agent acts on its own within limits and people spot-check. Formatting, labelling issues and nightly test runs fit here.
+
+Things that are irreversible, high-stakes or need values-based judgement (production releases, money, messages to customers) keep a human sign-off.
+
+### How trust grows
+
+Trust is earned per kind of task, not once for everything. A common ladder is: the agent **suggests**, then **drafts**, then **acts with approval**, then **acts and reports**. Move up on evidence (for example ten drafts in a row that needed no real edits) and step down straight after a costly mistake. Tools can enforce this. In Claude Code, a committed settings file can start the agent in plan mode (it proposes but does not edit), later allow edits and `npm test` without asking, and always deny `git push` or reading `.env`. Because the file is reviewed like code, everyone can see when autonomy changed and why.
+
+### How you will use this
+
+- Before delegating, check the task is specified, checkable and recoverable.
+- Write briefs with goal, context, definition of done, boundaries and deliverable.
+- Keep goals, decisions and conventions in shared written places the agent can read.
+- Name an owner and a mode for each recurring job.
+- Ask for evidence (commands and output), review against the requirements, and write repeated corrections into shared instructions.
+- Widen autonomy per task type only when the track record supports it.
 
 ## Core idea
 
@@ -104,12 +166,6 @@ flowchart LR
   S --> L["Lessons into shared instructions"]
   L --> P
 ```
-
-## Explained simply
-
-Imagine a restaurant that hires a brilliant, tireless kitchen assistant who has never worked there before. On day one you would not hand them the keys and leave. You would post the menu and recipes on the wall (written information), tell them which stations are theirs (roles), explain tonight's goal ("100 covers, the critic is coming") (north star), and taste their sauces before they go out (review).
-
-After a week of perfect sauces, you stop tasting every batch and just check a few (more autonomy). If one night a sauce goes out burnt, you go back to tasting each batch for a while. The head chef still decides the menu and takes responsibility for every plate. The assistant makes the kitchen faster, but only because the kitchen is organised enough to use them.
 
 ## Example
 

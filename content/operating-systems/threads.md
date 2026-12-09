@@ -5,7 +5,7 @@ parent: processes
 order: 10
 level: intermediate
 tags: [os, threads, concurrency, performance]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://man7.org/linux/man-pages/man7/pthreads.7.html
   - https://man7.org/linux/man-pages/man2/clone.2.html
@@ -17,6 +17,65 @@ sources:
 ## TL;DR
 
 A **thread** is an independent flow of execution inside a process. All threads of a process share its memory, open files and heap, but each has its own stack and registers. Threads let you use many CPU cores and overlap waiting with work, but shared memory introduces races (see [[synchronization]]). Threads can be managed by the kernel (1:1 model, the norm), by a language runtime (user-level or green threads, goroutines, virtual threads, M:N), or replaced by an event loop (async I/O). Choose based on whether the work is CPU-bound or I/O-bound and how many concurrent tasks you need.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A program that does one thing at a time wastes most of a modern computer. Your laptop has several CPU cores, but a plain program uses one of them. Worse, programs spend a lot of time waiting: for a disk, a database, a web request. A web server that handles one visitor, waits 100 ms for the database, then handles the next visitor, leaves the CPU idle almost all the time.
+
+You could start a whole separate program (a **process**) for each job, but processes are heavy: each gets its own private memory, so sharing data between them means copying it through pipes or sockets. **Threads** are the lighter answer: several flows of work inside one program, sharing its memory, that the operating system can run at the same time on different cores or switch between while one of them waits.
+
+### The picture to keep in your head
+
+A process is a **house**. Threads are the **people living in it**.
+
+- The kitchen, fridge and living room are shared: that is the process's **memory** (code, global variables, the heap) and its open files and network connections. Passing information is easy: leave a note on the table.
+- Each person has a private bedroom and their own train of thought: that is each thread's **stack** (its local variables and which function it is in) and its **registers** (what it was doing at this exact instant, including which instruction is next).
+- Two people grabbing the last egg at the same moment is a **race condition**: the result depends on who happened to move first. House rules such as "only the person holding the kitchen key may open the fridge" are **locks** (also called mutexes).
+- A separate house with a phone line is a separate process talking through **IPC** (inter-process communication). Safer, since a fire in one house does not spread, but slower to share anything.
+
+Who decides which person gets to use the stove (a CPU core) right now? The operating system's **scheduler**. When it stops one thread and starts another on the same core, that is a **context switch**: save the first thread's registers, load the second's. It takes a few microseconds, plus time for the CPU's caches to warm up again for the new thread.
+
+Where the analogy breaks: real threads are not polite. Without locks, nothing stops two of them from writing the same memory at the same instant.
+
+### Step by step: two threads lose an update
+
+The line `counter += 1` looks like one action, but the CPU does three: **read** the value, **add** one, **write** it back. Suppose `counter` is 5 and two threads, A and B, each run that line once. The right answer is 7.
+
+| Step | Thread A | Thread B | counter in memory |
+| --- | --- | --- | --- |
+| 1 | reads 5 | | 5 |
+| 2 | (context switch: A paused) | reads 5 | 5 |
+| 3 | | adds 1, gets 6 | 5 |
+| 4 | | writes 6 | 6 |
+| 5 | (resumes) adds 1 to its 5, gets 6 | | 6 |
+| 6 | writes 6 | | 6 |
+
+Both threads did their job, yet one increment vanished: the answer is 6, not 7. This is a **data race**. It does not happen every time; it depends on exactly when the scheduler switches, which is why such bugs "work on my machine". The Python example on this page runs this with 4 threads doing 200,000 increments each: without a lock the total can come out below 800,000, with a lock it is always 800,000.
+
+The fix: a lock around the read-add-write. Thread B, arriving at step 2, finds the lock taken and waits until A has written 6. Then B reads 6 and writes 7.
+
+### Who manages the threads: the models
+
+How program-level threads map onto the threads the OS kernel actually schedules:
+
+- **1:1 (kernel threads)**: every thread in your program is a real OS thread. This is the norm in C, C++, Rust and classic Java. They run in parallel on all cores, but each reserves a large stack (8 MiB of address space by default on Linux), so tens of thousands of them strain the machine.
+- **N:1 (green threads)**: a library juggles many lightweight threads on one OS thread. Switching is cheap, but only one core is used, and one blocking call freezes them all. Mostly historical.
+- **M:N (runtime-managed)**: a language runtime spreads many lightweight tasks over a few OS threads. Go's **goroutines** start with about 2 KiB of stack, so 100,000 of them are fine; Java 21 **virtual threads** work similarly. You get cheap tasks and all your cores.
+- **Event loop**: one thread never waits. It asks the OS "tell me which of these thousands of connections has data", handles each ready one quickly, and moves on. Node.js and nginx work this way. Very memory-efficient, but one slow calculation stalls everyone.
+
+### Thread pools and how many threads to use
+
+Starting a fresh thread for every task is slow and has no upper limit. A **thread pool** keeps a fixed team of worker threads that take tasks from a queue. How big? For work that keeps the CPU busy, about one thread per core: more just adds switching. For work that mostly waits, use cores x (1 + wait time / compute time). On an 8-core machine where each task waits 90 ms for every 10 ms of CPU, that is 8 x (1 + 9) = 80 threads. Treat that as a starting point, then measure.
+
+### When you will meet this
+
+- A web server or database driver asks you to set a "pool size" or "worker count": that is the thread pool.
+- A counter, cache or list that is occasionally wrong under load, but never in tests: suspect a data race. Go's `go test -race` or C/C++'s ThreadSanitizer can catch it.
+- Python threads speed up downloads but not number crunching: CPython's GIL lets only one thread run Python code at a time (in standard builds), so use processes for CPU-heavy work.
+- A Node.js server freezes for every user during one big calculation: the event loop is blocked; move that work to a worker thread.
+- `vmstat` showing a very high `cs` (context switches per second): too many threads fighting over too few cores, or threads constantly waiting on locks.
 
 ## Core idea
 
@@ -153,12 +212,6 @@ A **context switch** is when the CPU stops running one thread and starts another
 Because memory is shared, any two threads touching the same variable, where at least one writes, create a **data race** unless synchronized. Tools: mutexes, semaphores, atomics, read-write locks ([[synchronization]]), message passing (Go channels, actor mailboxes), and immutable data. **Thread-local storage** gives each thread its own copy of a variable (`thread_local` in C++, `threading.local` in Python, `ThreadLocal` in Java). Functions are **thread-safe** if concurrent calls are safe; **reentrant** if they can be interrupted and called again safely (no static state).
 
 A language-level wrinkle: CPython's **GIL** (global interpreter lock) lets only one thread run Python bytecode at a time, so threads help I/O-bound code but not CPU-bound code; use processes for that (see [[python/threading-multiprocessing]]). CPython 3.13 introduced an experimental free-threaded build (PEP 703); check your version before relying on it. Node.js has worker threads for CPU work ([[nodejs/worker-threads-cluster]]).
-
-## Explained simply
-
-A process is a house. Threads are people living in it. They share the kitchen, fridge and living room (memory), so passing a message is easy: just leave a note on the table. But two people reaching for the last egg at the same moment is a problem (a race), so they need house rules (locks). Each person has their own bedroom and private thoughts (stack and registers).
-
-If you want strict privacy you build separate houses (processes) and communicate by phone (IPC). Goroutines are like having thousands of tiny helpers who each need just a sticky note of space, and a smart house manager (the Go runtime) assigns them to whichever real people (OS threads) are free. An event loop is one very fast waiter who never stands still waiting for a single table, and instead checks every table in turn.
 
 ## Example
 

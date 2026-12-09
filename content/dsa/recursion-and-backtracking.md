@@ -18,6 +18,90 @@ sources:
 
 **Recursion** solves a problem by calling the same function on a smaller piece of it, with a **base case** that stops the descent. **Backtracking** is recursion that builds a solution one choice at a time, explores it, then **undoes** the choice to try the next one. Use it for generating all subsets, permutations, combinations and for constraint puzzles such as N-Queens and Sudoku. It is exponential by nature, so **pruning** (abandoning branches that cannot succeed) is what makes it feasible.
 
+## Explained simply
+
+### The problem, before any jargon
+
+Some problems are easy to describe in terms of a smaller copy of themselves. "The sum of a list is the first number plus the sum of the rest." "To list every way of arranging three cards, pick a first card, then list every way of arranging the other two." Writing these as loops is awkward, because you do not know in advance how many loops to nest: three cards would need three nested loops, ten cards would need ten.
+
+**Recursion** solves this by letting a function call itself on a smaller input. **Backtracking** is a way of using recursion to try every possible sequence of choices, one choice at a time, taking each choice back before trying the next. Together they let you list all subsets, all orderings, or all valid placements of pieces on a board, without knowing the depth ahead of time.
+
+### The picture to keep in your head
+
+Picture yourself exploring a maze, carrying a notebook.
+
+- Every junction is a point where you must make a **choice** (which corridor to take). The full map of every possible route is the **decision tree**: the start is the root, each junction is a node, each corridor is a branch.
+- Your current position plus the list of turns you have taken so far is the **state** (also called the **path** or partial solution).
+- When you reach an exit, you copy your list of turns into the notebook. That is **recording a solution**.
+- When a corridor dead-ends, or you have fully explored it, you walk back to the last junction and erase the last turn from your list. That walking back is **backtracking**, and the erasing is the **undo step**.
+- If you can see from the doorway that a corridor is blocked, you do not walk down it at all. That is **pruning**: skipping a branch that cannot lead anywhere useful.
+
+The computer keeps track of "which junction am I at and which corridors have I tried" using the **call stack**: each call of the function gets its own small record (a **stack frame**) holding its parameters and local variables. A new call pushes a frame; returning pops it. Walking back in the maze is literally a function returning to the call that made it.
+
+Every recursive function also needs a **base case**: an input so small that the function answers immediately without calling itself (an empty list, `n == 0`, "all rows have a queen"). Without one, the calls never stop and the stack runs out of room, which is a **stack overflow** (`RecursionError` in Python, where the default limit is about 1000 frames).
+
+### Step by step: listing the subsets of [1, 2, 3]
+
+Here is the function from the Example section, in short:
+
+```python
+def dfs(start):
+    res.append(path[:])            # record a copy of the current path
+    for i in range(start, len(nums)):
+        path.append(nums[i])       # choose
+        dfs(i + 1)                 # explore with later elements only
+        path.pop()                 # undo
+```
+
+With `nums = [1, 2, 3]`, `path = []` and `res = []`, calling `dfs(0)` goes like this:
+
+| Step | Call | Action | path after | Recorded |
+| --- | --- | --- | --- | --- |
+| 1 | dfs(0) | record | [] | [] |
+| 2 | dfs(0) | choose 1, call dfs(1) | [1] | |
+| 3 | dfs(1) | record | [1] | [1] |
+| 4 | dfs(1) | choose 2, call dfs(2) | [1, 2] | |
+| 5 | dfs(2) | record | [1, 2] | [1, 2] |
+| 6 | dfs(2) | choose 3, call dfs(3) | [1, 2, 3] | |
+| 7 | dfs(3) | record; loop is empty, return | [1, 2, 3] | [1, 2, 3] |
+| 8 | dfs(2) | undo 3; loop ends, return | [1, 2] | |
+| 9 | dfs(1) | undo 2; choose 3, call dfs(3) | [1, 3] | |
+| 10 | dfs(3) | record, return | [1, 3] | [1, 3] |
+| 11 | dfs(1) | undo 3; return | [1] | |
+| 12 | dfs(0) | undo 1; choose 2, call dfs(2) | [2] | |
+| 13 | dfs(2) | record; choose 3 | [2, 3] | [2], [2, 3] |
+| 14 | dfs(0) | undo back to []; choose 3 | [3] | [3] |
+
+Final result: `[[], [1], [1, 2], [1, 2, 3], [1, 3], [2], [2, 3], [3]]`, eight subsets, which is 2^3. Notice three things in the trace:
+
+1. The `start` index means a call only looks at elements to the right of the last one chosen. That is why `[2, 1]` never appears as a duplicate of `[1, 2]`.
+2. The base case here is hidden: when `start == len(nums)` the loop simply runs zero times and the call returns.
+3. `path[:]` makes a copy. If you appended `path` itself, every entry in `res` would point to the same list, which ends up empty after all the undo steps.
+
+### Why the undo step matters
+
+There is only one `path` list, shared by every call. When you return from exploring `[1, 2, 3]` and want to try `[1, 3]`, the 2 and the 3 must be removed first, or they leak into the next branch. The pattern is always the same three lines: **choose**, **explore**, **un-choose**. If you also keep helper sets (a `used` array for permutations, or occupied columns and diagonals for N-Queens), they must be restored in the same place.
+
+### Leap of faith: how to write one yourself
+
+Do not try to trace a recursive function in your head all the way down. Instead, assume the call on a smaller input already returns the right answer, and only ask: "given that, how do I build the answer for this input?" Then check two things: there is a base case, and every call moves closer to it. For factorial: assume `fact(n - 1)` is correct, then `fact(n) = n * fact(n - 1)`, with `fact(1) = 1` as the base case.
+
+### Why it is slow, and what pruning buys you
+
+Backtracking visits every branch of the decision tree that is not pruned. Subsets of n items give 2^n leaves, orderings give n! leaves. For n = 10 that is 1,024 subsets but 3,628,800 orderings, and for n = 20 the orderings exceed 2 x 10^18. So:
+
+- Check constraints **before** descending, not at the leaf. In N-Queens you refuse to place a queen on an attacked square, which cuts away the whole subtree under it.
+- Sort the input when it lets you stop early. In combination sum, once a candidate exceeds the remaining target, every later candidate does too, so you `break`.
+- If you only need a count or a best value, and the same smaller problem keeps reappearing, store the answers instead (**memoization**). That turns recursion into dynamic programming.
+
+### How to spot it
+
+- The question says "all", "every", "list each", or "generate": all subsets, all permutations, all valid boards.
+- The input is small (roughly n of 20 or less), which hints that an exponential search is expected.
+- The answer is built from a sequence of choices, and some choices can be ruled out early (a constraint puzzle like N-Queens or Sudoku).
+- The data is naturally nested: trees, folders inside folders, expressions inside expressions.
+- Your code wants "a loop inside a loop inside a loop" with a depth that depends on the input.
+
 ## Core idea
 
 ### Recursion and the call stack
@@ -160,14 +244,6 @@ def total(n, acc=0):        # tail: result carried in acc, nothing pending
 ```
 
 Pick linear recursion for lists and chains, tree recursion for branching structures, divide and conquer when halves are independent, memoisation when subproblems repeat, and a loop with an explicit stack when depth could exceed the recursion limit.
-
-## Explained simply
-
-Imagine a maze. At every junction you pick a corridor. If it dead-ends, you walk back to the last junction and pick another unexplored corridor. You never try the same sequence twice, and you leave no chalk marks behind when you return (you undo your choice), so the next attempt starts clean.
-
-Recursion alone is like Russian nesting dolls: to open the biggest doll you open the next smaller one first, down to the tiny solid doll (the base case), then close them back up in order.
-
-Generating subsets of `{a, b}`: standing at the start with an empty bag, you write down `{}`. Then try adding `a`: write `{a}`; from there try adding `b`: write `{a, b}`; nothing more to add, so take `b` out and `a` out. Now try starting with `b`: write `{b}`. That is all four.
 
 ## Example
 

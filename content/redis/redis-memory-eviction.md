@@ -5,7 +5,7 @@ parent: null
 order: 80
 level: intermediate
 tags: [redis, memory, eviction, lru, lfu]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://redis.io/docs/latest/develop/reference/eviction/
   - https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/memory-optimization/
@@ -17,6 +17,74 @@ sources:
 ## TL;DR
 
 Redis keeps everything in RAM, so you must tell it how much it may use (`maxmemory`) and what to do at the limit (`maxmemory-policy`): refuse writes (`noeviction`) or evict keys using approximated LRU, LFU, random, or shortest-TTL choices, over all keys or only those with a TTL. Memory use depends on internal encodings, key sizes and fragmentation, not just raw data size. Big keys and hot keys are the usual operational problems, and `MEMORY USAGE`, `redis-cli --bigkeys` and `--memkeys` help find them (Redis 7.x / Valkey 8).
+
+## Explained simply
+
+### The problem, before any jargon
+
+Redis keeps every key and value in RAM. That is why it answers in well under a millisecond, and it is also its main limit: a machine has only so much memory. If you keep writing, one of two bad things happens. Either the operating system runs out and kills the Redis process, or memory gets so tight that the machine starts using disk as fake RAM (swapping), and every request becomes slow.
+
+So you must decide two things in advance: how much memory Redis may use, and what it should do when it reaches that amount. For a cache, the sensible answer is "throw away something that is probably not needed". For a queue or a lock, throwing data away would be a bug, so the answer is "refuse the write". This topic is about making that choice and keeping memory use predictable.
+
+### The picture to keep in your head
+
+Picture a desk of fixed size. Everything you are working on has to fit on it.
+
+- The size of the desk is **`maxmemory`**, set in the config, for example `maxmemory 2gb`. The default on 64-bit builds is 0, meaning "no limit", which is how you end up with a killed process.
+- The house rule for a full desk is the **eviction policy** (`maxmemory-policy`). **Eviction** means removing a live key to make room. With **`noeviction`** (the default), you refuse new paperwork: writes that need more memory get an `OOM` error, while reads and deletes still work.
+- Throwing away the folder you have not touched for the longest time is **LRU** (least recently used). Throwing away the folder you touch least often over time is **LFU** (least frequently used). LFU is better when you sometimes flip through the archive once: that one-off look does not make old folders seem important.
+- Some folders carry a "bin after Friday" sticker. That sticker is a **TTL** (time to live), set with `EXPIRE` or `SET ... EX`. Policies named `allkeys-*` may bin any folder; policies named `volatile-*` may only bin folders with a sticker.
+- Binning a folder because its sticker date passed is **expiration**, a separate mechanism from eviction. Expiration happens whatever the memory situation; eviction only happens at the limit.
+- Redis does not inspect every folder before binning one, because that would be slow. It picks a handful at random (**`maxmemory-samples`**, default 5) and bins the worst of those. This is **approximated LRU**, and it is nearly as good as checking everything.
+- One binder so thick that carrying it blocks the desk for everyone is a **big key**. One binder that everyone keeps reaching for at once is a **hot key**.
+
+Where the analogy breaks: the desk also holds things that are not your folders. Connection buffers, replication data and wasted gaps left by freed memory (**fragmentation**) all take space, so a real server needs headroom beyond `maxmemory`.
+
+### Step by step: one write on a full desk
+
+Setup: `maxmemory` fits exactly six keys of this size, policy `allkeys-lru`, `maxmemory-samples 5`. Each key remembers when it was last read or written (in seconds ago).
+
+| Key | Last access |
+| --- | --- |
+| A | 600 s ago |
+| B | 50 s ago |
+| C | 400 s ago |
+| D | 300 s ago |
+| E | 10 s ago |
+| F | 120 s ago |
+
+A client runs `SET G ...`.
+
+1. Redis checks: would this push memory over `maxmemory`? Yes.
+2. The policy is not `noeviction`, so Redis samples 5 keys at random. Suppose it picks B, C, D, E and F.
+3. Among those, the oldest access is C (400 s ago).
+4. C is evicted, and a `DEL C` is sent to replicas so they stay in sync.
+5. Memory is checked again. Now there is room, so `SET G` runs.
+
+Notice that A (600 s ago) was the truly least recently used key, but it was not in the sample, so it survived. That is the cost of approximation. Redis softens it by keeping a small pool of good candidates between rounds, and with 10 samples the result is close to true LRU (at more CPU per eviction).
+
+Now change one setting: policy `volatile-lru`, and none of A to F has a TTL. At step 2 there are no candidates at all, so Redis behaves like `noeviction` and `SET G` fails with `OOM command not allowed when used memory > 'maxmemory'`. This is a very common surprise: someone picks a `volatile-*` policy and forgets to set TTLs on cache writes.
+
+### How LFU counts without storing big numbers
+
+Each key has an 8-bit counter, so it can hold at most 255. New keys start at 5, so they are not evicted immediately. A hit does not always add 1: the higher the counter, the smaller the chance it goes up. With the default `lfu-log-factor` of 10, about 1 million hits are needed to reach 255. The counter also drops by 1 for each minute without access (`lfu-decay-time`, default 1), so a key that was popular last week does not stay protected forever.
+
+### Why memory is more than your data
+
+- Every key carries overhead, easily 50 to 100 bytes, before its value.
+- Small collections use compact **encodings** (for example a hash with up to 128 short fields is stored as one flat **listpack**). Past the limits they convert to bigger, faster structures and memory jumps.
+- `mem_fragmentation_ratio` (real memory used divided by memory Redis thinks it uses) around 1.0 to 1.5 is normal. Well above 1.5 means wasted gaps; below 1.0 means the machine is swapping.
+- Saving to disk forks a child process. In write-heavy workloads, pages changed during the save are copied, so peak memory can approach double.
+
+This is why a common rule is to set `maxmemory` to about 60 to 75 percent of RAM when persistence is on.
+
+### How to spot it
+
+- Writes failing with `OOM command not allowed`: you hit the limit under `noeviction` or a `volatile-*` policy with no TTL keys.
+- `evicted_keys` rising in `INFO stats` on an instance that holds locks or queues: durable data is being thrown away; separate it from the cache.
+- Latency spikes when a key is deleted or expires: a big key. Find it with `redis-cli --bigkeys` or `--memkeys`, delete with `UNLINK`, and split it.
+- One shard or thread pegged while others idle: a hot key. Find it with `redis-cli --hotkeys` (needs an LFU policy).
+- `MEMORY USAGE key` shows a key costing far more than its data: check `OBJECT ENCODING key`.
 
 ## Core idea
 
@@ -119,10 +187,6 @@ A **hot key** receives disproportionate traffic (a viral product, a global count
 - `MEMORY STATS`, `MEMORY DOCTOR`, `MEMORY PURGE` (asks jemalloc to release dirty pages), `INFO memory`, `INFO keyspace`.
 - `redis-cli --bigkeys` (largest key per type by element count), `--memkeys` (by bytes, Redis 6+), `--hotkeys` (with LFU).
 - `redis-cli --bigkeys` uses `SCAN`, so it is safe-ish on live systems; run it on a replica if possible and add `-i 0.1` to throttle.
-
-## Explained simply
-
-Redis is a desk with a fixed size. Everything you are working on must fit on the desk. `maxmemory` is the desk size. When it is full you can either refuse new paperwork (`noeviction`), or throw away old items. LRU throws away what you have not touched for longest; LFU throws away what you touch least often over time, so a one-off flip through the archive does not push out your daily files. Redis does not check every item on the desk (too slow); it grabs five at random and bins the worst of those, which is nearly as good. A big key is a single binder so thick that moving it blocks the whole desk; a hot key is one binder everyone is reaching for at the same time.
 
 ## Example
 

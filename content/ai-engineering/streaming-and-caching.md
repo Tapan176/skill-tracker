@@ -5,7 +5,7 @@ parent: claude-api
 order: 20
 level: intermediate
 tags: [api]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://academy.claude.com/courses/building-with-the-claude-api
   - https://platform.claude.com/docs/en/build-with-claude/streaming
@@ -17,6 +17,64 @@ sources:
 ## TL;DR
 
 **Streaming** sends Claude's reply to you token by token as server-sent events, so users see text immediately and long generations don't hit HTTP timeouts. **Prompt caching** stores the processed form of a prompt prefix you mark with `cache_control`; later requests that start with exactly the same bytes reuse it, costing a fraction of normal input price and starting faster. The **Message Batches API** runs up to 100,000 requests asynchronously at 50% of the normal price, finishing within 24 hours (usually under an hour). Stream for anything interactive, cache anything you resend, batch anything nobody is waiting for.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Calling a language model through an API has three everyday annoyances.
+
+- **Waiting.** By default your program gets nothing until the whole answer is finished. For a long answer that can be many seconds of blank screen, and a very long one can make the connection time out.
+- **Paying again for the same text.** Many apps send the same big chunk on every call: a long set of instructions, a 100-page manual, or a chat history that only grows. The model reprocesses all of it each time, and you pay full price each time.
+- **Paying full price for work nobody is waiting for.** Classifying 50,000 old support tickets overnight does not need an instant answer, yet a normal request is priced as if it did.
+
+This topic covers one fix for each: **streaming**, **prompt caching** and **batching**. They can be combined.
+
+### The picture to keep in your head
+
+Think of three services at a print shop.
+
+- **Streaming** is a friend reading you a letter aloud as they write it, instead of handing it over when finished. Same letter, same cost, but you start reading at once. Technically, the API keeps the connection open and pushes small messages called **server-sent events (SSE)**, each carrying a few new words (**tokens**, the small chunks of text a model reads and writes). The number users feel is **time to first token (TTFT)**: how long until the first words appear.
+- **Caching** is a librarian who has just read a thick manual for you. If your next question comes with exactly the same manual, they skip re-reading and charge a small lookup fee. Change even one word on page 1 and they must read it all again. If nobody asks about it for five minutes, they forget it. In the API, you mark the end of the repeated part of your request with a **cache breakpoint** (`cache_control`). Everything from the start of the request up to that marker is the **prefix**. Saving it the first time is a **cache write**; reusing it later is a **cache read** (or a hit). The five minutes is the **TTL** (time to live), reset by every read.
+- **Batching** is the overnight laundry: drop off a big bag with a name tag on every item, pay half price, collect it later. Items come back in whatever order they were finished, so you find yours by the tag. In the API the tag is a **`custom_id`** you choose for each request.
+
+### Step by step: three questions about one handbook
+
+This follows the caching example on this page: an 18,240-token employee handbook in the system prompt, with a breakpoint right after it, and three different questions.
+
+Prices below use the page's figures as of December 2026: a write costs 1.25x the normal input price (5-minute TTL), and a read costs about a tenth (0.1x is assumed here; the exact fraction depends on the model). The short questions themselves are ignored since they are only a dozen tokens each.
+
+| Call | Question | What the usage shows | Handbook cost, in "full-price tokens" |
+| --- | --- | --- | --- |
+| 1 | vacation days | `write=18240 read=0` | 18,240 x 1.25 = 22,800 |
+| 2 | remote work | `write=0 read=18240` | 18,240 x 0.1 = 1,824 |
+| 3 | expense reports | `write=0 read=18240` | 18,240 x 0.1 = 1,824 |
+| Total | | | 26,448 |
+
+Without caching, the three calls would cost 3 x 18,240 = 54,720 full-price tokens. With caching, 26,448: about 48% of the uncached cost, and calls 2 and 3 also start answering faster. With ten questions instead of three the total drops to about 21.5% of the uncached cost. The first call is slightly *more* expensive; caching pays off from the second call on.
+
+Now the failure case. Suppose the system prompt starts with "Today is 2026-12-09 14:03:17". The clock changes every second, so the prefix is never byte-for-byte the same, and every call is a fresh write. The usage would show `read=0` on every call, with no error. That is why the golden rule is: **stable content first, changing content last**, and check the `cache_read_input_tokens` number in the response.
+
+### How the prefix is built
+
+The API reads a request in a fixed order: **tools, then the system prompt, then the messages**. A change anywhere invalidates the cache for everything after that point. So tool definitions and fixed instructions go first, big documents next, and the current question, user name or timestamp go after the last breakpoint. A few other rules: prefixes below a minimum size (512 tokens on the newest models, up to 4,096 on some older ones) are silently not cached; each model has its own cache; and you can set up to 4 breakpoints, or use **automatic caching**, which places one for you and moves it forward as a conversation grows.
+
+### What streaming does and does not change
+
+Streaming improves how fast the first words appear and protects long answers from timeouts. It does not make the full answer finish sooner or cost less. The SDK helper gives you `text_stream` for the words as they arrive, and `get_final_message()` for the complete reply, identical to a non-streamed one. If the model is using tools, the tool arguments arrive as partial JSON pieces, so wait until that block is complete before parsing them.
+
+### What batching trades away
+
+The **Message Batches API** charges 50% of normal prices on all tokens. In exchange you give up speed: most batches finish within an hour, but the limit is 24 hours, after which unfinished requests expire. One batch holds up to 100,000 requests or 256 MB, and results are kept for 29 days. Each result is marked `succeeded`, `errored`, `canceled` or `expired`. Batches can use caching too, and the two discounts stack.
+
+### How you will use this
+
+- Any chat interface or live assistant: stream, so users see words immediately.
+- Many questions about the same long document, or an agent whose history keeps growing: cache the stable prefix and keep history append-only.
+- A cache that never hits: look for timestamps, random IDs or reordered JSON in the prefix, or a prefix that is too short.
+- Users who come back after 20 minutes: consider the 1-hour TTL (its write costs 2x instead of 1.25x).
+- Nightly classification, bulk descriptions, running an eval set: batch it, and match results by `custom_id`, never by position.
+- A very long single answer with a high `max_tokens`: streaming is required by the SDKs.
 
 ## Core idea
 
@@ -132,14 +190,6 @@ stateDiagram-v2
 | Agent loop with growing history | Caching (+ streaming) |
 | 10,000 offline items, no deadline today | Batches (+ caching) |
 | Very long single output | Streaming (required for large `max_tokens`) |
-
-## Explained simply
-
-**Streaming** is the difference between a friend reading you a letter aloud as they write it, versus handing it over only when it is finished. Same letter, but you start reading straight away.
-
-**Caching** is a librarian who has just read a thick manual for you. If your next question is about the same manual and you hand it over unchanged, they skip re-reading and answer from what they remember, charging you a small "lookup" fee. If you change even one word on page 1, they have to read the whole thing again. If nobody asks about it for five minutes, they forget it.
-
-**Batches** are the overnight laundry service: drop off a big bag with name tags on each item, pay half price, collect tomorrow. The items come back in whatever order they were finished, so you find yours by the tag.
 
 ## Example
 

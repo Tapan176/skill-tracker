@@ -5,7 +5,7 @@ parent: trading-strategies
 order: 50
 level: intermediate
 tags: [trading, trend-following, mean-reversion, momentum, regime]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.cmegroup.com/education/courses/trading-and-analysis/trend-vs-anti-trend.html
   - https://www.aqr.com/Insights/Research/Journal-Article/A-Century-of-Evidence-on-Trend-Following-Investing
@@ -17,6 +17,76 @@ sources:
 ## TL;DR
 
 Most systematic trading strategies belong to one of two families. **Trend following** (momentum) bets that a price move will continue: buy strength, sell weakness. **Mean reversion** bets that a stretched move will snap back toward an average: buy weakness, sell strength. They are opposites, so each works in a different **market regime**: trend following in persistent directional moves, mean reversion in choppy, range-bound markets. They also feel completely different: trend following loses often but wins big; mean reversion wins often but occasionally loses big.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A price has just moved a long way. Do you expect it to keep going, or to come back? Almost every systematic trading rule is a bet on one of those two answers, and they are exact opposites. If you buy a stock because it broke to a new high, you are betting the move continues. If you buy it because it fell "too far", you are betting the move reverses. Many beginners mix the two without noticing, for example buying a breakout and then grabbing a small profit, and end up with the downsides of both.
+
+Neither answer is right all the time. Markets go through stretches where moves keep running and stretches where they keep snapping back. Knowing which bet you are making, how it tends to win and lose, and what kind of market it needs is the whole topic.
+
+### The picture to keep in your head
+
+Think of price as a ball rolling over ground you cannot see.
+
+- On a **slope**, a ball that starts rolling keeps rolling. Betting that it continues is **trend following** (also called **momentum**): buy strength, sell weakness.
+- In a **bowl**, a ball pushed up the side rolls back to the bottom. Betting on that return is **mean reversion**: buy weakness, sell strength. The bottom of the bowl is the **mean**, usually a moving average.
+- How far up the side the ball is, measured in "typical distances", is the **z-score**: (price minus average) divided by the **standard deviation** (the normal size of the wiggles). A z-score of −2.4 means "2.4 typical distances below the average".
+- The shape of the ground (slope or bowl, calm or bumpy) is the **market regime**.
+- The catch: the ground can change shape. A bowl can tip into a slope (a crash, a fraud, a profit warning), and a mean-reversion trader keeps buying a ball that is never coming back. That is a **regime break**.
+- You only ever see the path the ball has already taken, never the ground ahead. So every regime label is **backward-looking**.
+
+The two bets also *feel* different. Trend following loses small and often, then occasionally wins huge: that shape of results is **positive skew**. Mean reversion wins small and often, then occasionally loses big: **negative skew**, like selling insurance.
+
+### Step by step: one setup for each family
+
+**A trend trade** (hypothetical, from this topic's example). An S&P 500 ETF at $500 makes a new 50-day high. The daily **ATR** (average true range, the typical daily move) is $6.
+
+1. Stop-loss at 2 × ATR below entry: 500 − 12 = $488. Risk per share = $12.
+2. Account $50,000, risking 1% = $500. Shares = 500 / 12 = 41.7, so 41 shares. Call the amount at risk **1R**.
+3. If it fizzles: stopped at $488, loss 41 × 12 = $492, about −1R.
+4. If it runs to $560 and the trailing stop (2 × ATR below the highest close) at $548 is hit: profit 41 × 48 = $1,968, about +4R.
+
+**A mean-reversion trade.** A Nifty stock has a 20-day average of ₹1,000 and standard deviation of ₹25. It drops to ₹940.
+
+1. z-score = (940 − 1,000) / 25 = −2.4. The rule says buy below −2.
+2. Target: back to the mean, ₹1,000 (₹60 gain).
+3. Stop at z = −3.5: 1,000 − 3.5 × 25 = ₹912.50 (₹27.50 risk).
+
+### Step by step: twenty trades of each
+
+Now play each rule 20 times with typical numbers from this topic: trend following wins 35% of the time at +4R and loses at −1R; mean reversion wins 70% of the time but, since many trades only revert partway and some losers gap through the stop, averages +0.8R per win and −1.5R per loss.
+
+| | Trend following | Mean reversion |
+| --- | --- | --- |
+| Wins | 7 × +4R = +28R | 14 × +0.8R = +11.2R |
+| Losses | 13 × −1R = −13R | 6 × −1.5R = −9R |
+| Net over 20 trades | +15R | +2.2R |
+| Per trade (**expectancy**) | +0.75R | +0.11R |
+
+Two lessons hide in the table. The trend trader is wrong almost two times in three and still makes more, because a few big winners pay for everything. Cutting those winners early at +2R would wipe out the edge. The mean-reversion trader feels right most days, but the edge is thin: if the average loss grows from −1.5R to −1.9R, expectancy becomes 0.7 × 0.8 − 0.3 × 1.9 = −0.01R, a losing system. Costs also bite it harder, because it trades more often for smaller moves.
+
+### Why each one can work at all
+
+Trends exist because people react slowly to news, chase rising prices, and because big forces like interest-rate cycles unfold over months. Snap-backs exist because crowds overreact, because forced sellers push prices below fair value and someone gets paid for buying from them, and because some prices are tied together (two share classes of one company, a stock and its futures contract). Research finds both, at different time scales: short-term reversal over about a week to a month, momentum over about 3 to 12 months, and long-term reversal over 3 to 5 years.
+
+### Telling the regimes apart
+
+One simple measure is Kaufman's **efficiency ratio**: net move over N bars divided by the sum of every bar-to-bar move. Two five-bar examples:
+
+- Prices 100, 102, 104, 103, 106: net move 6, total travel 2 + 2 + 1 + 3 = 8, ratio 0.75. Smooth and directional, slope-like.
+- Prices 100, 103, 99, 102, 101: net move 1, total travel 3 + 4 + 3 + 1 = 11, ratio 0.09. Lots of motion, little progress, bowl-like.
+
+Other common checks: price above a rising 200-day average, the **ADX** indicator (above about 25 suggests a trend, below about 20 a range), and whether volatility has jumped. All of them lag, so practitioners use them to shrink position size or pause a strategy, not to flip perfectly between the two. Many simply run both families side by side, because their returns often move in opposite directions.
+
+### How you will use this
+
+- Before writing any rule, say which bet it makes: "the move continues" or "the move comes back". Keep entry and exit on the same side.
+- For a trend rule, expect long losing streaks and never cap the winners with small fixed targets.
+- For a reversion rule, always use a hard stop and never average down; ask "what does the worst week look like?"
+- Be suspicious of a reversion backtest with a beautiful win rate: the rare big loss may simply not be in the sample yet.
+- Test every rule on several markets and periods, because a rule that worked only in one bull run is a regime bet, not an edge.
 
 ## Core idea
 
@@ -95,16 +165,6 @@ flowchart TD
   MR --> P
   S --> P
 ```
-
-## Explained simply
-
-Imagine two surfers.
-
-The **trend surfer** paddles out and waits for a big wave. Most waves fizzle out and they fall off quickly (small losses). But every so often a huge wave comes and they ride it all the way to the beach (a big win). Calm, choppy days are miserable for them.
-
-The **mean-reversion surfer** plays in the shallow water by the shore, where small waves wash in and back out over and over. They catch dozens of little rides a day (frequent small wins). But if a sudden storm surge hits (a strong trend or crash), they get dragged out to sea, because their whole approach assumed the water always comes back (a big loss).
-
-Neither surfer is "right". The question is what the sea is doing today, and you only find out for certain afterwards.
 
 ## Example
 

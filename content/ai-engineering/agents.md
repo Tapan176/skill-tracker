@@ -5,7 +5,7 @@ parent: null
 order: 70
 level: intermediate
 tags: [agents]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://www.anthropic.com/engineering/building-effective-agents
   - https://academy.claude.com/courses/claude-platform-101
@@ -21,6 +21,83 @@ sources:
 ## TL;DR
 
 An **agent** is an LLM running in a loop: it looks at the goal and what has happened so far, chooses an action (usually a tool call), sees the result, and repeats until it decides the job is done. Unlike a fixed **workflow**, where your code decides the steps, an agent decides its own steps, which makes it flexible for open-ended tasks but also slower, more expensive and harder to predict. Build agents from tool use plus a loop, give them good tools, clear goals, memory and hard limits, and use one only when a simpler single call or workflow can't do the job.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A large language model (**LLM**), on its own, does one thing: you send it text, it sends text back. That is enough for "summarise this email". It is not enough for "find out why the checkout tests fail and fix them". Nobody can write that answer in one go. You have to look at the tests, run them, read the error, open a file, change a line, run the tests again, and keep going until they pass. The number and order of steps depend on what you discover along the way.
+
+An **agent** is the setup that lets a model work like that: it acts, looks at what happened, and decides what to do next, again and again, until the job is done. The catch is that every extra step costs time and money, and a model choosing its own steps is harder to predict. So the real skill is knowing when you need an agent and how to keep one under control.
+
+### The picture to keep in your head
+
+Think of hiring a capable new intern.
+
+- A vending machine gives you one thing per button press. That is a **single LLM call**: one request, one answer.
+- A recipe card the intern must follow step by step is a **workflow**: your code fixes the sequence (extract fields, validate, draft a reply), and the model may do some of the steps. Predictable and cheap, but stuck when something unexpected happens.
+- Giving the intern a goal ("get the projector working") and letting them figure out the steps is an **agent**. The model, not your code, decides what to do next.
+- The intern's toolbox is the set of **tools**: functions the model can ask your program to run (read a file, run a command, search the web). The room they work in is the **environment**: a sandbox, a container, a code repository.
+- What the intern can hold in mind right now is the **context**: the instructions, the goal, the tool descriptions and everything that has happened so far. It has a size limit, the **context window**.
+- A notebook they keep across days is **long-term memory**, such as a notes file listing what is done and what is next.
+- The spending limit and "ask me before you throw anything away" rule are **guardrails**: a maximum number of steps, a token or money budget, and **human-in-the-loop** approval for risky actions.
+
+Where the analogy breaks: a real intern remembers yesterday by default. A model remembers nothing between calls; your code resends the whole history every time.
+
+### Step by step: one small agent run
+
+The task: "What is the 30th Fibonacci number, and is it prime? Verify by running code." The agent has one tool, `run_python`, which runs a code snippet and returns its output. The loop in your program looks like this:
+
+1. Put the goal in a list of messages.
+2. Send the messages and tool descriptions to the model.
+3. If the model's reply says `stop_reason == "tool_use"`, it is asking for a tool. Run it, append the model's request and the tool's output to the messages, and go back to step 2.
+4. If not, the model is finished: print its text answer.
+5. Never go round more than `max_steps` times (here, 8), no matter what the model says.
+
+A trace of one run:
+
+| Round | Messages sent | Model's reply | Your code does |
+| --- | --- | --- | --- |
+| 1 | goal | "run this code" (computes F(30) and tests primality); `stop_reason = tool_use` | runs it, gets `832040` and `False`, appends both |
+| 2 | goal, tool request, tool result | "The 30th Fibonacci number is 832,040. It is not prime: it is even." `stop_reason = end_turn` | prints the answer, stops |
+
+Things to notice:
+
+- The model **chose** to compute instead of guessing from memory, then **observed** the result and **decided** it was done. That think, act, observe cycle is the **agent loop**.
+- Round 2 resent everything from round 1. The messages list only grows, which is why long tasks need the context-saving tricks below.
+- The step limit is enforced by a plain `for` loop in your code. A prompt saying "please stop after 8 steps" is not a limit.
+
+### Should this be an agent at all?
+
+Ask four questions. If any answer is no, use a single call or a workflow instead.
+
+1. **Complexity**: is the task multi-step and hard to spell out in advance?
+2. **Value**: is the result worth the extra time and tokens? An agent may make 20 to 100 model calls.
+3. **Viability**: can the model actually do this kind of task well? Test it.
+4. **Cost of error**: can mistakes be caught and undone (tests, review, a sandbox, a rollback)?
+
+Debugging, research, data exploration and multi-file code changes usually pass. "Extract the title from this PDF" does not; it is a vending-machine job.
+
+### Keeping a long run healthy
+
+- **Trim tool output.** Return the first 100 lines or a summary, not a 5 MB log.
+- **Clear and compress the history.** **Context editing** removes old tool results the model no longer needs. **Compaction** replaces earlier history with a shorter summary.
+- **Delegate.** A **subagent** gets a big sub-task in a fresh context and hands back only a summary.
+- **Keep notes.** A progress file ("done: A, B; next: C") lets the agent resume after compaction or a crash.
+- **Plan and verify.** Agents do better when they write a checklist first and run a check (tests, a validator) before declaring success. Without a check, they often declare victory too early.
+
+### Ways to build one with Claude
+
+You can write the loop yourself with the Messages API (best for learning), let an SDK **tool runner** run the loop around your tool functions, use the **Claude Agent SDK** (the Claude Code harness as a library, with built-in file, shell and search tools), or use **Claude Managed Agents**, where Anthropic runs the loop and a sandbox for each session. Start manual, then move up to the highest-level option that fits.
+
+### How you will use this
+
+- Before building, run the four questions. Most features are better as a workflow.
+- Give few, clear, powerful tools with good descriptions; 40 overlapping tools cause wrong choices.
+- Enforce step, token and time limits in code, and require approval for deleting, spending or sending.
+- Run tools in a sandbox with only the permissions the task needs, and treat anything the agent reads (web pages, files) as data that might contain hostile instructions.
+- Log every step (tool, input, result size, tokens) so you can replay what happened.
+- Judge an agent by its success rate over many runs, not one impressive demo.
 
 ## Core idea
 
@@ -116,16 +193,6 @@ Start with the manual loop to understand it, then use the highest-level option t
 - **Observability**: log every step (tool, input, result size, tokens) so you can replay what happened.
 - **Least privilege**: give only the tools and permissions the task needs; run in a sandbox.
 - **Evaluate outcomes**: measure task success rate across many runs, not one impressive demo (see [[evals]]).
-
-## Explained simply
-
-Compare a vending machine with a new intern.
-
-- A **single call** is the vending machine: press a button, get one thing.
-- A **workflow** is a recipe card: the intern follows your exact steps in order. Predictable and cheap, but useless if something unexpected happens.
-- An **agent** is giving the intern a goal ("get the conference room projector working") and a toolbox. They look at the problem, try something, see what happened, try the next thing, and come back when it works or when they need permission to buy a new cable.
-
-A good manager gives the intern a clear goal, the right tools, a notebook for keeping track (memory), a spending limit and a rule to ask before doing anything irreversible (human in the loop). You wouldn't send an intern on an open-ended mission to fetch a coffee; that's a vending-machine job.
 
 ## Example
 

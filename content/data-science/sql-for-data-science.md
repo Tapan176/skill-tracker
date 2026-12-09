@@ -5,7 +5,7 @@ parent: python-for-data
 order: 30
 level: beginner
 tags: [sql]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://www.postgresql.org/docs/current/tutorial-sql.html
   - https://www.postgresql.org/docs/current/tutorial-window.html
@@ -19,6 +19,92 @@ sources:
 ## TL;DR
 
 Most company data lives in relational databases, and **SQL** is how you ask questions of it. For analysis you need five ideas: filter rows (`WHERE`), combine tables (`JOIN`), summarise groups (`GROUP BY` + `HAVING`), break big queries into readable steps (**CTEs**, `WITH`), and compute "per-row but aware of neighbours" values like running totals and rankings (**window functions**, `OVER`). Do the heavy filtering and aggregation in the database, then pull the smaller result into pandas.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Most of the data you will analyse at a company does not arrive as a CSV file. It sits in a database: millions of orders, customers, clicks, payments, spread across many tables. You cannot open it in a spreadsheet, and pulling all of it into Python would be slow or would simply run out of memory.
+
+**SQL** (Structured Query Language) is the language you use to ask a database a question, such as "revenue per country last month" or "each customer's biggest order". The database does the heavy work next to the data and sends back only the small answer. Analysts use SQL to cut the data down to what they need, then continue in pandas.
+
+### The picture to keep in your head
+
+Think of a filing cabinet with one drawer per kind of thing.
+
+- Each drawer is a **table**. The "customers" drawer holds one card per customer; the "orders" drawer holds one slip per order. Each card or slip is a **row**, and the labelled fields on it (name, country, amount) are **columns**.
+- Every customer card has a unique number, `customer_id`. A unique identifying column like this is a **primary key**. Every order slip also has a `customer_id` written on it, pointing back to its customer. A column that points at another table's key is a **foreign key**.
+- `WHERE` is pulling out only the slips you care about.
+- `JOIN` is stapling each order slip to the matching customer card, using the shared `customer_id`.
+- `GROUP BY` is sorting the stapled bundles into piles (one per country, say) and writing one summary line per pile with an **aggregate** such as `SUM`, `COUNT` or `AVG`. `HAVING` throws away whole piles that do not meet a condition.
+- A **CTE** (common table expression, written `WITH name AS (...)`) is a sticky note: you write an intermediate result on it, name it, and use it in the next step.
+- A **window function** is walking down one customer's slips in date order and writing a running total in the margin of each. Every slip stays; each just gains a number.
+
+One more word: `NULL` means "missing or unknown". It is not zero and not blank text, and it behaves strangely in comparisons, so you test for it with `IS NULL`.
+
+### The order a query really runs in
+
+You write a query in this order: `SELECT`, `FROM`, `JOIN`, `WHERE`, `GROUP BY`, `HAVING`, `ORDER BY`, `LIMIT`. The database works through it in a different order:
+
+1. `FROM` and `JOIN`: get the drawers and staple slips together.
+2. `WHERE`: keep only the rows you want.
+3. `GROUP BY`: sort into piles.
+4. `HAVING`: drop piles you do not want.
+5. `SELECT` (and window functions): decide which columns and summaries to show.
+6. `ORDER BY`, then `LIMIT`: sort and cut the list.
+
+This single fact explains most beginner errors. `WHERE` runs before the piles exist, so it cannot test a total like `SUM(amount)`. `HAVING` runs after, so it can.
+
+### Step by step: UK customers who spent more than 250
+
+The topic's data has four customers (Ana and Dee in PT, Ben and Cy in UK) and eight orders.
+
+```sql
+SELECT c.name, SUM(o.amount) AS revenue
+FROM customers c
+JOIN orders o ON o.customer_id = c.customer_id
+WHERE c.country = 'UK'
+GROUP BY c.customer_id, c.name
+HAVING SUM(o.amount) > 250;
+```
+
+Follow the running order:
+
+1. **FROM and JOIN.** Each of the 8 orders is stapled to its customer. Dee has no orders, so with a plain (inner) join she does not appear at all.
+2. **WHERE country = 'UK'.** Ana's 3 orders are dropped. 5 rows remain: Ben's 80, 60, 90 and Cy's 200, 150.
+3. **GROUP BY customer.** Two piles: Ben (3 rows) and Cy (2 rows).
+4. **SUM per pile.** Ben: 80 + 60 + 90 = 230. Cy: 200 + 150 = 350.
+5. **HAVING SUM > 250.** Ben's pile (230) is thrown away. Cy's (350) stays.
+6. **SELECT.** The result is one row: `Cy, 350.0`.
+
+If you had written `WHERE SUM(o.amount) > 250`, the database would reject it, because at step 2 there are no piles yet to sum.
+
+### Joins and the missing customer
+
+There are a few kinds of join, and the difference is what happens to rows with no partner. An **inner join** keeps only matched rows, so Dee vanishes. A **left join** keeps every row of the left table and fills the missing side with `NULL`, so Dee appears with empty order columns. That is how you list "all customers, including those who never ordered".
+
+A classic trap follows. After a left join, `COUNT(*)` counts Dee's single row of `NULL`s as 1, while `COUNT(o.order_id)` skips `NULL`s and correctly gives 0. And a `WHERE` condition on the right-hand table (say `WHERE o.amount > 50`) throws away Dee's `NULL` row, quietly turning your left join back into an inner join.
+
+### Window functions in one example
+
+`GROUP BY` squashes many rows into one. A window function keeps every row and adds a value computed from related rows. `SUM(amount) OVER (PARTITION BY customer_id ORDER BY order_date)` means: split the rows by customer (**partition**), line up each customer's orders by date, and give each row the total so far.
+
+| Ana's order | Amount | Running total |
+| --- | --- | --- |
+| 5 January | 120 | 120 |
+| 20 January | 45 | 165 |
+| 28 February | 30 | 195 |
+
+The same pattern gives ranks (`RANK()`), the previous row's value (`LAG`), and moving averages. Because window functions are computed at step 5, you cannot filter on them in the same query's `WHERE`; put the query in a CTE and filter outside.
+
+### How you will use this
+
+- Pull data for an analysis: filter and aggregate in SQL, then load the small result with `pd.read_sql_query`.
+- "Per group" questions (revenue per country, orders per month): `GROUP BY`, with `HAVING` for conditions on the totals.
+- "Including those with none" questions: a left join, counting a column rather than `*`.
+- Running totals, month-over-month change, "top item per group": window functions, usually inside a CTE.
+- Long analyses: chain CTEs so the query reads like a list of named steps.
+- Any value typed by a user goes in as a query parameter, never pasted into the SQL text, to prevent SQL injection.
 
 ## Core idea
 
@@ -114,16 +200,6 @@ An aggregate with `GROUP BY` collapses rows. A **window function** computes a va
 | `NTILE(n)` | bucket number 1..n (quartiles, deciles) |
 
 One detail: when an aggregate window has `ORDER BY` but no explicit frame, the default frame is "from the start of the partition up to the current row (including ties)". That is what makes `SUM(...) OVER (ORDER BY date)` a running total.
-
-## Explained simply
-
-Picture a filing cabinet. Each drawer is a table: one for customers, one for orders. Every order slip has a customer number written on it.
-
-- `WHERE` is pulling only the slips you care about.
-- `JOIN` is stapling each order slip to the matching customer card.
-- `GROUP BY` is sorting the stapled slips into piles (one per country) and writing one summary line per pile. `HAVING` throws away piles that are too small.
-- A CTE is writing an intermediate result on a sticky note, giving it a name, and using it in the next step.
-- A window function is walking down one customer's slips in date order and writing a running total in the margin of each slip. You still have every slip; each just gains an extra number.
 
 ## Example
 

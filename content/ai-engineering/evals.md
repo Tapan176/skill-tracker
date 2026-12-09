@@ -5,7 +5,7 @@ parent: null
 order: 60
 level: intermediate
 tags: [evals]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://academy.claude.com/courses/introduction-to-evals
   - https://platform.claude.com/docs/en/test-and-evaluate/define-success
@@ -17,6 +17,65 @@ sources:
 ## TL;DR
 
 An **eval** is an automated test for an LLM feature: a set of realistic inputs, a way to grade each output, and a score you can compare across versions. Because LLM outputs vary and "looks good to me" on three examples is not evidence, you write success criteria first, build a test set (including edge cases), grade with code where possible and with a rubric-driven model grader where not, run several trials, and only ship a prompt or model change when the score goes up without regressions. Evals turn prompt engineering from guesswork into engineering.
+
+## Explained simply
+
+### The problem, before any jargon
+
+You build a feature on top of a language model: say, sorting support tickets into categories. You try three messages, the answers look right, and you ship. A week later someone reports a wrong category, so you add a sentence to the prompt. That fixes their ticket. What you cannot see is that the same sentence broke two other kinds of ticket that used to work.
+
+Ordinary software tests do not catch this well, for three reasons. The same input can produce different outputs on different runs. Many answers have no single correct text (there are many good summaries of one document). And a tiny prompt change can help one case while hurting others. So teams end up judging changes by gut feeling ("this feels better"), which is how features slowly get worse.
+
+An **eval** replaces the gut feeling with a number: run the feature on many realistic inputs, check each output automatically, and compare the score before and after every change.
+
+### The picture to keep in your head
+
+Think of a cooking school deciding whether a new recipe goes on the cafeteria menu.
+
+- First, it writes down what "good" means in checkable terms: "served hot, no nuts, ready in 15 minutes", not "tastes nice". These are **success criteria**.
+- It picks the dishes and diners to try it on, including awkward ones (the diner with allergies, the order at closing time). That list is the **test set**. Each entry, one input plus what you need to judge it, is a **test case**.
+- Some checks use instruments: a thermometer, a timer. In an eval these are **code graders**: plain code that checks an output, such as "is the label exactly `billing`?" or "is this valid JSON?".
+- Some checks need a taster with a score sheet. That is a **model grader** (also called **LLM-as-judge**): a second model call that scores the output against a written **rubric**, a list of criteria and what passes each one.
+- The head chef tastes a sample now and then to make sure the taster is not drifting. That is **human grading**, used to check that the model grader agrees with people.
+- Each recipe change is cooked several times, because one batch might be lucky. Each run is a **trial**.
+- The new recipe goes on the menu only if the score improves and no dish that used to pass now fails. A dish that used to pass and now fails is a **regression**.
+
+### Step by step: improving a ticket classifier
+
+This walks through the example on this page: a model sorts support messages into `billing`, `bug`, `feature_request` or `account`.
+
+1. **Write the success criterion.** "Picks the correct one of 4 labels for at least 95% of messages." Measurable, unlike "classifies well".
+2. **Build a test set.** Five messages with the correct label each (a real set would have 50 or more, mostly taken from real logs). One is deliberately tricky: "Refund my last invoice, the app froze during payment", labelled `billing`, though it also mentions a bug.
+3. **Choose a grader.** The answer is a single label, so a code grader works: compare the output with the expected label, exactly.
+4. **Run the baseline.** The first prompt gets 4 of 5 right: **80%**. The failure report says the tricky message came back as `bug`.
+5. **Read the failure, not just the score.** The prompt never said what to do when a message fits two categories. That is the real problem.
+6. **Make one change.** Add a rule: "If a message involves money (charges, refunds, invoices), choose billing even if a bug is mentioned."
+7. **Rerun with several trials.** Three trials each. Old prompt: 80%, 80%, 80%. New prompt: 100%, 100%, 100%.
+8. **Check for regressions.** No case that passed before now fails. Ship it, and add every future production mistake as a new test case.
+
+Notice the scale of the evidence. With 5 cases, one case is 20 points. With 50 cases, one case is 2 points, so a move from 82% to 84% on 50 cases is a single test case and may just be noise. Before trusting a small gain, run more trials or more cases.
+
+### Grading things that have no single right answer
+
+For free text, such as a meeting summary, a code grader is too strict. The page's second example uses a model grader with three separate pass/fail criteria: does the summary mention every action item, is it under 60 words, and does it avoid facts not in the transcript. The judge is given the transcript and the expected action items, asked to explain its reasoning first, then return a fixed-format verdict. Splitting the rubric this way tells you *what* is wrong ("invented the word catering") instead of a vague "6 out of 10". Before relying on a judge, have people grade 30 to 50 outputs and check that the judge mostly agrees with them.
+
+### Measuring luck: trials and pass@k
+
+Because outputs vary, report more than one run. Two common summaries over k trials:
+
+- **pass@k**: the case passed in *at least one* of k trials. Answers "can it ever do this?".
+- **pass^k**: the case passed in *all* k trials. Answers "can I rely on it every time?".
+
+A case that passes 2 of 3 trials counts for pass@3 but fails pass^3. For a feature real users depend on, pass^k is usually the one that matters.
+
+### How you will use this
+
+- Before changing a prompt or switching models, run the eval to get a baseline score.
+- After the change, compare scores and list the cases that went from pass to fail.
+- Use code graders for labels, extracted fields, JSON and generated code (run its tests); use a rubric-based model grader only for qualities like tone or faithfulness.
+- Keep a **held-out** part of the test set that you never look at while tuning, so you do not tune the prompt to the test itself.
+- Track cost and latency next to quality: 2% better at triple the price may be a worse product.
+- For agents, grade the final outcome first (did the task really get done?), run each trial in a sandbox that resets, and then look at the steps taken.
 
 ## Core idea
 
@@ -104,16 +163,6 @@ Run agent evals in a sandbox that resets between trials, so one trial's side eff
 ### Offline and online
 
 **Offline evals** run before release on your test set. **Online evaluation** watches production: user feedback (thumbs up/down), sampled model grading of live traffic, A/B tests, and dashboards for cost and latency. You need both; offline evals stop regressions, online signals find the cases your test set lacks.
-
-## Explained simply
-
-Think of a cooking school testing a new recipe for its cafeteria.
-
-- **Success criteria** are written first: "tastes good" is useless; "salt within this range, served hot, no nuts, ready in 15 minutes" can be checked.
-- The **test set** is the list of dishes and diners to try it on, including the awkward ones: the diner with allergies, the one who orders at closing time.
-- Some checks are done with instruments (**code graders**): thermometer, timer, allergen test.
-- Some need a taster with a score sheet (**model grader with a rubric**), and the head chef occasionally tastes too to make sure the taster is calibrated (**human grading**).
-- Every recipe change is cooked several times (**trials**), because one batch might be lucky, and it only goes on the menu if the scores improve and no dish gets worse (**no regressions**).
 
 ## Example
 

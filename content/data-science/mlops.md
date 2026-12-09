@@ -5,7 +5,7 @@ parent: null
 order: 120
 level: advanced
 tags: [mlops]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://mlflow.org/docs/latest/index.html
   - https://mlflow.org/docs/latest/ml/model-registry/
@@ -18,6 +18,73 @@ sources:
 ## TL;DR
 
 **MLOps** (machine learning operations) is the set of practices that take a model from a notebook to a system that keeps working in production. You make training **reproducible** (versioned code, data and environment), **track experiments** so you know which run produced which model, store approved models in a **model registry**, **deploy** them behind an API or batch job, **monitor** inputs and predictions for **drift**, and **retrain** when performance decays. It is DevOps plus the extra problem that a model's behaviour depends on data, which changes.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A data scientist trains a model in a notebook that predicts which customers will cancel their subscription. It scores well, gets saved as `model_final.pkl`, and is handed to engineers. Six months later several things have gone wrong at once. Nobody can say which data or settings produced that file, so nobody can rebuild it. The customer base has changed, so the model's predictions have quietly got worse, yet no code changed and no error was raised. And when someone trains a better model, swapping it in means editing code and hoping.
+
+Ordinary software only changes when its code changes. A machine-learning model's behaviour depends on **code plus data plus learned weights plus settings**, and the world that produces the data keeps moving. **MLOps** (machine learning operations) is the set of habits and tools that keep a model reproducible, deployable and trustworthy after the notebook is closed.
+
+### The picture to keep in your head
+
+Think of the model as a weather forecaster you hire for a TV station.
+
+- **Training** is the forecaster's education: they study past weather (the training data) and learn patterns.
+- **Experiment tracking** is keeping every candidate's exam papers. For each training attempt (a **run**) you record its **parameters** (the settings you chose, such as how many trees in a forest model), its **metrics** (how well it scored, such as **AUC**, a 0.5 to 1.0 score where 0.5 is coin-flipping) and its **artifacts** (files, above all the saved model).
+- **Reproducibility** means you could educate an identical forecaster again: same code (a Git commit), same data (a frozen copy or version), same software versions and the same random seeds.
+- The **model registry** is the HR file: a list of every forecaster you have hired, numbered as **versions** 1, 2, 3. A sticky label called an **alias** says who is on air today (`champion`) and who is waiting in the wings (`challenger`). The studio always asks for "whoever is labelled champion", so changing presenters means moving the label, not rebuilding the studio.
+- **Deployment** is putting the forecaster to work: either live on air answering one question at a time (**online inference**, behind a web API, answers in milliseconds) or writing tomorrow's newspaper forecast for every town overnight (**batch inference**, a scheduled job that scores many rows at once).
+- **Monitoring** is checking their forecasts every day.
+- **Drift** is the climate changing. **Data drift** means the questions look different (new kinds of customers). **Concept drift** means the same question now has a different answer (customers who used to stay now leave). The forecaster has not changed, but they are getting worse.
+- **Retraining** is a refresher course on recent weather. The retrained forecaster only goes on air if they beat the current champion on the same test.
+
+Where the analogy breaks: a human forecaster notices their own mistakes. A model never does. Someone has to measure it.
+
+### Step by step: one churn model's life
+
+This follows the examples in this topic.
+
+1. **Track three runs.** You train three random-forest models with different settings: (100 trees, depth 4), (200 trees, depth 8), (300 trees, no depth limit). Each run logs its settings and its validation AUC to **MLflow**, a widely used open-source tracking tool.
+2. **Register.** Each run's model becomes a new version of the registered model `churn-model`.
+3. **Pick a champion.** Code compares the logged AUCs and puts the `champion` alias on the best version.
+4. **Serve.** The serving code loads `models:/churn-model@champion`. It never names a version number.
+5. **Monitor inputs.** Labels (did the customer actually leave?) arrive months later, so you watch the inputs first. For each feature you compute the **Population Stability Index (PSI)**, a number that grows as live data stops looking like training data. Rule of thumb: below 0.1 is stable, 0.1 to 0.25 is worth watching, above 0.25 is a significant shift. In this topic's example, an income feature drawn from the same distribution scores 0.005 (OK), and a shifted one scores 0.408 (DRIFT).
+6. **Retrain.** A scheduled job trains a challenger on recent data and scores both models on the same fresh holdout (data neither model trained on).
+7. **Gate.** The challenger is promoted only if its AUC beats the champion's by at least 0.005 (`MIN_GAIN`), so random noise does not cause a swap. In the example the old champion scores about 0.5 on the new data (no better than guessing) and the challenger about 0.9, so the alias moves to the new version.
+8. **Roll back if needed.** If the new champion misbehaves, move the alias back to the previous version.
+
+### Computing PSI by hand
+
+Split a feature into bins using the training data, so each of 4 bins holds 25% of training rows. Then see what share of live rows lands in each bin. For each bin compute (live% − train%) × ln(live% ÷ train%) and add them up.
+
+| Bin | Train share | Live share | Difference | ln(live ÷ train) | Contribution |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 0.25 | 0.10 | −0.15 | −0.916 | 0.137 |
+| 2 | 0.25 | 0.20 | −0.05 | −0.223 | 0.011 |
+| 3 | 0.25 | 0.30 | +0.05 | 0.182 | 0.009 |
+| 4 | 0.25 | 0.40 | +0.15 | 0.470 | 0.071 |
+
+Total PSI ≈ **0.228**: a moderate shift, just under the 0.25 alarm line. Notice that every contribution is positive (both factors always share a sign), and the bins that moved most dominate the total. The 0.1 and 0.25 thresholds are conventions, not laws, and drift is a reason to investigate, not proof the model got worse. Only labels can prove that.
+
+### Ways to roll out a new model safely
+
+- **Shadow**: the new model sees real traffic and its answers are logged but not used. Zero risk.
+- **Canary**: send a small share of traffic (say 5%) to the new model, watch, then increase.
+- **A/B test**: split users randomly between models and compare a business metric statistically.
+
+### How much MLOps you need
+
+Teams usually grow in three levels: manual (notebooks and files passed around), automated pipelines (reproducible training, tracking, a registry) and full CI/CD for ML (code, data and model changes automatically trigger tests, retraining and gated deployment). Tracking, a registry and basic monitoring deliver most of the value; you do not need the top level on day one.
+
+### When you will meet this
+
+- Someone asks "which data was this model trained on?" and nobody knows: you need versioned data and experiment tracking.
+- A model's accuracy slides over months with no code change: drift, and a case for monitoring and retraining.
+- Deploying a new model means editing code: you need a registry and aliases.
+- A dashboard of input statistics (PSI per feature, prediction rates) alongside the usual latency and error charts.
+- A nightly job that retrains, compares against the champion and promotes only on a clear win.
 
 ## Core idea
 
@@ -140,12 +207,6 @@ stateDiagram-v2
   Rejected --> [*]
   Archived --> [*]
 ```
-
-## Explained simply
-
-Think of a model as a weather forecaster you hired. Training is their education. **Experiment tracking** is keeping their exam papers so you know exactly how they were trained and graded. The **model registry** is the HR file saying which forecaster is currently on air and who is the stand-in.
-
-**Deployment** is putting them on TV (online) or having them write the weekly forecast for the newspaper (batch). **Monitoring** is checking their forecasts against what actually happened. **Drift** is the climate changing: their education was about last decade's weather, and they are slowly getting worse even though they have not changed at all. **Retraining** is sending them on a refresher course with recent data, and only putting them back on air if they now beat the current presenter.
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: null
 order: 40
 level: intermediate
 tags: [agents, api]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://academy.claude.com/courses/tool-use-with-the-messages-api
   - https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview
@@ -18,6 +18,81 @@ sources:
 ## TL;DR
 
 **Tool use** (also called **function calling**) lets Claude ask your program to run a function, such as "look up order 1234" or "get the weather in Oslo". You describe each tool with a name, a description and a JSON Schema for its inputs. When Claude decides a tool would help, it replies with a `tool_use` block and `stop_reason: "tool_use"`; your code runs the function and sends the output back as a `tool_result`; Claude then continues. Claude never executes anything itself: you stay in control of what runs. This loop is the foundation of every agent.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A language model on its own can only produce text from what it learned in training and what you put in the prompt. Ask it "Has my order 1001 shipped?" and it has no way to know: the answer lives in your database. Ask it to multiply two 12-digit numbers and it may get a digit wrong. Ask it to send an email and it simply cannot.
+
+You could fetch every piece of data in advance and paste it into the prompt, but you rarely know in advance what the model will need. **Tool use** (also called **function calling**) solves this. You tell the model which functions your program is willing to run. When it decides one would help, it asks for it, with specific arguments. Your code runs the function and hands back the result. The model never runs anything itself; it only asks, and you decide.
+
+### The picture to keep in your head
+
+Imagine a brilliant assistant locked in a room with no phone and no computer, only a slot in the door.
+
+- With your first note you slide in a **menu of errands** you are willing to run. Each errand is a **tool**, defined by a **name** (`get_order`), a **description** (what it does, when to use it, what it returns) and an **input schema**: the blank request form, written in **JSON Schema**, a standard way to describe the shape of data ("an object with a field `order_id` that is a string, required").
+- When the assistant wants an errand run, it slides out a filled-in form: a **`tool_use`** block. Each form has a number (an **`id`**), the errand's name and the filled-in **`input`**. The note also says why it stopped writing: **`stop_reason: "tool_use"`**, meaning "I am waiting for you".
+- You run the errand and slide back the answer with the same form number: a **`tool_result`** block whose **`tool_use_id`** matches.
+- When the assistant has what it needs, it slides out the final answer with **`stop_reason: "end_turn"`**.
+- Your habit of checking the slot and running errands until the final answer comes out is the **agentic loop**.
+
+Where the analogy breaks: the assistant has no memory between notes. Every time, you must slide in the whole stack so far (your question, every form it filled, every answer you gave), or it will not know what happened.
+
+### Step by step: three orders and a date
+
+Your program offers two tools: `get_order(order_id)` returns an order's status and delivery date, and `convert_days(date)` returns how many days from 2026-12-06 until that date. The database holds order 1001 (shipped, arriving 2026-12-09) and 1002 (processing). The user asks: "Where are orders 1001, 1002 and 9999? How many days until 1001 arrives?"
+
+**Round 1.**
+
+1. You send: the user's question plus both tool definitions.
+2. Claude replies with **three** `tool_use` blocks in one message (this is a **parallel** call): `get_order("1001")`, `get_order("1002")`, `get_order("9999")`. `stop_reason` is `tool_use`.
+3. You append Claude's whole reply to the history, unchanged.
+4. You run all three functions.
+5. You append **one** user message holding all three `tool_result` blocks:
+
+| tool_use_id | content | is_error |
+| --- | --- | --- |
+| id of call 1 | `{"status": "shipped", "eta": "2026-12-09"}` | false |
+| id of call 2 | `{"status": "processing"}` | false |
+| id of call 3 | `Order 9999 not found. Known IDs are 4 digits.` | true |
+
+**Round 2.**
+
+6. You send the longer history. Claude now knows the delivery date, so it asks for `convert_days("2026-12-09")`. It could not ask in round 1, because it did not know the date yet.
+7. You run it: 9 minus 6 = **3**. You append the result.
+
+**Round 3.**
+
+8. Claude replies with text only: "Order 1001 has shipped and should arrive on 9 December, 3 days from now. Order 1002 is still being processed. I couldn't find order 9999; could you double-check the number?" `stop_reason` is `end_turn`, so your loop stops.
+
+Three model calls, four tool runs. Notice how the failed lookup was not dropped: it went back with `is_error: true` and a helpful message, so Claude could explain the problem instead of guessing.
+
+### The three rules that keep the loop valid
+
+- **Every `tool_use` gets exactly one `tool_result`,** matched by ID, even when the tool fails. A missing answer makes the API reject the next request.
+- **Append the assistant's full reply**, not just its text. The `tool_use` blocks must be in the history for the IDs to match.
+- **All results from one reply go back in one user message.** Splitting them works badly and teaches the model to stop making parallel calls.
+
+### Steering and guaranteeing
+
+- **`tool_choice`** sets whether Claude may use tools: `auto` (it decides, the default), `none`, `any` (must call some tool) or a specific tool. As the topic notes, Claude Opus 5.5 and Sonnet 5.5 reject `any` and specific-tool forcing; there you use `auto` and say in the prompt which tool to use.
+- **`strict: true`** on a tool guarantees Claude's arguments always match the schema (the schema then needs `additionalProperties: false` and a `required` list). Without it, arguments are usually right, but validate them anyway.
+
+### The kinds of tools
+
+- **Your own tools**: your code runs them in the loop above (database lookups, internal APIs, sending email).
+- **Anthropic-defined client tools**: the schema is built in, but your code still runs them (`bash`, a text editor, memory, computer use).
+- **Server tools**: Anthropic runs them during the same API call (web search, web fetch, code execution). No loop on your side; results arrive inside the response.
+- The SDKs also include a **tool runner** that writes the loop for you from plain Python functions. Write the loop by hand when you need approval before actions or custom logging.
+
+### How you will use this
+
+- Write the description as if for a new colleague: what it does, when to use it, what it returns, its limits. It matters more than anything else.
+- Prefer a few meaningful tools (`search_orders(email, status)`) over many tiny ones.
+- Trim results to what the model needs; a 5 MB JSON response fills the context and the bill.
+- Treat tool arguments as untrusted input (they are model output, which a hostile document could influence). Validate them, and ask a human before anything that deletes, spends or contacts people.
+- Cap the number of loop rounds and log every call.
 
 ## Core idea
 
@@ -108,17 +183,6 @@ Writing the loop by hand is educational, but the SDKs include a **tool runner** 
 - **Return what the model needs, not everything.** Trim huge JSON; tool results consume context tokens.
 - **Make results self-explanatory.** Include units, IDs and next-step hints.
 - **Guard dangerous actions.** Anything that spends money, deletes data or contacts people should require confirmation or run with least privilege. Treat tool inputs as untrusted: they are model output, which can be influenced by prompt injection in documents the model read.
-
-## Explained simply
-
-Imagine a very smart assistant who sits in a room with no phone or computer, only a slot in the door.
-
-- You slide in a note with the task and a **menu of errands** you are willing to run (the tools), each with instructions for how to fill in the request form (the schema).
-- The assistant thinks, then slides back a filled-in form: "Please run *get_weather* with *city = Oslo*." That's a `tool_use`.
-- You go and do it, then slide back the result with the form number on it: "Form #1: 4 C, light snow." That's a `tool_result` with the matching `tool_use_id`.
-- The assistant may ask for more errands, or slide out the final answer.
-
-The assistant never leaves the room. If an errand fails, you still slide back a note saying so, otherwise the assistant waits forever for form #1.
 
 ## Example
 

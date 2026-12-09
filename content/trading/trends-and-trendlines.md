@@ -5,7 +5,7 @@ parent: technical-analysis
 order: 40
 level: beginner
 tags: [trading, technical-analysis, trends, market-structure]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://chartschool.stockcharts.com/table-of-contents/chart-analysis/trend-lines
   - https://chartschool.stockcharts.com/table-of-contents/market-analysis/dow-theory
@@ -17,6 +17,73 @@ sources:
 ## TL;DR
 
 A **trend** is the direction price is travelling, defined by its swings: an **uptrend** makes **higher highs and higher lows**, a **downtrend** makes **lower highs and lower lows**, and a **range** does neither. A **trendline** connects swing lows in an uptrend (or swing highs in a downtrend) to show the slope and act as dynamic support or resistance; a **channel** adds a parallel line on the other side. **Market structure** is the sequence of swings, and a **break of structure** (for example, a close below the last higher low) is the objective sign that a trend may be over. Trend persistence is one of the better-documented effects in markets, but trends end, and identifying one is always easier in hindsight.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Look at any price chart and it wiggles up and down every day. Somewhere inside the wiggles there is usually a direction: the stock is broadly climbing, broadly falling, or going nowhere. That direction matters, because a buy that goes *with* it has the wind behind it, while a buy against it fights the current. The trouble is that "it looks like it is going up" is a feeling, and feelings change with every candle. You need a definition of direction that two people would agree on, a way to draw it, and a clear rule for when it has stopped being true.
+
+### The picture to keep in your head
+
+Think of someone climbing a staircase in the dark.
+
+- Price never goes straight up. It rises, pauses and dips a little, then rises again. Each peak is a **swing high**: a point with lower prices on both sides. Each dip is a **swing low**: a point with higher prices on both sides.
+- If every step lands higher than the last (each swing high above the previous one, a **higher high** or **HH**) and every pause is higher than the last pause (each swing low above the previous one, a **higher low** or **HL**), the climber is going up. That is an **uptrend**.
+- The mirror image, **lower highs (LH)** and **lower lows (LL)**, is a **downtrend**. Steps and pauses at roughly the same height make a **range** (sideways market).
+- The sequence of swings is called **market structure**.
+- A **trendline** is the handrail: a straight line through two or more swing lows in an uptrend (or swing highs in a downtrend). While the climb is steady, price stays above the rail.
+- A **channel** is a staircase with a rail on both sides: the trendline plus a parallel line through the opposite swings.
+- The decisive moment is when a foot lands *below the last resting point*: price closes below the most recent higher low. That is a **break of structure**, the objective sign the uptrend may be over.
+
+Where the analogy breaks: a staircase has a fixed shape, while a chart only shows you the steps behind you. Trends are always clearer in hindsight.
+
+### Step by step: labelling fifteen closes
+
+Hypothetical daily closes for an Indian stock (₹), bars numbered 0 to 14:
+
+500, 512, 525, 515, 505, 520, 538, 552, 540, 530, 548, 566, 580, 562, 551
+
+Call a bar a swing high if it is the highest of the 2 bars on each side (5 bars in all), and a swing low if it is the lowest.
+
+1. **Find swing highs.** Bar 2 (525) beats 500, 512, 515, 505. Bar 7 (552) beats 520, 538, 540, 530. Bar 12 (580) beats 548, 566, 562, 551. So: 525, 552, 580.
+2. **Find swing lows.** Bar 4 (505) is below 525, 515, 520, 538. Bar 9 (530) is below 552, 540, 548, 566. So: 505, 530.
+3. **Label them.** 552 > 525 is an HH; 580 > 552 is another HH. 530 > 505 is an HL. Structure: **uptrend**.
+4. **Mark the line in the sand.** The last higher low is **₹530**. A close below ₹530 would break the structure.
+5. **Draw the trendline** through the two swing lows, (bar 4, 505) and (bar 9, 530). Slope = (530 − 505) / (9 − 4) = 25 / 5 = **₹5 per bar**.
+6. **Project it forward.** At bar 14: 505 + 5 × (14 − 4) = **₹555**.
+7. **Compare with the latest close.** Bar 14 closed at ₹551, below the trendline (₹555) but above ₹530.
+
+| Check | Level | Close ₹551 | Verdict |
+| --- | --- | --- | --- |
+| Trendline at bar 14 | ₹555 | below | line broken |
+| Last higher low | ₹530 | above | structure intact |
+
+Reading: "uptrend under review; a close below ₹530 would end it". Someone already holding might move their stop-loss to just under ₹530 rather than sell straight away.
+
+### Why the structure break outranks the trendline
+
+A trendline depends on which two points you picked and how steep they make it. Price can slip under a steep line and then just drift sideways or climb at a gentler angle. A structure break is different: once price closes below the last higher low, the "higher lows" part of the definition is gone. So many traders treat a trendline break as "pay attention" and a structure break as "the trend is over". A single lower high in an uptrend is an early warning too, but not a reversal on its own.
+
+### Drawing lines honestly
+
+- Use clear swing points, not random bars. Two points draw a line; a third touch confirms it.
+- Pick wicks or candle bodies and stick with your choice.
+- Very steep lines break quickly. Compare slopes as numbers (₹ per bar or % per day), because the angle on screen depends on how the chart is stretched.
+- For long-term charts of assets that have multiplied in price, use a **logarithmic scale**, where equal heights mean equal percentage moves. A line can look broken on a normal scale and intact on a log scale.
+- Do not keep redrawing the line every time price breaks it. That is hoping, not analysing.
+
+### Does any of this work?
+
+Trend persistence is one of the better-supported ideas in technical analysis. Moskowitz, Ooi and Pedersen (2012) found that across 58 liquid futures and forward markets, an instrument's own returns over the past 1 to 12 months tended to continue, with a partial reversal over longer periods. That study measured trends with returns, not hand-drawn lines; trendlines themselves are hard to test because people draw them differently.
+
+### How you will use this
+
+- Before any trade, say which state the market is in: uptrend, downtrend or range.
+- In an uptrend, look to buy pullbacks toward the trendline or the last higher low, not far above them.
+- Place a stop-loss just beyond the swing whose break would prove your reading wrong.
+- Use the far side of a channel as a profit target.
+- When highs and lows flatten out, stop treating the chart as a trend and switch to range tools.
 
 ## Core idea
 
@@ -141,14 +208,6 @@ A trendline break is *weaker* evidence than a structure break. Price can break a
 ### Evidence
 
 Trend persistence has some of the strongest support of any technical idea. **Moskowitz, Ooi and Pedersen (2012, *Journal of Financial Economics*)** documented **time-series momentum**: across 58 liquid futures and forward contracts (equity indices, currencies, commodities, bonds), an instrument's own past returns over 1 to 12 months tended to predict its future returns, with a partial reversal over longer horizons. That is about trends measured with returns, not hand-drawn lines; subjective trendlines themselves are much harder to test.
-
-## Explained simply
-
-Climbing a staircase in the dark, you can't see the top, but you can feel each step. If every step is higher than the last (higher highs) and every time you pause your foot lands higher than the last pause (higher lows), you're going up. If one step lands lower than your last resting point, something has changed: maybe you've reached a landing (range) or started going down.
-
-A trendline is like a handrail along that staircase. While you're climbing steadily, your hand slides along the rail. If you suddenly drop below the rail, either the staircase has flattened or you've fallen. Either way, it's time to pay attention.
-
-A channel is a staircase with a handrail on both sides: the low rail shows where buyers usually step in, the high rail shows where climbers usually pause for breath.
 
 ## Example
 

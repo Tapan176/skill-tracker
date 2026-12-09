@@ -5,7 +5,7 @@ parent: null
 order: 110
 level: intermediate
 tags: [databases, olap, clickhouse, duckdb]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://clickhouse.com/docs/engines/table-engines/mergetree-family/mergetree
   - https://cloud.google.com/bigquery/docs/storage_overview
@@ -18,6 +18,69 @@ sources:
 ## TL;DR
 
 **OLAP** (online analytical processing) queries scan millions or billions of rows but touch only a few columns, for example "revenue per country per day". **Columnar** engines store each column contiguously, compress it heavily and process it in batches (**vectorized execution**), so such queries run orders of magnitude faster than on a row store like PostgreSQL. The price is slow single-row updates and point lookups. ClickHouse (self-run or cloud server), BigQuery (serverless warehouse) and DuckDB (embedded, in-process) are the three engines to know.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Databases get two very different kinds of question. An online shop asks "load order 4711" or "save this payment": tiny, about one record, needed in milliseconds, thousands of times a second. That is **OLTP** (online transaction processing), and ordinary databases like PostgreSQL and MySQL are built for it.
+
+The finance team asks "revenue per country per month for the last two years": one big question that has to look at millions or billions of records, but only at two or three of their fields. That is **OLAP** (online analytical processing). Run it on the shop's normal database and it crawls, because that database is laid out for the first kind of question. **Columnar** engines (ClickHouse, BigQuery, DuckDB and others) are laid out for the second kind, and answer it many times faster.
+
+### The picture to keep in your head
+
+Imagine a spreadsheet of one million sales, with 50 columns, printed on paper.
+
+- A **row store** is a stack of one million pages. Each page is one sale with all 50 fields. To total the "amount" field you must flip through every page, reading 49 fields you do not care about on each one. Great for "show me everything about sale 4711" (one page); terrible for totals.
+- A **column store** is 50 notebooks, one per column. The "amount" notebook lists a million amounts, one after another. To total the amounts you open that one notebook and read straight down.
+- Because each notebook holds one kind of value, it can be written very compactly. If the "country" notebook says "DE" 5,000 times in a row, you write "DE × 5000". That trick is **run-length encoding**. Replacing long repeated words like "Germany" with small codes is **dictionary encoding**. Together these are **compression**, and a 10× shrink is common.
+- Instead of adding amounts one at a time, the reader adds them a thousand at a time with one sweep. That is **vectorized execution**: processing batches of values per step, which modern CPUs do very efficiently.
+- On the cover of each notebook section, someone wrote the smallest and largest value inside. If you only want sales after 1 January and a section's largest date is in December, you skip that section without opening it. Those cover notes are **zone maps** (min/max per block), and skipping is called **pruning**.
+
+Where the analogy shows the cost: to see everything about sale 4711 you must open all 50 notebooks, and to add one new sale you must write a line in all 50. So column stores are slow at single-record reads and updates, and prefer new data in big batches.
+
+### Step by step: one revenue query, two layouts
+
+Query: `SELECT country, SUM(amount) FROM sales GROUP BY country` on a table of 1,000,000 rows and 50 columns. Assume each value takes 8 bytes (a simplification).
+
+1. **Row store reads.** It must read every row in full: 1,000,000 × 50 × 8 bytes = **400 MB**.
+2. **Column store reads.** Only the `country` and `amount` columns: 1,000,000 × 2 × 8 bytes = **16 MB**. That is 2/50 of the data, a 25× saving before anything else.
+3. **Compression.** With a 10× compression ratio (common, but it depends on the data), those two columns are about **1.6 MB** on disk.
+4. **Processing.** The engine loads, say, 1,024 amounts and 1,024 country codes at a time and adds each batch into per-country totals in a tight loop, instead of one call per row.
+5. **Pruning.** Add `WHERE ts >= '2026-12-01'`. If the data is stored roughly in time order, most blocks have a maximum `ts` before December and are skipped outright.
+
+Here is what dictionary plus run-length encoding does to a tiny, sorted `country` column:
+
+| Stage | What is stored |
+| --- | --- |
+| Raw | DE, DE, DE, DE, US, US, US, FR |
+| Dictionary (DE=0, US=1, FR=2) | 0, 0, 0, 0, 1, 1, 1, 2 |
+| Run-length | (0, 4), (1, 3), (2, 1) |
+
+Eight strings became three small pairs. On a million rows sorted by country, the gain is enormous.
+
+### The three engines in one paragraph each
+
+**ClickHouse** is an open-source columnar database server you run yourself or rent as ClickHouse Cloud, popular for events, logs and real-time dashboards. Its main table type, **MergeTree**, writes each insert as a sorted, immutable chunk (a **part**) and merges small parts into bigger ones in the background. It keeps one index entry per **granule** of 8,192 rows, so the index is tiny and lives in memory. Because each insert makes a part, you insert in batches, not row by row.
+
+**BigQuery** is Google Cloud's serverless warehouse: you never see servers, you just run SQL. Storage and compute are separate, and work is spread across thousands of workers. With on-demand pricing you pay per TiB of data scanned (as of December 2026), so `SELECT *` is expensive and selecting two columns from a few date partitions is cheap. The topic works out an example: reading 3 of 40 columns for 7 of 365 days of a 10 TiB table scans about 14 GiB.
+
+**DuckDB** is a library you import into Python, like SQLite but columnar. There is no server: it reads Parquet and CSV files straight off disk, uses all your CPU cores, and suits notebooks, local analysis and pipeline steps. It allows only one writing process, so it is not a shared server for a team.
+
+One more name: **Parquet** is an open columnar *file* format, with blocks of rows and per-column min/max statistics. Almost every analytics engine reads it, which makes it the common storage layer for data lakes.
+
+### Where columnar fits, and where it does not
+
+Columnar engines usually sit *beside* the main database, not instead of it. The shop keeps orders in PostgreSQL (the system of record, fast single-row updates), and a pipeline copies changes into ClickHouse or BigQuery for analysis. Updates and deletes in a column store are possible but slow and batch-oriented, and warehouses do not enforce relationships between tables the way a transactional database does.
+
+### When you will meet this
+
+- Dashboards, reports or ad-hoc questions that sum or count over millions of rows.
+- Event, log or clickstream data that arrives constantly and is rarely changed.
+- A BigQuery bill that depends on how many bytes your queries scan.
+- Exploring a folder of Parquet or CSV files on a laptop (DuckDB).
+- A slow analytics query on PostgreSQL that is really an OLAP job in the wrong place.
+- The wrong direction too: if you need "update order 4711 now", a column store is the wrong tool.
 
 ## Core idea
 
@@ -47,7 +110,7 @@ flowchart TB
   end
 ```
 
-For `SELECT country, SUM(amount) FROM sales GROUP BY country` on a 50-column table, a row store must read every byte of every row from disk (all 50 columns), while a column store reads only the `country` and `amount` files, about 2/50 of the data. That alone is a 20x I/O saving before any compression.
+For `SELECT country, SUM(amount) FROM sales GROUP BY country` on a 50-column table, a row store must read every byte of every row from disk (all 50 columns), while a column store reads only the `country` and `amount` files, about 2/50 of the data. That alone is a 25x I/O saving (50 divided by 2) before any compression.
 
 ### Why columns compress so well
 
@@ -134,10 +197,6 @@ Other ClickHouse tools worth knowing: **materialized views** (an insert trigger 
 | Lakehouse table formats | Apache Iceberg, Delta Lake, Hudi | ACID snapshots over Parquet files, shared by many engines |
 
 **Parquet** deserves a mention: it is the de-facto open columnar file format. A file has **row groups** (for example 128 MB), each holding **column chunks** split into **pages**, with min/max statistics in the footer. That layout is called **PAX**-style: rows are grouped for locality, and within a group each column is contiguous.
-
-## Explained simply
-
-Imagine a spreadsheet of one million sales with 50 columns, printed on paper. A row store is a stack of pages where each page is one sale with all 50 fields. To total the "amount" you must flip through a million pages. A column store is 50 notebooks, one per column. To total the amount you open one notebook and read straight down; and because the "country" notebook says "Germany" thousands of times in a row, you can write "Germany x 5000" instead (run-length encoding). Vectorized execution is adding 1,000 numbers per step instead of one by one. The trade-off: if someone asks for everything about sale 4711, you must open 50 notebooks, and adding a new sale means writing a line into 50 notebooks, so you collect many new sales and write them together.
 
 ## Example
 

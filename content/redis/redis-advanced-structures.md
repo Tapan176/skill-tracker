@@ -5,7 +5,7 @@ parent: redis-data-structures
 order: 10
 level: intermediate
 tags: [redis, bitmap, hyperloglog, geo, json]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://redis.io/docs/latest/develop/data-types/bitmaps/
   - https://redis.io/docs/latest/develop/data-types/probabilistic/hyperloglogs/
@@ -17,6 +17,69 @@ sources:
 ## TL;DR
 
 Beyond the five core types, Redis offers **bitmaps** (one bit per id, great for flags and daily-active tracking), **HyperLogLog** (count distinct items in 12 KB with about 0.81% error), **GEO** commands (store coordinates and search by radius or box) and **JSON** (nested documents with path queries). The first three are built into every Redis and Valkey; JSON and other modules ship in Redis Stack and are part of Redis 8's core distribution.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Some questions an app asks all day are simple but expensive to answer the obvious way. "Which of our 10 million users logged in today?" "How many *different* people visited the home page this week?" "Which stores are within 5 km of me?" "Change one field inside this customer's saved settings."
+
+The obvious answers are a list of every user id, a set of every visitor, a loop over every store, and reading the whole settings blob, editing it and writing it back. They work, but memory grows with every user, every query scans everything, and two clients editing the same blob can overwrite each other. Redis has four specialised tools that make these questions cheap: **bitmaps**, **HyperLogLog**, **GEO** commands and the **JSON** type.
+
+### The picture to keep in your head
+
+Think of a building's front desk with four gadgets.
+
+- **Bitmap: a long panel of light switches**, one per user number. Switch 1042 on means "user 1042 logged in today". Each switch is a single **bit** (0 or 1), so a panel for 10 million users is 10,000,000 ÷ 8 = 1,250,000 bytes, about 1.2 MB. Redis does not have a special bitmap type: it is an ordinary string value whose bits you flip one at a time with `SETBIT` and count with `BITCOUNT`. `BITOP AND` lays two panels on top of each other and keeps only switches lit on both.
+- **HyperLogLog: a tally that estimates head counts.** Imagine counting the different people entering a stadium without a guest list. Each person gets a random ticket number, and you only write down the rarest-looking pattern you have seen (say, the longest run of leading zeros). Seeing a very rare pattern means many people must have come through. Redis keeps 16,384 of these little notes and combines them, so a **HyperLogLog** (HLL) estimates **cardinality** (the number of distinct items) using at most about **12 KB**, with a typical error of **0.81%**, whether you add a thousand items or a billion. The price: you can never ask *who* came, only roughly *how many*.
+- **GEO: a map folded into a single number line.** Each place's longitude and latitude are turned into one number, a **geohash**, chosen so that places close on the map usually get close numbers. Those numbers are stored as scores in a **sorted set** (Redis's ordered list), so "what is near here?" becomes "which scores are near this score?", which sorted sets answer quickly.
+- **JSON: a filing cabinet with editable lines.** A JSON document is stored as a tree, not as one long string, so you can change one field by its **path** (like `$.total`, where `$` means "the root of the document") without rewriting the rest.
+
+Where the light-switch picture breaks: the panel always extends up to the highest switch you used. Flip switch number 4 billion on an empty key and Redis allocates about 512 MB, even though only one switch is lit. Bitmaps suit **dense** ids (roughly sequential numbers starting near zero).
+
+### Step by step: who was active on both days?
+
+This follows the bitmap example in this topic. One key per day; the user id is the bit position (the **offset**).
+
+1. `SETBIT dau:2026-12-07 1001 1` and `SETBIT dau:2026-12-07 1002 1`: users 1001 and 1002 were active on 7 December.
+2. `SETBIT dau:2026-12-08 1002 1` and `SETBIT dau:2026-12-08 1003 1`: users 1002 and 1003 on 8 December. Each command returns `0`, the switch's previous value.
+3. Where do these bits live? Bit 1002 is in byte 1002 ÷ 8 = 125 (whole-number division), position 1002 − 125 × 8 = 2 inside that byte. Bit offsets count from 0, so reaching byte 125 means the string is 126 bytes long.
+4. `BITCOUNT dau:2026-12-08` returns **2**: two users active that day.
+5. `BITOP AND active:both dau:2026-12-07 dau:2026-12-08` compares the two panels switch by switch and keeps only those lit on both. It returns **126**, the length in bytes of the result.
+6. `BITCOUNT active:both` returns **1**: only user 1002.
+
+| User | 7 Dec | 8 Dec | AND |
+| --- | --- | --- | --- |
+| 1001 | 1 | 0 | 0 |
+| 1002 | 1 | 1 | 1 |
+| 1003 | 0 | 1 | 0 |
+
+For "active all seven days", AND seven daily keys. For "active on any day this week", use OR.
+
+### Step by step: unique visitors without storing them
+
+1. `PFADD uv:home:2026-12-08 u1 u2 u3 u2`: four additions, but `u2` twice. The HLL updates its notes for each, and a repeat changes nothing because the same item always produces the same hash.
+2. `PFCOUNT uv:home:2026-12-08` returns **3**.
+3. `PFADD uv:home:2026-12-07 u3 u4` for the previous day.
+4. `PFCOUNT` on both keys together returns **4** (u1, u2, u3, u4): `u3` visited on both days but is counted once. Redis merges the notes on the fly, so weekly uniques need no extra storage.
+
+At this tiny size the answers are exact. With millions of visitors, expect them to be off by about 0.81% on average, which is fine for a dashboard and wrong for billing.
+
+### Finding nearby places
+
+`GEOADD stores 13.361389 38.115556 "palermo"` adds a store. Note the order: **longitude first, then latitude**, the reverse of how most people say coordinates. `GEODIST stores palermo catania km` returns about 166 km. `GEOSEARCH stores FROMLONLAT 15 37 BYRADIUS 100 km ASC WITHDIST` lists stores within 100 km of a point, nearest first, with distances. Latitudes beyond about ±85.05 degrees are rejected because of the map projection used. For polygons or routing, use a real geographic database such as PostGIS.
+
+### JSON and where it comes from
+
+`JSON.NUMINCRBY cart:42 $.total 5` adds 5 to one number inside a cart document atomically, so two clients cannot overwrite each other's change. The JSON type began as a separate add-on (a **module**), was bundled in Redis Stack, and has been part of the core Redis distribution since **Redis 8** (May 2025). Bitmaps, HyperLogLog and GEO are built into every Redis and Valkey; JSON on Valkey is a separate module, so check your engine or managed service.
+
+### How to spot it
+
+- A yes/no fact per user per day, with numeric ids: a bitmap.
+- "How many unique ..." where an estimate is acceptable: HyperLogLog.
+- "Nearest drivers, stores or venues within a radius": GEO.
+- Documents where you update one field at a time: the JSON type.
+- "Is this item probably in the set?" or "roughly how often?": the related probabilistic types (Bloom filter, count-min sketch) in Redis 8 and Redis Stack.
 
 ## Core idea
 
@@ -113,13 +176,6 @@ flowchart LR
   N --> GEO["GEO: geohash in sorted set"]
   D --> J["JSON type"]
 ```
-
-## Explained simply
-
-- **Bitmap:** a long row of light switches, one per user number. Flipping switch 1042 means "user 1042 did it". Counting lit switches is fast, and comparing two rows is a single bitwise operation.
-- **HyperLogLog:** you are counting the unique people at a stadium without a guest list. You only note the most unusual wristband number you have seen in each gate. A rarer extreme means a bigger crowd. You never know who came, but you get a good estimate.
-- **GEO:** a map folded into numbers so that nearby places get nearby numbers, which lets a sorted list answer "what is within 5 km".
-- **JSON:** a filing cabinet where you can edit one line of a document in place instead of retyping the whole page.
 
 ## Example
 

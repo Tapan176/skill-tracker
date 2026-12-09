@@ -5,7 +5,7 @@ parent: null
 order: 80
 level: intermediate
 tags: [python]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://docs.pytest.org/en/stable/
   - https://docs.pytest.org/en/stable/how-to/fixtures.html
@@ -19,6 +19,68 @@ sources:
 ## TL;DR
 
 A **test** is a small function that calls your code and checks the result. **pytest** finds files named `test_*.py`, runs every function named `test_*`, and reports failures with a detailed breakdown of any failing `assert`. **Fixtures** supply ready-made inputs (a temp folder, a database, a configured object) and clean up afterwards; **parametrize** runs one test against many inputs; **mocking** replaces slow or unpredictable parts (network, clock) with fakes you control. **Coverage** tells you which lines your tests never executed. Run `pytest` after every change and in CI.
+
+## Explained simply
+
+### The problem, before any jargon
+
+You change one line in a function that calculates discounts. It looks right. You run the script once, the number looks fine, and you move on. A week later someone notices that 0% discounts now crash, something you never re-checked because checking by hand is slow and boring. A bug that breaks something that used to work is called a **regression**, and it is the most common kind of bug in a growing codebase.
+
+The fix is to write the checks down as code, so a computer can re-run all of them in a second after every change. A **test** is a small function that calls your code with a known input and checks the result. **pytest** is the tool most Python projects use to find and run those functions and to explain clearly what went wrong when one fails.
+
+### The picture to keep in your head
+
+Think of the checklist a pilot runs before take-off.
+
+- Each line on the checklist is a **test**. It follows three moves, called **Arrange, Act, Assert**: set up the situation, do the thing, check the outcome. In pytest the check is the plain Python `assert` statement: `assert apply_discount(50.0, 10) == 45.0`. If the condition is false, the test **fails**; if the function returns without an error, it **passes**.
+- The pilot does not decide which items to check; the checklist is the same every time. pytest works the same way through **discovery**: it looks for files named `test_*.py` and runs every function in them whose name starts with `test`. You never call tests yourself.
+- The ground crew wheels the plane into position and plugs in power before each check, then unplugs and tidies up afterwards, so every check starts from the same clean state. That is a **fixture**: a function marked `@pytest.fixture` that prepares something a test needs (a temporary folder, an object, a database) and cleans it up afterwards. A test asks for a fixture just by naming it as a parameter.
+- Running the same brake check at several speeds is **parametrize**: one test function, a list of inputs, and pytest runs and reports each input as its own test.
+- A flight simulator lets you practise an engine failure on demand without a real engine failing. That is **mocking**: replacing a slow or unpredictable part (the network, the clock) with a fake whose answers you control, so you can test "what if the weather API times out?" without waiting for it to happen.
+- A map of every switch in the cockpit, with the untouched ones circled, is **coverage**: a report of which lines of your code never ran during the tests.
+
+Where the analogy breaks: a pilot's checklist is written by someone else. You write your own tests, so they only catch what you thought to check.
+
+### Step by step: running five tests on a discount function
+
+Take the topic's `pricing.py`, where `apply_discount(price, percent)` returns `round(price * (1 - percent / 100), 2)` and raises `ValueError` if `percent` is outside 0 to 100. The file `test_pricing.py` holds five tests. You type `pytest -q`.
+
+1. **Discovery.** pytest finds `test_pricing.py` (it matches `test_*.py`) and collects five functions whose names start with `test`.
+2. `test_ten_percent_off`: 50.0 × (1 − 0.10) = 45.0, and `assert 45.0 == 45.0` holds. Pass, printed as `.`.
+3. `test_zero_percent_changes_nothing`: 19.99 × 1 = 19.99. Pass, `.`.
+4. `test_rejects_negative_percent`: inside `with pytest.raises(ValueError, match="0-100")`, the call with −5 raises `ValueError("percent must be 0-100, got -5")`. The test *expects* that error, so it passes. If no error were raised, it would fail. `.`.
+5. `test_floats_need_approx`: in binary floating point, `0.1 + 0.2` is `0.30000000000000004`, so a plain `==` with 0.3 is false. `pytest.approx(0.3)` allows a tiny tolerance. Pass, `.`.
+6. `test_deliberately_wrong`: 80.0 × (1 − 0.25) = 60.0, but the test claims 55.0. Fail, `F`.
+
+| Test | Computed | Expected | Result |
+| --- | --- | --- | --- |
+| ten percent off | 45.0 | 45.0 | pass |
+| zero percent | 19.99 | 19.99 | pass |
+| negative percent | raises ValueError | ValueError | pass |
+| floats | 0.30000000000000004 | approx 0.3 | pass |
+| deliberately wrong | 60.0 | 55.0 | fail |
+
+The output line is `....F`, followed by a report showing `assert 60.0 == 55.0` and `where 60.0 = apply_discount(80.0, 25)`, then `1 failed, 4 passed`. pytest quietly rewrites `assert` statements when it loads test files, which is how it can show you both sides of a failed comparison and the call that produced the value. Here the bug is in the test, not the code: a failing test means "these two disagree", and you decide which one is wrong.
+
+### How fixtures keep tests independent
+
+If every test wrote to the same `todos.json`, one test's leftovers would break the next, and results would depend on the order tests ran in. The topic's `store` fixture avoids this. It asks for pytest's built-in `tmp_path` (a brand-new empty folder per test), creates a `TodoStore` there, and hands it over with `yield`. Code after `yield` is the **teardown** and runs after the test, even if it failed. By default a fixture is rebuilt for every test; you can widen its **scope** to a whole file or the whole run when setup is expensive. Fixtures shared by many test files go in a file called `conftest.py`, which pytest loads automatically.
+
+### Mocking without fooling yourself
+
+The weather example puts the only network call in one tiny function, `fetch_json`, and tests replace just that function. `monkeypatch.setattr(weather, "fetch_json", ...)` swaps it for one test and restores it afterwards. `unittest.mock.patch` does the same and also records how the fake was called, so you can check the exact URL. The rule that trips everyone up: **patch the name where it is used**, which here is `weather.fetch_json`, not where the original was defined. Mock as little as possible; each fake is a place where the test no longer checks real behaviour.
+
+### What coverage does and does not tell you
+
+`pytest --cov=weather --cov-report=term-missing` reported 86% with lines 9 and 10 missing: the real network call never ran, as intended. Uncovered lines are definitely untested. Covered lines are not necessarily *well* tested: a line can run without any assert checking its result.
+
+### How you will use this
+
+- Run `pytest` after every change, and in CI on every pull request.
+- Found a bug? First write a test that fails because of it, then fix the code until the test passes.
+- Use `pytest -x` to stop at the first failure, `pytest --lf` to rerun only last run's failures, and `pytest -k name` to run a subset.
+- Use parametrize for boundary values (0, empty, exactly at a threshold), where off-by-one bugs live.
+- Read the coverage "Missing" column as a to-do list of untested paths, not as a score to maximise.
 
 ## Core idea
 
@@ -122,12 +184,6 @@ flowchart LR
 ### Async and framework tests
 
 Async functions need a plugin that runs the event loop: `pytest-asyncio` (mark tests with `@pytest.mark.asyncio`) or `anyio`'s pytest plugin. Web frameworks provide test clients: FastAPI's `TestClient`, Django's test runner or `pytest-django`, Flask's `app.test_client()`.
-
-## Explained simply
-
-Tests are like the **checklist a pilot runs before take-off**. The pilot does not trust memory; they tick through the same list every time, and it takes a minute. When a mechanic changes something, the checklist catches what the change broke.
-
-A fixture is the **ground crew**: before each check, they wheel the plane into position and plug in the power; afterwards they unplug and tidy up, so each check starts from the same clean state. Parametrize is running the same "do the brakes work?" check at several speeds. A mock is a **flight simulator**: you can practise an engine failure (a network timeout) on demand, without needing a real engine to fail. Coverage is the map showing which switches in the cockpit were never touched during the checklist.
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: kubernetes-basics
 order: 20
 level: advanced
 tags: [kubernetes]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://helm.sh/docs/
   - https://helm.sh/docs/intro/using_helm/
@@ -19,6 +19,80 @@ sources:
 ## TL;DR
 
 **Helm** packages Kubernetes YAML into a **chart**: a folder of templates plus a `values.yaml` file of defaults. You install a chart into a cluster with your own values (`helm install shop ./chart -f prod.yaml`), and Helm renders the templates into plain manifests, applies them, and records the result as a numbered **release revision**. That lets you upgrade, see history, and roll back a whole application with one command. Charts are shared through repositories and OCI registries, browsable on Artifact Hub.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Running one web app on Kubernetes already needs several YAML files: a Deployment (which container to run and how many copies), a Service (how to reach it), a ConfigMap (settings), maybe an Ingress (a public hostname). Now you need that app in dev, staging and production. The files are 95% identical, but production wants 3 copies instead of 1, a different hostname and bigger memory limits.
+
+Copy-pasting the YAML per environment works until someone fixes a bug in one copy and forgets the others. Installing someone else's software (a database, a monitoring stack) is worse: you apply hundreds of lines of their YAML, and later you have no clean way to upgrade it, see what changed, or remove every piece of it.
+
+**Helm** is the package manager for Kubernetes. It solves three things: write the YAML once with blanks to fill in, bundle it into a versioned package others can install, and keep a history of every install so you can upgrade, roll back or uninstall in one command.
+
+### The picture to keep in your head
+
+Picture a bakery that works from recipe cards with blanks.
+
+- The recipe card is a **chart**: a folder holding `Chart.yaml` (the card's name and version), a `templates/` folder (the recipe steps), and `values.yaml` (suggested defaults).
+- A line on the card like "bake ___ layers" is a **template**: a Kubernetes YAML file with placeholders written in `{{ }}`, such as `{{ .Values.replicaCount }}`. The language is Go templates plus a library of helper functions.
+- The suggested fillings ("2 layers, vanilla") are the **values** in `values.yaml`. When you order, you hand over your own card of choices with `-f prod.yaml`, or shout a single change with `--set replicaCount=3`.
+- Filling the blanks to get a finished recipe is **rendering**. Helm renders templates into plain YAML on your machine, then sends it to the cluster. `helm template` renders without baking, so you can read the result first.
+- One cake made from a recipe for a customer is a **release**, with a name you choose (`shop`). The same chart can be installed many times under different release names.
+- The bakery's logbook ("order shop, version 1: 2 layers vanilla; version 2: 3 layers chocolate") is the **revision history**. Every install, upgrade and rollback adds a numbered **revision**, stored as a Secret in the cluster.
+- The recipe library where cards are published is a **repository**; modern ones are **OCI registries**, the same kind of registry that stores container images, addressed as `oci://...`. Artifact Hub is a website to search public charts.
+
+Where the analogy breaks: a chart has two version numbers. `version` is the recipe card's own version (bump it whenever the chart changes); `appVersion` is the version of the software inside (the cake's flavour). Beginners often bump one and forget the other.
+
+### Step by step: rendering one line, then a bad upgrade
+
+Template line in `templates/deployment.yaml`:
+
+```yaml
+replicas: {{ .Values.replicaCount }}
+```
+
+Values come from several places and are merged in a fixed order, later ones winning: chart defaults, then each `-f` file in order, then `--set` flags.
+
+1. `values.yaml` says `replicaCount: 2`. Running `helm template shop ./webapp` renders `replicas: 2`.
+2. `values-prod.yaml` says `replicaCount: 3`. With `-f values-prod.yaml`, the rendered line is `replicas: 3`.
+3. Add `--set replicaCount=5` as well. `--set` comes last, so the result is `replicas: 5`.
+
+| Inputs given | Rendered value |
+| --- | --- |
+| defaults only | 2 |
+| defaults + `-f values-prod.yaml` | 3 |
+| defaults + `-f values-prod.yaml` + `--set replicaCount=5` | 5 |
+
+Now the release history, following the topic's example:
+
+1. `helm upgrade --install shop ./webapp -f values-prod.yaml --wait`. The release does not exist, so Helm installs it. **Revision 1**, status `deployed`.
+2. `helm upgrade shop ... --set image.tag=does-not-exist --wait --timeout 60s`. The new pods cannot pull the image, the 60-second wait runs out, and Helm reports `UPGRADE FAILED`. **Revision 2**, status `failed`.
+3. `helm rollback shop 1`. Helm re-applies exactly what revision 1 had. This creates **revision 3**, status `deployed`, described as "Rollback to 1". Revision 1 becomes `superseded`.
+
+| Revision | Status after step 3 | Description |
+| --- | --- | --- |
+| 1 | superseded | Install complete |
+| 2 | failed | Upgrade failed |
+| 3 | deployed | Rollback to 1 |
+
+The key point: a rollback never erases history; it adds a new revision that copies an old one. And `helm uninstall shop` removes every object the release created, because Helm recorded them.
+
+### Why templates break, and how to see it
+
+Most chart bugs are indentation bugs: YAML cares about spaces, and a template that inserts a block at the wrong depth produces invalid or wrong YAML. Helpers like `nindent 4` (new line, indent 4 spaces) and `toYaml` (turn a block of values into YAML) exist for this. `required "env is required" .Values.env` stops rendering with a clear error if someone forgets a value, instead of deploying an empty setting. Run `helm lint` and `helm template` before touching a cluster.
+
+### Helm versions as of December 2026
+
+Helm 4 was released in November 2025. Everyday commands and `apiVersion: v2` charts work the same as in Helm 3. Some flags were renamed: the automatic-rollback flag `--atomic` in Helm 3 is `--rollback-on-failure` in Helm 4. Helm has no component running inside the cluster; it is a client tool.
+
+### How you will use this
+
+- Install third-party software: `helm install hello oci://... --set replicaCount=2`, pinning a chart version with `--version`.
+- Keep one values file per environment in Git and deploy with `helm upgrade --install ... -f values-<env>.yaml` from CI, which installs or upgrades as needed.
+- Check what you are about to apply with `helm template`, and what is running with `helm get values` and `helm history`.
+- Recover from a bad deploy with `helm rollback <release> <revision>`, or let CI do it automatically with the rollback-on-failure flag.
+- Package and share your own chart with `helm package` and `helm push` to an OCI registry.
 
 ## Core idea
 
@@ -112,12 +186,6 @@ Most chart bugs are indentation bugs, so `nindent` and `toYaml` are your best fr
 - **Kustomize** (built into `kubectl apply -k`) patches plain YAML with overlays instead of templating. Simpler for your own apps, less suited to distributing software. Many teams use Helm for third-party charts and Kustomize for in-house apps.
 - **GitOps tools** such as **Argo CD** and **Flux** can render and apply Helm charts from Git automatically, so the cluster always matches the repo.
 - **Helmfile** declares many releases in one file.
-
-## Explained simply
-
-Think of a chart as a **cake recipe with blanks**: "bake a cake with ___ layers and ___ flavour icing". The `values.yaml` file is the recipe's suggested defaults (2 layers, vanilla). When you order a cake for a party you hand the baker a card with your choices (`-f party.yaml`: 3 layers, chocolate). The baker fills in the blanks (rendering) and bakes it (applying to the cluster).
-
-The bakery keeps a **logbook**: "Order 'shop', version 1: 2 layers vanilla. Version 2: 3 layers chocolate." That logbook is the release history. If the chocolate turns out wrong, you say "go back to version 1" (`helm rollback shop 1`) and the bakery remakes exactly that cake. If you cancel the order (`helm uninstall`), the bakery knows every item it delivered and collects them all.
 
 ## Example
 

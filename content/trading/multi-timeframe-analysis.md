@@ -5,7 +5,7 @@ parent: technical-analysis
 order: 100
 level: intermediate
 tags: [trading, technical-analysis, multi-timeframe, top-down-analysis]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.oreilly.com/library/view/trading-systems-and/9781119605355/c19.xhtml
   - https://chartschool.stockcharts.com/table-of-contents/technical-indicators-and-overlays/technical-overlays/moving-averages-simple-and-exponential
@@ -15,6 +15,63 @@ sources:
 ## TL;DR
 
 The same market can be in an uptrend on the weekly chart, a pullback on the daily chart and a downtrend on the 15-minute chart, all at once. **Multi-timeframe analysis (MTFA)** deals with this by reading charts **top-down**: a **higher timeframe** sets the direction and the key levels, a **middle timeframe** finds the setup, and a **lower timeframe** times the entry and stop. The goal is to trade *with* the bigger picture and use the smaller picture only for precision. A common rule of thumb is a ratio of about 4–6x between neighbouring timeframes, for example weekly / daily / 1-hour for swing trading.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Open the same stock on three charts and you can get three different stories. The weekly chart climbs steadily. The daily chart has been falling for a week. The 15-minute chart is bouncing up and down. Which one is "the trend"? All of them, at their own scale. A beginner who watches only the 15-minute chart may sell short into what is actually a small dip inside a six-month rise. A beginner who watches only the weekly chart knows the direction but has no idea where to get in, and ends up with a stop so far away that the position must be tiny.
+
+**Multi-timeframe analysis (MTFA)** fixes this with a simple routine: look at a big chart first to decide the direction, then at smaller charts to decide when and where to act.
+
+### The picture to keep in your head
+
+Think of planning a car journey from Mumbai to Pune with three maps.
+
+- The **country map** is the **higher timeframe (HTF)**. A **timeframe** is how much time each bar (or **candle**) on a chart represents: one week, one day, one hour. The country map tells you the direction (south-east) and the big landmarks. In trading, that is the **trend** (are prices making higher highs and higher lows, or lower ones?) and the major **support** and **resistance** levels (prices where buying or selling has repeatedly stepped in).
+- The **city map** is the **middle timeframe (MTF)**. It shows which highway ramp to take right now. In trading, that is the **setup**: a specific situation worth acting on, such as a **pullback** (a temporary dip against the main trend) reaching a support level.
+- The **street map** is the **lower timeframe (LTF)**. It tells you the exact moment to pull out of the car park. In trading, that is the **trigger** for your entry, and the nearby price where you place your **stop** (the price at which you accept you are wrong and exit).
+
+You always read the maps **top-down**: country, then city, then street. When all three agree (big trend up, pullback ending, small chart turning up), the timeframes are **aligned**. When the street map points the opposite way from the country map, you are driving against the main direction: a **counter-trend** trade, which deserves smaller size or a pass.
+
+Choosing the maps: start from how long you plan to hold, which sets your middle timeframe, then go one step up and one down. Steps of roughly 4 to 6 times keep the charts different enough to be useful. A swing trader holding for days to weeks might use weekly, daily and 1-hour charts.
+
+### Step by step: a top-down plan for one stock
+
+This follows the hypothetical NSE stock in this topic's example. Your rule is to risk ₹5,000 per trade.
+
+1. **Weekly (direction).** Six months of higher highs and higher lows, price above a rising 30-week moving average. The last high, ₹1,260, is resistance. Decision: **long trades only**, target ₹1,260.
+2. **Daily (setup).** Price has pulled back from ₹1,245 to ₹1,200, landing on its rising 50-day moving average and an old breakout level. A momentum gauge (RSI) has cooled to about 42. Decision: **a pullback to support in an uptrend**, worth watching.
+3. **1-hour (trigger).** Price forms a small base, and its most recent small peak (swing high) is ₹1,203. Decision: **buy if price breaks above ₹1,203**.
+4. **Choose the stop.** You have two sensible places: below the daily swing low at ₹1,160, or below the much closer 1-hour swing low at ₹1,188.
+5. **Size the trade from the stop.** Quantity = ₹5,000 ÷ risk per share, rounded down.
+
+| Stop based on | Stop | Risk per share | Shares | Loss if stopped | Profit at ₹1,260 | Reward : risk |
+| --- | --- | --- | --- | --- | --- | --- |
+| Daily swing low | ₹1,160 | ₹43 | 116 | ₹4,988 | ₹6,612 | 1.3 |
+| 1-hour swing low | ₹1,188 | ₹15 | 333 | ₹4,995 | ₹18,981 | 3.8 |
+
+6. **Read the trade-off.** Both plans risk about the same ₹5,000. The tighter 1-hour stop lets you buy almost three times as many shares, so reaching ₹1,260 pays nearly three times as much. But a ₹15 cushion on a stock that can move ₹25 in an ordinary day will be hit by random wiggles much more often. The lower timeframe improves the **reward-to-risk ratio** (profit at target divided by loss at stop) and usually lowers the **win rate**. Only your records over many trades can say which version works better for you.
+
+### When the maps disagree
+
+A US stock is in a weekly downtrend, below a falling 200-day moving average. On the daily chart it has just rallied three days from $80 to $86, heading into its falling 50-day average at $87. Looking only at the daily chart, it looks like a breakout. Looking top-down, it is a bounce into resistance inside a bigger decline. The sensible choices are to skip it, or to treat it as a possible short if the hourly chart turns down below $87.
+
+### Elder's Triple Screen, the classic version
+
+Alexander Elder's **Triple Screen** method (from the 1980s, described in his 1993 book *Trading for a Living*) is the best-known recipe. Screen one: a trend tool on the long timeframe picks the only allowed direction. Screen two: an oscillator on the middle timeframe finds dips against that direction. Screen three: price on the short timeframe confirms that the dip is turning back before you enter.
+
+### A trap when testing it with code
+
+If you build weekly bars from daily data, a weekly bar is only known after Friday's close. If your backtest lets Monday to Friday "see" the finished week, it is using information from the future, called **look-ahead bias**, and results look better than reality. The pandas example in this topic shifts the weekly values by one day to prevent this.
+
+### How you will use this
+
+- Before any trade, write one line per timeframe: direction, setup, trigger.
+- Trade with the higher timeframe; treat counter-trend trades as a separate, smaller-size setup or skip them.
+- Use the higher timeframe's levels as targets and the lower timeframe's structure for the stop.
+- Always size from the stop distance, so a tighter stop means more shares, not more risk.
+- Stick to two or three timeframes; more charts give more conflicting signals, not more certainty.
 
 ## Core idea
 
@@ -70,16 +127,6 @@ flowchart TD
 ### What the lower timeframe buys you
 
 Entering on a lower timeframe usually allows a **tighter stop** for the same idea. A tighter stop means a larger position for the same rupee risk and a better **reward-to-risk** ratio (see [[risk-reward-and-expectancy]]). The cost: tighter stops get hit by noise more often, so the **win rate** usually falls. MTFA is not free improvement; it is a trade-off that you must test.
-
-## Explained simply
-
-Think of planning a road trip with three maps.
-
-- The **country map** (higher timeframe) tells you that Mumbai to Pune is south-east. You would not start driving north just because the street outside your house points north.
-- The **city map** (middle timeframe) shows which highway ramp gets you on the right road and where the traffic jams are.
-- The **street map** (lower timeframe) tells you exactly when to turn out of the car park.
-
-If you only looked at the street map, you might confidently drive the wrong way. If you only looked at the country map, you would know the direction but not how to get out of the car park. MTFA is simply using all three maps, in order from big to small.
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: deep-learning
 order: 20
 level: advanced
 tags: [deep-learning, pytorch]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://docs.pytorch.org/tutorials/beginner/basics/intro.html
   - https://docs.pytorch.org/docs/stable/tensors.html
@@ -18,6 +18,96 @@ sources:
 ## TL;DR
 
 **PyTorch** is a Python library for building and training neural networks. You store data in **tensors** (NumPy-like arrays that can live on a GPU), describe the model as an **`nn.Module`**, and let **autograd** compute gradients when you call `loss.backward()`. A **`DataLoader`** feeds batches, an **optimiser** updates weights, and you write the training loop yourself, which makes PyTorch explicit and easy to debug.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A neural network is a big formula with thousands or billions of adjustable numbers in it, called **weights** or **parameters**. "Training" means finding values for those numbers so that the formula's answers match the examples you have: photos and their labels, house features and their prices.
+
+The method everyone uses is simple to say: make a guess, measure how wrong it was, work out which way to nudge every number so the error shrinks, nudge them a little, repeat. The hard parts are the bookkeeping. Working out the nudges by hand for a million numbers is impossible. Doing the arithmetic fast enough needs a graphics card (**GPU**). Feeding thousands of examples in small, shuffled groups needs plumbing.
+
+**PyTorch** is a Python library that does that bookkeeping for you, while leaving the loop itself in plain sight. You write the "guess, measure, nudge" loop in ordinary Python, which makes it easy to read and to debug with `print`.
+
+### The picture to keep in your head
+
+Picture a sound engineer at a mixing desk, trying to make a recording match a reference track.
+
+- The numbers flowing through the desk are **tensors**: grids of numbers, like spreadsheets that can have more than two dimensions. A batch of 32 colour images of 28 x 28 pixels is one tensor of **shape** `(32, 3, 28, 28)`. Each tensor also has a **dtype** (number type, normally `float32`) and a **device**: which room it sits in, the CPU or the GPU (`cuda` on NVIDIA, `mps` on Apple). All tensors in one calculation must be in the same room.
+- The desk itself, with its knobs, is the **model**. In PyTorch you write it as a class that inherits from **`nn.Module`**. The knobs are its parameters. Layers such as **`nn.Linear`** (multiply by weights, add a bias) are ready-made sections of the desk.
+- Playing the input through the desk to get an output is the **forward pass**.
+- A meter that scores how far the output is from the reference is the **loss function**, for example **`nn.MSELoss`** (mean squared error) for numbers or **`nn.CrossEntropyLoss`** for picking a class. Lower is better.
+- A tape recorder runs during the forward pass and notes every operation. That recorder is **autograd**. When you call **`loss.backward()`**, it plays the tape in reverse and writes, next to every knob, how much turning that knob would change the loss. That number is the knob's **gradient**, stored in `.grad`.
+- An assistant then turns every knob a small step in the direction that lowers the loss. That assistant is the **optimiser** (`torch.optim.SGD`, `AdamW`). The step size is the **learning rate**.
+- A delivery service brings the examples in boxes of, say, 64, in a new random order each round. A **`Dataset`** knows how to fetch example number `i`; a **`DataLoader`** packs them into these **mini-batches**. One full pass over the data is an **epoch**.
+
+Where the picture breaks: a real engineer turns one knob at a time and listens. Gradients give the direction for all knobs at once, from one calculation.
+
+### Step by step: one training step by hand
+
+Model: `pred = w * x + b`, starting at `w = 1`, `b = 0`. One example: `x = 2`, true answer `y = 8` (it comes from `y = 3x + 2`). Learning rate `0.05`.
+
+```python
+import torch
+w = torch.tensor(1.0, requires_grad=True)   # start recording operations on w
+b = torch.tensor(0.0, requires_grad=True)
+x, y = torch.tensor(2.0), torch.tensor(8.0)
+
+pred = w * x + b
+loss = (pred - y) ** 2
+loss.backward()
+print(loss.item(), w.grad.item(), b.grad.item())
+
+with torch.no_grad():                       # do not record the update itself
+    w -= 0.05 * w.grad
+    b -= 0.05 * b.grad
+```
+
+| Step | Calculation | Value |
+| --- | --- | --- |
+| 1. Forward | pred = 1 x 2 + 0 | 2 |
+| 2. Loss | (2 - 8)^2 | 36 |
+| 3. Backward: loss per unit of pred | 2 x (2 - 8) | -12 |
+| 4. Gradient for w | -12 x x = -12 x 2 | -24 |
+| 5. Gradient for b | -12 x 1 | -12 |
+| 6. Update w | 1 - 0.05 x (-24) | 2.2 |
+| 7. Update b | 0 - 0.05 x (-12) | 0.6 |
+| 8. New forward | 2.2 x 2 + 0.6 | 5.0 |
+| 9. New loss | (5 - 8)^2 | 9 |
+
+The print shows `36.0 -24.0 -12.0`. A negative gradient means "increasing this knob lowers the loss", so the optimiser increases it. One step cut the loss from 36 to 9. A real loop repeats this over many batches and epochs, and the numbers settle near `w = 3`, `b = 2`. In a real model, `optimizer.step()` does steps 6 and 7 for every parameter at once.
+
+### The loop you will write every time
+
+```python
+for xb, yb in train_loader:
+    loss = loss_fn(model(xb), yb)   # forward + measure
+    optimizer.zero_grad()           # wipe old gradients
+    loss.backward()                 # fill .grad for every parameter
+    optimizer.step()                # nudge every parameter
+```
+
+Why `zero_grad()`? Gradients **add up**: each `backward()` adds to `.grad` instead of replacing it. Forget to wipe them and each step uses the sum of all previous gradients, and training goes haywire.
+
+The tape is thrown away after each `backward()` and recorded fresh on the next forward pass. That is why ordinary Python `if` and `for` can appear inside a model.
+
+### Training mode and checking your work
+
+After each epoch you measure accuracy on held-back **validation** data the model never trained on. Two switches matter here:
+
+- **`model.eval()`** and **`model.train()`** do not run anything. They tell certain layers which behaviour to use: **dropout** (randomly silencing some values during training to avoid memorising) turns off in eval mode, and **batch norm** uses its stored averages.
+- **`torch.no_grad()`** or **`torch.inference_mode()`** stops the tape recorder, which saves memory and time when you are not going to call `backward()`.
+
+To keep a trained model, save its **`state_dict`**, a dictionary of all parameter tensors: `torch.save(model.state_dict(), "model.pt")`. Load it back into a freshly built model with `load_state_dict`.
+
+### How you will use this
+
+- Building any model: a class with layers in `__init__` and the data flow in `forward`, called as `model(x)`.
+- Classification: output raw scores (**logits**) and pass them to `CrossEntropyLoss`, which applies softmax itself. Apply softmax yourself only when showing probabilities to people.
+- An error like "Expected all tensors to be on the same device": move the model and every batch with `.to(device)`.
+- A loss that explodes or never moves: check for a missing `zero_grad()`, a learning rate that is too large, or targets of the wrong dtype.
+- Validation scores that jump around between runs of the same model: you forgot `model.eval()`.
+- Running out of GPU memory during evaluation: wrap it in `torch.inference_mode()`.
 
 ## Core idea
 
@@ -141,12 +231,6 @@ After each epoch you run a **validation loop**: `model.eval()`, `torch.no_grad()
 | Fit a model | `model.fit(X, y)` | You write the loop |
 | Gradients | Not exposed | `loss.backward()`, `param.grad` |
 | GPU | No | `.to("cuda")` |
-
-## Explained simply
-
-Think of PyTorch as a kitchen where every ingredient (tensor) has a label saying which counter it sits on (CPU or GPU). The recipe (model) is a list of steps. Autograd is an assistant with a notebook who writes down every step you perform while cooking. When you taste the dish and score it (loss), you shout "backward!", and the assistant reads the notebook in reverse and tells you exactly how much each spice amount contributed to the bad score. The optimiser is your hand adjusting the spice jars a little. Then you tear out the notebook page (the graph is freed) and cook the next batch.
-
-The DataLoader is the delivery service that brings ingredients in boxes of 32, in a random order each day, so the cook does not just memorise the order of deliveries.
 
 ## Example
 

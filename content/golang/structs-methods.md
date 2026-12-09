@@ -5,7 +5,7 @@ parent: null
 order: 20
 level: beginner
 tags: [golang]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://go.dev/ref/spec#Struct_types
   - https://go.dev/ref/spec#Method_declarations
@@ -18,6 +18,88 @@ sources:
 ## TL;DR
 
 A **struct** groups named fields into one type, like a record. A **method** is a function attached to a type through a **receiver**. Use a **pointer receiver** (`func (a *Account) Deposit(...)`) when the method must change the value or the struct is large, and a **value receiver** when it only reads a small value; keep one style per type. Go has no classes or inheritance: you build bigger types by **embedding** smaller ones, which promotes their fields and methods.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Real programs deal with things that have several properties at once. A user has an ID, a name and an email. A bank account has an owner and a balance. If you keep those as separate variables (`userID`, `userName`, `userEmail`), every function needs a long list of parameters, and nothing stops you from mixing one user's name with another user's email. You want one value that carries all the pieces together, plus a tidy place to put the code that works on that value ("deposit money", "format a display name").
+
+Many languages solve this with classes and inheritance. Go deliberately does not have classes. It gives you three smaller tools instead: **structs** to group data, **methods** to attach behaviour, and **embedding** to build bigger types out of smaller ones.
+
+### The picture to keep in your head
+
+Think of a paper form with labelled boxes.
+
+- The blank form design is a **struct type**: "a User has an ID box, a Name box and an Email box". Each box is a **field**, with a name and a type.
+- A filled-in form is a **struct value**. A form where nobody wrote anything is the **zero value**: every box holds its empty default (`0`, `""`, `false`, `nil`).
+- Instructions printed on the back of the form ("to make a badge, take Name and Email from the front") are **methods**. The form the instructions act on is the **receiver**, written in brackets before the method name: `func (u User) DisplayName() string`.
+- Handing someone a **photocopy** of the form is a **value receiver** (`func (c Counter) ...`). They can read it, even scribble on it, but your original never changes.
+- Telling someone **which drawer the original is in** is a **pointer receiver** (`func (c *Counter) ...`). Whatever they write lands on the real form. A **pointer** is just the address of a value.
+- **Embedding** is stapling a small standard form (an "address block" or a "timestamps block") onto a bigger one. Readers can use the stapled fields and instructions as if they were part of the big form. This is called **promotion**.
+
+Where the analogy breaks: in Go, copying a struct is automatic and silent. Every assignment (`q := p`) and every call with a value receiver makes a photocopy, whether you meant to or not. That is the source of most beginner surprises.
+
+### Step by step: the counter that does not count
+
+```go
+type Counter struct{ n int }
+
+func (c Counter) IncValue()    { c.n++ } // works on a copy
+func (c *Counter) IncPointer() { c.n++ } // works on the original
+
+var c Counter
+c.IncValue()
+c.IncValue()
+fmt.Println(c.n) // ?
+c.IncPointer()
+c.IncPointer()
+fmt.Println(c.n) // ?
+```
+
+Trace it:
+
+| Step | What happens | Copy's `n` | Original `c.n` |
+| --- | --- | --- | --- |
+| 1 | `var c Counter` creates a zero value | | 0 |
+| 2 | `c.IncValue()`: Go copies `c`, increments the copy, throws it away | 1 | 0 |
+| 3 | `c.IncValue()` again: a fresh copy of the original | 1 | 0 |
+| 4 | Print | | **0** |
+| 5 | `c.IncPointer()`: Go quietly passes `&c` (the address) | | 1 |
+| 6 | `c.IncPointer()` again | | 2 |
+| 7 | Print | | **2** |
+
+Output: `0`, then `2`. Notice step 5: you wrote `c.IncPointer()`, not `(&c).IncPointer()`. Go inserts the `&` for you because `c` is a variable with an address (it is **addressable**). The reverse also works: on a pointer `pc`, calling a value-receiver method makes Go read the value behind the pointer for you. This convenience hides the copy-versus-original difference, so you must read the receiver in the method signature to know which one you get.
+
+### Choosing value or pointer receivers
+
+Ask one question: "does this method need to change the original, or is the struct big or unsafe to copy?"
+
+- **Pointer receiver** when the method mutates state, when the struct is large (copying one pointer is cheaper than copying many fields), or when it contains something that must never be copied, such as a `sync.Mutex` (a lock that protects data from concurrent access).
+- **Value receiver** for small values that behave like numbers: a `Point`, a temperature, a money amount, `time.Time`.
+- If any method on a type needs a pointer receiver, give **all** its methods pointer receivers so the type behaves consistently. When unsure, choose a pointer.
+
+Methods are not only for structs. Any type you declare in your own package can have them, for example `type Celsius float64` with a `Fahrenheit()` method. You cannot add methods to types from other packages, such as `int` or `time.Time`.
+
+### Why receivers decide which interfaces you satisfy
+
+An **interface** is a list of method names; any type that has those methods fits it automatically. The list of methods a type actually offers is its **method set**. A plain `User` value offers only its value-receiver methods. A `*User` (pointer) offers both kinds. So if `Save()` has a pointer receiver, only `*User` fits an interface that requires `Save()`, and passing a plain `User` gives the compiler error "method Save has pointer receiver". The fix is to pass `&u`.
+
+### Building bigger types without inheritance
+
+Go has no special constructor syntax. By convention you write a function called `NewAccount(...)` that checks its inputs and returns a ready-to-use pointer. Better still, design types so the zero value already works, as `var mu sync.Mutex` does.
+
+For reuse, embed instead of inheriting. If `Post` embeds `Timestamps`, then `post.CreatedAt` and `post.Touch()` work directly. But a `Post` *has* timestamps; it *is not* a kind of `Timestamps`. You cannot pass a `*Post` where a `*Timestamps` is expected, and the embedded `Touch()` method knows nothing about the post around it. Sharing behaviour across different types is the job of interfaces, not embedding.
+
+Two smaller pieces you will see everywhere: **uppercase field names are exported** (visible outside the package, and to libraries like `encoding/json`), lowercase ones are private. And a **struct tag** such as `` `json:"id"` `` is a label after a field that libraries read to decide names and options; it does nothing on its own.
+
+### How to spot it
+
+- A method "does nothing" and values never change: it probably has a value receiver and should have a pointer receiver.
+- The compiler says a type "does not implement" an interface because a method "has pointer receiver": pass a pointer (`&x`).
+- `go vet` warns about copying a lock: a struct holding a `sync.Mutex` is being passed or assigned by value.
+- JSON output is missing fields: they start with a lowercase letter, so the encoder cannot see them.
+- You find yourself wanting `super` or a base class: reach for embedding for shared fields, and an interface for shared behaviour.
 
 ## Core idea
 
@@ -157,14 +239,6 @@ This is **composition**: a `Post` *has* `Timestamps`, it is not a kind of `Times
 If two embedded types promote the same name at the same depth, using that name is an **ambiguous selector** compile error; you must qualify it.
 
 You can also embed an interface in a struct (to delegate or partially implement it) and embed interfaces in interfaces (like `io.ReadWriter`).
-
-## Explained simply
-
-A **struct** is a form with labelled boxes: name, email, age. A **method** is an action written on the back of the form: "to print a badge, take the name and email from the front".
-
-A **value receiver** is giving someone a photocopy of the form: they can read it and scribble on their copy, but your original is untouched. A **pointer receiver** is telling them which drawer the original is in: whatever they write changes the real form.
-
-**Embedding** is stapling a smaller standard form (like an "address block") onto your form. Anyone reading your form can see the address fields as if they were yours, and the address block's actions ("format the address") are available too. But the address block does not know it is stapled to a job application; it just does its own job.
 
 ## Example
 

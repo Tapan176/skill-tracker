@@ -5,7 +5,7 @@ parent: http-evolution
 order: 20
 level: advanced
 tags: [networking, http3, quic, udp]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.rfc-editor.org/rfc/rfc9000
   - https://www.rfc-editor.org/rfc/rfc9001
@@ -19,6 +19,80 @@ sources:
 ## TL;DR
 
 **QUIC** (RFC 9000) is a general-purpose transport built on UDP that provides reliable, ordered **streams**, congestion control and mandatory TLS 1.3 encryption in user space. **HTTP/3** (RFC 9114) is HTTP carried over QUIC. Compared with HTTP/2 over TCP it needs one round trip (or zero on resumption) to start, avoids TCP head-of-line blocking because loss is handled per stream, and survives IP changes through **connection IDs**. Clients learn about it from `Alt-Svc` or DNS HTTPS records and fall back to TCP if UDP is blocked.
+
+## Explained simply
+
+### The problem, before any jargon
+
+When your browser loads a page, it fetches dozens of things from one server: the HTML, stylesheets, scripts, images. For decades these travelled over **TCP**, the internet's standard way to deliver a reliable, in-order stream of bytes, with **TLS** layered on top for encryption. Three things about that combination hurt, especially on phones:
+
+1. **Slow start-up.** TCP first exchanges a greeting (its handshake), then TLS does its own greeting. Each costs a **round trip (RTT)**: the time for a message to reach the server and a reply to come back. Two round trips pass before the first request can even be sent.
+2. **One lost packet stalls everything.** TCP promises one single ordered stream. If packet 2 goes missing, packets 3, 4 and 5 are held back until 2 is resent, even if they belong to a completely different file. This is **head-of-line blocking**.
+3. **Changing network kills the connection.** TCP identifies a connection by the two IP addresses and ports. Walk out of the house, switch from Wi-Fi to mobile data, your IP changes, and every connection has to start over.
+
+Fixing TCP itself is nearly impossible: it lives inside operating-system kernels and is inspected and rewritten by firewalls and routers all over the internet (people call this **ossification**). So engineers built a new transport, **QUIC**, on top of **UDP**, a bare "send this packet, no promises" protocol that those devices already let through. QUIC adds reliability, ordering and encryption itself, in ordinary application code. **HTTP/3** is simply HTTP running over QUIC.
+
+### The picture to keep in your head
+
+Think of shipping goods between two warehouses.
+
+- **TCP** is a single conveyor belt. Boxes come off in exactly the order they went on. If one box falls off, the belt stops until a replacement is put in its place, and every box behind it waits, whatever it contains.
+- **QUIC** is one truck convoy holding many separate belts, one per order. Each belt is a **stream**: a numbered, reliable, in-order channel. If a box falls off the CSS belt, only the CSS belt pauses. The image belt keeps unloading.
+- The convoy rides on **UDP**, the open road that every checkpoint already allows.
+- The convoy's cargo is locked: **TLS 1.3** encryption is built into QUIC itself, so the security greeting and the connection greeting happen together in one exchange.
+- Each convoy carries a **connection ID**, a ticket number painted on the side. The receiving warehouse recognises the convoy by that ticket, not by which road it came on. If the convoy changes roads (your phone changes network), the warehouse checks the new road is real (**path validation**) and keeps unloading. That is **connection migration**.
+- A returning customer can hand over an order together with their saved pass at the gate, before the gate is fully open. That is **0-RTT**. The catch: someone who copies that order slip can hand it in again (**replay**), so only harmless orders (like "show me this page") are accepted that way.
+
+Where the picture breaks: QUIC is still one connection with one shared speed limit (**congestion control**). Separate belts avoid waiting on each other's losses, but they do not get extra bandwidth.
+
+### Step by step: one page load, with and without QUIC
+
+Assume a round trip takes 50 ms and we fetch a page for the first time.
+
+| Step | TCP + TLS 1.3 (HTTP/2) | QUIC (HTTP/3), first visit | QUIC, returning visit (0-RTT) |
+| --- | --- | --- | --- |
+| Handshakes before request | TCP 1 RTT + TLS 1 RTT = 2 RTT | 1 RTT (combined) | 0 RTT (request rides in first flight) |
+| Request leaves client at | 100 ms | 50 ms | 0 ms |
+| First response byte back at | 150 ms | 100 ms | 50 ms |
+
+Now suppose the response comes in five packets, and packet 2 is lost:
+
+| Packet | Carries | TCP: when the app sees it | QUIC: when the app sees it |
+| --- | --- | --- | --- |
+| 1 | HTML | at once | at once |
+| 2 | CSS | lost, resent about 1 RTT later | lost, resent about 1 RTT later |
+| 3 | image | waits for packet 2 | at once |
+| 4 | image | waits for packet 2 | at once |
+| 5 | script | waits for packet 2 | at once |
+
+With TCP, the kernel holds packets 3 to 5 in a buffer because it promised strict order across the whole connection. With QUIC, only the CSS stream waits; the image and script streams are already in the browser's hands. On a clean network the difference is small. On a lossy mobile link, where losses happen often, it adds up.
+
+One more detail makes QUIC's recovery cleaner: every packet gets a **packet number that is never reused**. A resent piece of data travels in a new packet with a new number, so the sender always knows which copy an acknowledgement refers to and can measure round-trip time accurately. TCP reuses sequence numbers and has to guess.
+
+### How HTTP/3 uses the streams
+
+Each HTTP request and its response get their own two-way QUIC stream. HTTP/2 had to invent its own multiplexing layer on top of TCP; HTTP/3 does not, because QUIC already provides streams. Each side also opens a few one-way control streams: one for settings and shutdown notices, and two for **QPACK**, the header compression scheme. QPACK replaced HTTP/2's HPACK because HPACK assumed headers arrive in one strict order, which would have brought head-of-line blocking right back.
+
+### How a browser finds out a server speaks HTTP/3
+
+A browser cannot know in advance. Two ways it learns:
+
+1. A normal HTTP/1.1 or HTTP/2 response includes the header `Alt-Svc: h3=":443"; ma=86400`, meaning "HTTP/3 is on UDP port 443, remember this for 86,400 seconds (one day)". The next connection tries QUIC.
+2. A DNS **HTTPS record** advertises `alpn="h3,h2"`, so the browser can try QUIC on the very first visit, usually racing a TCP connection in parallel.
+
+If UDP is blocked (some company firewalls do this), the browser quietly falls back to TCP.
+
+### What it costs
+
+QUIC is not free. Encrypting and handling every packet in application code uses more CPU than kernel TCP, which has had decades of hardware offload. Encrypted headers also mean a packet capture shows almost nothing useful, so debugging relies on **qlog** files and exported TLS keys.
+
+### When you will meet this
+
+- In browser developer tools, the Protocol column shows `h3` for HTTP/3 requests.
+- Configuring a server or CDN: nginx 1.25+, Caddy, HAProxy 2.6+, Cloudflare and others support HTTP/3 as of December 2026; you must open UDP 443 in the firewall, not just TCP 443.
+- Mobile apps where users move between networks: connection migration avoids reconnect stalls.
+- Security reviews of 0-RTT: any request that changes data must not be accepted as early data.
+- Debugging "works at home, slow at the office": UDP may be blocked, forcing TCP fallback.
 
 ## Core idea
 
@@ -103,10 +177,6 @@ QUIC uses packet numbers that never repeat (a retransmitted frame goes in a **ne
 - **UDP issues**: some enterprise firewalls and networks drop or throttle UDP/443; CPU cost is higher than TCP because kernel offloads (TSO, checksum, GRO) matured later for UDP (UDP GSO/GRO helps); user-space crypto per packet adds load.
 - **Observability** is harder: packet capture shows encrypted payloads, so debugging uses **qlog** and TLS key logs (`SSLKEYLOGFILE`) with Wireshark.
 - **QUIC v2** (RFC 9369) exists mainly to keep the version field exercised and avoid ossification.
-
-## Explained simply
-
-HTTP/2 over TCP is a single sealed pipe: everything must arrive in order, so one dropped item blocks the line even if later items belong to unrelated downloads. QUIC replaces the pipe with a bundle of separate tubes inside one tamper-proof carrier (UDP plus encryption). Each tube keeps its own order, so a jam in one tube leaves the others flowing. The carrier is labelled with a ticket number (the connection ID) instead of the sender's address, so if you walk from home Wi-Fi to the street on mobile data, the service keeps your ticket valid. When you have visited before, you can hand over your order with your ID card at the door (0-RTT), but a thief could photocopy that order and submit it again, so the shop only accepts replay-safe orders that way.
 
 ## Example
 

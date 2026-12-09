@@ -5,7 +5,7 @@ parent: low-level-design
 order: 20
 level: advanced
 tags: [lld, design-patterns, state-machine, interview]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://refactoring.guru/design-patterns/strategy
   - https://refactoring.guru/design-patterns/state
@@ -16,6 +16,70 @@ sources:
 ## TL;DR
 
 An elevator system is the classic LLD problem about **state** and **scheduling**. Model each car as a small state machine (idle, moving up, moving down, doors open), keep its pending stops in an ordered structure, and put "which car answers this call" and "which stop next" behind **strategy** interfaces so you can swap algorithms. The hard parts interviewers probe are the SCAN ordering of stops, dispatching hall calls to the best car, and keeping state transitions legal.
+
+## Explained simply
+
+### The problem, before any jargon
+
+"Design an elevator system" is a favourite **low-level design (LLD)** interview question. LLD means turning a problem into concrete classes, their data and their methods, as opposed to high-level design, which is about servers and databases. The elevator is popular because it looks simple and is not.
+
+Think about what goes wrong with the obvious approach, "serve requests in the order they were pressed". Someone at floor 9 presses the button, then someone at floor 2, then floor 8. A car serving them in arrival order goes 9, down to 2, back up to 8: it zigzags, wastes time and annoys everyone inside. With three cars it gets worse: which car should answer floor 7? And a car must never do something physically absurd, like moving with its doors open. A good design answers three questions cleanly: what situation is each car in, in what order does a car visit its floors, and which car gets each new request.
+
+### The picture to keep in your head
+
+Picture three buses that only drive up and down one long street, plus a dispatcher with a radio.
+
+- Each bus is an **elevator car**. A bus can only be in a few situations: parked, driving, or stopped with doors open (plus "broken down"). A fixed set of situations with clear rules for moving between them is a **state machine**. The situations are **states** (`IDLE`, `MOVING`, `DOORS_OPEN`, `OUT_OF_SERVICE`); the rules are **transitions** (a moving car that reaches a stop goes to `DOORS_OPEN`, never straight to `IDLE`).
+- Each bus driver follows one rule: keep going the way you are going and stop for everyone on the way; when nobody ahead wants anything, turn around. This is the **elevator algorithm**, also called **SCAN**. The version that turns at the last request rather than at the end of the street is called **LOOK**, and it is what real elevators and this topic's code do.
+- Someone waving from the pavement at stop 7 and saying "I want to go up" is a **hall call** (floor plus direction). A passenger already on board pressing "8" is a **car call** (just a destination).
+- The dispatcher decides which bus answers each hall call. The decision rule is kept separate, behind an interface with one method `pickCar(...)`, so you can swap "nearest bus" for "cheapest bus" without touching the buses. That swappable rule is the **Strategy pattern**.
+- Signs at each stop showing where the bus is subscribe to the bus's announcements. Whenever the bus changes floor or state, it tells every subscriber. That is the **Observer pattern**.
+
+Where the analogy breaks: buses pick up anyone at any stop. An elevator travelling up should not stop for a hall call that wants to go *down*, which is why hall calls carry a direction.
+
+### Step by step: one car sweeping its stops
+
+To make SCAN work, each car keeps two sorted lists: `up` (floors above to visit, ascending) and `down` (floors to visit after turning, descending). A new stop goes into the list for the sweep that will pass it.
+
+Start: car at floor 4, direction UP, `up = [6, 9]`, `down = []`. A passenger inside presses 2. Since 2 is below the car while it moves up, it goes into `down = [2]` to be served after the turn. Each **tick** is one time unit: move one floor, or run one door cycle.
+
+| Tick | What happens | Floor | State | up | down |
+| --- | --- | --- | --- | --- | --- |
+| 1 | move up | 5 | MOVING | [6, 9] | [2] |
+| 2 | reach 6, remove it, open doors | 6 | DOORS_OPEN | [9] | [2] |
+| 3 | close doors; stops remain ahead, keep going UP | 6 | MOVING | [9] | [2] |
+| 4 | move up | 7 | MOVING | [9] | [2] |
+| 5 | move up | 8 | MOVING | [9] | [2] |
+| 6 | reach 9, open doors | 9 | DOORS_OPEN | [] | [2] |
+| 7 | close doors; nothing ahead, `down` not empty, reverse | 9 | MOVING (DOWN) | [] | [2] |
+| 8 to 13 | move down one floor each tick | 8 to 3 | MOVING | [] | [2] |
+| 14 | reach 2, open doors | 2 | DOORS_OPEN | [] | [] |
+| 15 | close doors; nothing left anywhere | 2 | IDLE | [] | [] |
+
+Arrival order would have gone 6, 9, 2 here too, but add a later press of 5 while the car is at 7 going up and the difference shows: SCAN puts 5 in `down` and serves it on the way back, instead of reversing in the middle of the up sweep.
+
+### Choosing which car answers a hall call
+
+The topic's `CostBasedStrategy` gives each car a score and picks the lowest:
+
+`cost = distance to the floor + 2 × pending stops + 20 if the car is not "on the way"`
+
+"On the way" means idle, or already heading toward the floor in the requested direction. In the topic's trace, car 1 is idle at floor 0 and car 2 is idle at floor 10. A hall call "UP at floor 3" costs car 1: 3 + 0 + 0 = 3, and car 2: 7 + 0 + 0 = 7. Car 1 wins. The weights (2 and 20) are illustrative: real systems tune them. Simpler strategies exist (nearest car, fewest pending stops), but nearest car ignores direction and can pick a car heading away.
+
+### How the pieces fit
+
+- `ElevatorController` receives hall calls, asks the strategy for a car, and calls `tick()` on every car.
+- `ElevatorCar` owns its floor, direction, state and the two stop lists, and enforces legal transitions.
+- `DispatchStrategy` is the swappable "which car" rule.
+- Display panels implement `CarObserver` and react to `onChange`.
+- For concurrency, the simplest safe design is one loop: button presses go into a queue, and a single loop drains it and ticks the cars, so no locks are needed.
+
+### How you will use this
+
+- In an interview, state requirements first (floors, cars, hall versus car calls, what is out of scope), then draw the state machine, then explain SCAN, then dispatch.
+- Name the patterns where they appear: State for car behaviour, Strategy for dispatch, Observer for displays.
+- Mention **starvation** (a request never served because others keep winning): SCAN avoids it, "shortest trip first" does not.
+- Outside interviews, the same shape (a state machine plus a swappable scheduling rule) fits disk schedulers, job queues and delivery routing.
 
 ## Core idea
 
@@ -147,10 +211,6 @@ Calls arrive from many threads or an event loop while a `tick()` loop moves cars
 1. **Single-threaded controller loop**: requests go into a queue, one loop drains the queue and ticks cars. No locks, easiest to reason about, and what you should propose first.
 2. **Per-car lock**: `addStop` and `step` synchronise on the car. Dispatch reads car state without a lock, which is fine if slightly stale (the decision is a heuristic).
 3. **Actor per car**: a mailbox processed sequentially. See [[concurrency-concepts]].
-
-## Explained simply
-
-Imagine a bus driver who only ever drives up and down one street. Rule one: keep going the way you are going and pick up everyone who is on your way. Rule two: when nobody ahead wants anything, turn around. That is SCAN. Now imagine three such buses on the same street and a dispatcher with a radio. When someone waves at stop 7, the dispatcher asks "who can get there soonest without making their passengers go backwards?" That question is the dispatch strategy. The bus itself can only be in a few situations: parked, driving up, driving down, or standing with doors open. That is the state machine. The little signs at each stop showing where the bus is subscribe to the bus's announcements, which is the observer.
 
 ## Example
 

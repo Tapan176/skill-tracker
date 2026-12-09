@@ -5,7 +5,7 @@ parent: risk-management
 order: 40
 level: intermediate
 tags: [trading, risk-management, risk-of-ruin, monte-carlo, python]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://en.wikipedia.org/wiki/Risk_of_ruin
   - https://en.wikipedia.org/wiki/Gambler%27s_ruin
@@ -17,6 +17,75 @@ sources:
 ## TL;DR
 
 **Risk of ruin (RoR)** is the probability that losses push your account down to a level where you can no longer trade the plan, which in practice is usually a set drawdown (say −50%) rather than literally zero. It is driven by three numbers: **win rate**, **payoff ratio** and **risk per trade**, plus how you define "ruin". With a genuine edge, RoR is close to zero at 1% risk, noticeable at 2–5%, and coin-flip territory around 10%. Without an edge, ruin is only a matter of time at *any* size. And because real edges are uncertain and markets gap, the true number is always worse than the formula.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Imagine you have a trading system that genuinely makes money on average: it wins a bit more often than it loses. It still loses sometimes, and losses come in streaks. If each trade risks a big slice of your account, one bad streak early on can shrink the account so much that you have to stop, and then the long-run edge never gets a chance to pay off. A profitable system can still wipe out the trader who uses it.
+
+**Risk of ruin (RoR)** puts a number on that danger: the probability that losses push your account down to a level where you can no longer carry on with your plan. The point of learning it is not the exact percentage. It is seeing how violently that percentage changes when you change how much you risk on each trade.
+
+### The picture to keep in your head
+
+Picture someone walking along a path with a cliff edge on one side.
+
+- Each step goes randomly toward the cliff (a losing trade) or away from it (a winning trade). If the path tilts slightly away from the cliff, the walker drifts to safety over time. That tilt is your **edge**.
+- How often you step away from the cliff is the **win rate (W)**: 0.55 means 55% of trades win.
+- How long the step away is compared to the step toward the cliff is the **payoff ratio (R)**: average win divided by average loss. R = 1.5 means wins are 1.5 times the size of losses.
+- Together these give **expectancy**, the average result per trade measured in units of what you risk: E = W × R − (1 − W). With W = 0.55 and R = 1 that is 0.55 − 0.45 = +0.10, so you gain 0.1 of your risk amount per trade on average.
+- The length of each step is your **risk per trade (f)**: the fraction of the account you lose if this trade hits its stop, say 2%.
+- How far you start from the edge depends on where you put the edge. That edge is your **ruin level (D)**: not necessarily zero, but a drawdown (a fall from the starting balance) at which you would stop, such as −50%. Many traders would quit, or be unable to trade their plan, long before zero.
+
+Small steps mean you need a long, improbable run of bad luck to reach the edge, and the tilt usually carries you away first. Big steps mean a few unlucky ones are enough. And if the path does not tilt at all (no edge), you will eventually wander over however small your steps are; small steps only buy time.
+
+### Step by step: how many losses until you stop?
+
+Say you risk a fixed percentage of your *current* account each trade and you call −50% ruin. After each loss you keep (1 − f) of what you had, so the number of net losses needed to halve the account is ln(0.5) / ln(1 − f):
+
+| Risk per trade | Net losses to reach −50% |
+| --- | --- |
+| 1% | about 69 |
+| 2% | about 34 |
+| 5% | about 13.5 |
+| 10% | about 6.6 |
+
+Trace 10% risk from an account of 100: after one loss 90.00, then 81.00, 72.90, 65.61, 59.05, 53.14, and after the seventh loss 47.83. Seven losses and you are below half.
+
+Now put a chance on it with the oldest formula, **gambler's ruin**. It assumes fixed-size bets that win or lose the same amount, a win probability p above 0.5 and losing probability q = 1 − p, and N betting units between you and the floor. The chance of *ever* hitting the floor, if you keep playing forever, is (q / p)^N.
+
+Use the topic's Case 1: a ₹5,00,000 account, a system that wins 55% with 1:1 payoff, and you will stop at a ₹2,50,000 loss.
+
+1. q / p = 0.45 / 0.55 = 0.818.
+2. Bet ₹25,000 per trade: the floor is 10 units away. RoR = 0.818^10 ≈ **13.4%**, about 1 trader in 7.
+3. Bet ₹12,500: 20 units away. RoR = 0.818^20 ≈ **1.8%**.
+4. Bet ₹50,000: only 5 units away. RoR = 0.818^5 ≈ **36.7%**.
+
+Halving the bet size cut the danger by a factor of about 7, and doubling it nearly tripled it. The relationship is not a straight line, because the number of units sits in the exponent.
+
+### Why a winning system can still be certain to fail
+
+When you risk a percentage of the current balance, a loss followed by an equal win does not get you back to where you started: −10% then +10% turns 100 into 99. Big percentage swings drag down growth. The quantity that matters is the average **log growth** per trade, g = W × ln(1 + f × R) + (1 − W) × ln(1 − f), which measures how the account grows when results compound. If g is zero or negative, ruin is eventually certain even if expectancy is positive.
+
+The topic's example: W = 0.35 and R = 2 has expectancy +0.05 (a thin edge). At 2% risk g is slightly positive. At 10% risk g is about −0.0047 per trade, so the account shrinks on average and ruin becomes certain. Betting too big turns a winning system into a losing one. The same mathematics sets the **Kelly fraction**, the bet size that maximises long-run growth; betting above it is always worse.
+
+### Why the real number is worse than the formula
+
+The formulas assume things markets do not deliver:
+
+- **Each trade is independent.** Real trades are linked (same sector, same market mood for months), so losing streaks run longer.
+- **A loss is exactly the planned amount.** Overnight gaps and slippage turn some losses into 2 or 3 times the plan.
+- **You know your edge.** A backtest win rate of 45% from 100 trades could easily be 40% in reality, and at 40% with R = 1.5 there is no edge at all, so ruin is certain at any size.
+
+That is why RoR is best used to compare choices ("2% risk is far more dangerous than 1% for my system"), not as a precise forecast.
+
+### How you will use this
+
+- Before going live, compute RoR for your win rate and payoff at 1%, 2% and 5% risk, and choose the size where it is comfortably small.
+- Set the ruin level to the drawdown you would actually quit at, or to a prop-firm limit such as −10%, not to zero.
+- When lot sizes force a big jump in risk (one index futures lot may already be several percent of a small account), recheck RoR before trading.
+- Recompute with a win rate a few points worse than the backtest, and see if the answer still holds.
+- If live results drift below the backtest, cut risk per trade first and ask questions second.
 
 ## Core idea
 
@@ -93,14 +162,6 @@ This can happen even with a positive expectancy. Take W = 0.35, R = 2 (expectanc
 | 10% | −0.00467 | Shrinks on average; ruin certain eventually |
 
 Betting too big turns a winning system into a losing one. This is the same mathematics behind the [[kelly-criterion]].
-
-## Explained simply
-
-Picture someone walking along a path with a cliff edge on the left. Each step is random: slightly more often to the right (your edge), sometimes to the left (losses). **Risk per trade** is the length of each step. **Starting capital** is how far from the edge you begin.
-
-If your steps are tiny, you need a long, improbable run of left steps to reach the edge, and your slight rightward drift usually carries you to safety first. If your steps are huge, three or four unlucky steps and you are over. If the path has no rightward drift at all (no edge), you will eventually wander over the edge however small your steps; small steps only buy time.
-
-And in real markets the path also has hidden potholes: overnight **gaps** that make one step much longer than you planned.
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: evals
 order: 10
 level: intermediate
 tags: [ai-engineering, observability, cost, latency, tracing]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://opentelemetry.io/docs/specs/semconv/gen-ai/
   - https://github.com/open-telemetry/semantic-conventions-genai
@@ -18,6 +18,72 @@ sources:
 ## TL;DR
 
 **Observability** means being able to answer "what happened in that request, how long did it take and what did it cost?" without guessing. For LLM apps you record a **trace** per request: every model call, retrieval and tool call as a timed **span**, with model, token counts, latency, cost and (carefully) the prompts and responses. Tools such as **Langfuse**, **LangSmith** and **OpenTelemetry** with the GenAI conventions collect this. Then you cut cost and latency with **prompt caching**, smaller models, **batching**, shorter prompts and streaming.
+
+## Explained simply
+
+### The problem, before any jargon
+
+You ship a chatbot. A week later three things happen. A user complains an answer took 20 seconds. Another says the bot gave a wrong refund policy. Finance asks why the model bill doubled. Your normal server dashboards show every request returned "200 OK" with low CPU, so they cannot help. The slow answer, the wrong answer and the expensive answer all looked like successes.
+
+LLM apps fail in ways ordinary monitoring does not see: a request can succeed technically and still be wrong, you pay for every piece of text in and out, and one user question often turns into several model calls, a search and a few tool calls behind the scenes. **Observability** means recording enough about each request that you can answer "what happened, how long did each part take, and what did it cost?" by looking, not guessing.
+
+### The picture to keep in your head
+
+Think of a parcel delivery company.
+
+- Every parcel gets a **tracking number**. In an LLM app, the record of one user request from start to finish is a **trace**.
+- At each depot the parcel is scanned with a timestamp. Each timed piece of work inside a request (rewrite the question, search documents, call the model) is a **span**. Spans nest like depots on a route, so a trace is a tree of spans. A span that is a model call is often called a **generation**.
+- Each parcel has a **weight**, and postage depends on it. Models charge by **tokens**: small chunks of text, roughly three quarters of a word each in English. You pay a rate per million **input tokens** (what you send) and a higher rate per million **output tokens** (what the model writes). Weight times rate is the **cost**.
+- The time until the parcel first moves is **TTFT** (**time to first token**): how long until the first word of the answer arrives. The time until it reaches the door is **end-to-end latency**: until the last word.
+- The label on the box says what is inside. Logging the actual **prompt and response text** is the most useful debugging data and the most sensitive, because it holds people's words and documents. You keep it under lock.
+
+Where the analogy breaks: a parcel's weight is known before it ships, but you only learn how many output tokens a model wrote after it finishes. That is why cost is recorded per call, from the token counts the provider returns.
+
+### Step by step: reading one trace
+
+A user asks a support bot a question. The trace looks like this:
+
+| Span | Time | What it did |
+| --- | --- | --- |
+| rewrite_query | 0.6 s | small model turns the chat into a clean search query |
+| retrieve | 0.3 s | searches the help articles |
+| rerank | 0.4 s | picks the best five passages |
+| chat (main model) | 2.9 s | writes the answer |
+| **Whole trace** | **4.2 s** | |
+
+1. **Find the slow part.** 2.9 of the 4.2 seconds is the main model writing. Retrieval is not the problem.
+2. **Split the model time.** The span records TTFT = 0.8 s. So the user waited 0.8 s for the first word and watched the rest stream in. If the answer is shown as it is generated (**streaming**), the wait the user *feels* is about 0.8 s, not 2.9 s.
+3. **Compute the cost.** The main call used 2,000 input tokens and 300 output tokens. With placeholder prices of $3 per million input and $15 per million output:
+   - input: 2,000 x 3 / 1,000,000 = $0.0060
+   - output: 300 x 15 / 1,000,000 = $0.0045
+   - total: **$0.0105**, about one cent.
+4. **Scale it.** At 10,000 questions a day that is **$105 a day** for this step alone.
+5. **Spot a saving.** 1,500 of the 2,000 input tokens are the same instructions on every call. **Prompt caching** lets the provider reuse an identical start of the prompt at a reduced price. Suppose cached tokens cost one tenth of the normal input price. Input becomes 500 x 3 + 1,500 x 0.3 = 1,950 per million, or $0.00195, and the call costs $0.00645 in total. That is **39% cheaper**, or $64.50 a day, and the first token usually arrives sooner too.
+6. **Check quality.** Before keeping any change, re-run your fixed test set (your **evals**) to confirm answers did not get worse.
+
+Real prices differ by model and change often; always read the provider's current pricing page.
+
+### What to record on every model call
+
+At minimum: the model name, input, output, cached and reasoning token counts, latency and TTFT, the **stop reason** (did it finish, hit the length limit, ask for a tool, or refuse?), the prompt version, a pseudonymous user or session ID, errors and retries, and the cost. Add the prompt and response text only with care (see below).
+
+Track **percentiles** rather than averages. The **p95** latency is the time 95% of requests beat; the slow 5% is what users complain about, and an average hides it.
+
+### Tools and the shared vocabulary
+
+You can start with one JSON log line per model call. Dedicated tools give you trace trees and cost dashboards: **Langfuse** (open source, self-host or cloud), **LangSmith** (from the LangChain team), and others. **OpenTelemetry** is a vendor-neutral standard for traces, and its **GenAI semantic conventions** define standard attribute names such as `gen_ai.request.model` and `gen_ai.usage.input_tokens`, so you can switch dashboards without rewriting your code. As of December 2026 those conventions are still marked as in development, so pin the version you use.
+
+### Logging text safely
+
+Prompts and responses contain personal data, retrieved documents and sometimes secrets. Redact personal data and keys before storing, restrict who can open traces, set a retention period, and store full text only for a sample (errors, thumbs-down answers, a small slice of normal traffic). In the OpenTelemetry conventions, capturing message content is opt-in for this reason.
+
+### How you will use this
+
+- Find why a request was slow: open its trace and look for the longest span, then compare TTFT with total time.
+- Explain a bill jump: group cost by feature, customer, model and prompt version; look for a long new prompt or an agent stuck calling tools in a loop.
+- Cut cost in order of effort: shorter prompts and outputs, prompt caching, a smaller model for easy steps, the provider's batch mode (about half price on Anthropic for work that can wait up to 24 hours), and limits on agent loops.
+- Cut felt latency: stream the answer, run independent calls in parallel.
+- Feed failing real traces into your eval set so the next change is tested against them.
 
 ## Core idea
 
@@ -123,14 +189,6 @@ Most savings come from a handful of techniques; apply them in order of effort.
 | **Limit agent loops** | Cost | Cap turns, tool calls and total tokens per run. |
 
 Measure before and after: a change that saves 30 percent but drops accuracy 5 points is not a win unless your evals say it is acceptable.
-
-## Explained simply
-
-Think of a delivery company. Without tracking, you know only that parcels go out and complaints come in. Observability gives every parcel a **tracking number** (the trace), a **scan at each depot** (spans) with timestamps, the **weight** (tokens) and the **postage paid** (cost). When a customer complains that their parcel took forever, you open the tracking page and see it sat at the third depot for ten minutes.
-
-**TTFT** is the time between ordering and the first sign of movement: how long until something happens. Total latency is delivery to the door.
-
-To cut costs you do what the company would: bundle non-urgent parcels into one cheap overnight run (**batching**), reuse standard boxes already packed (**caching**), use a bicycle courier for small local parcels (**smaller models**), and stop sending oversized packaging (**shorter prompts**). You also keep the tracking history private, since parcels contain people's things.
 
 ## Example
 

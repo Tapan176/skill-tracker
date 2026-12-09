@@ -5,7 +5,7 @@ parent: postgresql
 order: 10
 level: advanced
 tags: [postgresql, mvcc, wal, vacuum]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.postgresql.org/docs/current/mvcc-intro.html
   - https://www.postgresql.org/docs/current/routine-vacuuming.html
@@ -18,6 +18,70 @@ sources:
 ## TL;DR
 
 Postgres never overwrites a row in place: an `UPDATE` writes a new **tuple** (row version) and marks the old one dead, so readers and writers do not block each other (**MVCC**). Dead tuples are reclaimed by **VACUUM**, which also prevents **transaction ID wraparound**. Durability comes from the **write-ahead log (WAL)**: log first, data pages later, with **checkpoints** bounding recovery time.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A database has two jobs that pull against each other. Many people read and change the same rows at the same time, and nobody should see a half-finished change or be kept waiting for long. And once the database says "saved", the change must survive a power cut a millisecond later.
+
+The obvious approach, "lock the row while someone changes it, then overwrite it on disk", fails both jobs. Readers queue behind writers, and writing scattered data pages to disk on every commit is slow. Postgres solves the first job by keeping **several versions of each row** and the second by writing a **log before anything else**. Both ideas create cleanup work, and that cleanup is where most real Postgres incidents come from.
+
+### The picture to keep in your head
+
+Picture a shared ledger book in an office, written in pen.
+
+- Nobody ever erases a line. To change an entry you cross out the old line, write your ticket number next to the cross, and write a new line with your ticket number on it. A line is a **tuple** (one stored version of a row). Each piece of work gets a numbered ticket, the **transaction ID** or **xid**. The number on a line saying who wrote it is **xmin**; the number on the cross saying who replaced it is **xmax** (0 if nobody has).
+- When you start reading, the office hands you a slip listing which tickets were finished at that moment. That slip is a **snapshot**. You see a line only if its writer's ticket is on your slip and its cross (if any) is not. So readers see a stable picture and never wait for writers. This whole scheme is **MVCC** (multi-version concurrency control).
+- Crossed-out lines nobody can still need are **dead tuples**. The wasted paper they occupy is **bloat**. A cleaner walks the pages and marks that space as free to reuse: that is **VACUUM**, and the robot cleaner that runs on its own is **autovacuum**. The cleaner cannot remove a line that the oldest open reading slip might still need, so one person holding a slip for hours stops all cleanup.
+- Ticket numbers come from a counter that wraps around, like a 4-digit ticket roll that restarts at 0000. To stop ancient lines looking "newer than today" after a wrap, the cleaner stamps them "valid for everyone, forever". That stamp is **freezing**, and the danger it prevents is **transaction ID wraparound**.
+- Separately, before touching the ledger, each clerk writes what they are about to do on a till receipt roll. Only the roll must be safely stored before the customer is told "done"; the ledger pages can be tidied later. The roll is the **write-ahead log (WAL)**. Every so often a manager makes sure all ledger pages are up to date and notes the roll position: a **checkpoint**. After a power cut, you replay the roll from the last checkpoint.
+
+Where the analogy breaks: the ledger is split into 8 KB **pages**, and each line has a physical address called a **ctid**, written `(page, item)`. A new version usually lands at a new address.
+
+### Step by step: one update, one reader, one cleanup
+
+Start with the topic's table `t` holding `(1, 'a')`, written by transaction 750.
+
+1. Reader R starts and gets a snapshot. 750 is committed, so it is on R's slip. Writer 751 has not started yet.
+2. Transaction 751 runs `UPDATE t SET v = 'b' WHERE id = 1`. It does not overwrite anything. It sets `xmax = 751` on the old tuple and inserts a new tuple with `xmin = 751`.
+3. R reads the row. Old tuple: xmin 750 is visible, xmax 751 is not on R's slip, so the old tuple still counts. New tuple: xmin 751 is not on R's slip, so it is invisible. R sees `'a'`.
+4. 751 commits. Under READ COMMITTED (the default), R's next statement gets a fresh slip, sees 751 as finished, and sees `'b'`.
+5. Once no open snapshot can still need the old tuple, VACUUM marks its space reusable.
+
+| Moment | ctid (0,1) | ctid (0,2) | R sees |
+| --- | --- | --- | --- |
+| After step 1 | xmin 750, xmax 0 | (none) | `'a'` |
+| After step 2 | xmin 750, xmax 751 | xmin 751, xmax 0 | `'a'` |
+| After step 4 | dead but kept | live | `'b'` |
+| After step 5 | space reusable | live | `'b'` |
+
+Note that even a one-column change copies the whole row. If the update touches no indexed column and the new version fits on the same page, Postgres can skip updating indexes: a **HOT** (heap-only tuple) update.
+
+### Why autovacuum sometimes falls behind
+
+Autovacuum starts on a table when dead tuples exceed 50 + 0.2 × (number of rows). For a 100-million-row table that is 50 + 20,000,000, so about 20 million dead rows pile up before cleanup begins. Busy large tables need a smaller per-table scale factor such as 0.01. The other common cause is something pinning the oldest snapshot: a long transaction, a session left "idle in transaction", or an unused **replication slot** (a bookmark that makes the server keep data for a replica).
+
+### Wraparound in numbers
+
+Xids are 32-bit and compared in a circle, so only about 2^31 (roughly 2.1 billion) ids count as "the past" at any time. By default, when a table's oldest unfrozen xid is 200 million transactions old, Postgres forces a freezing vacuum. If vacuum is blocked long enough that only about 3 million ids remain, Postgres refuses new writes until someone vacuums by hand. That is an outage, which is why you monitor `age(datfrozenxid)`.
+
+### How a commit becomes durable
+
+1. The change is made to the page in memory (now "dirty").
+2. A WAL record describing it is added to the log buffer.
+3. At COMMIT, the log is flushed to disk with `fsync`. This is a sequential append, so it is fast.
+4. The client is told "committed". The dirty page is written to its real place later by background processes or the next checkpoint (default every 5 minutes or when 1 GB of WAL builds up).
+
+The same log feeds replicas and point-in-time recovery, since anyone who replays it reproduces the changes.
+
+### How to spot it
+
+- `n_dead_tup` in `pg_stat_user_tables` keeps growing and tables or indexes grow while row counts stay flat: bloat.
+- `pg_stat_activity` shows a transaction open for hours, or sessions "idle in transaction": the cleaner is blocked.
+- `age(datfrozenxid)` climbing towards hundreds of millions: wraparound risk.
+- Disk filling with WAL files: often an inactive replication slot.
+- `DELETE` did not shrink the file: expected, space is reused, not returned (only `VACUUM FULL` or a rewrite tool does that, with locking costs).
 
 ## Core idea
 
@@ -127,14 +191,6 @@ WAL also powers everything else: **streaming replication** (replicas replay WAL)
 | `on` (default) | Local flush before ack | Normal |
 | `off` | May lose last ~0.6 s of commits on crash, never corrupts | Lowest |
 | `remote_write` / `remote_apply` | Waits for synchronous standby | Higher, safer |
-
-## Explained simply
-
-MVCC is like a document history in a shared editor: when someone edits a paragraph, the old text stays visible to readers who opened the doc earlier, and the new text shows for newcomers. VACUUM is the cleaner who removes old drafts nobody is still reading. If someone keeps an old draft open for days (a long transaction), the cleaner cannot throw away anything created after it.
-
-Wraparound is a counter on a ticket machine that only goes to 4 billion and restarts. To avoid confusing old tickets with new ones, staff periodically stamp old tickets "valid forever" (freezing).
-
-The WAL is the shop's receipt roll: write each deal on the roll immediately (cheap, sequential), arrange the shelves later. After a power cut you rebuild the shelves from the roll.
 
 ## Example
 

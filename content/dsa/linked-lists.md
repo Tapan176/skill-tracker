@@ -19,6 +19,82 @@ sources:
 
 A **linked list** is a chain of **nodes**, each holding a value and a pointer to the next node (and, in a **doubly** linked list, the previous one). It gives O(1) insertion and deletion once you hold a pointer to the spot, but O(n) access by index and poor cache locality. Interview problems are really about **pointer manipulation**: use a **dummy head** to avoid edge cases, reverse by rewiring `next`, find the middle or a cycle with **fast and slow** pointers, and merge sorted lists node by node. An LRU cache combines a hash map with a doubly linked list.
 
+## Explained simply
+
+### The problem, before any jargon
+
+An **array** (a Python `list`, a JavaScript array) stores its items side by side in one block of memory. That makes "give me item number 50" instant: the computer computes where it is. But inserting at the front means shifting every other item one place to the right, and with a million items that is a million moves.
+
+A **linked list** makes the opposite trade. Items can live anywhere in memory, and each one simply records where the next one is. Inserting or removing in the middle becomes a matter of changing a couple of "where next" notes, with nothing shifted. The price: to reach item 50 you must walk through items 1 to 49.
+
+In practice arrays win most everyday jobs, because memory laid out side by side is fast to read. Linked lists matter inside other structures (LRU caches, queues, hash table buckets) and, above all, in interviews, where they test whether you can rewire pointers without losing anything.
+
+### The picture to keep in your head
+
+Think of a treasure hunt.
+
+- Each clue card holds a prize and directions to the next clue. A card is a **node**: it holds a value (`val`) and a **pointer** (`next`), which is a reference to another node.
+- You only need to know where the first clue is. That starting reference is the **head**. The last card says "the end": its `next` is `None` (null).
+- To add a new clue after card 2, you write card 2's old directions on the new card, then change card 2 to point at the new card. Nothing else moves.
+- You cannot jump to clue 50; you follow cards one by one. That is why access by position costs O(n): time grows in step with the number of nodes.
+- If each card also says where the *previous* clue was, you have a **doubly linked list** (`prev` and `next`). It costs an extra pointer per node, but lets you remove a card when you only hold that card.
+- If some card sends you back to an earlier card, the hunt loops forever. That is a **cycle**.
+
+Where the analogy breaks: a real person would notice they have seen a card before. Code does not, unless you add a trick for it (below).
+
+### Step by step: reversing 1 → 2 → 3
+
+Reversing means making every arrow point the other way, so the list reads 3 → 2 → 1. The danger: the moment you change a node's `next`, you lose the only route to the rest of the list. So you keep three names:
+
+- `prev`: the part already reversed (starts as `None`).
+- `cur`: the node you are working on (starts at the head).
+- `nxt`: a saved reference to the rest, taken *before* you change anything.
+
+Each round does four things: save `nxt = cur.next`, flip `cur.next = prev`, then move `prev = cur` and `cur = nxt`.
+
+| Round | `cur` before | `nxt` saved | Flip | `prev` after | Reversed so far |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 1 | 2 | 1 → None | 1 | 1 |
+| 2 | 2 | 3 | 2 → 1 | 2 | 2 → 1 |
+| 3 | 3 | None | 3 → 2 | 3 | 3 → 2 → 1 |
+
+After round 3, `cur` is `None`, the loop stops, and `prev` (node 3) is the new head. Each node is touched once, so it takes O(n) time, and only three extra names, so O(1) extra space. If you swap the first two moves (flip before saving), node 2 and everything after it are lost.
+
+### Step by step: catching a cycle with two runners
+
+Picture two runners on a track. One moves one step at a time (`slow`), the other two steps (`fast`). On a straight track the fast one just reaches the end. On a loop, the fast one gains one step per round and must catch the slow one. This is **Floyd's cycle detection** (also called tortoise and hare).
+
+Take the topic's list 1 → 2 → 3 → 4 → back to 2.
+
+| Round | `slow` | `fast` |
+| --- | --- | --- |
+| start | 1 | 1 |
+| 1 | 2 | 3 |
+| 2 | 3 | 2 (3 → 4 → 2) |
+| 3 | 4 | 4 (2 → 3 → 4) |
+
+They meet at node 4, so there is a cycle. To find where it starts, put `slow` back on the head and move both one step at a time: `slow` goes 1 → 2, `fast` goes 4 → 2. They meet at node 2, the cycle's entrance. The topic's proof explains why this always works. Note that the check compares *nodes* (`slow is fast`), not values, because two different nodes can hold the same number.
+
+### The dummy head and other tools
+
+Many linked list bugs come from the first node being special: deleting it, inserting before it, or merging when one list is empty. A **dummy head** (or **sentinel**) is a throwaway node placed in front of the real head. Now every real node has a node before it, so one code path handles all cases, and at the end you return `dummy.next`.
+
+Other moves follow the same spirit:
+
+- **Merging two sorted lists**: keep a `tail` starting at a dummy, repeatedly attach whichever list's current head is smaller, and attach the leftover at the end. `[1, 2, 4]` and `[1, 3, 4]` become `[1, 1, 2, 3, 4, 4]`.
+- **Middle of the list**: run the two runners; when `fast` hits the end, `slow` is in the middle.
+- **Nth from the end**: give `fast` a head start of n nodes, then move both until `fast` ends; `slow` is just before the target.
+- **LRU cache** (evict the least recently used item): a hash map finds a key's node instantly, and a doubly linked list keeps nodes in order of use, so moving a node to the front or dropping the last one are both O(1).
+
+### How to spot it
+
+- The input is literally a `ListNode` with `val` and `next`.
+- You need to insert or remove in the middle often, while already holding a reference to the spot.
+- The question says "in place" or "O(1) extra space" on a list: think pointer rewiring and two runners.
+- "Does it loop?", "find the middle", "kth from the end": fast and slow pointers.
+- Edge cases around the first node keep breaking your code: add a dummy head.
+- "Recently used" ordering with constant-time updates: hash map plus doubly linked list.
+
 ## Core idea
 
 ### Structure
@@ -82,12 +158,6 @@ A **least recently used (LRU)** cache evicts the entry that was used longest ago
 | Self-organising list | accessed nodes move toward the head | speeds up skewed access | O(n) worst search | small caches |
 
 Example: a skip list with express lanes `1 -> 9 -> 20` above the base list `1 -> 3 -> 9 -> 12 -> 20` finds 12 by jumping 1 to 9 then stepping down, skipping 3. Use a singly linked list by default in interviews, a doubly linked list when you must remove arbitrary nodes in O(1), a circular list for cyclic scheduling, and a skip list when you want a sorted structure without tree rotations.
-
-## Explained simply
-
-A linked list is a treasure hunt. Each clue (node) holds a prize and tells you where the next clue is. You cannot jump to clue number 50; you must follow clues one by one. But inserting a new clue is easy: change the previous clue's directions to point to the new one, and have the new one point onward.
-
-Reversing the hunt means walking along and, at each clue, rewriting its note to point back where you came from; the trick is to remember the next location before erasing it. A cycle is a hunt where one clue sends you back to an earlier one, so you loop forever. Two runners, one twice as fast, on a looping track must eventually meet; on a straight track the faster one just reaches the end.
 
 ## Example
 

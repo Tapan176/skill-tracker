@@ -5,7 +5,7 @@ parent: null
 order: 50
 level: intermediate
 tags: [ci-cd]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://docs.github.com/en/actions/get-started/understand-github-actions
   - https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax
@@ -22,6 +22,71 @@ sources:
 ## TL;DR
 
 **Continuous integration** (CI) means every change pushed to the repository is automatically built and tested, so problems surface within minutes instead of at release time. **Continuous delivery** (CD) extends that: every change that passes is packaged into a deployable **artifact** and can be released with one click; **continuous deployment** releases it automatically. A **pipeline** is the automated sequence of stages (build, test, package, deploy) that does this, defined as code in the repo, for example as a **GitHub Actions** workflow YAML file.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Imagine a team of six developers who each work on their own copy of the code for two weeks, then try to combine everything on release day. Their changes clash. Someone builds the release on their own laptop, with whatever tools happen to be installed there. A tester tries it three days later and finds a bug, but nobody can tell which of the 80 changes caused it. Deployment is a printed checklist run late at night, and if step 14 is skipped, production breaks. So releases become rare, large and frightening, which makes each one even riskier.
+
+**CI/CD** is the practice of turning that around: combine small changes often, check every one automatically within minutes, and make releasing a routine, push-button (or fully automatic) event. The automation that does the checking and releasing is called a **pipeline**.
+
+### The picture to keep in your head
+
+Picture a bakery that changes its recipes several times a day.
+
+- The recipe book is the **repository**, the shared, version-controlled copy of the code. Each recipe edit is a **commit**.
+- Every time anyone edits a recipe, a robot immediately bakes a small test loaf and tastes it. If it tastes wrong, the baker who made that edit hears about it within minutes, while the change is fresh in their mind. That is **continuous integration (CI)**: every change is merged into the shared code often (at least daily) and automatically **built** and **tested**.
+- The robot works through fixed stations in order: mix (**build**: install dependencies, compile), inspect the dough (**static checks**: linting, which flags style and suspicious code; type checks), bake and taste (**tests**: fast **unit tests** of single functions first, slower **integration tests** with a real database after). Together the stations are the **pipeline**; each station is a **stage**.
+- A loaf that passes is wrapped and labelled with a batch number that can never be reused. That sealed package is the **artifact**, often a Docker image, and the batch number is usually the commit's unique ID (its **SHA**, a hash like `a1b2c3d`). The labelled loaves go onto a storage shelf, the **registry**.
+- From the shelf, a loaf is first put in the staff canteen (the **staging environment**, a copy of production used for checking), then in the shop window (**production**, what customers use). Each place is an **environment**.
+- If every passing loaf is shelved and ready, and a manager decides when it goes in the window, that is **continuous delivery**. If it goes into the window automatically once all checks pass, that is **continuous deployment**.
+- The manager's sign-off is an **approval gate**. The keys to the shop are **secrets**: passwords and tokens the pipeline needs, stored encrypted and never written into the recipe book.
+
+The one rule to remember: **build once, deploy many**. The exact loaf tasted in the canteen is the one put in the window. Baking a fresh one for the window means selling something nobody tested.
+
+Where the picture breaks: a bad loaf in the window can simply be removed. A bad release may have already changed data, which is why deploys are paired with smoke tests and a rollback plan.
+
+### Step by step: one change from laptop to production
+
+Ravi fixes a validation bug in the `POST /orders` endpoint of a small Node.js service that uses **GitHub Actions**, GitHub's built-in pipeline service. The pipeline is defined in YAML files in `.github/workflows/`, so it is code, reviewed like any other change.
+
+| Time | What happens | Result |
+| --- | --- | --- |
+| 10:00 | Ravi pushes a branch and opens a **pull request** (PR), a request to merge into `main`. The `pull_request` **event** triggers the CI **workflow**. | A fresh virtual machine, the **runner**, starts. |
+| 10:01 | Steps run in order: check out the code, set up Node 24, `npm ci` (exact install from the lockfile), `npm run lint`. | Lint fails: an unused variable. Red cross on the PR. |
+| 10:04 | Ravi removes the variable and pushes again. | Pipeline restarts from scratch. |
+| 10:07 | Lint passes, `npm test` runs: `tests 2, pass 2, fail 0`. | Green tick. **Branch protection** now allows merging. |
+| 10:30 | A teammate reviews and merges into `main`. The `push` to `main` triggers the delivery workflow. | |
+| 10:34 | The pipeline builds a Docker image once and tags it with the commit SHA, `a1b2c3d`, then pushes it to the registry. | One artifact exists. |
+| 10:36 | Deploy `a1b2c3d` to staging, then run a **smoke test**: a quick check that the service starts and `GET /health` returns 200. | Staging healthy. |
+| 10:36 | The production job is linked to the `production` environment, which requires a reviewer. It pauses. | Waiting for approval. |
+| 11:15 | The on-call lead approves. The same image `a1b2c3d` is deployed to production and smoke-tested. | Fix is live, 75 minutes after the first push. |
+
+If production misbehaves, rolling back means redeploying the previous image tag. Because every release is one small change, finding the cause is easy.
+
+### Why speed and small changes matter
+
+A pipeline only helps if people wait for it. One that takes 40 minutes gets ignored or bypassed. Keep pull-request feedback under about 10 minutes: run the quickest checks first so failures appear early (**fail fast**), run independent **jobs** in parallel, and **cache** downloaded dependencies between runs. Each job starts on a clean machine, so anything a later job needs must be passed along explicitly as an artifact or pushed to the registry.
+
+Small, frequent changes are the other half. A ten-line change is easy to review, quick to test, and simple to undo. A two-week batch is none of those.
+
+### Keeping the keys safe
+
+The pipeline can deploy to production, so whoever controls it controls production. Store credentials as encrypted secrets, or better, use **OIDC**, where the cloud provider accepts a short-lived token issued for each run so no permanent cloud key is stored anywhere. Give each workflow only the permissions it needs. Pin third-party actions to a specific version or commit, and never let code from an outside contributor's pull request run with secrets available.
+
+### How to tell it is working
+
+Teams measure delivery with the **DORA metrics**: how often you deploy, how long a commit takes to reach production, how many deploys cause a failure, and how fast you recover. Good CI/CD improves all four together.
+
+### When you will meet this
+
+- A red cross or green tick next to every pull request on GitHub or GitLab: that is CI.
+- "Merging is blocked" messages: required status checks under branch protection.
+- A deploy waiting for "review required": an environment protection rule acting as an approval gate.
+- Image tags that look like `a1b2c3d` instead of `latest`: build once, deploy many.
+- "Works on my machine" bugs disappearing: builds now run on clean, identical runners.
+- A pipeline taking longer every month: time to add caching, parallel jobs or path filters.
 
 ## Core idea
 
@@ -129,14 +194,6 @@ A pipeline holds the keys to production, so it is a prime target.
 ### Measuring success
 
 The **DORA metrics** are the standard measures of delivery performance: **deployment frequency**, **lead time for changes** (commit to production), **change failure rate** and **time to restore service**. Good CI/CD improves all four at once; speed and stability are not a trade-off.
-
-## Explained simply
-
-Picture a bakery that used to bake one giant batch per week. If the bread came out wrong, nobody knew which of the 50 recipe changes caused it, and the whole batch went in the bin.
-
-CI is a robot taster: every time a baker changes the recipe even slightly, the robot bakes a small test loaf and tastes it within minutes. A bad change is caught immediately, and everyone knows exactly whose change it was.
-
-Continuous delivery is the robot also wrapping each good loaf, labelling it with a batch number, and putting it on the shelf by the shop door, ready to sell. Continuous deployment is the robot putting it straight into the shop window. "Build once, deploy many" means the loaf you tasted is the exact loaf you sell, not a second one baked later.
 
 ## Example
 

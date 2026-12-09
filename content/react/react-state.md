@@ -19,6 +19,86 @@ sources:
 
 **State** is data a component remembers between renders. You read it from `useState` and change it with the setter, which asks React to re-render with the new value. State is a **snapshot**: inside one render it never changes, so calling `setCount(count + 1)` three times adds 1, not 3. Never mutate state; replace objects and arrays with new copies. When two components need the same data, move the state up to their closest common parent.
 
+## Explained simply
+
+### The problem, before any jargon
+
+A React component is a function that returns what the screen should look like. React calls that function again whenever it needs a fresh picture, and every call starts from scratch. So a normal variable like `let count = 0` is reset to 0 on every call, and changing it does nothing visible, because React has no idea it changed and never asks for a new picture.
+
+Real interfaces need memory: how many times a button was clicked, what the user typed, whether a menu is open. They also need a way to say "this changed, please redraw". **State** is that memory, and the **setter** is that "please redraw" signal.
+
+### The picture to keep in your head
+
+Think of a meeting room with a whiteboard.
+
+- The whiteboard holds the real numbers. React keeps this board for you, one per component on the screen. That stored value is the **state**.
+- At the start of every meeting someone takes a **photograph** of the board, and everyone in the room works only from that photo. One run of your component function is a **render**, and the photo is its **snapshot**: inside one render, `count` is a fixed number that never changes.
+- People in the room react to things that happen, such as a click. The function that responds is an **event handler** (`onClick`, `onChange`). It reads values from the photo of the meeting it belongs to.
+- Nobody writes on the board directly. They drop a note in a tray: "set it to 1" or "add one to whatever is there". Calling the setter (`setCount`) drops a note in the tray.
+- When the current handler finishes, a clerk (React) applies every note in the tray in order, in one go. This is **batching**. Then the clerk takes a new photo and starts the next meeting, which is the next render.
+
+The analogy breaks in one place: the board is not shared by the whole app. Each component instance has its own board, so two `<Counter />` elements count separately.
+
+### Step by step: one click, two kinds of notes
+
+Here is the counter from the topic's example, with two buttons:
+
+```tsx
+const [count, setCount] = useState(0);
+
+<button onClick={() => { setCount(count + 3); setCount(count + 3); }}>value form</button>
+<button onClick={() => { setCount(c => c + 3); setCount(c => c + 3); }}>updater form</button>
+```
+
+`useState(0)` gives back a pair: the current value and the setter. The `0` is the **initial state**, used only on the very first render.
+
+Click the "value form" button once, starting from 0:
+
+1. The handler belongs to the render where `count` is 0, so `count + 3` is 3.
+2. First call drops the note "set to 3" in the tray.
+3. Second call computes `count + 3` again. `count` is still 0 in this photo, so it drops another "set to 3".
+4. The handler ends. React applies the notes: 0 becomes 3, then 3 becomes 3.
+5. One re-render. The screen shows 3, not 6.
+
+Now click the "updater form" button once, starting from 3. A function passed to the setter is an **updater function**: a note that says "take whatever the latest value is and do this to it".
+
+| Note in the tray | Value it receives | Value it produces |
+| --- | --- | --- |
+| `c => c + 3` | 3 | 6 |
+| `c => c + 3` | 6 | 9 |
+
+React runs the notes in order, feeding each one the result of the previous one. One re-render, and the screen shows 9.
+
+The rule that comes out of this: if the new value is computed from the old one, use an updater (`prev => prev + 1`). If it is independent of the old one, a plain value is fine (`setName(e.target.value)`).
+
+A related surprise: `setCount(5); console.log(count)` prints the old value. The setter does not change the variable in the photo you are holding; it only requests a new photo.
+
+### Why you must replace, never edit
+
+State can hold objects and arrays too, such as a list of todos. React decides whether something changed by checking whether you handed it a *different* value (it compares with `Object.is`, which for objects means "is it the same object in memory?").
+
+If you edit the existing object in place (`user.age++`, `todos.push(item)`) and then call the setter with that same object, React sees the same object, concludes nothing changed, and skips the redraw. So treat state as **immutable** (never modified after creation): make a new copy with the change applied.
+
+- Add to a list: `[...prev, item]` instead of `push`.
+- Remove: `prev.filter(t => t.id !== id)` instead of `splice`.
+- Change one field: `{ ...user, age: user.age + 1 }` instead of `user.age++`.
+
+The `...` (spread) copies only the top level, so for nested data you copy each level you change.
+
+### Sharing state between components
+
+Sometimes two components need the same data, for example a search box and the result list below it. Neither can own it, because each component's board is private. The fix is **lifting state up**: move the state into their closest common parent. The parent passes the value down to both as props, and passes a function down to the search box so it can report changes upward. Data flows down, events flow up. This is called **one-way data flow**, and it means there is exactly one board holding the truth.
+
+A last useful fact: React ties a component's board to its position on the screen. If you give a component a `key` and the key changes (for example `<Profile key={userId} />`), React throws the old board away and starts a fresh one.
+
+### How to spot it
+
+- A value shows on screen and must change when the user does something: it is state.
+- A handler calls the same setter several times and the result is smaller than expected: switch to updater functions.
+- You changed an object or array and the screen did not update: you mutated it instead of replacing it.
+- You can compute a value from other state (a total, a filtered list, a "3 left" counter): do not store it, compute it during render.
+- Two sibling components disagree about the same data: lift the state to their parent.
+
 ## Core idea
 
 ### Why plain variables are not enough
@@ -197,10 +277,6 @@ Not all state belongs in `useState`. Choose by who needs it and where it comes f
 | Ref | Component instance | No | No |
 
 Rule of thumb: start local, derive what you can, lift only when two components must agree, and reach for URL or server-state tools before a global store.
-
-## Explained simply
-
-Imagine a whiteboard in a meeting room. Each render is a **photograph** of the whiteboard taken at the start of a meeting. Everyone in the room (your handlers) is looking at their photograph. When someone says "add one to the number", they write a note ("add one") and put it in a tray. When the meeting ends (the handler finishes), a clerk (React) applies all the notes in the tray to the real whiteboard, takes a new photograph, and starts the next meeting from it. If everyone writes "set it to photo-number plus one", the notes are identical and the result is one more. If everyone writes "add one to whatever is on the board", the notes accumulate. That is the difference between `setCount(count + 1)` and `setCount(c => c + 1)`.
 
 ## Example
 

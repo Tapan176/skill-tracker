@@ -5,7 +5,7 @@ parent: null
 order: 90
 level: intermediate
 tags: [devops]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://prometheus.io/docs/introduction/overview/
   - https://prometheus.io/docs/concepts/metric_types/
@@ -22,6 +22,84 @@ sources:
 ## TL;DR
 
 **Monitoring** means continuously collecting numbers about your systems (request rate, errors, latency, CPU) so you can see how they behave and get warned when something breaks. **Prometheus** scrapes those numbers from your services every few seconds and stores them as time series; **PromQL** queries them; **Grafana** draws dashboards; **Alertmanager** sends notifications. Good alerting pages a human only when users are hurt, which you define with an **SLI** (what you measure), an **SLO** (the target, e.g. 99.9% of requests succeed) and the **error budget** (the 0.1% you are allowed to fail).
+
+## Explained simply
+
+### The problem, before any jargon
+
+At 2 a.m. a database change makes 1 in 7 checkouts fail. If nobody is watching, you hear about it at 9 a.m. from angry customers, with no idea when it started. The opposite failure is as bad: a system that emails you whenever the CPU touches 80%, fifty times a day, until everyone mutes the channel and misses the real outage.
+
+**Monitoring** fixes the first problem: you collect numbers about your system all the time, so you can see what it is doing and what changed. **Alerting** done well fixes the second: a person is woken up only when users are actually being hurt and someone needs to act now.
+
+### The picture to keep in your head
+
+Think of a car dashboard.
+
+- Every instrument is a **metric**: a number that is measured again and again over time. The list of readings for one instrument is a **time series**.
+- The **fuel gauge** goes up and down. That kind of metric is a **gauge** (memory in use, queue length).
+- The **odometer** only ever goes up. That is a **counter** (total requests served, total errors). Nobody cares that the odometer says 48,210 km; what matters is how fast it is changing, which is your speed. With counters you always look at the **rate** of change.
+- Someone has to read the instruments. **Prometheus** is the system that visits each of your services every few seconds (it **scrapes** a page called `/metrics`) and writes down every reading. **PromQL** is the language you use to ask questions about those readings.
+- **Grafana** is the dashboard itself: charts you glance at, but do not stare at all day.
+- The **warning lights** are **alerts**. A rule like "errors above 14.4% for two minutes" turns a light on. **Alertmanager** decides who sees which light: a phone call to the on-call engineer (a **page**) or a quiet message in a chat channel (a **ticket**).
+- Your promise to passengers, "we arrive on time 99 trips out of 100", is the **SLO** (Service Level Objective). The thing you measure to check it, "fraction of trips that arrived on time", is the **SLI** (Service Level Indicator). The 1 late trip in 100 you are allowed is the **error budget**.
+
+Where the analogy breaks: a car has one driver, while a real system has many services, each with its own instruments, and Prometheus collects all of them in one place.
+
+### Step by step: from a counter to a page decision
+
+Take a checkout service with the SLO "99% of checkout requests succeed over 30 days". The error budget is 100% minus 99% = 1%.
+
+1. **Read the counter.** Prometheus sees `http_requests_total` at 18,000 at 12:00 and at 18,600 at 12:05. The raw number means little. The rate is (18,600 minus 18,000) / 300 seconds = **2 requests per second**. That is what `rate(http_requests_total[5m])` computes.
+2. **Read the error counter.** Over the last hour the service handled 7,200 requests, and 360 of them returned an error. The **error ratio** is 360 / 7,200 = **5%**.
+3. **Compare to the budget.** You are allowed 1% errors. You are failing at 5%, which is 5 times faster than planned. That multiple is the **burn rate**: burn rate = error ratio / error budget = 5% / 1% = **5**.
+4. **Ask how long the budget lasts.** At burn rate 1 you would use the whole budget in exactly 30 days. At burn rate 5 it is gone in 30 / 5 = **6 days**. Bad, but not "wake someone up at 2 a.m." bad.
+5. **Compare to the paging threshold.** A common rule (from the Google SRE workbook) pages when the burn rate is above **14.4**, which here means an error ratio above 14.4 x 1% = 14.4%. At 14.4, one hour eats 14.4 / 720 hours = **2%** of the 30-day budget, and the whole budget lasts about 2 days.
+6. **Decide.** 5 is below 14.4, so this becomes a **ticket**: a message in the team channel to fix within working hours. If a bad deploy pushed errors to 20%, the burn rate would be 20 and the on-call engineer's phone would ring.
+
+| Error ratio (1 h) | Burn rate | Budget lasts | Action |
+| --- | --- | --- | --- |
+| 0.5% | 0.5 | 60 days | nothing |
+| 5% | 5 | 6 days | ticket |
+| 20% | 20 | 1.5 days | page |
+
+### What to put on the dashboard
+
+There are far more numbers than anyone can watch, so teams use short checklists:
+
+- For anything that answers requests, use **RED**: **R**ate (requests per second), **E**rrors (how many fail), **D**uration (how long they take).
+- For resources like CPU, disk and network, use **USE**: **U**tilisation (how busy), **S**aturation (how much work is queued waiting), **E**rrors.
+
+Start from what users feel (RED), then use resources (USE) to explain why. For "how long", use **percentiles**, not averages. The **p95** latency is the time that 95% of requests beat. An average of 100 ms can hide 5% of users waiting 3 seconds; the p95 shows them.
+
+### Why alerts watch symptoms, not causes
+
+A **symptom** is something the user feels: errors, slowness. A **cause** is an internal reason: high CPU, a full queue. CPU at 90% might be perfectly fine, and a failure you never predicted will not show up in any cause alert, but it will always show up as errors. So pages are tied to symptoms (the SLO burn rate), and cause metrics stay on dashboards or become tickets.
+
+Two more guards keep alerts trustworthy:
+
+- A **`for` duration**: the condition must stay true for, say, 2 minutes before firing, so one bad sample does not page anyone.
+- **Two windows**: the fast-burn page requires the burn rate to be high over both the last hour and the last 5 minutes. The long window proves it is real; the short window lets the alert clear quickly once you fix it.
+
+### How the pieces fit
+
+```mermaid
+flowchart LR
+  A["Service /metrics"] -->|scrape| P["Prometheus"]
+  P -->|PromQL| G["Grafana"]
+  P -->|"rule fires"| AM["Alertmanager"]
+  AM -->|page| PD["On-call phone"]
+  AM -->|ticket| S["Team chat"]
+```
+
+Your code uses a **client library** to expose counters and gauges. For software you cannot change (a Linux host, a database), a small adapter called an **exporter** exposes them for you. Prometheus scrapes everything, stores it, runs the alert rules, and hands firing alerts to Alertmanager, which groups duplicates and routes them.
+
+### How you will use this
+
+- When you build a service, expose a request counter (with labels for path and status) and a latency **histogram** (counts of requests in time buckets, which is what percentiles are computed from).
+- When you write a query on a counter, wrap it in `rate()`; a raw counter just grows and resets to 0 on restart.
+- When you add labels, keep them to a small fixed set of values. A label like `user_id` creates one time series per user and can crash Prometheus.
+- When you write an alert, ask: are users hurt, and can a human do something right now? If not, it is a ticket.
+- When an SLO is agreed, compute its error budget in minutes so everyone understands it: 99.9% over 30 days (43,200 minutes) allows about 43 minutes of full outage.
 
 ## Core idea
 
@@ -135,14 +213,6 @@ stateDiagram-v2
 ```
 
 The `for` clause stops a single bad scrape from paging anyone.
-
-## Explained simply
-
-Think of a car dashboard. The **speedometer** and **fuel gauge** are metrics (gauges); the **odometer** is a counter (only goes up; the interesting number is how fast it changes, which is your speed). You glance at the dashboard (Grafana) now and then, but you do not stare at it while driving. Instead, a **warning light** turns on only when something needs you: low fuel, engine overheating. That is alerting.
-
-A bad car would flash a light every time the engine got a bit warm: you would learn to ignore it, and miss the real overheating. That is **alert fatigue**.
-
-The SLO is your promise to passengers: "we arrive on time 999 trips out of 1,000". The error budget is the one late trip you are allowed. If you have already been late this month, you stop experimenting with shortcuts and drive the safe route.
 
 ## Example
 

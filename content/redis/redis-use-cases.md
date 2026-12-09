@@ -5,7 +5,7 @@ parent: null
 order: 110
 level: intermediate
 tags: [redis, patterns, rate-limiting, queues]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://redis.io/docs/latest/develop/use/patterns/
   - https://redis.io/docs/latest/develop/data-types/sorted-sets/
@@ -18,6 +18,70 @@ sources:
 ## TL;DR
 
 Redis is an in-memory data structure server, so its common jobs map to its structures: **strings with TTL** for sessions and counters, **hashes** for objects, **sorted sets** for leaderboards and sliding windows, **lists and streams** for queues, **Lua scripts** for atomic multi-step logic like token buckets. This topic walks through the main patterns with code, and lists every rate-limiting algorithm and queue style so you can pick the right one.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A real web app runs on several servers at once, behind a load balancer. Any request can land on any server. That breaks a lot of simple ideas. If server A remembers that you are logged in, server B does not know. If each server counts your API calls separately, a limit of 100 per minute quietly becomes 100 per minute *per server*. If two servers both read a total of 41, add one and write 42, one visit is lost. And if an email has to be sent after signup, someone has to hold that job until a worker is free, even if a server crashes.
+
+All of these need one shared, very fast place to keep small pieces of state, with operations that cannot be interrupted halfway. **Redis** is that place: a server that keeps data in memory (so reads and writes take well under a millisecond) and offers ready-made data structures. Most of its everyday jobs are just picking the right structure.
+
+### The picture to keep in your head
+
+Think of Redis as a staff room with a few special noticeboards that every server can use.
+
+- **Sticky notes with a self-destruct timer.** A value can carry a **TTL** (time to live): after that many seconds Redis deletes it. Logged-in **sessions** live here: a random **session id** in your browser cookie points to a note such as `sess:<id>` holding your user id and roles. Every request pushes the timer back; walk away for 30 minutes and the note vanishes.
+- **A tally counter that only clicks.** `INCR` adds one and returns the new total in a single step that nobody can interrupt. Redis runs commands one at a time, so a single command is **atomic**: no lost updates.
+- **A scoreboard that sorts itself.** A **sorted set** keeps members ordered by a number (the **score**). Updating a score or asking "what rank is alice?" stays fast even with millions of members. This is the **leaderboard** pattern.
+- **A spindle of job slips.** Producers push jobs onto a **list** or a **stream**, and **workers** take them off. That is a **job queue**.
+- **A bouncer with a bucket of wristbands.** This is **rate limiting**: capping how many requests a client may make in a period. Several algorithms exist; the most common is the **token bucket**, explained below.
+- **A sealed instruction card.** When a job needs several steps (read, compute, write) without anyone sneaking in between, you send Redis a small **Lua script**, and it runs the whole thing as one atomic step.
+
+### Step by step: a token bucket with capacity 10 and refill 5 per second
+
+The bucket holds at most 10 tokens (the **capacity**) and gains 5 per second (the **rate**), never going above 10. Each request takes one token. No token, no entry: the server answers `429 Too Many Requests`. The state per user is just two numbers in a hash: tokens left and the time of the last update.
+
+1. **Time 0 ms, first request.** No state yet, so the bucket starts full: 10. Take one: **9 left**, allowed.
+2. **Requests 2 to 10, all within a few milliseconds.** Almost no time has passed, so almost nothing refills. Each takes one: 8, 7, ... down to **0 left**. All allowed. This is a **burst**: the bucket lets 10 requests through at once.
+3. **Requests 11 and 12, still at about 0 ms.** 0 tokens, so both are **rejected**. This matches the example's output: calls 0 to 9 allowed, 10 and 11 refused.
+4. **Request at 400 ms.** Refill first: 0.4 s × 5 per second = **2 tokens**. Take one: **1 left**, allowed.
+5. **Request at 600 ms.** Refill: 0.2 s × 5 = 1 token, so 1 + 1 = 2. Take one: **1 left**, allowed.
+6. **Nothing for 5 seconds.** Refill would be 25 tokens, but the bucket is capped at 10, so it is full again.
+
+| Time | Tokens before | Refill | Take | Tokens after | Result |
+| --- | --- | --- | --- | --- | --- |
+| 0 ms (×10) | 10 → 1 | 0 | 1 each | 9 → 0 | allowed |
+| 0 ms (×2) | 0 | 0 | none | 0 | rejected |
+| 400 ms | 0 | +2 | 1 | 1 | allowed |
+| 600 ms | 1 | +1 | 1 | 1 | allowed |
+
+The "refill, check, take, save" steps run inside one Lua script. If they were separate commands, two servers could both read "1 token left" and both let a request through.
+
+### The other rate limiters in one sentence each
+
+- **Fixed window**: one counter per minute (`INCR`, then expire it). Simple, but 100 requests at 12:00:59 and 100 at 12:01:00 put 200 through in two seconds against a limit of 100 per minute.
+- **Sliding window log**: store a timestamp per request in a sorted set, delete ones older than the window, count the rest. Exact, but memory grows with every request, so keep it for small limits such as 5 login attempts per 15 minutes.
+- **Sliding window counter**: keep this window's and the previous window's counts, and weight the previous one by how much of it still overlaps. Two numbers, close to exact.
+- **Leaky bucket**: requests leave at a steady rate, smoothing traffic rather than allowing bursts.
+- **Concurrency limiter**: caps how many requests are *in progress* at once, not how many start per second.
+
+### Queues and why handlers must be safe to repeat
+
+The simplest queue is `LPUSH` to add a job and `BRPOP` to wait for and take one. Its weakness: if the worker crashes after taking the job, the job is gone. Safer designs move the job to a "processing" list (`BLMOVE`) or use **streams** with acknowledgements, so unfinished jobs are handed to another worker. That gives **at-least-once** delivery: a job may run twice, so the handler must be **idempotent** (running it twice has the same effect as once). In practice most teams use a library built on these pieces, such as **BullMQ** for Node.js, which adds retries with backoff (about 1 s, 2 s, 4 s, 8 s in this topic's example) and a "failed" set for jobs that never succeed.
+
+### Leaderboards in four commands
+
+`ZADD board 1500 alice` sets a score. `ZINCRBY board 100 bob` adds points. `ZREVRANGE board 0 9 WITHSCORES` gives the top 10, highest first. `ZREVRANK board alice` gives her position, counting from 0, so `1` means second place.
+
+### How you will use this
+
+- Store sessions as `sess:<random id>` with a TTL, and issue a new id after login.
+- Count with `INCR` or `HINCRBY`, never with a separate read and write.
+- Protect an API with a token bucket in a Lua script, and return `429` with a `Retry-After` header.
+- Use a sorted set for any "top N" or "rank of X" question.
+- Use a queue library on Redis for background jobs, and make every job handler idempotent.
+- Deduplicate events with `SET seen:<event-id> 1 NX EX 86400`, which succeeds only the first time.
 
 ## Core idea
 
@@ -158,12 +222,6 @@ A **sorted set** keeps members ordered by a numeric score, with O(log N) updates
 - **Feature flags and config**: hash plus pub/sub change notification.
 - **Idempotency keys** for APIs: `SET idem:<key> <response> NX EX 86400`.
 - **Vector search / AI**: Redis 8 includes vector sets and a query engine for semantic caching and RAG retrieval (check the version you run).
-
-## Explained simply
-
-Think of Redis as a shared whiteboard that is very fast to read and write, with a few special boards. A **counter board** where people can only add one at a time, so nobody overwrites a total. A **scoreboard** that always keeps names sorted by points. A **ticket spindle** where producers stick job slips and workers pull them off. A **stopwatch sign** on each item that wipes it off after some time (sessions).
-
-Rate limiting is a bouncer with a bucket of wristbands: the bucket refills slowly, each guest takes one, and if the bucket is empty you wait. A **token bucket** lets a group of friends in quickly if the bucket is full; a **leaky bucket** only lets one guest through every few seconds no matter what.
 
 ## Example
 

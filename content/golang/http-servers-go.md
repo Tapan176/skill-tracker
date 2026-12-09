@@ -5,7 +5,7 @@ parent: null
 order: 70
 level: intermediate
 tags: [backend]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://pkg.go.dev/net/http
   - https://go.dev/blog/routing-enhancements
@@ -19,6 +19,72 @@ sources:
 ## TL;DR
 
 Go's `net/http` package is production-grade on its own. Anything with a `ServeHTTP(w, r)` method is a **handler**; a `ServeMux` routes requests to handlers, and since Go 1.22 it understands methods and path wildcards like `GET /users/{id}`. **Middleware** is a function that wraps a handler to add logging, auth or recovery. Decode JSON with `json.NewDecoder(r.Body)`, encode with `json.NewEncoder(w)`. In production, always set server **timeouts** and use `Server.Shutdown` for **graceful shutdown**.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A web server's job sounds simple: wait for requests like "GET /users/42", work out which piece of your code should answer, run it, and send back a response. In practice several things have to be right at once. Thousands of requests may arrive at the same moment. Some code (logging, login checks) should run for every request, not be copied into each endpoint. A slow or hostile client must not be able to tie up the server forever. And when you deploy a new version, people halfway through a request should not get cut off.
+
+Many languages need a framework for this. Go's standard library package `net/http` covers all of it: a common shape for request-handling code, a router, a pattern for shared steps, JSON helpers, timeouts and a clean shutdown.
+
+### The picture to keep in your head
+
+Think of a restaurant.
+
+- The building with its front door is the **server** (`http.Server`). It listens on an address like `:8080` and accepts guests (connections).
+- The host at the door reads each guest's request ("GET /users/42") and walks them to the right waiter. That is the **router**, called a **mux** (short for multiplexer); Go's is `http.ServeMux`.
+- Each waiter knows how to serve one kind of order. That is a **handler**: anything with a method `ServeHTTP(w, r)`. `r` (the `*http.Request`) is the order slip: method, path, headers, body. `w` (the `http.ResponseWriter`) is the tray you put the answer on: headers, a **status code** such as 200 OK or 404 Not Found, and the body.
+- Every guest gets their own waiter at the same time. Go runs **each request in its own goroutine** (a lightweight concurrent function), so handlers that touch shared data, like an in-memory map, must take turns with a lock (`sync.Mutex`).
+- Between the door and the table there are checks every guest passes: a coat check (logging), a bouncer (authentication), a first-aider in case something goes wrong (panic recovery). These are **middleware**: functions that wrap a handler and do something before and after calling it.
+- House rules like "if you stand in the doorway for 5 minutes without ordering, you must leave" are **timeouts**.
+- Closing time, where you lock the front door but let seated guests finish, is **graceful shutdown**.
+
+Most handlers are plain functions with the signature `func(w http.ResponseWriter, r *http.Request)`. The adapter `http.HandlerFunc` turns such a function into a handler, which is why you can write `mux.HandleFunc("GET /todos/{id}", s.get)`.
+
+### Step by step: one POST through the stack
+
+Take the topic's to-do API, wrapped as `logging(recoverer(mux))`, with routes `POST /todos` and `GET /todos/{id}`. A client sends:
+
+```bash
+curl -s -X POST localhost:8080/todos -d '{"title":"learn net/http"}'
+```
+
+1. **The server accepts the connection** and reads the headers. If they took longer than `ReadHeaderTimeout` (5 seconds in the production example), it would close the connection here.
+2. **A new goroutine starts** and calls the outermost handler, `logging`. It notes the start time and calls the next handler.
+3. **`recoverer`** sets up a safety net (`defer` with `recover()`) so that if anything below crashes with a panic, the client gets a 500 error instead of the whole process dying. It calls the mux.
+4. **The mux matches the route.** Method POST and path `/todos` match the pattern `"POST /todos"`, so it calls `s.create`. Had the client sent `DELETE /todos`, no pattern would allow that method, and the mux would answer `405 Method Not Allowed` by itself.
+5. **The handler reads the body.** It caps the size at 1 MB with `http.MaxBytesReader`, then decodes the JSON into a struct with a `Title` field. Struct tags such as `` `json:"title"` `` tell Go which JSON key goes into which field.
+6. **It validates.** The title is not empty, so it carries on. (`{"titel":"typo"}` would fail at step 5 with 400 Bad Request, because unknown fields are refused.)
+7. **It updates shared state under a lock**: `nextID` goes from 0 to 1 and the to-do is stored in the map.
+8. **It writes the response in the right order**: headers first (`Content-Type: application/json`, `Location: /todos/1`), then the status `201 Created`, then the body `{"id":1,"title":"learn net/http","done":false}`.
+9. **Control returns up the stack.** `recoverer` has nothing to catch; `logging` prints the method, path and how long it took.
+
+That order in step 8 matters: once anything is written to the body, Go has already sent the status and headers (with 200 OK if you never set one), and later header changes are silently ignored.
+
+### Routing patterns in one line each (Go 1.22 and later)
+
+- `"GET /users"`: only GET (and HEAD) requests for exactly `/users`.
+- `"GET /users/{id}"`: matches `/users/42`; read `42` with `r.PathValue("id")`.
+- `"GET /files/{path...}"`: captures the rest of the path, like `a/b.txt`.
+- `"/static/"`: a trailing slash means "everything under this folder".
+- When two patterns match, the more specific one wins.
+
+These only work if your `go.mod` declares Go 1.22 or newer; older versions only did prefix matching, which is why many older projects use third-party routers.
+
+### Why the server needs timeouts and a shutdown plan
+
+`http.ListenAndServe(":8080", mux)` is fine for experiments, but it has no timeouts: a client that sends one byte every 10 seconds keeps a connection and goroutine alive forever, and many such clients can exhaust the server (a **Slowloris** attack). Build an `http.Server` with `ReadHeaderTimeout`, `ReadTimeout`, `WriteTimeout` and `IdleTimeout` set.
+
+When Docker or Kubernetes stops your program it sends a **SIGTERM** signal. Catch it with `signal.NotifyContext`, then call `srv.Shutdown(ctx)`: the server stops accepting new connections, waits for in-flight requests to finish (up to the time limit in `ctx`), and returns. `ListenAndServe` then returns `http.ErrServerClosed`, which is the normal outcome, not an error.
+
+### How you will use this
+
+- Any Go backend, API or internal tool you write starts with a `ServeMux`, a few handlers and a middleware chain.
+- Whenever you write a handler, remember it runs concurrently with every other request: protect shared state and `return` right after writing an error.
+- Pass `r.Context()` to database calls and outgoing requests so work stops when the client disconnects.
+- In production code review, look for an explicit `http.Server` with timeouts, a body size limit and a `Shutdown` call.
+- When a framework like chi or echo is in use, the same ideas apply: they are built on the same `Handler` interface.
 
 ## Core idea
 
@@ -126,16 +192,6 @@ sequenceDiagram
   Srv-->>Main: Shutdown returns nil
   Main->>Main: close DB, exit 0
 ```
-
-## Explained simply
-
-Think of a restaurant. The **server** is the building with its front door. The **mux** is the host at the door who reads your request ("table for two, GET /users/42") and walks you to the right waiter. Each **handler** is a waiter who knows how to serve one kind of order. Every guest gets their own waiter at the same time (a goroutine per request).
-
-**Middleware** is the series of checks between the door and the table: a coat check (logging), a bouncer (auth), a first-aider in case something goes wrong (panic recovery).
-
-**Timeouts** are house rules: if you stand in the doorway for 5 minutes without ordering, you are asked to leave, so one dawdler cannot block the entrance.
-
-**Graceful shutdown** is closing time: lock the front door, let everyone already seated finish their meal, then turn off the lights.
 
 ## Example
 

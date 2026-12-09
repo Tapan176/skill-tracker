@@ -5,7 +5,7 @@ parent: null
 order: 90
 level: advanced
 tags: [golang]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://go.dev/doc/diagnostics
   - https://pkg.go.dev/runtime/pprof
@@ -21,6 +21,79 @@ sources:
 ## TL;DR
 
 Do not guess where a program is slow: **measure**. Write a benchmark, compare versions with `benchstat`, and use **pprof** to see which functions use the CPU (CPU profile) or allocate memory (heap profile). In a running server, import `net/http/pprof` to grab profiles on demand. Use the **execution tracer** for latency problems that profiles miss (blocking, scheduling, GC pauses). The most common wins are fewer allocations, better algorithms and less lock contention, and every change should be confirmed by numbers.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A program feels slow, or a server uses more memory every hour, and you have to make it better. The natural move is to look at the code, spot something that "looks expensive", and rewrite it. This goes wrong surprisingly often: the part you rewrote was only 2% of the running time, the real cost was somewhere you never suspected, and the rewrite made the code harder to read for no gain. Worse, you run the program once before and once after, see a 5% difference, and call it a win when it was only noise.
+
+**Profiling** replaces the guessing with measurement. Go ships the tools in the box: benchmarks to time a function, `benchstat` to tell real changes from noise, `pprof` to show where time and memory go, and an execution tracer to show where a program was waiting.
+
+### The picture to keep in your head
+
+Think of a doctor examining a patient who "feels tired".
+
+- The doctor does not prescribe anything first. They take **measurements**: pulse, blood pressure, blood tests. In Go that is a **benchmark**, a small test function that runs your code many times and reports three numbers: **ns/op** (nanoseconds per call), **B/op** (bytes of memory requested per call) and **allocs/op** (how many separate memory requests per call).
+- A single reading can be off (the patient just climbed stairs), so the doctor measures several times. **benchstat** compares six or more runs of the old code with six or more of the new and says whether the difference is real. If it prints `~`, the change is within the noise.
+- Blood tests show *which organ* is the problem. A **CPU profile** shows which functions use the processor: about 100 times per second Go notes which function is running, and the tally becomes the profile. A **heap profile** does the same for memory: which lines of code requested memory and how much.
+- A 24-hour heart monitor shows *when* things happen, not just totals. That is the **execution tracer**: a timeline of every goroutine starting, waiting and running, and every garbage collection.
+
+Two memory words you need. The **stack** is scratch memory for one function call, freed for free when the function returns. The **heap** is longer-lived memory that the **garbage collector (GC)** has to find and free later. Every heap request (an **allocation**) costs a little now and adds work for the GC later. The compiler decides which values can stay on the stack; when a value must go to the heap it is said to **escape** (**escape analysis**).
+
+In a profile, each function has two numbers. **Flat** is time spent in that function's own lines. **Cum** (cumulative) also includes everything it called. A function with a small flat but large cum is a caller of the real cost.
+
+### Step by step: speeding up a word counter
+
+The Example section uses a function `TopWords(text, n)` that finds the most frequent words in a long text. Here is how the investigation goes, with the real numbers from that example.
+
+1. **Write a benchmark** that calls `TopWords` on a realistic text (the sentence repeated 2,000 times). Run it with `-benchmem` and ask for profiles:
+
+   ```bash
+   go test -run '^$' -bench . -benchmem -cpuprofile cpu.out -memprofile mem.out
+   ```
+
+   Result: about 1,086,631 ns/op (roughly 1 ms per call), 418,058 B/op and 4,011 allocs/op.
+
+2. **Read the CPU profile** with `go tool pprof -top cpu.out`. The top entries are `strings.makeASCIISet` (18%), `strings.Fields` (15% flat, 26% cum) and `strings.Trim` (11% flat, 34% cum). So trimming punctuation is surprisingly costly: `strings.Trim` rebuilds a lookup table on every single call.
+
+3. **Read the heap profile** with `-sample_index=alloc_space`. `strings.Fields` accounts for 91% of all bytes, because it builds one giant slice holding every word. Next is string building from the 4,000 `ToLower` calls, one per "The".
+
+4. **Change only what the data points at.** Lowercase the whole text once instead of each word, use `strings.FieldsSeq` (which hands out words one by one without building a slice), use `TrimFunc` instead of `Trim`, and give the map and result slice a size up front.
+
+5. **Measure again, six times each, and compare:**
+
+   | Metric | Old | New | benchstat says |
+   | --- | --- | --- | --- |
+   | time per call | 988.2 µs | 978.2 µs | `~` (no real change) |
+   | bytes per call | 408.2 KiB | 123.6 KiB | -69.73% |
+   | allocations per call | 4,011 | 5 | -99.88% |
+
+6. **Interpret honestly.** Allocations almost vanished, which means much less work for the GC in a busy server. But the time per call did not move. Without benchstat you might have announced a speed-up that does not exist. The next step is another CPU profile, not more guessing.
+
+### Which tool for which question
+
+- "Which function is slow?" CPU profile.
+- "Who is using memory, and is it growing?" Heap profile. `inuse_space` shows what is alive now (good for leaks); `alloc_space` shows everything ever requested (good for GC pressure).
+- "Why are there 50,000 goroutines?" Goroutine profile, which groups identical call stacks so a leak stands out.
+- "Where do goroutines wait on locks or channels?" Block and mutex profiles. They are off by default because they add overhead; switch them on only while investigating.
+- "The request is slow but the CPU is idle." The execution tracer. The goroutine is probably waiting on a lock, the network or the GC, and waiting uses no CPU, so a CPU profile cannot see it.
+
+### Profiling a server that is already running
+
+You can profile a live service without stopping it. Adding the import `_ "net/http/pprof"` registers pages under `/debug/pprof/` on Go's default request router. Serve those pages only on a private address like `localhost:6060`, never on the public port, because they expose your code's internals and let anyone trigger expensive profiles. Then point `go tool pprof` at `http://localhost:6060/debug/pprof/profile?seconds=30` while real traffic flows, and it opens a **flame graph**: one bar per function in each call chain, where width means cost. Wide bars from your own code are where to look.
+
+### The memory knobs, briefly
+
+The GC has two settings. **GOGC** (default 100) means "collect when the heap has grown 100% since the last collection"; higher uses more memory and less CPU. **GOMEMLIMIT** sets a soft ceiling, for example 900MiB in a 1 GiB container, so the GC works harder near the limit instead of the container being killed. Reducing allocations usually beats turning these knobs, because less garbage helps both CPU and memory.
+
+### How you will use this
+
+- Before optimising anything, write a benchmark and keep it in the repo afterwards so the win cannot quietly disappear.
+- Run benchmarks with `-count=6` or more and compare with benchstat; trust only differences without `~`.
+- When `runtime.mallocgc` or `growslice` show up high in a profile, look for missing preallocation or per-item string building.
+- When a request is slow but CPU is low, capture a trace (`/debug/pprof/trace?seconds=5`) instead of a CPU profile.
+- When memory grows over hours, take two heap profiles some minutes apart and compare them with `-diff_base`.
 
 ## Core idea
 
@@ -133,14 +206,6 @@ Reducing allocations is usually better than tuning these: less garbage means les
 | `sync.(*Mutex).Lock` in mutex profile | Shorter critical sections, sharding, atomics |
 | `encoding/json` dominant | Avoid reflection in the hottest paths, stream with `Decoder` |
 | One function dominates CPU | Better algorithm or data structure first |
-
-## Explained simply
-
-Imagine your morning commute takes too long. You could guess ("it must be the traffic lights") and spend money on a faster car. Or you could carry a GPS logger for a week. The log shows that 70% of the time is spent queuing at one car park entrance. That log is a **profile**; fixing the car park is the real win.
-
-A **CPU profile** is like checking every 10 milliseconds what you are doing and counting the answers. A **heap profile** is your receipt pile: who bought what, and how much is still in the cupboard. The **execution tracer** is a dashcam: a full timeline showing exactly when you were stuck waiting.
-
-**benchstat** is commuting six times before and six times after a change and checking whether the difference is real or just a lucky day with green lights.
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: memory-management
 order: 10
 level: intermediate
 tags: [os, memory, paging, linux]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://pages.cs.wisc.edu/~remzi/OSTEP/vm-beyondphys.pdf
   - https://pages.cs.wisc.edu/~remzi/OSTEP/vm-beyondphys-policy.pdf
@@ -18,6 +18,86 @@ sources:
 ## TL;DR
 
 With **demand paging** the OS loads a page into RAM only when a process touches it. A touch of a page that is not mapped triggers a **page fault**; the kernel finds or reads the page, maps it, and resumes the instruction. When RAM is full the kernel must pick a **victim** page to evict: that choice is the **page replacement algorithm** (optimal, FIFO, LRU, clock and friends). If the working sets of running programs do not fit in RAM the system **thrashes**, spending its time swapping instead of working; as a last resort Linux's **OOM killer** kills a process.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Programs together usually ask for more memory than the computer has in RAM. A browser, an editor and a database might reserve 20 GB between them on a 16 GB laptop. This works because no program uses all of its memory at once: most of it sits untouched most of the time.
+
+So the operating system plays a trick. It splits memory into fixed-size pieces called **pages** (usually 4 KiB) and keeps in RAM only the pages that are actually being used. The rest stay on disk until someone needs them. Two questions then decide whether the computer feels fast or frozen:
+
+1. What happens when a program touches a page that is not in RAM?
+2. When RAM is full and a new page must come in, which page gets thrown out?
+
+This topic answers both.
+
+### The picture to keep in your head
+
+RAM is a **small desk**. The disk is a **big filing cabinet** down the hall. Each folder is a page.
+
+- You only bring a folder to the desk when you actually need it. That is **demand paging**.
+- Reaching for a folder that is not on the desk forces you to stop and fetch it. That interruption is a **page fault**. The hardware notices the page is missing, hands control to the operating system (the **kernel**), which fetches it and then lets the program retry the exact instruction that failed. The program never notices, except for the delay.
+- Some fetches are quick, because the folder is already in the room, just not on your pile (a **minor fault**, microseconds). Some need a walk to the cabinet, because the page must be read from disk (a **major fault**, milliseconds on a hard disk). And reaching for a folder that does not exist at all is a real error: the program gets a crash signal (**SIGSEGV**, a segmentation fault).
+- Each space on the desk is a **frame**: a slot in RAM that can hold one page.
+- When the desk is full, one folder must go back to make room: the **victim**. The rule for choosing it is the **page replacement algorithm**.
+- A folder you scribbled on (a **dirty** page) must be filed back before you can clear its space. A clean one you can simply drop, because the cabinet already has an identical copy. Pages of program data that have no file behind them go to a special area of the disk called **swap**.
+
+The perfect rule would be: put back the folder you will not need for the longest time. That is called **OPT** (optimal), but it needs to know the future, so it is used only as a yardstick. Real rules guess:
+
+- **FIFO** (first in, first out): put back the folder that arrived earliest, however much you still use it.
+- **LRU** (least recently used): put back the folder you last touched longest ago. It assumes the recent past predicts the near future.
+- **Clock**: every folder has a sticky note the hardware sets when you touch it (the **reference bit**). A pointer sweeps around the desk; a folder with a note gets its note removed and a second chance, and the first folder found with no note goes back. This is a cheap approximation of LRU and the basis of most real systems.
+
+### Step by step: three rules, one sequence
+
+The desk holds 3 folders. The program touches pages in this order (a **reference string**): `1 2 3 1 4 1 2`.
+
+**FIFO** (the list shows oldest first):
+
+| Access | Result | Evicted | Desk |
+| --- | --- | --- | --- |
+| 1 | fault | | 1 |
+| 2 | fault | | 1 2 |
+| 3 | fault | | 1 2 3 |
+| 1 | hit | | 1 2 3 |
+| 4 | fault | 1 (oldest) | 2 3 4 |
+| 1 | fault | 2 | 3 4 1 |
+| 2 | fault | 3 | 4 1 2 |
+
+6 faults. FIFO threw out page 1 even though it had just been used, and paid for it one step later.
+
+**LRU** (the list shows least recently used first):
+
+| Access | Result | Evicted | Desk |
+| --- | --- | --- | --- |
+| 1, 2, 3 | 3 faults | | 1 2 3 |
+| 1 | hit, 1 becomes most recent | | 2 3 1 |
+| 4 | fault | 2 (least recent) | 3 1 4 |
+| 1 | hit | | 3 4 1 |
+| 2 | fault | 3 | 4 1 2 |
+
+5 faults. **OPT** does even better: at the access to 4 it sees that page 3 is never used again, evicts it, and then 1 and 2 are both hits: 4 faults. The first 3 faults are unavoidable for everyone, because the desk starts empty.
+
+You can check these by hand, and the Python on this page computes the same counts for a longer string: FIFO 15, LRU 12, OPT 9.
+
+### A strange result: more desk, more faults
+
+You would expect a bigger desk always to help. For FIFO it does not always. On the string `1 2 3 4 1 2 5 1 2 3 4 5`, FIFO makes 9 faults with 3 frames and 10 faults with 4 frames. This is **Belady's anomaly**. LRU and OPT can never do this: with more frames they always keep a superset of what they kept before.
+
+### When the desk is hopelessly small: thrashing
+
+A program's **working set** is the group of pages it is actively using right now. If the working sets of all running programs fit in RAM, faults are rare and everything is fast. If they do not, every page brought in pushes out a page that is needed again moments later. The machine spends its time moving pages to and from disk and almost none doing work. That is **thrashing**: the disk light stays on and the CPU is mostly waiting. The cures are more RAM or fewer programs running at once.
+
+If memory runs out completely on Linux, the kernel's **OOM killer** (out of memory) picks a process, mostly by how much memory it uses, and kills it outright. In Docker and Kubernetes this shows up as exit code 137.
+
+### How to spot it
+
+- `/usr/bin/time -v` shows "Major" and "Minor" page faults: many minor faults are normal; sustained major faults mean memory pressure.
+- `vmstat 1` with high `si`/`so` (swap in and out) and high `wa` (waiting for I/O) suggests thrashing.
+- `free` showing little "free" memory is fine; look at "available", because the file cache is given back on demand.
+- A container dying with exit code 137 or status `OOMKilled`: it hit its memory limit.
+- In interviews: "implement an LRU cache" is this same eviction idea, built with a hash map and a doubly linked list.
 
 ## Core idea
 
@@ -128,10 +208,6 @@ Linux **overcommits** by default (`vm.overcommit_memory=0`, heuristic): `malloc`
 3. In containers, the cgroup memory limit triggers a cgroup-local OOM kill (exit code 137 in Docker/Kubernetes, `OOMKilled`). Kubernetes ranks pods by QoS class when the node is under pressure.
 
 User-space OOM daemons (`systemd-oomd`, `earlyoom`) act earlier using PSI to avoid the long freeze before the kernel kills something.
-
-## Explained simply
-
-RAM is a small desk, the disk is a big filing cabinet. You only bring a folder to the desk when you need it (demand paging). When the desk is full and you need a new folder, you must put one back in the cabinet: the optimal choice is the folder you will not need for the longest time, but you cannot see the future, so you guess: the oldest-arrived folder (FIFO), the one you used longest ago (LRU), or the one with no sticky note "used recently" (clock). If you are working on so many projects that every folder you pull out is one you need again two minutes later, you spend all day walking to the cabinet and do no work: that is thrashing. When the building is out of space entirely, a manager fires the biggest tenant: the OOM killer.
 
 ## Example
 

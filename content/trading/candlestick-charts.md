@@ -5,7 +5,7 @@ parent: technical-analysis
 order: 10
 level: beginner
 tags: [trading, technical-analysis, candlesticks, charts]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://chartschool.stockcharts.com/table-of-contents/chart-analysis/candlestick-charts/introduction-to-candlesticks
   - https://chartschool.stockcharts.com/table-of-contents/chart-analysis/chart-types/candlestick-charts
@@ -18,6 +18,82 @@ sources:
 ## TL;DR
 
 A **candlestick** is a picture of four prices for one period of time: the **open**, **high**, **low** and **close** (**OHLC**). The thick part, the **body**, spans open to close; the thin lines, the **wicks** (or shadows), reach the high and the low. A candle is usually green (or hollow) when the close is above the open and red (or filled) when it is below. Reading candles is about asking who controlled the period (buyers or sellers), how strongly, and where price was rejected. A candle's meaning depends heavily on its **timeframe** and on where it appears, so never read one in isolation.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A busy stock trades thousands of times a day, each trade at a slightly different price. If you plotted every trade you would get a scribble nobody can read. If you kept only one number per day (say, the last price), you would lose the story: did the price rise steadily, or crash at noon and recover? Did buyers or sellers finish in charge?
+
+A **candlestick chart** solves this by squeezing each period of time (a minute, an hour, a day) into one small drawing that still shows four key prices. You can then scan months of history and still see, period by period, who won the tug of war.
+
+### The picture to keep in your head
+
+Think of each period as one round of a **tug of war** between buyers (pulling the price up) and sellers (pulling it down), and the candle as the referee's sketch of that round.
+
+- Where the rope started is the **open**: the first traded price of the period.
+- The furthest the buyers ever dragged it is the **high**: the highest traded price.
+- The furthest the sellers ever dragged it is the **low**: the lowest traded price.
+- Where the rope was when the whistle blew is the **close**: the last traded price. Together these four are called **OHLC**.
+- The thick rectangle between open and close is the **body**. It shows how far the round actually moved from start to finish.
+- The thin lines above and below the body are the **wicks** (also called **shadows**). They mark ground one side gained and then lost again before the whistle. A long wick means "price went there, but the market rejected it".
+- The candle's colour says who won the round. If the close is above the open, buyers won: the candle is **bullish**, usually green or hollow. If the close is below the open, sellers won: **bearish**, usually red or filled.
+- The number of shares or contracts traded in the period is the **volume**, usually drawn as bars underneath. Think of it as how many people joined the round.
+
+Where the analogy breaks: a candle compares the close with *its own* open, not with yesterday's close. A stock can be up for the day and still draw a red candle (see below).
+
+### Step by step: build one hourly candle by hand
+
+Here are eight hypothetical trades in a stock between 10:00 and 11:00 (prices in ₹):
+
+| Time | 10:00 | 10:08 | 10:15 | 10:22 | 10:31 | 10:40 | 10:51 | 10:59 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Price | 250 | 254 | 258 | 252 | 246 | 249 | 255 | 256 |
+
+1. **Open** = first trade = **₹250**.
+2. **High** = biggest number = **₹258** (10:15).
+3. **Low** = smallest number = **₹246** (10:31).
+4. **Close** = last trade = **₹256**.
+5. Colour: 256 is above 250, so the candle is **bullish** (green).
+6. **Body** = |close minus open| = 256 minus 250 = **₹6**. Draw a rectangle from 250 up to 256.
+7. **Upper wick** = high minus the top of the body = 258 minus 256 = **₹2**.
+8. **Lower wick** = bottom of the body minus low = 250 minus 246 = **₹4**.
+9. **Range** (full height) = high minus low = 258 minus 246 = **₹12**.
+10. **Close location** = (close minus low) / range = (256 minus 246) / 12 = 10 / 12 ≈ **0.83**. On a scale from 0 (closed at the low) to 1 (closed at the high), this close was near the top: buyers finished in control.
+
+The story in one glance: buyers pushed early, sellers took the price down to 246 mid-hour, buyers came back and closed near the top.
+
+### Same trades, two smaller candles
+
+Now draw the same hour as two 30-minute candles:
+
+| Candle | Trades | Open | High | Low | Close | Colour |
+| --- | --- | --- | --- | --- | --- | --- |
+| 10:00 to 10:29 | 250, 254, 258, 252 | 250 | 258 | 250 | 252 | green, body 2 |
+| 10:30 to 10:59 | 246, 249, 255, 256 | 246 | 256 | 246 | 256 | green, body 10 |
+
+Combine them back into one hourly candle with five rules: open = the **first** candle's open (250), high = the **highest** high (258), low = the **lowest** low (246), close = the **last** candle's close (256), volume = the **sum** of volumes. You get exactly the hourly candle from before. This is why a calm-looking daily candle can hide a sharp sell-off you would only see on a 5-minute chart: bigger candles are just smaller ones merged. The period a candle covers is its **timeframe**, and you should always say which one you mean.
+
+### Reading shapes in plain words
+
+- **Long body, tiny wicks**: one side pushed all period and held its gains. A candle with almost no wicks is called a **marubozu**.
+- **Small body, long wicks on both sides** (a **spinning top**): big moves both ways, ended near the start. Indecision.
+- **Open and close almost equal** (a **doji**): nobody won the round. It matters most after a strong move.
+- **Long lower wick, body near the top**: sellers pushed down hard, buyers pushed it back. Lower prices were rejected.
+- **Long upper wick, body near the bottom**: the mirror image. Higher prices were rejected.
+
+### Colour versus "up day"
+
+Suppose a stock closed at ₹100 yesterday. Overnight news makes it open today at ₹106 and it drifts to close at ₹103. It is up 3% on the day, yet the candle is **red**, because 103 is below today's open of 106. The empty space between yesterday's candle and today's (no trades happened between 100 and 106) is a **gap**. Gaps are common on daily stock charts because of overnight news, and rare in markets that trade around the clock, like major currency pairs or crypto.
+
+### How to spot it
+
+- On any chart, find the body first: green means close above open, red means below. Check your platform's colour settings, since they vary.
+- Look at the wicks next: a long one shows where price was tried and rejected.
+- Compute close location on a few candles to turn "looks strong" into a number.
+- Before trusting a single candle, check its timeframe, where it sits (near a level that has held before, or not), and its volume.
+- The candle that is still forming can change completely before its period ends; rules based on closed candles must wait for the close.
+- An **OHLC bar** chart shows the same four prices as a line with small ticks for open and close; it holds identical information, just drawn differently.
 
 ## Core idea
 
@@ -124,19 +200,6 @@ So a bullish daily candle can contain a sharp intraday sell-off that you would o
 ### Bars versus candles
 
 An **OHLC bar** shows exactly the same four prices: a vertical line from low to high, a small tick to the left for the open and one to the right for the close. Candles and bars contain identical information; candles are simply easier to read at a glance because the body is filled and coloured.
-
-## Explained simply
-
-Think of a day at a stall selling mangoes.
-
-- In the morning the first mango sells for ₹100 (**open**).
-- By noon a rush of buyers pushes the price up to ₹120 (**high**).
-- In the afternoon a truck of fresh mangoes arrives and the price drops to ₹95 (**low**).
-- By evening the last mango sells for ₹115 (**close**).
-
-The candle for the day has a green body from ₹100 to ₹115 (buyers won overall), an upper wick to ₹120 (buyers couldn't hold the very top) and a lower wick to ₹95 (sellers briefly took control but were overwhelmed). In one glance you know the day's story: volatile, but the buyers finished ahead.
-
-The wicks are the most interesting part. A long wick means "price went there, but the market rejected it". The body says "this is where the fight actually ended".
 
 ## Example
 

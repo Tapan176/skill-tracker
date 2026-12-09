@@ -5,7 +5,7 @@ parent: null
 order: 70
 level: beginner
 tags: [ml]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://scikit-learn.org/stable/tutorial/basic/tutorial.html
   - https://scikit-learn.org/stable/modules/cross_validation.html
@@ -18,6 +18,77 @@ sources:
 ## TL;DR
 
 **Machine learning (ML)** is getting a computer to learn a rule from examples instead of writing the rule by hand. In **supervised learning** you have inputs (**features**) and known answers (**labels**) and learn to predict the answer for new inputs; in **unsupervised learning** there are no answers and you look for structure such as groups. The central challenge is **generalisation**: doing well on data the model has never seen. You measure it by holding data back (**train / validation / test** splits), comparing against a simple **baseline**, and steering between **underfitting** (too simple) and **overfitting** (memorising noise), which is the **bias-variance trade-off**.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Some rules are easy to write by hand: "if the order total is over 50, shipping is free". Others are not. How do you write a rule that says which emails are spam, or what a house will sell for? You could try listing suspicious words or pricing formulas forever, and you would always be behind.
+
+**Machine learning (ML)** flips the job around. Instead of writing the rule, you collect many examples where you already know the answer, and an algorithm finds a rule that fits them. The catch is that fitting old examples is easy; a program can just memorise them. What you actually need is a rule that works on examples it has **never seen**. Almost every idea in this topic exists to measure that honestly and to avoid fooling yourself.
+
+### The picture to keep in your head
+
+Think of a student preparing for an exam using a book of past questions with answers at the back.
+
+- Each past question is an **example** (one row of data: one email, one house).
+- The facts given in a question are the **features** (the inputs, such as a house's size). All of them together are written **X**.
+- The answer at the back is the **label** or **target**, written **y** (the price, or "spam"/"not spam").
+- The student's way of answering is the **model**: a rule with adjustable numbers called **parameters**. Practising until answers match the back of the book is **training** (or **fitting**).
+- Choices the student makes *before* practising, such as how many hours or which method, are **hyperparameters**.
+- Learning from questions that come with answers is **supervised learning**. If you predict a number it is **regression**; if you predict a category it is **classification**. Being handed a pile of questions with no answers and asked to sort them into groups is **unsupervised learning**.
+- A **mock exam** the student uses to decide how to study is the **validation set**. The **real exam**, sat once at the end, is the **test set**. The practice book is the **training set**.
+- A student who learns one lazy rule ("always answer C") is **underfitting**: bad on practice and on the exam. A student who memorises every answer word for word is **overfitting**: perfect on practice, lost when the exam rewords a question.
+- What a student who never studied would score is the **baseline**. If you barely beat it, studying did not help.
+- Doing well on new questions is **generalisation**, the whole point.
+
+### Step by step: predicting house prices with four houses
+
+Training set, size in m² and price in thousands:
+
+| Size | Price |
+| --- | --- |
+| 50 | 180 |
+| 80 | 245 |
+| 100 | 305 |
+| 120 | 345 |
+
+Validation set (kept hidden while fitting): a 60 m² house that sold for 195 and a 140 m² house that sold for 405. To keep the arithmetic simple, measure error as the average distance between prediction and truth.
+
+1. **Baseline**: always predict the training average, (180 + 245 + 305 + 345) / 4 = 268.75. Training errors: 88.75, 23.75, 36.25, 76.25, average **56.25**. Validation errors: 73.75 and 136.25, average **105**.
+2. **Straight-line model**: the best-fitting line through the training points is about price = 58 + 2.4 × size. Training predictions 178, 250, 298, 346; errors 2, 5, 7, 1, average **3.75**. Validation: 58 + 2.4 × 60 = 202 (error 7) and 58 + 2.4 × 140 = 394 (error 11), average **9**.
+3. **Memoriser**: answer with the price of the most similar training house. On training data it looks up the exact house, so error **0**. Validation: 60 m² is closest to 50 m², predicts 180 (error 15); 140 m² is closest to 120 m², predicts 345 (error 60). Average **37.5**.
+
+| Model | Training error | Validation error |
+| --- | --- | --- |
+| Baseline (always 268.75) | 56.25 | 105 |
+| Straight line | 3.75 | 9 |
+| Memoriser | 0 | 37.5 |
+
+Read the table the way an ML practitioner does. The memoriser has the best training score and is still four times worse than the line on unseen houses: classic overfitting. The line beats the baseline by a wide margin, and its training and validation errors are close, which is what a good fit looks like. Choosing by training error alone would have picked the worst real-world model.
+
+### Why there are three splits, not two
+
+Every time you compare models on the validation set and keep the winner, your choices bend a little toward that particular data. After twenty rounds, the validation score flatters you. So a separate **test set** stays locked away and is used once, at the end, for the number you report. Typical shares are 60 to 80% training, 10 to 20% validation and 10 to 20% test. With little data, **cross-validation** reuses the training data: split it into, say, 5 **folds**, train 5 times, each time validating on a different fold, and average.
+
+How you split matters too. Keep class proportions equal across splits (**stratified**) when one class is rare. Keep all rows of one customer or patient in the same split (**group** split). For anything over time, train on the past and test on the future, or the model gets to peek ahead.
+
+### Bias and variance in plain words
+
+A model's error on new data comes from three sources. **Bias** is being systematically wrong because the model is too simple (the lazy student). **Variance** is being jumpy: retrain on slightly different examples and the answers change a lot (the memoriser). **Irreducible error** is pure noise no model can predict, such as one buyer who simply loved the garden. Making a model more flexible lowers bias but raises variance, so validation error first falls, then rises: a U-shape whose bottom is the model you want. Against overfitting: more data, simpler models, **regularisation** (a penalty on large parameters that keeps the model smooth). Against underfitting: more flexible models and better features.
+
+### The workflow in one pass
+
+Frame the question and pick a success metric, collect and explore data, split **before** any processing that learns from data, build features from training data only, fit a baseline, try models, compare on validation, test once, deploy, and keep monitoring, because real-world data drifts over time.
+
+### How to spot it
+
+- Training score near perfect, validation much worse: overfitting.
+- Both scores poor and close together: underfitting.
+- "95% accurate" with no baseline quoted: check how often the most common class appears; it may be 95%.
+- A test score that keeps improving as you tweak things: the test set is being used as a validation set.
+- Suspiciously good results on a forecasting problem: a random split let the model see the future.
+- Scaling or filling missing values on the full dataset before splitting: information leaked from validation and test into training.
 
 ## Core idea
 
@@ -126,17 +197,6 @@ flowchart TD
 6. **Evaluate and iterate** with validation or cross-validation.
 7. **Test once**, report that number.
 8. **Deploy and monitor**: real-world data changes over time (**data drift**), so performance must be tracked and models retrained. See [[mlops]].
-
-## Explained simply
-
-Think of a student preparing for an exam with a book of past questions.
-
-- **Training**: practising on past questions with the answers at the back.
-- **Underfitting**: the student learns one rule ("the answer is always C") and does badly everywhere.
-- **Overfitting**: the student memorises every past answer word for word. Perfect on the practice book, lost when the real exam rewords a question.
-- **Validation set**: a mock exam the student uses to decide how to study. Taking the same mock exam twenty times makes it less informative each time.
-- **Test set**: the real exam. You only sit it once, and that grade is the one that counts.
-- **Baseline**: what a student who did not study would score by guessing the most common answer. If your score barely beats that, the studying did not work.
 
 ## Example
 

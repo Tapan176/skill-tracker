@@ -19,6 +19,77 @@ sources:
 
 **IPv6** uses 128-bit addresses (about 3.4 x 10^38), so every device can have a globally unique address and NAT becomes unnecessary. Subnets are almost always **/64**. Hosts configure themselves with **SLAAC** using **NDP** (which replaces ARP and broadcast), and every interface usually has several addresses (link-local, global, temporary). IPv4 and IPv6 coexist through **dual stack**, and clients use **Happy Eyeballs** to pick whichever connects first. Firewalls still matter, because end-to-end reachability means hosts are no longer hidden by NAT.
 
+## Explained simply
+
+### The problem, before any jargon
+
+Every device that talks on the internet needs an address so packets can find it. The original scheme, **IPv4**, uses 32-bit addresses written like `203.0.113.7`. That gives about 4.3 billion addresses, which sounded endless in 1981 and ran out in 2011, when the global registry handed out its last free blocks. There are far more phones, laptops, servers and smart plugs than that.
+
+The workaround was **NAT** (network address translation): a whole household or office shares one public address, and the router rewrites packets on the way in and out. It works, but it hides devices behind the router, breaks anything that needs to be contacted directly (calls, games, peer-to-peer), and costs money at carrier scale.
+
+**IPv6** fixes the shortage for good by using 128-bit addresses: about 3.4 x 10^38 of them, enough for every device to have its own public address. Along the way it also changed how devices get their address, how they find neighbours, and what the packet header looks like. The catch is that IPv4 is not going away, so in practice you run both side by side.
+
+### The picture to keep in your head
+
+Think of a phone network.
+
+- IPv4 is a network that ran out of numbers, so an office shares one outside line and staff get extensions. That shared line is **NAT**.
+- IPv6 is a network with numbers so long that every handset gets its own direct line.
+- An IPv6 number has two halves. The first half is the **prefix**, like an area code plus exchange: it says which network (which building, which floor) you are on. Your provider assigns it. The second half is the **interface identifier**, like the extension: it picks out one device on that network.
+- On a normal local network the split is exactly in the middle: 64 bits of prefix, 64 bits for devices. That network is called a **/64** ("slash sixty-four", the number of prefix bits).
+- A new handset plugged in does not wait for an operator to assign a number. The building's switchboard (the **router**) announces "the area code here is 2001:db8:1:1", and the handset invents its own extension, then asks "is anyone already using this?" before keeping it. That self-service process is **SLAAC** (stateless address autoconfiguration), and the "anyone using this?" check is **DAD** (duplicate address detection).
+- The messages handsets and switchboards use to find each other ("who has this number?", "where is the router?") form **NDP**, the Neighbor Discovery Protocol. It replaces IPv4's ARP, and it uses targeted group calls (**multicast**) instead of shouting at everyone (**broadcast**, which IPv6 does not have).
+- Because every handset now has a direct line, anyone could call it. So you keep a receptionist, the **firewall**, who only lets in calls you started or explicitly allowed.
+
+Where the picture breaks: a device usually holds several addresses at once (an internal-only **link-local** one starting `fe80::`, a stable public one, and rotating **temporary** ones for privacy), which phones do not.
+
+### Step by step: reading and getting an address
+
+**Reading an address.** IPv6 addresses are written as eight groups of four **hexadecimal** digits (0 to 9 and a to f), each group being 16 bits.
+
+1. Full form: `2001:0db8:0000:0000:0000:ff00:0042:8329`.
+2. Drop leading zeros inside each group: `0db8` becomes `db8`, `0000` becomes `0`, `0042` becomes `42`. Result: `2001:db8:0:0:0:ff00:42:8329`.
+3. Replace **one** run of all-zero groups with `::`. The three zeros in the middle go: `2001:db8::ff00:42:8329`.
+4. You may only use `::` once. If you used it twice, nobody could tell how many zero groups each one hides.
+
+To expand it back, count the groups you can see (5), so `::` stands for 8 - 5 = 3 zero groups.
+
+**A laptop joining Wi-Fi.** The router serves prefix `2001:db8:1:1::/64`.
+
+| Step | What the laptop does | Result |
+| --- | --- | --- |
+| 1 | Builds a link-local address from `fe80::` plus a 64-bit identifier | `fe80::a1b2:3c4d:5e6f:7081` |
+| 2 | DAD: sends a "who has this?" Neighbor Solicitation, hears nothing | keeps it |
+| 3 | Sends a Router Solicitation to `ff02::2` (all routers on this link) | |
+| 4 | Router replies with a Router Advertisement: prefix `2001:db8:1:1::/64` | |
+| 5 | Joins prefix and identifier | `2001:db8:1:1:a1b2:3c4d:5e6f:7081` |
+| 6 | DAD again, then uses the router's link-local address as its gateway | online |
+
+No DHCP server was needed. (DHCPv6 exists for networks that want central control or to hand out DNS servers, and Android does not use it for addresses, so plan for SLAAC.)
+
+### How big the blocks are
+
+A /64 holds 2^64, about 18.4 quintillion, device addresses. You never "run out" on a LAN and never do IPv4's "subtract 2 for network and broadcast". A provider typically gives a business site a **/48**, which contains 2^16 = 65,536 separate /64 networks, and a home a /56, which contains 256. Subnetting is done on hex-digit boundaries (/48, /52, /56, /60, /64), which keeps the arithmetic easy.
+
+### Living with both: dual stack and Happy Eyeballs
+
+Most networks run **dual stack**: every device has both an IPv4 and an IPv6 address. DNS publishes an **AAAA** record for the IPv6 address next to the familiar A record for IPv4. The risk is a server whose AAAA record exists but whose IPv6 path is broken: clients would hang. So clients use **Happy Eyeballs**: look up both records, try IPv6 first, and if it has not connected within about 250 ms, start IPv4 too and use whichever connects first.
+
+Where IPv4 is gone entirely (many mobile networks), a translator called **NAT64**, together with **DNS64**, lets IPv6-only phones still reach IPv4-only sites.
+
+### One rule that breaks people
+
+IPv6 routers never split packets that are too big. Instead the sender is told "packet too big" through **ICMPv6** messages and resends smaller pieces. Firewalls that block all ICMPv6, copying old IPv4 habits, break connections in confusing ways and also break NDP. Allow the required ICMPv6 types.
+
+### When you will meet this
+
+- `ip -6 addr` or `ipconfig` shows several IPv6 addresses on one interface: link-local, stable and temporary, all normal.
+- A URL with a literal address needs brackets: `http://[2001:db8::1]:8080/`.
+- Code or databases that store IPs as 32-bit integers or validate them with an IPv4 regex break on the first IPv6 visitor.
+- Rate limiting by single address is useless against IPv6, since one user controls a whole /64; limit per /64.
+- A service bound only to `0.0.0.0` is unreachable over IPv6; listen on `::` as well.
+- Slow first connections that then work: broken IPv6 masked by Happy Eyeballs.
+
 ## Core idea
 
 ### Why IPv6
@@ -141,12 +212,6 @@ flowchart TD
 | **Documentation** | `2001:db8::/32` | None | Examples only |
 
 Interfaces typically hold several addresses at once: a link-local, one or more stable global addresses, and rotating **temporary** addresses for outbound privacy. Address **lifetimes** (preferred and valid) let a renumbering fade old prefixes out gracefully.
-
-## Explained simply
-
-IPv4 is a phone system that ran out of numbers, so households share one number and use extensions (NAT). IPv6 is a phone system with so many digits that every device gets its own full number, and your router simply tells every device the "area code" for your house (the prefix) - the device picks the rest of the number itself (SLAAC) and checks nobody else has it (DAD). Because everybody has a real number, anyone could dial you, so you keep a doorman (firewall) who only admits calls you started.
-
-Running both systems at once is dual stack: you carry two phones. Happy Eyeballs is the habit of dialling the new phone first and, if it does not connect within a quarter of a second, dialling the old one too, and then using whichever answers.
 
 ## Example
 
