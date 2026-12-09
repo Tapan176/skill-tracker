@@ -5,7 +5,7 @@ parent: null
 order: 140
 level: intermediate
 tags: [connections, pgbouncer, performance, postgresql]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.pgbouncer.org/config.html
   - https://www.pgbouncer.org/features.html
@@ -18,6 +18,77 @@ sources:
 ## TL;DR
 
 Opening a database connection is slow (TCP, TLS, authentication, a server process or thread) and every open connection costs server memory, so databases only handle hundreds of them well. A **connection pool** keeps a small set of connections open and lends them out to requests. An in-app pool is the default; an external pooler or proxy (PgBouncer, RDS Proxy, ProxySQL) is needed when many app instances or serverless functions would otherwise exhaust the database. Small pools are usually faster than big ones.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Before your code can send a single query to a database, it has to open a **connection**: a long-lived network link between your program and the database server. Opening one is slow. The two machines shake hands over the network, usually set up encryption, check your password, and (in PostgreSQL) the server starts a whole new process just for you. That commonly costs several milliseconds to tens of milliseconds, which is often longer than the query itself.
+
+Keeping connections open is not free either. Each one uses server memory and takes one of a limited number of slots (PostgreSQL allows 100 by default, set by `max_connections`). So a naive app that opens a fresh connection for every web request is slow, and an app that keeps thousands of connections open can knock the database over. Connection pooling exists to get the speed of reusing connections without the cost of having too many.
+
+### The picture to keep in your head
+
+Picture a busy restaurant with a small kitchen.
+
+- The **cooks** are the real database connections. Only a handful fit in the kitchen before they start bumping into each other. This matches a real database: it can only run about as many queries in parallel as it has CPU cores and disk bandwidth.
+- The **customers** are your web requests. There can be hundreds.
+- The **host at the door** is the **connection pool**: a component that keeps a fixed set of open connections and lends one out when a request needs it. When the request is done, the connection goes back to the pool, ready for the next request. Nobody pays the cost of hiring a new cook.
+- If every cook is busy, the next customer waits in a short **queue** at the door instead of crowding into the kitchen.
+
+There are two places to put the host. An **application-side pool** is a library inside your program (for example `pg.Pool` in Node or HikariCP in Java). An **external pooler** or **proxy** (PgBouncer, RDS Proxy, ProxySQL) is a separate small server that sits between many app instances and the database: thousands of cheap client connections come in the front, a few real server connections go out the back. Sharing a few real connections among many clients is called **multiplexing**.
+
+### Step by step: 140 clients, 20 real connections
+
+Take a PgBouncer setup with `default_pool_size = 20` and `max_client_conn = 2000`, sitting in front of a PostgreSQL server.
+
+1. Your app pods open 140 connections to PgBouncer. These are cheap: PgBouncer is not starting a database process for each one.
+2. A request runs `BEGIN`. PgBouncer picks a free real connection from its 20 and attaches it to that client.
+3. The request runs its two `UPDATE` statements and `COMMIT`. The transaction ends.
+4. PgBouncer immediately takes the real connection back and gives it to the next client that starts a transaction. This is **transaction mode**: a client holds a real connection only for the length of one transaction.
+5. Most of the time a client is idle between transactions (waiting on the user, rendering HTML), so it is not holding anything.
+
+The admin view `SHOW POOLS` for this moment might show:
+
+| What | Value | Meaning |
+| --- | --- | --- |
+| `cl_active` | 140 | clients connected to PgBouncer |
+| `cl_waiting` | 0 | clients queued for a real connection |
+| `sv_active` | 12 | real connections running a transaction right now |
+| `sv_idle` | 8 | real connections free in the pool |
+
+140 clients are served by 12 busy connections. If `cl_waiting` stays above 0 for long, clients are queueing: shorten transactions first, then raise the pool a little.
+
+### The three pooling modes in one sentence each
+
+The **mode** decides when the real connection returns to the pool:
+
+- **Session mode**: the client keeps the connection until it disconnects. Safe, but little sharing.
+- **Transaction mode**: the client keeps it for one transaction. High sharing; the usual choice for web apps and serverless.
+- **Statement mode**: the client keeps it for one statement. Multi-statement transactions are not allowed, so it is rarely used.
+
+The catch with transaction mode: anything that "sticks" to a connection between transactions is now unreliable, because your next transaction may land on a different connection. A `SET search_path`, a temporary table, a session-level lock or `LISTEN` may end up affecting some other client. Protocol-level prepared statements had the same problem until PgBouncer 1.21 added `max_prepared_statements`.
+
+### How big should the pool be?
+
+Bigger is not better. Once active queries exceed what the CPU and disks can run at once, extra connections just compete for the same resources and everything gets slower. Two rules of thumb:
+
+- **A starting size**: about `(cores x 2) + disks`. For a 4-core database on SSD that is around 9 to 10.
+- **Little's law**: connections needed = requests per second x time each request holds a connection. At 500 transactions per second holding a connection for 10 ms each, you need 500 x 0.010 = 5 connections on average. If code holds the connection while calling a slow 200 ms external API, the same traffic needs 100 connections. Holding time matters more than pool size.
+
+Also do the multiplication across your fleet. With an application-side pool, total connections = instances x pool size. 12 pods with a pool of 20 each is 240, which already exceeds a database limit of 200.
+
+### Why serverless makes this worse
+
+Serverless functions (AWS Lambda, Vercel functions, Cloud Run) scale by starting many short-lived copies. Each copy opens its own connection, so 500 concurrent copies means 500 connections, and frozen copies can leave connections open that the database still counts. The usual fixes: send them through an external pooler in transaction mode, keep each function's own pool at 1 or 2 connections created outside the request handler, and cap how many copies can run at once.
+
+### How to spot it
+
+- Errors like "too many connections" or "remaining connection slots are reserved" after a deploy or autoscale event.
+- Requests timing out while waiting for a connection, even though database CPU is low (often a leaked connection that was never released, or a transaction left open while calling something slow).
+- Database CPU high with hundreds of active backends and throughput going down as you add more.
+- A connection string pointing at port 6432 or a "pooled" endpoint: that is a pooler, so session tricks like plain `SET` will misbehave.
+- Any serverless app talking to PostgreSQL or MySQL: check what sits between them.
 
 ## Core idea
 
@@ -132,12 +203,6 @@ Mitigations:
 ### Other proxy features
 
 Proxies do more than pool: **failover handling** (clients keep connecting to one endpoint while the primary changes; RDS Proxy cuts failover time notably), **read/write splitting** across replicas (ProxySQL, PgCat, pgpool-II), **query routing and rules** (ProxySQL), **IAM or secrets-based auth** (RDS Proxy), **TLS termination**, **query caching** (Hyperdrive, ProxySQL) and **connection limits per tenant or role**.
-
-## Explained simply
-
-Think of a restaurant kitchen with 8 cooks (database connections that actually run queries). If every customer who walks in could grab a cook for their whole meal, 200 customers would paralyse the kitchen. A host at the door (the pool) keeps a queue: customers wait a moment, each order goes to the next free cook, and the cook returns to the pool immediately after finishing the dish. In transaction mode, the cook is free the moment a dish is done, even if the customer is still sitting at the table. In session mode, the cook stays with the customer until they leave, which wastes cooks on people who are just chatting.
-
-The surprising result: 8 cooks with a good queue serve more dishes per hour than 200 cooks bumping into each other.
 
 ## Example
 

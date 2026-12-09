@@ -5,7 +5,7 @@ parent: backtesting
 order: 10
 level: intermediate
 tags: [trading, backtesting, statistics, python]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.investopedia.com/terms/l/lookaheadbias.asp
   - https://www.investopedia.com/terms/s/survivorshipbias.asp
@@ -17,6 +17,80 @@ sources:
 ## TL;DR
 
 Most impressive backtests are wrong, not because the code crashes but because of quiet biases. **Look-ahead bias** uses information you would not yet have had. **Survivorship bias** tests only the companies that still exist. **Overfitting** and **data snooping** tune rules to past noise by trying many variants. Ignoring **costs and slippage** turns losing strategies into winners, and **regime change** means the past market may not resemble the future. Each has a concrete defence: lag your signals, use point-in-time data, count every variant you tried, charge realistic costs, and test out-of-sample across many periods.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A **backtest** is a simulation: you write down a trading rule ("buy when X happens, sell when Y happens"), run it over old price data, and see how much money it would have made. It is the cheapest way to test an idea, because you can try it on ten years of history in a few seconds without risking a rupee.
+
+The catch is that a backtest is very easy to fool, and it fools you silently. The code runs, the chart goes up and to the right, and nothing warns you that the result is impossible. Most "amazing" backtests are not discoveries. They are small mistakes in how the simulation was built: the rule peeked at tomorrow, the data quietly left out the losers, the costs were forgotten, or you tried so many versions that one looked good by luck. This page is a list of those mistakes and how to catch each one.
+
+### The picture to keep in your head
+
+Imagine a coaching institute that advertises "90% of our students cleared the exam!". Every way that claim can mislead you maps onto a backtest trap.
+
+- They wrote their practice test after seeing the real exam paper. In a backtest that is **look-ahead bias**: the rule uses information that did not exist yet at the moment the decision was made.
+- They only counted students who stayed until the end; the dropouts vanished from the numbers. That is **survivorship bias**: testing only on companies that still exist today, so the ones that went bankrupt or were delisted never appear.
+- They ran 50 batches and advertised only the best one. That is **data snooping** (also called **multiple testing**): trying many rules on the same data and reporting the winner, which is often just the luckiest.
+- Their method was tuned so exactly to last year's paper that it fails when the pattern changes. That is **overfitting**: a rule with many knobs bent to fit the noise of the past.
+- The syllabus changed this year. That is **regime change**: the market itself starts behaving differently (calm becomes volatile, trending becomes choppy, the rules of the exchange change).
+- The advert did not mention the fees. That is ignoring **transaction costs** (brokerage, taxes, the gap between buying and selling prices) and **slippage** (getting a worse price than you expected).
+
+Each claim is "true" about the past, yet tells you almost nothing about what will happen to you.
+
+### Step by step: one missing line of code
+
+The most common bug is look-ahead, and you can see it on five days of made-up returns. The rule is: "be invested on up days". The trouble is that you only know a day was an up day at the close, when the day's return has already happened.
+
+| Day | Return | Signal (1 if the day was up) | Cheating P&L (signal today × return today) | Honest P&L (signal yesterday × return today) |
+| --- | --- | --- | --- | --- |
+| 1 | +1% | 1 | +1% | 0 (no signal yet) |
+| 2 | −2% | 0 | 0 | 1 × −2% = −2% |
+| 3 | +3% | 1 | +3% | 0 |
+| 4 | −1% | 0 | 0 | 1 × −1% = −1% |
+| 5 | +2% | 1 | +2% | 0 |
+| **Sum** | +3% | | **+6%** | **−3%** |
+
+1. Work out the signal for each day from that day's return: up, down, up, down, up gives 1, 0, 1, 0, 1.
+2. The cheating version multiplies each day's signal by the same day's return. It is invested on exactly the up days and out on exactly the down days, so it captures every gain and dodges every loss: +6%, double what the market did.
+3. The honest version can only act on yesterday's signal. You find out day 1 was up at the close, so you are invested on day 2, which falls 2%. Day 3's signal puts you in on day 4, which falls 1%. Result: −3%.
+4. The only difference between the two columns is one line of code that moves the signal forward by one row. In pandas that is `.shift(1)`.
+
+The same trick on 1,000 days of pure random numbers, as the example later on this page shows, produces a return of thousands of percent. Rule of thumb: if a result looks too smooth to be true, look for a missing shift first.
+
+### Why trying many ideas is itself a trap
+
+Give 1,000 people a coin and ask each to flip it ten times. A few will get eight or nine heads. They are not skilled flippers; with 1,000 tries, someone was always going to be lucky. Backtesting works the same way. If you test 1,000 random rules and keep the best one, its past results will look excellent even though none of the rules has any real edge. The test that matters is how it does on data it never saw: the **out-of-sample** period. Lucky winners usually fall apart there.
+
+Two traps hide inside this one:
+
+- **Every peek counts.** If you look at the out-of-sample result, tweak the rule, and look again, that period has become part of your training data. Keep a log of every variant you tried, including the ones you threw away.
+- **A lone spike is suspicious.** If a 37-day average works but 35 and 40 days both fail, you have found noise. A real effect usually gives decent results across a broad range of settings (a **plateau**).
+
+### Why costs decide most strategies
+
+Each trade has costs that a naive backtest leaves out. Take a hypothetical Indian intraday trade: buy and sell Rs 2,00,000 of a stock the same day. Brokerage of Rs 20 per order is Rs 40. Securities Transaction Tax (STT) of 0.025% on the sell side is Rs 50. Exchange fees, stamp duty and GST add roughly Rs 20. Slippage of 0.03% each way on Rs 4,00,000 of buying plus selling is Rs 120. Total: about Rs 230, or 0.115% of the position. (These are illustrative rates; check your broker's current charge sheet.)
+
+So a strategy that earns 0.10% per trade before costs loses money after them. Costs scale with how often you trade (**turnover**), so a slow strategy barely notices them while a strategy that trades several times a day can be wiped out.
+
+### How the defences fit together
+
+Each trap has a matching habit:
+
+1. Lag every signal by one bar and ask at each step "could I have known this, at this time, with this value?" (**point-in-time** thinking).
+2. Use data that includes delisted companies and past index membership.
+3. Charge realistic costs from the very first version of the backtest.
+4. Count the variants you tried and be more sceptical the more there were.
+5. Test on data you held back, and across different market periods, before trusting anything.
+
+### How to spot it
+
+- A Sharpe ratio (return per unit of risk) above about 3 on daily data, or an equity curve with almost no losing stretches: check for look-ahead.
+- A stock-picking rule that looks great on today's list of companies: check for survivorship.
+- Great results in the period you tuned on and poor results afterwards: overfitting or snooping.
+- A high-frequency strategy that is profitable only before costs: cost blindness.
+- A rule that worked for years and then stopped: possible regime change; compare live results against the range the backtest predicted.
 
 ## Core idea
 
@@ -81,18 +155,6 @@ flowchart TD
   F -->|"no"| R["Fragile or regime-dependent"]
   F -->|"yes"| P["Candidate for paper trading"]
 ```
-
-## Explained simply
-
-Imagine a coaching institute advertising "90% of our students cleared the exam!".
-
-- They only counted students who stayed until the end; the ones who dropped out are gone. That is **survivorship bias**.
-- They wrote the practice test after seeing the actual exam paper. That is **look-ahead bias**.
-- They ran 50 different batches and advertised only the best one. That is **data snooping**.
-- Their method was tuned so precisely to last year's paper that it fails when the pattern changes. That is **overfitting** and **regime change**.
-- They did not mention the fees and the cost of the extra year. That is ignoring **costs**.
-
-Each claim is technically "true" about the past, yet tells you almost nothing about what will happen to you.
 
 ## Example
 

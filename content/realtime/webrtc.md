@@ -5,7 +5,7 @@ parent: null
 order: 30
 level: advanced
 tags: [realtime, webrtc, networking, p2p]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.w3.org/TR/webrtc/
   - https://www.rfc-editor.org/rfc/rfc8445
@@ -19,6 +19,68 @@ sources:
 ## TL;DR
 
 **WebRTC** (Web Real-Time Communication) lets browsers and apps exchange audio, video and arbitrary data directly, usually over UDP, with encryption mandatory. Two peers first swap connection details through a **signaling** channel that you build (typically a WebSocket), describing their capabilities in **SDP** (offer/answer) and their reachable network addresses as **ICE candidates**. **STUN** discovers a peer's public address; **TURN** relays traffic when a direct path is impossible. After that, media flows peer to peer with low latency.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Most of the web works through a server in the middle. When you chat on a website, your message goes up to the company's server and back down to your friend. That is fine for text, but painful for live video: every frame makes a round trip through a data centre, which adds delay, and the company pays to carry every byte of every call.
+
+The obvious fix is to send audio and video **directly** from one browser to the other. That turns out to be surprisingly hard, for two reasons. First, the two browsers do not know how to find each other: a laptop at home has no public address that a stranger can call. Second, they need to agree on details (which video formats both understand, which encryption keys to use) before a single frame can flow. **WebRTC** (Web Real-Time Communication) is the set of browser features and network protocols that solves both problems. It lets two browsers or apps exchange audio, video and arbitrary data directly, usually with very low delay, and always encrypted.
+
+### The picture to keep in your head
+
+Two people in different houses want to phone each other directly.
+
+- Each house has a locked gate that only opens for callers the household has already rung. That gate is a **NAT** (network address translator): the box in your home router or mobile network that gives your device a private address (like `192.168.1.20`) and blocks unexpected incoming traffic. A private address means nothing to anyone outside your house.
+- Before they can talk, they pass notes through a mutual friend. That friend is the **signaling server**: a small server you build yourself (usually with a WebSocket) that only forwards short messages. WebRTC deliberately does not specify how signaling works.
+- The first note says "I speak these languages, here is my lock code". That note is an **offer**, written in a text format called **SDP** (Session Description Protocol). It lists the audio and video formats (**codecs**) the sender supports and an encryption fingerprint. The reply note, also SDP, is the **answer**.
+- Each person also asks a stranger on the street "what is my house's address as you see it from outside?". That stranger is a **STUN** server: it simply tells you your public address and port.
+- Every possible way to reach you (your home address, your public address, a relay) is written on a card called an **ICE candidate**. **ICE** (Interactive Connectivity Establishment) is the process that collects these cards, swaps them, and tries pairs until one connects.
+- Both then dial each other at the same moment. Because each side "rang out" first, both gates open. This is **NAT traversal**.
+- If a gate is too strict to open, they both phone a switchboard that patches them through. That switchboard is a **TURN** server: a **relay** that forwards all the media. It almost always works, but you pay for its bandwidth.
+
+Where the analogy breaks: the friend never hears the conversation. Once the call is up, audio and video travel encrypted between the peers (or via TURN, still encrypted), and the signaling server can even go away.
+
+### Step by step: Alice calls Bob
+
+Alice is on home Wi-Fi; Bob is on his office network. The addresses below are examples.
+
+1. **Alice turns on her camera.** Her page calls `getUserMedia`, the browser asks permission, and she gets audio and video **tracks**. She adds them to a new `RTCPeerConnection`, the object that manages the whole call.
+2. **Alice writes the offer.** `createOffer()` produces SDP saying, in effect, "one audio track (Opus), one video track (VP8 or H.264), here is my encryption fingerprint". She stores it as her **local description** and sends it to the signaling server, which forwards it to Bob.
+3. **Bob writes the answer.** He stores Alice's offer as his **remote description**, adds his own camera tracks, creates an answer that picks formats both support, stores it as his local description, and sends it back. Alice stores it as her remote description. Both now know what will be sent; they still do not know how to reach each other.
+4. **Both gather candidates.** Alice's browser finds:
+
+   | Candidate | Type | Address |
+   | --- | --- | --- |
+   | Her Wi-Fi address | `host` | 192.168.1.20:54000 |
+   | Public address learned from STUN | `srflx` (server reflexive) | 203.0.113.7:61000 |
+   | Relay address on the TURN server | `relay` | 198.51.100.5:50000 |
+
+   Each one is sent to Bob through signaling as soon as it is found (this is **trickle ICE**, so the call starts sooner). Bob does the same in reverse.
+5. **ICE checks pairs.** The browsers try Alice-candidate plus Bob-candidate combinations, cheapest first. Host to host fails (they are not on the same network). Public to public succeeds because both NATs allow it after each side sent a packet out. That pair is chosen.
+6. **Encryption handshake.** The peers run **DTLS** (TLS adapted for UDP) over the chosen path and check that the keys match the fingerprints from the SDP. The keys then encrypt the media (**SRTP**).
+7. **Media flows** directly between Alice and Bob. If Bob's office firewall had blocked step 5, the relay pair would have been chosen instead and everything would flow through TURN.
+
+### Why you still need servers for a "peer-to-peer" call
+
+A WebRTC app is never server-free. You need a signaling server to pass offers, answers and candidates (and to check who is allowed in which room). You need a STUN server, which is cheap. And you need a TURN server for the share of users whose networks block direct paths (a frequently quoted ballpark is roughly 10 to 20% of sessions, varying by audience). TURN credentials should be short-lived and generated by your backend, never hard-coded in the page.
+
+### Data channels in one paragraph
+
+The same connection can carry any data, not just media, through an **RTCDataChannel**. You choose its behaviour: reliable and in order (like TCP, good for chat or file transfer), or unreliable (give up after a few retries or a time limit, good for game positions or cursor movements where only the latest value matters). Unreliable channels avoid **head-of-line blocking**, where one lost message holds up all the ones behind it.
+
+### How the call stays healthy
+
+The connection watches packet loss and delay and lowers bitrate, resolution or frame rate when the network struggles. If the network changes (Wi-Fi to mobile), the connection state goes to `disconnected` or `failed`, and an **ICE restart** collects new candidates and finds a new path.
+
+### When you will meet this
+
+- Video or voice calls in a browser, screen sharing, or live tutoring apps.
+- Multiplayer games or collaborative tools that want low-delay data between players.
+- Debugging "the call connects for me but not for some users": almost always missing or misconfigured TURN.
+- Seeing `chrome://webrtc-internals`, candidate types like `srflx` and `relay`, or SDP text in logs.
+- Calls with more than a few people, where direct links between everyone stop scaling and a media server takes over (see [[webrtc-architectures]]).
 
 ## Core idea
 
@@ -144,10 +206,6 @@ Reliable + ordered behaves like TCP; unreliable + unordered behaves like UDP wit
 - **TURN credentials** should be short-lived: generate time-limited username/password pairs from a shared secret (the TURN REST API pattern used by coturn's `use-auth-secret`) on your server, never hard-code static long-lived credentials in client code.
 - **IP leakage**: WebRTC can reveal local and public IPs to the remote peer and to JavaScript; browsers mitigate local IPs with mDNS candidates. Some privacy modes force relay (`iceTransportPolicy: "relay"`).
 - Peer-to-peer is not end-to-end verified by default: DTLS fingerprints in SDP are only as trustworthy as the signaling channel. For true **end-to-end encryption** through an SFU, use **insertable streams / SFrame** ([[webrtc-architectures]]).
-
-## Explained simply
-
-Two people in different houses want to talk directly, but each house has a locked front gate (NAT) that only opens for people the household has already called. First they use a mutual friend (the signaling server) to pass notes: "I speak Opus and VP8, here is my number (offer)". "Great, I speak the same, here is mine (answer)". Each also asks a stranger on the street (STUN), "what is my house's public address as you see it?" and sends that along as well. Then both try phoning each other's numbers at the same moment, which opens both gates. If the gates are too strict, they hire a switchboard (TURN) and both phone it instead, and it patches them through, at the cost of the switchboard's fee.
 
 ## Example
 

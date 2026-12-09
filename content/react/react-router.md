@@ -5,7 +5,7 @@ parent: null
 order: 120
 level: intermediate
 tags: [react, routing, react-router, spa]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://reactrouter.com/home
   - https://reactrouter.com/start/modes
@@ -17,6 +17,78 @@ sources:
 ## TL;DR
 
 A **router** maps URLs to components so a single-page app (SPA) can have pages, back/forward buttons and shareable links without full reloads. React Router (v8 as of December 2026, needing React 19.2.7+ and Node 22.22+) works in three modes: **declarative** (`<BrowserRouter>` and `<Routes>`), **data** (`createBrowserRouter` with `loader`, `action`, `<RouterProvider>`) and **framework** (a Vite plugin with file-based or config routes, SSR, typegen). Nested routes render layouts through `<Outlet>`, and loaders fetch data before the page renders.
+
+## Explained simply
+
+### The problem, before any jargon
+
+On an old-style website, every link click asks the server for a brand new HTML page. The browser throws away the current page, downloads the next one and draws it from scratch. It is simple, but every click flashes the screen and reloads everything.
+
+A **single-page app** (SPA) works differently: the browser loads one HTML page and one bundle of JavaScript once, and from then on JavaScript swaps what you see without asking for a new page. That is fast, but it breaks three things people take for granted: the address bar no longer changes, the back button no longer works, and you cannot share a link to "the user 7 screen" because there is no such URL.
+
+A **router** fixes this. It is the piece of code that keeps the address bar and the screen in agreement: change the URL and the right screen appears; click something and the URL changes to match. React Router is the most common router for React (version 8 as of December 2026).
+
+### The picture to keep in your head
+
+Think of your app as an office building with a receptionist.
+
+- The **URL** is the room you ask for, like `/users/7`.
+- The **route table** is the building directory on the wall: a list that says "path `users` goes to the Users floor, path `users/:id` goes to a specific desk on that floor". Each line in the list is a **route**: a pattern of URL plus the component to show for it.
+- The **receptionist** (the router) reads your request, finds the matching directory entries and walks you there, without you leaving the building (no page reload).
+- The building is **nested**. The lobby (a root **layout**: header and navigation) is the same everywhere. The Users floor has its own layout (a sidebar list). The desk is the innermost part. Each layout leaves a gap called an **`<Outlet>`** where the next level in goes.
+- `:id` in a path is a **dynamic segment**: a blank to fill in. For `/users/7`, `id` is `"7"`, and the component reads it with `useParams()`.
+
+Under the hood, the receptionist uses the browser's **History API**: `history.pushState` changes the address bar without a request to the server, and a `popstate` event fires when the user presses back or forward, so the router can redraw the matching screen.
+
+### Step by step: from `/users/7` to `/users/8` and back
+
+Use this route table:
+
+```text
+/                 -> Layout (nav + Outlet)
+  index           -> Home
+  users           -> Users layout (list + Outlet)
+    index         -> "Pick a user"
+    :id           -> User detail
+  *               -> 404 page
+```
+
+1. You open `/users/7`. The router splits the path into `users` and `7`. `users` matches the Users route; `7` fills `:id`. The rendered tree is Layout, containing Users, containing User detail with `id = "7"`.
+2. You click `<Link to="/users/8">`. A `Link` renders a normal anchor tag, but React Router intercepts the click, so the browser does not ask the server for anything. It calls `pushState` and the address bar now shows `/users/8`.
+3. The router matches again: Layout, Users, User detail with `id = "8"`. Layout and Users are the same as before, so React keeps them on screen untouched. Only the innermost component re-renders with the new `id`.
+4. You press back. The browser fires `popstate` with URL `/users/7`. The router matches and renders `id = "7"` again. Still no server request.
+5. You type `/nonsense` into the address bar. Nothing else matches, so the catch-all `*` route shows the 404 page.
+6. You press refresh on `/users/8`. *This time the browser does ask the server*, for the path `/users/8`. If the server only knows about `/index.html`, it answers "404". The fix is server configuration: return `index.html` for any unknown path (a **fallback**), so the app loads and the router takes over.
+
+| Step | URL | Request to server? | What re-renders |
+| --- | --- | --- | --- |
+| 1 | `/users/7` | yes (first load) | everything |
+| 2 | `/users/8` | no | User detail only |
+| 4 | `/users/7` | no | User detail only |
+| 6 | `/users/8` (refresh) | yes | everything, needs fallback |
+
+### Loading data before the page shows
+
+A naive screen renders first and then starts fetching its data, so users see a spinner. If a child screen then starts its own fetch only after its parent has finished, the waits stack up one after another (a **waterfall**).
+
+React Router's **data mode** lets each route declare a **loader**: a function that fetches what that route needs. When you navigate, the router runs the loaders for every matched route at the same time, waits, and only then renders, handing each component its data through `useLoaderData()`. If the loader throws (for example a 404 from the API), the nearest **error boundary** on that route shows an error message while the parent layouts stay on screen.
+
+An **action** is the write side. A `<Form method="post">` submits to the route's action function, which saves the data and usually returns a `redirect`. After any action, the router re-runs the active loaders (it **revalidates**), so lists on screen pick up the change without hand-written cache code.
+
+### The three modes in one sentence each
+
+- **Declarative**: wrap the app in `<BrowserRouter>` and list `<Route>` elements; routing only, no loaders.
+- **Data**: build the route table with `createBrowserRouter` and render `<RouterProvider>`; adds loaders, actions, forms and pending states.
+- **Framework**: a Vite plugin with route modules in files, adding server rendering, generated types and code splitting (this is what used to be Remix).
+
+### How you will use this
+
+- Every link inside the app should be `<Link>` or `<NavLink>`, not a plain anchor, or you get a full page reload.
+- Read URL pieces with `useParams()` (for `:id`) and `useSearchParams()` (for `?q=...`).
+- Use `useNavigate()` to move after an event, such as after a successful login.
+- Put shared chrome (header, sidebar) in a layout route with an `<Outlet>`.
+- If refreshing a deep link gives a 404 in production, configure the host's "rewrite to index.html".
+- If pages flash a spinner and then load data in an effect, move that fetch into a loader.
 
 ## Core idea
 
@@ -238,10 +310,6 @@ A common pattern: a layout route whose loader (or middleware) checks the session
 | Data loading | loaders/actions | loaders + built-in cache integration | Server Components, fetch |
 | Type safety | Good in framework mode (typegen) | Excellent end to end, including search params | Typed routes option |
 | Rendering | SPA, SSR, SSG | SPA, SSR (TanStack Start) | SSR/SSG/RSC |
-
-## Explained simply
-
-A router is a receptionist at a hotel. The URL is the room number you ask for. In an old website, every request sends you to a different building. With an SPA, you stay in the same building and the receptionist rearranges the furniture to look like the room you asked for, and updates your key card (the address bar) so you can come back to it later. Nested routes are rooms inside rooms: the building lobby (root layout) stays, the department floor (users layout) stays, and only the final desk (user detail) changes. A **loader** is the receptionist fetching your files before you enter the room, so you never walk into an empty office; an **action** is you handing in a signed form and the receptionist refreshing everything on your desk afterward.
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: mongodb
 order: 10
 level: advanced
 tags: [mongodb, aggregation, replication, sharding]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.mongodb.com/docs/manual/core/aggregation-pipeline/
   - https://www.mongodb.com/docs/manual/replication/
@@ -18,6 +18,93 @@ sources:
 ## TL;DR
 
 The **aggregation pipeline** transforms documents through ordered **stages** (`$match`, `$group`, `$lookup`, ...). A **replica set** keeps copies of the data on several nodes with automatic failover via elections, and **write/read concerns** tune the durability and visibility you get. **Sharding** splits a collection across replica sets using a **shard key**; choosing that key (cardinality, frequency, monotonicity) is the highest-stakes decision.
+
+## Explained simply
+
+### The problem, before any jargon
+
+MongoDB stores **documents**: JSON-like records such as `{ _id: 1, status: "paid", country: "DE", total: 50 }`, kept in groups called **collections**. Once an app has millions of them, three questions come up that simple "find this document" queries cannot answer:
+
+1. **"Give me totals, not rows."** Revenue per country, average basket size, top customers. You need to filter, group and sum inside the database instead of downloading everything.
+2. **"What happens when the server dies?"** One machine is one failure away from downtime or lost data. You want copies on other machines and an automatic switch-over.
+3. **"What happens when one machine is not big enough?"** At some size, the data or the write rate exceeds what any single server can handle. You need to split the data across machines.
+
+MongoDB's answers are, in order, the **aggregation pipeline**, the **replica set** and **sharding**.
+
+### The picture to keep in your head
+
+Picture a company's paperwork office.
+
+- **Aggregation pipeline = an assembly line of desks.** A stack of order forms enters at the first desk. Each desk does one job and passes its output to the next: one throws away unpaid orders, one sorts the rest into piles by country, one adds up each pile. Each desk is a **stage**, written with a `$` name such as `$match` (filter), `$group` (pile up and total), `$sort` and `$limit`.
+- **Replica set = one scribe and two copyists.** Only the scribe, the **primary**, writes new entries. The copyists, called **secondaries**, copy every entry from the scribe's running log of changes, the **oplog**. If the scribe vanishes, the remaining people vote a new scribe.
+- **Sharding = splitting the archive into volumes on different shelves.** Each shelf is a **shard** (and each shard is itself a replica set, so it has its own scribe and copyists). A **shard key**, such as customer id, decides which shelf a document belongs on. A receptionist called **mongos** looks at your request and sends you to the right shelf.
+
+The analogy breaks in one place: in real MongoDB the "copying" happens within milliseconds, but it is never instant, and that small gap is the source of most replica set surprises.
+
+### Step by step: a tiny pipeline by hand
+
+Take five orders:
+
+| _id | status | country | total |
+| --- | --- | --- | --- |
+| 1 | paid | DE | 50 |
+| 2 | paid | US | 120 |
+| 3 | pending | US | 300 |
+| 4 | paid | US | 80 |
+| 5 | paid | DE | 40 |
+
+And this pipeline: "top country by paid revenue".
+
+```javascript
+db.orders.aggregate([
+  { $match: { status: "paid" } },
+  { $group: { _id: "$country", revenue: { $sum: "$total" }, orders: { $sum: 1 } } },
+  { $sort: { revenue: -1 } },
+  { $limit: 1 }
+]);
+```
+
+1. **`$match`** keeps documents where `status` is `"paid"`. Order 3 is dropped. Four documents move on: 1, 2, 4, 5.
+2. **`$group`** makes one output document per distinct `country`. For each it runs **accumulators**: `$sum: "$total"` adds the totals, `$sum: 1` counts documents.
+   - US: 120 + 80 = 200, from 2 orders.
+   - DE: 50 + 40 = 90, from 2 orders.
+   Output: `{ _id: "US", revenue: 200, orders: 2 }` and `{ _id: "DE", revenue: 90, orders: 2 }`.
+3. **`$sort: { revenue: -1 }`** orders them by revenue, largest first (`-1` means descending): US, then DE.
+4. **`$limit: 1`** keeps the first. Result: `{ _id: "US", revenue: 200, orders: 2 }`.
+
+Notice that the filter ran first. If `$match` had come after `$group`, the pending 300 would already be inside US's total. Order matters for correctness and for speed: a `$match` or `$sort` at the very start can use an **index** (a sorted lookup structure, like a book's index), while one placed later works on documents already in memory. Other stages you will meet: `$project` (reshape fields), `$unwind` (one document per array element) and `$lookup` (pull in matching documents from another collection, like a SQL join).
+
+### How a replica set survives a failure
+
+Members send each other a small "I am alive" message, a **heartbeat**, every 2 seconds. If the secondaries hear nothing from the primary for 10 seconds (the default **election timeout**), one of them asks for votes. It needs a **majority**: more than half of the voting members.
+
+- With 3 voting members, majority is 2. Lose one machine, the other two still make 2, so a new primary is elected.
+- With 2 voting members, majority is still 2. Lose one, and the survivor cannot win, so nobody accepts writes.
+
+That is why replica sets use an odd number of voters: 3, 5 or 7.
+
+### Two settings that decide what "saved" means
+
+A **write concern** is how many members must confirm a write before the app is told "success". With `w: 1`, only the primary confirms. If it crashes before the copyists caught up, a secondary without that write becomes primary, and when the old primary returns, its unique write is **rolled back** (thrown away). With `w: "majority"`, a majority must have the write, so whichever member wins the next election already has it. Since MongoDB 5.0, majority is the default in most setups.
+
+A **read concern** is the matching rule for reads: `local` returns whatever that member has right now (possibly later rolled back), `majority` returns only data a majority holds. Separately, **read preference** chooses which member answers: reading from secondaries spreads load but may return slightly old data, because of **replication lag**.
+
+### How sharding decides where data goes
+
+The cluster cuts the range of shard key values into pieces called **chunks** and spreads chunks across shards; a background **balancer** moves chunks to keep shards even. Two common strategies:
+
+- **Ranged**: neighbouring key values stay together. Good for range queries, but if the key always increases (a timestamp or MongoDB's default `ObjectId`), every new insert lands in the newest chunk on one shard, a **hot shard**.
+- **Hashed**: the key is scrambled first, so consecutive inserts scatter evenly, but a range query must ask every shard.
+
+A good shard key has many distinct values (**cardinality**: `country`, with about 200 values, caps you at about 200 chunks), no single dominant value, and appears in your common queries. A query that includes the shard key goes to one shard (**targeted**); one that does not is sent to every shard and merged (**scatter-gather**), which gets slower as you add shards.
+
+### When you will meet this
+
+- A slow analytics query: check that `$match` comes first and that `explain()` shows an index being used.
+- A write that "succeeded" and then disappeared after a failover: it was written with `w: 1`.
+- A two-node replica set that goes read-only when one node dies: no majority.
+- One shard at 100% CPU while others idle: a monotonic ranged shard key.
+- Queries that slow down every time you add a shard: they lack the shard key and are scatter-gather.
 
 ## Core idea
 
@@ -152,14 +239,6 @@ Strategies:
 | **Zoned** | Tag shard ranges to specific shards or regions | Data locality, residency rules, tiering | Operational complexity | Geo-pinning, hot/cold tiers |
 
 Unique indexes on a sharded collection must include the shard key as a prefix.
-
-## Explained simply
-
-Aggregation is an assembly line: raw orders enter, each station filters, reshapes or totals them, and a summary leaves. The order of stations matters; throw away what you do not need first.
-
-A replica set is a team where one person (primary) takes all the notes and the others copy them. If the note-taker disappears, the rest vote and a new one is chosen, but only if more than half of the team is still there to vote. "Majority write concern" means you only consider a note safe when more than half the team has copied it.
-
-Sharding is splitting a huge phone book into volumes by surname ranges (ranged), or by a hash so volumes fill evenly (hashed). The shard key decides which volume you open; if you ask without the surname you must check every volume.
 
 ## Example
 

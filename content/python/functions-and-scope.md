@@ -5,7 +5,7 @@ parent: null
 order: 20
 level: beginner
 tags: [python]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://docs.python.org/3/tutorial/controlflow.html#defining-functions
   - https://docs.python.org/3/reference/compound_stmts.html#function-definitions
@@ -18,6 +18,133 @@ sources:
 ## TL;DR
 
 A **function** is a named, reusable block of code that takes **arguments** and returns a value (or `None`). Python offers flexible ways to pass arguments: by position, by keyword, with defaults, and with `*args`/`**kwargs` to collect extras. When code uses a name, Python looks it up in four **scopes** in order: Local, Enclosing, Global, Built-in (**LEGB**). Functions are ordinary objects, so you can store them, pass them to other functions and return them; an inner function that remembers variables from its outer function is a **closure**.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Suppose you need to compute a rectangle's area in ten places in your program. You could copy the same two lines ten times, but then a bug fix means ten edits, and you will miss one. A **function** solves this: you write the steps once, give them a name, and run them by name whenever you need them, handing in different values each time.
+
+As soon as functions exist, a second question appears. Inside a function you use names like `width` or `total`. Which `total` do you mean: the one inside this function, one in the function around it, or one at the top of the file? Python needs a fixed rule for "where do I look up a name", and that rule is **scope**. Most confusing errors beginners hit with functions (`UnboundLocalError`, a list that keeps growing between calls) come from not knowing two or three of these rules.
+
+### The picture to keep in your head
+
+Think of a function as a **recipe card with blanks**: "Bake a *flavour* cake for *minutes* minutes (if not told, 30)."
+
+- The blanks written on the card are **parameters** (`flavour`, `minutes`).
+- The actual things you fill in when you cook are **arguments** (`"lemon"`, `40`).
+- "If not told, 30" is a **default value**.
+- Filling blanks in the order they appear is passing **positional arguments**. Filling them by name ("minutes is 40") is passing **keyword arguments**.
+- A blank like "any other toppings" that accepts as many items as you like is `*args` (collected into a tuple). "Any other labelled instructions" is `**kwargs` (collected into a dict).
+- What the recipe hands back when you are done is the **return value**. If the card never says "hand back", you get `None`.
+
+Now scope. Each time you cook, you get a fresh private worktop, the **local scope**. When the recipe mentions an ingredient, you look for it in this order, stopping at the first hit:
+
+1. **L**ocal: your own worktop (names assigned in this function, including parameters).
+2. **E**nclosing: the worktop of the recipe you are nested inside, if any.
+3. **G**lobal: the shared kitchen shelf (names at the top level of the module).
+4. **B**uilt-in: the supplies Python always has, like `len` and `print`.
+
+That search order is called **LEGB**. If nothing matches, you get `NameError`.
+
+One rule breaks the "just search" picture: if the recipe *puts* something on your worktop anywhere (an assignment), Python decides before cooking starts that this name is local for the whole recipe. It will never look on the shelf for it, even on lines before the assignment.
+
+### Step by step: tracing a call
+
+```python
+rate = 0.2
+
+def price_with_tax(price, discount=0):
+    net = price - discount
+    return net * (1 + rate)
+
+print(price_with_tax(50))
+print(price_with_tax(50, discount=10))
+```
+
+Walk through the first call:
+
+1. `def` runs once and creates a function object named `price_with_tax`. The default `0` is computed now, once.
+2. `price_with_tax(50)` creates a fresh local scope with `price = 50` and `discount = 0` (the default).
+3. `net = price - discount` assigns `net = 50` locally.
+4. `rate` is not local and there is no enclosing function, so Python finds it in global scope: `0.2`.
+5. `50 * 1.2` gives `60.0`, which is returned. The local scope is thrown away.
+
+The second call fills `discount` by keyword: `net = 40`, result `48.0`. Output:
+
+```text
+60.0
+48.0
+```
+
+Now break it on purpose:
+
+```python
+count = 0
+def bump():
+    count += 1     # UnboundLocalError
+```
+
+Because `count += 1` assigns to `count`, the whole function treats `count` as local. The read on the right side looks only at the empty local worktop and fails. The fix is to declare `global count` (or better, take a value in and return a new one). For a variable in an *enclosing function* rather than the module, the keyword is `nonlocal`.
+
+### Defaults are made once
+
+A default value is created when `def` runs, not each call. With a number that is harmless. With a list it is a trap:
+
+```python
+def add(item, bucket=[]):
+    bucket.append(item)
+    return bucket
+
+print(add(1))
+print(add(2))
+```
+
+| Call | `bucket` is | After append |
+| --- | --- | --- |
+| `add(1)` | the one shared default list `[]` | `[1]` |
+| `add(2)` | the same list, now `[1]` | `[1, 2]` |
+
+Output: `[1]` then `[1, 2]`. The fix is `bucket=None` and `if bucket is None: bucket = []` inside the function, so each call gets a new list.
+
+### What happens to what you pass in
+
+Python hands the function the very same object you passed (this is called passing **by object reference**). If the function changes that object in place, for example `lst.append(4)`, the caller sees the change. If it points its own name at something new, `lst = []`, the caller's list is untouched.
+
+### Functions are values, and closures remember
+
+In Python a function is an ordinary object (**first-class**). You can store it in a list, pass it to another function (`sorted(words, key=len)`, note no brackets after `len`), or return it from a function. A tiny unnamed function written on one line is a **lambda**: `lambda x: x * 2`.
+
+When an inner function is returned, it keeps access to the variables of the function that created it. That is a **closure**: picture the inner function packing the outer variables it needs into a backpack.
+
+```python
+def make_counter():
+    count = 0
+    def step():
+        nonlocal count
+        count += 1
+        return count
+    return step
+
+c = make_counter()
+print(c(), c(), c())   # 1 2 3
+```
+
+`make_counter` has finished, yet `count` lives on inside `c`'s backpack. One catch: the backpack holds the *variable*, not a snapshot of its value, so lambdas made in a loop all see the loop variable's final value unless you freeze it with `lambda i=i: i`.
+
+### Parameter markers in one line each
+
+- `*` alone in a signature: everything after it must be passed by keyword (**keyword-only**), good for flags like `reverse=True`.
+- `/` in a signature: everything before it must be passed by position (**positional-only**).
+- `*` and `**` at a *call*: unpack a list into positional arguments, or a dict into keyword arguments.
+
+### How to spot it
+
+- `UnboundLocalError` means you assigned to a name somewhere in the function that you also read from outside.
+- A list or dict that "remembers" earlier calls usually means a mutable default.
+- `TypeError: 'NoneType' object ...` far from the function often means a missing `return`.
+- `TypeError: ... takes 2 positional arguments but 3 were given` often means you hit a keyword-only parameter.
+- Callbacks, `key=` functions, decorators and factories are all first-class functions and closures at work.
 
 ## Core idea
 
@@ -138,14 +265,6 @@ sequenceDiagram
 ```
 
 Closures power decorators (see [[decorators]]), callbacks and factories. One gotcha: closures capture **variables, not values**. Lambdas created in a loop all see the loop variable's final value unless you bind it as a default argument (`lambda i=i: i`).
-
-## Explained simply
-
-A function is a recipe card with blanks: "Bake *flavour* cake for *minutes* minutes (default 30)". Calling it fills in the blanks. Positional arguments fill blanks in order; keyword arguments fill them by name; defaults fill any blank you skip. `*args` is a "and any other toppings" basket; `**kwargs` is a "plus any special instructions, labelled" envelope.
-
-Scope is like looking for your keys. First you check your own pockets (local). Then the room you are in (enclosing function). Then the whole house (global module). Finally the shared neighbourhood lost-and-found (built-ins). You stop at the first place you find them.
-
-A closure is a backpack. When an inner function is handed out, it packs the outer variables it needs into a backpack and carries them wherever it goes, even after the outer function has finished.
 
 ## Example
 

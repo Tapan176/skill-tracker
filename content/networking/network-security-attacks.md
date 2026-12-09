@@ -5,7 +5,7 @@ parent: null
 order: 140
 level: intermediate
 tags: [networking, security, ddos, mitm]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.cloudflare.com/learning/ddos/what-is-a-ddos-attack/
   - https://www.rfc-editor.org/rfc/rfc4987
@@ -18,6 +18,75 @@ sources:
 ## TL;DR
 
 Most network attacks exploit trust that the protocols never verified: ARP and DNS accept unauthenticated answers, IP source addresses can be forged, TCP keeps state per half-open connection, and BGP believes route announcements. Attacks fall into three families: **denial of service** (exhaust a resource), **interception and impersonation** (man-in-the-middle, spoofing) and **reconnaissance** (scanning, sniffing). Defences are layered: encryption and authentication (TLS, DNSSEC, mTLS), filtering (firewalls, ingress filtering), rate limiting, and absorbing capacity (CDNs, scrubbing).
+
+## Explained simply
+
+### The problem, before any jargon
+
+The protocols that run the internet were designed in the 1970s and 1980s for a small network of people who trusted each other. Many of them accept what they are told without checking. A computer on your Wi-Fi can announce "I am the router" and others will believe it. A packet can claim to come from any address it likes. A server will politely hold a seat open for anyone who knocks.
+
+Almost every classic network attack is a way of abusing one of those unchecked promises. Once you see which promise is being abused, the defence is usually obvious: check identities, seal the contents, or limit how much anyone can ask for.
+
+The attacks fall into three families, matching three things you want from a network:
+
+- **Availability** (it works when you need it): attacked by **denial of service**, which floods or exhausts something until real users cannot get in.
+- **Confidentiality and integrity** (nobody reads or changes your data): attacked by **interception and impersonation**, where the attacker gets in the middle of a conversation or pretends to be someone else.
+- **Reconnaissance**: attackers first look around, scanning for open doors and listening to traffic.
+
+### The picture to keep in your head
+
+Picture a town with one post office.
+
+- **A flood** is a crowd blocking the doors so real customers cannot enter. Many people sent by one organiser, often from hijacked devices (a **botnet**), is a **DDoS**, a distributed denial of service.
+- **A SYN flood** is people who knock, hear the receptionist say "come in, I have reserved a seat for you", then never come in. Every reserved seat stays empty until it times out, and soon there are no seats left for real visitors.
+- **Amplification** is writing a one-line postcard to a thousand shops, signed with a victim's name and address, asking each for its full catalogue. The victim's letterbox is buried. Faking the sender's address is **IP spoofing**.
+- **ARP spoofing** is someone walking around the office saying "I'm the new mailroom, hand me your letters". Nobody checks ID, so people do, and the impostor reads everything before passing it on. That position, between two parties who think they are talking directly, is a **man-in-the-middle** (MITM).
+- **DNS spoofing** is quietly changing the town phone book so that the entry for "Bank" rings the scammer's number. **DNS** is the system that turns names like `example.com` into numeric addresses.
+- **BGP hijacking** is a rogue postal depot announcing "all mail for Elm Street comes through me". **BGP** is how big networks tell each other which addresses they can reach.
+- **Port scanning** is walking down the street trying every door handle to see which open. **Sniffing** is reading postcards because they are not in envelopes.
+
+The antidotes map onto the same picture: check IDs (**authentication**), seal envelopes (**encryption**, usually **TLS**), a bouncer who counts the crowd (**rate limiting**), and many wide doors spread around the world (a **CDN**, content delivery network, that absorbs floods).
+
+### Step by step: a SYN flood against a tiny server
+
+A TCP connection starts with a three-step handshake: the client sends **SYN** ("can we talk?"), the server replies **SYN-ACK** ("yes, I've reserved a slot"), and the client sends **ACK** ("great"). Between steps 2 and 3, the server keeps a half-open entry in its **SYN queue**.
+
+Imagine a toy server whose SYN queue holds 4 entries, and each half-open entry is kept for 30 seconds.
+
+| Time | Event | Queue used | Result |
+| --- | --- | --- | --- |
+| 0 s | Attacker sends SYN from fake address A | 1 of 4 | SYN-ACK goes to A, who never answers |
+| 0 s | Fake SYNs from B, C, D | 4 of 4 | Queue full |
+| 1 s | Real user sends SYN | 4 of 4 | Dropped: no room |
+| 30 s | The four fake entries time out | 0 of 4 | Seats free for a moment |
+| 30 s | Attacker sends 4 more fake SYNs | 4 of 4 | Full again |
+| 31 s | Real user retries | 4 of 4 | Dropped again |
+
+The attacker spends almost nothing (a few tiny packets every half minute), yet the server is unreachable. Real servers hold thousands of entries, so attackers send thousands of packets per second, but the shape is identical.
+
+The fix is **SYN cookies**. Instead of reserving a seat, the server writes the connection details into the number it sends back in the SYN-ACK and stores nothing. Only when a real client returns that number in its ACK does the server create the connection. Fake SYNs now cost the server no memory at all. On Linux this is the setting `net.ipv4.tcp_syncookies=1`.
+
+### Step by step: amplification arithmetic
+
+The attacker sends a 60-byte DNS query with the victim's address forged as the sender, to many open DNS servers. Each server replies with 3,000 bytes, to the victim.
+
+1. **Amplification factor** = response size / request size = 3,000 / 60 = 50.
+2. The attacker sends 100 Mbit/s of queries.
+3. The victim receives 100 × 50 = 5,000 Mbit/s, which is 5 Gbit/s.
+
+Two things make this possible: networks that let forged source addresses out (the fix is **ingress filtering**, known as BCP 38), and servers left open to answer anyone. Old NTP servers and exposed memcached servers have far larger factors than DNS.
+
+### Why encryption beats most interception
+
+A man-in-the-middle can only see and change what is readable. With **TLS** (the "S" in HTTPS) and a certificate the client actually checks, an impostor cannot prove it is your bank and cannot alter the encrypted data without being detected. Interception then mostly succeeds when people click through certificate warnings, when code turns verification off, or when the first request goes over plain HTTP and is downgraded (**SSL stripping**, prevented by **HSTS**, which tells browsers never to use plain HTTP for that site).
+
+### How to spot it
+
+- Many connections stuck in the half-open state (`ss -tan state syn-recv` shows thousands): likely a SYN flood.
+- Two different IP addresses mapped to the same hardware (MAC) address in `ip neigh show`, especially the gateway's: likely ARP spoofing.
+- A DNS server of yours that answers queries from outside your network: it can be used as an amplifier.
+- Sudden traffic from many sources to one expensive endpoint such as search or login: an application-layer flood.
+- Browser certificate warnings on a network you do not control: assume someone is in the middle, and do not click through.
 
 ## Core idea
 
@@ -135,10 +204,6 @@ In a **man-in-the-middle** attack the attacker sits between two parties, reading
 | BGP hijack | L3 control plane | A BGP speaker | Trust in announcements | RPKI/ROV, filtering |
 | SSL stripping | L7 | On-path position | Users start on HTTP | HSTS, HTTPS redirect with preload |
 | Port scan / sniffing | L4 / any | Network access | Exposed services, plaintext | Default-deny, encryption |
-
-## Explained simply
-
-Think of a town with a post office. A **flood** is a crowd filling the doors so nobody else can get in. A **SYN flood** is people who knock, hear "who's there", and run away before answering, while the receptionist keeps a seat reserved for each of them. **Amplification** is shouting in a stranger's name at a thousand shops that each reply with a long catalogue to that stranger. **ARP spoofing** is someone telling everyone at the office "I'm the new mailroom, give me your mail" and since nobody checks IDs, people comply. **DNS spoofing** is replacing a phone book entry so "Bank" dials the scammer. The antidotes are checking IDs (authentication), sealing envelopes (encryption), bouncers who count the crowd (rate limiting), and many wide doors with security at each (CDN).
 
 ## Example
 

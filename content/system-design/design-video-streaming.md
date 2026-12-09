@@ -5,7 +5,7 @@ parent: case-studies
 order: 60
 level: advanced
 tags: [system-design, case-study, video, cdn]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://datatracker.ietf.org/doc/html/rfc8216
   - https://dashif.org/guidelines/
@@ -18,6 +18,59 @@ sources:
 ## TL;DR
 
 A video platform has two halves. The **write path** ingests an upload, then runs a **transcoding pipeline** that converts it into many resolutions and bitrates, cut into small **segments** with a **manifest** (HLS or DASH). The **read path** serves those segments from a **CDN**, while the player picks a quality per segment based on measured bandwidth (**adaptive bitrate streaming, ABR**). Storage is cheap and huge (blob store), egress bandwidth is the dominant cost, and the whole pipeline is asynchronous and queue-driven.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A phone on a train with a weak signal and a 4K television on fast home fiber both press play on the same video. If you send both one big file, the phone stalls every few seconds and the TV gets a blurry picture. If you send everyone the highest quality, most people wait forever. And if millions of people watch at once from one set of servers, the network pipe out of your data center melts.
+
+So a streaming platform has two jobs. First, when a video is uploaded, prepare it: convert it into many versions of different sizes and cut each into short pieces. Second, when people watch, deliver those pieces from servers close to them and let each viewer's player choose, piece by piece, the best version their connection can handle right now. Designing YouTube or Netflix in an interview means explaining both jobs and the numbers that drive them.
+
+### The picture to keep in your head
+
+Think of a film distribution company with factories, depots and delivery trucks.
+
+- **The factory** is the **transcoding pipeline**. It takes the uploaded film (the original) and makes copies in several sizes, from small 240p up to 4K. Converting video from one compressed format into another is **transcoding**, and the set of sizes with their data rates is the **bitrate ladder** (for example 360p at 700 kbps, 480p at 1.2 Mbps, 720p at 2.5 Mbps, 1080p at 5 Mbps).
+- **Slicing**: every copy is cut into short pieces of 2 to 10 seconds called **segments**. A small text file, the **manifest**, lists which sizes exist and where each segment lives. The two common manifest formats are **HLS** (Apple, `.m3u8` files) and **DASH** (an open standard, `.mpd` files).
+- **The depots** are the **CDN** (content delivery network): many caching servers spread around the world, close to viewers. Popular segments sit in a nearby depot, so most requests never reach your own servers.
+- **The delivery truck** is the **player** on the viewer's device. It orders one segment at a time and, after each delivery, checks how fast it arrived. It picks the next segment's size from that. This is **adaptive bitrate streaming (ABR)**. The decision happens in the player, not on the server.
+- The player also keeps a **buffer**: a few seconds of video downloaded ahead of what is on screen. If the buffer runs dry, the picture freezes (a **rebuffer**).
+
+### Step by step: a player choosing segments
+
+Take 4-second segments and the ladder above. The player's rule: choose the highest version whose bitrate is at most 80% of the last measured speed (the 20% is a safety margin). The first segment starts low on purpose, so the video starts fast.
+
+1. **Segment 1**: no measurement yet, so 360p (0.7 Mbps). Size: 0.7 x 4 = 2.8 megabits. The network gives 7 Mbps, so it arrives in 2.8 / 7 = 0.4 s. Playback starts with 4 s in the buffer.
+2. **Segment 2**: measured 7 Mbps, 80% is 5.6, so 1080p (5 Mbps) fits. Size 20 megabits, download 20 / 7 = 2.86 s. During that time 2.86 s of video played, then 4 s arrived: buffer 4 - 2.86 + 4 = 5.14 s.
+3. **Segment 3**: still 1080p, because the last measurement was 7 Mbps. But the train enters a tunnel and the network drops to 3 Mbps. Download takes 20 / 3 = 6.67 s, longer than the 5.14 s in the buffer, so the picture freezes for about 1.5 s.
+4. **Segment 4**: measured 3 Mbps, 80% is 2.4, so 480p (1.2 Mbps). Size 4.8 megabits, 1.6 s to download. Buffer grows back to 6.4 s.
+
+| Segment | Last speed | Choice | Download | Buffer after | Freeze |
+| --- | --- | --- | --- | --- | --- |
+| 1 | none | 360p | 0.4 s | 4.0 s | no |
+| 2 | 7 Mbps | 1080p | 2.86 s | 5.14 s | no |
+| 3 | 7 Mbps | 1080p | 6.67 s | 4.0 s | about 1.5 s |
+| 4 | 3 Mbps | 480p | 1.6 s | 6.4 s | no |
+
+Step 3 shows why real players do not rely on speed alone: they also watch the buffer, dropping quality fast when the buffer is low and climbing slowly when it is healthy. Each segment starts with a full picture (a **keyframe**), which is what makes switching size at every segment boundary possible.
+
+### Why the factory works in parallel
+
+Encoding a two-hour film into six sizes on one machine takes hours. The trick is to split the film into chunks (say 1,000) at points where a new full picture starts, give each chunk to a separate worker, encode them all at once, then stitch the results together. Hours become minutes. A **job queue** holds the work; if one worker dies, only its chunk is retried. Codecs matter here too: a **codec** is the compression method (H.264 plays everywhere; newer HEVC, VP9 and AV1 need fewer bits for the same quality but are slower to encode).
+
+### Why the numbers point to a CDN
+
+Using the topic's illustrative numbers: 50 million daily viewers watching 45 minutes each means about 50M x 45 / 1,440 = 1.6 million people watching at any moment on average, and roughly 4.7 million at a 3x peak. At 3 Mbps each, the peak is about 14 terabits per second. No single data center can push that. Segments never change once made, so they are perfect for caching at the edge, and your own servers only handle the small stuff: video titles, login and signed links. Metadata for 100 million videos at 1 KB each is just 100 GB; the video bytes are the real problem, and bandwidth out (egress) is the biggest cost.
+
+### How you will use this
+
+- In an interview, split the design into the upload and processing path and the watch path, and keep video bytes away from application servers.
+- Upload big files in resumable chunks straight to object storage, then trigger processing through a queue.
+- Mention the bitrate ladder, segments plus manifest, HLS for Apple devices and DASH elsewhere, and that the player decides quality.
+- Put a CDN in front, with long cache times for segments and short ones for live manifests.
+- For premium content, say segments are encrypted and the player gets a key from a license server (DRM).
+- For live streaming, say segments are produced in real time and latency ranges from 15 to 30 s for standard HLS down to 2 to 5 s for low-latency variants.
 
 ## Core idea
 
@@ -188,10 +241,6 @@ Live adds an **ingest** step (RTMP or SRT from the broadcaster, or WebRTC/WHIP),
 - Replicate or erasure-code stored data across zones; keep the original source forever (re-encode with newer codecs later).
 - **Cost levers**: encode less popular videos with a cheaper ladder first and upgrade ("encode on demand") when views grow; tiered storage (hot, infrequent access, archive); better codecs reduce egress.
 - Observability: per-stage latency, queue depth, encode failures, player telemetry (rebuffer rate by CDN/ISP/device).
-
-## Explained simply
-
-Imagine a TV station that must serve both people with a tiny black-and-white set and people with giant 4K screens, over roads that are sometimes clear and sometimes jammed. Instead of one huge film reel, the station copies each film into many versions (small, medium, large) and cuts each version into 4-second pieces. It places boxes full of popular pieces at local depots (CDN). Each viewer's player is like a truck driver: after each delivery, it checks how long the trip took and orders the next piece in the largest version that will arrive in time. If the road is jammed, it orders smaller pieces; when traffic clears, it goes back to big ones. The factory (transcoder) cuts a film into 1,000 clips and hires 1,000 workers so it is finished in minutes.
 
 ## Example
 

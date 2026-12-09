@@ -5,7 +5,7 @@ parent: null
 order: 70
 level: intermediate
 tags: [messaging, comparison, architecture, kafka]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.rabbitmq.com/docs
   - https://kafka.apache.org/documentation/
@@ -18,6 +18,66 @@ sources:
 ## TL;DR
 
 There is no best broker, only the best fit for your workload. Ask four questions: do you need a **queue** (work is consumed once and removed) or a **log** (events are kept and replayed)? How much throughput and how many independent consumers? What routing and ordering do you need? Who will run it? Roughly: SQS/SNS when you are on AWS and want zero operations; RabbitMQ for flexible routing and task queues; Kafka for high-throughput event streams and replay; NATS JetStream for lightweight low-latency messaging; Redis Streams when you already run Redis and the load is modest; Pulsar for multi-tenant geo-replicated streaming.
+
+## Explained simply
+
+### The problem, before any jargon
+
+When one part of a system needs to tell another part something ("a photo was uploaded, please resize it", "order 7 was paid"), the simplest approach is a direct call. That breaks down quickly: if the receiver is slow or down, the sender waits or fails, and if five services care about the same news, the sender has to call all five. A **message broker** is a piece of software that sits in the middle. Senders (**producers**) hand messages to it, and receivers (**consumers**) collect them when they are ready. Nobody waits on anybody, and new receivers can be added without touching the sender.
+
+The hard part is that there are a dozen popular brokers (RabbitMQ, Amazon SQS, Kafka, NATS, Redis Streams, Pulsar and more), each designed for a different job. Picking by popularity is how teams end up hand-building features one broker would have given them for free, or running a cluster they cannot operate. This page gives you the questions that pick the right one.
+
+### The picture to keep in your head
+
+Almost every broker is built on one of two ideas: a to-do tray or a diary.
+
+- A **queue** is a to-do tray. Someone drops in a task, the next free worker takes it, and once the worker says "done" (an **acknowledgement**, or ack) the task is thrown away. Several workers share one tray and each task goes to only one of them (**competing consumers**). The broker does the bookkeeping, which is why this is called "smart broker, dumb consumer".
+- A **log** is a diary. Every event is written on the next line, in order, and stays there for a set time (the **retention** period) whether or not anyone has read it. Each reader keeps its own bookmark (an **offset**), so many readers can read the same diary independently, and a new reader can start from page one. Going back to reread old pages is called **replay**. The reader does the bookkeeping: "dumb broker, smart consumer".
+
+Now the brokers, in the same picture:
+
+- **Amazon SQS** is a tray that someone else maintains for you: no servers, pay per request. **SNS** is a photocopier that drops copies into several trays.
+- **RabbitMQ** is a tray with a clever sorting desk in front (**exchanges**) that routes each task to the right tray by rules, and supports priorities and delays.
+- **Kafka** is a huge, fast diary split into parallel volumes (**partitions**) with many readers.
+- **NATS** is a shouting hall: very fast messages to whoever is listening right now. **JetStream** adds an optional notebook so messages are kept.
+- **Redis Streams** is a notebook on the desk you already own, if you already run Redis.
+- **Pulsar** is a diary system where the front desk (brokers) and the archive (storage) are separate departments that can grow independently.
+
+The analogy breaks at the edges: several brokers now do both. RabbitMQ has a log type called streams, and Pulsar and JetStream can behave like queues.
+
+### Step by step: choosing for a real shop
+
+A shop publishes order events. Here is what it needs and how each requirement narrows the field.
+
+1. **"Four services (billing, shipping, analytics, search) must each see every order."** Four independent readers of the same events: that is a diary, not a tray. With a queue, the first worker to take a message removes it for everyone else.
+2. **"A new service added next month must read the last 7 days."** That is replay. SQS is out: once a message is consumed it is gone. SNS fanning out to four SQS queues would give each service a copy, but still no history for a newcomer. Shortlist: Kafka, Kinesis (Amazon's managed log), JetStream, Pulsar.
+3. **"Peak 5,000 events per second."** Modest. Every log on the shortlist handles it, so throughput does not decide anything here.
+4. **"Events for the same order must arrive in order."** Logs keep order within a partition. If each event is sent with the order ID as its **key**, all events for order 7 go to the same partition and stay in sequence. Kafka partitions, Kinesis shards and JetStream streams all support this.
+5. **"No dedicated platform engineer, and we run on AWS."** Running your own Kafka cluster means upgrades, capacity planning and being on call. So pick a managed option: Amazon MSK (managed Kafka) or Kinesis. Kinesis fits a team built around Lambda; MSK fits a team that wants Kafka tooling.
+6. **Decision:** MSK, 6 partitions per topic keyed by `order_id`, retention 7 days.
+
+Notice that the decision came from how the data is read and who runs it, not from benchmark numbers.
+
+### The questions in plain words
+
+- **Replay or not?** If processed work can be forgotten (send this email, resize this image), a queue is simpler. If you need history, a log.
+- **How much traffic?** Hundreds of messages a second: almost anything works. Hundreds of thousands to millions a second, durably: Kafka-class systems. Responses in well under a millisecond: NATS.
+- **How clever must routing be?** Wildcard topics, priorities, per-message expiry, delayed delivery: RabbitMQ is strongest. Plain "send to everyone subscribed to this topic": SNS, Kafka, NATS.
+- **What must stay in order?** Ordering across everything is rare and expensive. Ordering per key (per customer, per order) is what most systems actually need.
+- **Who runs it?** A managed service costs more per message but needs no people. Self-run Kafka or Pulsar needs a team.
+- **What already exists?** Old code that speaks JMS or AMQP (standard messaging protocols) can move to Amazon MQ without a rewrite. If Redis is already deployed and the load is small, Redis Streams costs nothing extra to adopt.
+
+### Why many systems end up with two
+
+A log and a queue solve different problems, so mature systems often run both: a log as the backbone that records business events, and a queue for background jobs. Keep your message formats independent of the broker, and keep broker code behind a thin layer, so a later switch changes one component rather than the whole application.
+
+### How you will use this
+
+- Background jobs with retries and delays: a queue (SQS on AWS, otherwise RabbitMQ).
+- Events many teams consume, or data you may need to reprocess after a bug: a log (Kafka or a managed equivalent).
+- Fast request-reply between microservices: NATS.
+- Devices sending telemetry: an MQTT broker at the edge, bridged into a log.
+- Before you commit: benchmark with your own message size and durability settings, because vendor throughput numbers use favourable settings.
 
 ## Core idea
 
@@ -122,10 +182,6 @@ flowchart TD
 ### Cost of switching and hybrid setups
 
 Most mature systems use more than one broker: a log for the event backbone and a queue for task work, or SNS to SQS fan-out for AWS-native consumers and Kafka for analytics. Hide the broker behind a thin interface and keep message contracts (schemas, event names) independent of the transport, so moving later is a consumer change, not a rewrite.
-
-## Explained simply
-
-Think of delivery companies. A **queue** is a to-do tray: someone drops a task in, the next free worker takes it, and once done it disappears. A **log** is a diary: every event is written down in order and stays for a while, so anyone can read from any page, and new readers can start from the beginning. SQS is a tray someone else maintains. RabbitMQ is a tray with a clever sorting desk (exchanges). Kafka is a huge, fast diary with many readers. NATS is a shouting hall with an optional notebook. Redis Streams is a notebook on the desk you already own. Pulsar is a diary system where storage and reception are separate departments. Pick by how you will read the information, not by popularity.
 
 ## Example
 

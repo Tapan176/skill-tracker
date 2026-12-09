@@ -19,6 +19,78 @@ sources:
 
 **TCP (Transmission Control Protocol)** turns the unreliable, packet-based IP network into a **reliable, ordered, bidirectional byte stream** between two processes. It does this with a **three-way handshake**, **sequence numbers** and **acknowledgements**, **retransmission** of lost data, a **receive window** for flow control, and (covered in [[tcp-congestion-control]]) congestion control. Connections follow a state machine, and the closing side's **TIME_WAIT** state and options like **Nagle's algorithm** and **keepalive** show up constantly in production incidents and interviews.
 
+## Explained simply
+
+### The problem, before any jargon
+
+The internet underneath your programs is sloppy. It moves data in small chunks called **packets**, and each packet travels on its own. Some get lost, some arrive twice, some arrive in the wrong order, and nothing tells the sender which. If you sent a web page that way, the browser might get paragraph three before paragraph one, or never get paragraph two at all.
+
+Most programs do not want to deal with that. They want to write bytes into one end of a pipe and have exactly those bytes, in exactly that order, come out the other end. **TCP (Transmission Control Protocol)** is the layer that builds that pipe on top of the sloppy packet network. It runs inside the operating system (the **kernel**), so every program on the machine gets it for free.
+
+### The picture to keep in your head
+
+Imagine two people dictating a long letter over a crackly phone line.
+
+- Before dictating, they check that both can hear each other: "Can you hear me?", "Yes, can you hear me?", "Yes." That three-step check is the **three-way handshake**, made of messages called **SYN**, **SYN-ACK** and **ACK**.
+- The speaker numbers every *letter* (character) of the dictation, not every sentence. Those numbers are **sequence numbers**. TCP counts bytes.
+- Every so often the listener says "I have everything up to character 1499, give me 1500 next." That is an **acknowledgement (ACK)**. It is **cumulative**: one ACK covers everything before it.
+- If the speaker hears no confirmation for a while, they repeat the missing part. That is **retransmission**, and the waiting period is the **retransmission timeout (RTO)**.
+- The listener also says how much room is left on their notepad: "I can take 64,000 more characters." That is the **receive window**, and respecting it is **flow control**. It stops a fast speaker from overwhelming a slow writer.
+- At the end, each person separately says "I'm done talking" (**FIN**) and the other confirms (**ACK**). The person who hung up first stays on the line a little longer in case their last "got it" was lost. That waiting period is **TIME_WAIT**.
+
+Each chunk of dictation, with its number and the bookkeeping attached, is a **segment**: a TCP header plus some data, carried inside one IP packet.
+
+Where the analogy breaks: the listener does not hear "sentences". TCP keeps no record of where one of your messages ends and the next begins. It is a **byte stream**, so your program must mark message boundaries itself.
+
+### Step by step: one lost segment
+
+A sender has 1,500 bytes to send and chops them into three segments of 500 bytes. The first byte is numbered 1000.
+
+| Step | Sender does | Network | Receiver has | Receiver replies |
+| --- | --- | --- | --- | --- |
+| 1 | Sends seq=1000, 500 bytes | Delivered | bytes 1000 to 1499 | ack=1500 |
+| 2 | Sends seq=1500, 500 bytes | **Lost** | still up to 1499 | nothing for this one |
+| 3 | Sends seq=2000, 500 bytes | Delivered | 1000 to 1499, plus a gap, plus 2000 to 2499 | ack=1500 again, "and I also hold 2000 to 2500" |
+| 4 | Sees ack=1500 repeated | | | |
+| 5 | Resends seq=1500 | Delivered | 1000 to 2499, no gap | ack=2500 |
+
+Things to notice:
+
+1. In step 3 the receiver cannot say "ack=2500" because byte 1500 is missing. A cumulative ACK can only point at the first hole, so it repeats 1500. That repeat is a **duplicate ACK**.
+2. The extra note "I also hold 2000 to 2500" is **SACK (selective acknowledgement)**. It lets the sender resend only the hole, not everything after it.
+3. After three duplicate ACKs, real TCP resends immediately instead of waiting for the timer. This is **fast retransmit**. If no ACKs come back at all, the RTO timer fires instead, and that timer doubles on each retry.
+4. The program reading on the receiver side never saw the gap. It got bytes 1000 to 2499 in order, just slightly later. That delay is called **head-of-line blocking**: one missing piece holds up everything behind it.
+
+### Why the window limits speed
+
+The sender may only have as many unacknowledged bytes "in flight" as the receiver's window allows, then it must wait for ACKs. So a single connection can move at most one window per round trip (**RTT**, the time for a message to go and an ACK to come back). With a 64 KB window and a 100 ms RTT, that is about 655,360 bytes per second, roughly 5.2 Mbit/s, even on a fast link. The **window scale** option, agreed during the handshake, allows much bigger windows so long-distance connections can go fast.
+
+Separately, the sender also slows down when the *network* looks overloaded. That is **congestion control**, a different topic; flow control protects the receiver, congestion control protects the network.
+
+### Connection states you will see in tools
+
+The kernel tracks each connection in a named **state**. Three matter most in practice:
+
+- **ESTABLISHED**: handshake done, data flowing.
+- **CLOSE_WAIT**: the other side said FIN, but *your* program has not closed its socket yet. Lots of these means your code forgot to call `close()`.
+- **TIME_WAIT**: your side closed first and is waiting (60 seconds on Linux) before the connection's address pair can be reused. Thousands of these is usually normal on a busy client.
+
+A connection is identified by four values, the **4-tuple**: source IP, source port, destination IP, destination port. TIME_WAIT blocks that exact 4-tuple, which is why a client opening very many short connections to one server can run out of source ports.
+
+### Two small settings with big effects
+
+- **Nagle's algorithm** holds back tiny writes until earlier data is acknowledged, to avoid sending 40 bytes of headers for 1 byte of data. Combined with the receiver's habit of delaying ACKs, it can add 40 to 200 ms of waiting. Latency-sensitive programs turn it off with `TCP_NODELAY`.
+- **Keepalive** sends a probe over an idle connection to check the other side is still there. It is off by default, and on Linux the default first probe comes after 2 hours, which is far too slow behind cloud load balancers.
+
+### When you will meet this
+
+- A protocol bug where one `send()` arrives as two `recv()` calls: TCP is a byte stream, so frame your messages.
+- `ss` or `netstat` output full of CLOSE_WAIT (an application leak) or TIME_WAIT (usually fine).
+- Random 40 ms delays on small request-response traffic: Nagle plus delayed ACK.
+- Long-distance transfers that are slow on a fast link: window divided by RTT.
+- Idle connections that die silently behind a NAT or load balancer: keepalive or heartbeats.
+- Interview questions about the handshake, retransmission and TIME_WAIT.
+
 ## Core idea
 
 ### What TCP promises (and what it does not)
@@ -187,10 +259,6 @@ TCP runs several **timers**:
 | **Keepalive** | Test an idle peer | 2 hours by default on Linux, configurable |
 | **TIME_WAIT (2 x MSL)** | Absorb stray segments, resend final ACK | 60 s on Linux |
 | **Connection establishment** | Give up on SYN retries | About 127 s with default retries on Linux |
-
-## Explained simply
-
-TCP is a careful phone conversation on a bad line. First, a greeting that proves both can hear: "Hello?" - "Hello, I hear you" - "Great, I hear you too" (the three-way handshake). Each sentence is numbered. After every few sentences the listener says "I have everything up to number 1499" (ACK). If the speaker does not hear that in time, or the listener repeats "still waiting for 1500", the speaker repeats the missing sentence (retransmission). The listener tells the speaker "my notepad has room for 64 more words, slow down" (flow control window). To end, one person says "I am finished talking" (FIN), the other says "Understood" (ACK) and later says "I'm finished too". The first person stays on the line for a minute afterwards just in case their last "Understood" got lost (TIME_WAIT).
 
 ## Example
 

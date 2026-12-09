@@ -5,7 +5,7 @@ parent: rag
 order: 30
 level: advanced
 tags: [ai-engineering, rag, retrieval, reranking, evaluation]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.anthropic.com/news/contextual-retrieval
   - https://platform.claude.com/docs/en/build-with-claude/embeddings
@@ -17,6 +17,84 @@ sources:
 ## TL;DR
 
 A basic RAG pipeline (split, embed, take the top 5) works on demos and fails on real data. Reliable retrieval comes from a chain of improvements: **chunk** along natural boundaries, add **context** to each chunk before indexing (**contextual retrieval**), search with **keyword and vector** methods together, **rerank** a wide candidate list down to a few, **rewrite** unclear queries, and **measure** everything with **recall@k** on a test set. If your whole corpus fits in the context window, skip all of it and use long context with caching.
+
+## Explained simply
+
+### The problem, before any jargon
+
+**RAG** (retrieval-augmented generation) means: before a language model answers a question, a search step finds a few relevant passages from your own documents and pastes them into the prompt. The model then answers from those passages instead of from memory.
+
+The simplest version cuts every document into equal pieces, turns each piece into a list of numbers that captures its meaning, and fetches the 5 pieces whose numbers are closest to the question's. It looks great in a demo. On real company documents it quietly fails: the piece that holds the answer says "the limit is 150" without saying limit of what, or the user typed an error code that a meaning-based search treats as noise, or the right piece came 9th when only the top 5 were sent. The model then answers confidently from the wrong text.
+
+Advanced RAG is the set of fixes for these failures, plus the habit of measuring whether each fix helps.
+
+### The picture to keep in your head
+
+Think of a librarian who helps you answer one question by handing you a few index cards.
+
+- **Chunking** is how the books were cut into cards. A **chunk** is one card: the unit the search can return. Cut mid-sentence and the card is useless. Cut at chapter headings and each card makes sense on its own.
+- **Contextual retrieval** is writing a note in the corner of every card: "from the 2026 travel policy, hotels section, Europe". A small model writes this 50 to 100 token note for each chunk before anything is indexed.
+- **Hybrid search** means the library has two catalogues. One is by meaning (**vector search**, which finds "forgot my password" when the card says "reset a forgotten password"). The other is by exact words (**BM25**, a classic keyword-scoring formula that finds "ERR-4021" exactly). You search both and merge the results.
+- **Reranking** is spreading the 50 to 100 merged cards on the desk and actually reading each one next to the question, then keeping the best 3 to 10. A **reranker** is the model that does this careful reading. It is accurate but slow, so it only sees a short list.
+- **Query rewriting** is the librarian asking "you mean the 2026 policy, for Germany?" before searching, because "what about for Germany?" does not look like any card.
+- **Recall@k** is the scorecard: on a list of test questions with known right cards, how often was a right card among the top k returned?
+
+Where the analogy breaks: a real librarian understands everything. Each search component here is narrow, which is exactly why you stack several of them.
+
+### Step by step: merging two catalogues for one question
+
+Question: "I get error ERR-4021 when I log in, what do I do?" Five chunks in the index:
+
+- A: "ERR-4021 means the account is locked; call the helpdesk."
+- B: "If you cannot log in, use the self-service page to reset a forgotten password."
+- C: "Troubleshooting login problems: check caps lock, then..."
+- D: "Error codes ERR-4000 to ERR-4020 are listed below."
+- E: "How to set up two-factor authentication."
+
+1. **BM25** scores exact word matches. "ERR-4021" appears only in A, "error" also appears in D, and "log in" appears in B. Its ranking: A, D, B. C and E share no exact words with the question, so BM25 does not return them.
+2. **Vector search** matches meaning. "Problems when I log in" is closest to C, then A, B, E. Its ranking: C, A, B, E.
+3. Merge with **reciprocal rank fusion (RRF)**. Each list gives a chunk 1 / (60 + rank) points, and points add up. The 60 is a constant that stops the top rank from dominating.
+
+| Chunk | BM25 rank | Vector rank | RRF score |
+| --- | --- | --- | --- |
+| A | 1 (0.0164) | 2 (0.0161) | 0.0325 |
+| B | 3 (0.0159) | 3 (0.0159) | 0.0317 |
+| C | none | 1 (0.0164) | 0.0164 |
+| D | 2 (0.0161) | none | 0.0161 |
+| E | none | 4 (0.0156) | 0.0156 |
+
+4. A wins because both catalogues liked it. C, the vector search's favourite, drops to third because the keyword side never found it. Notice that RRF only uses positions, never raw scores, so you never have to make BM25 scores and vector similarities comparable.
+5. A reranker now reads the question with each of the top candidates and confirms A ("account is locked, call the helpdesk") is the direct answer.
+6. A goes into the prompt, and the model answers correctly.
+
+With vector search alone, C would have been first and A second. Fine here, but with 10,000 chunks the exact error code could easily slip below the top 5.
+
+### Why context on each chunk matters
+
+A chunk like "The limit is 150 EUR per night" is unfindable for "hotel budget in Europe": the words "hotel" and "Europe" sit in a heading three paragraphs away. Prepending "This chunk is from ACME's 2026 travel policy, hotels section, Europe" fixes both catalogues at once, because the note is added before embedding and before BM25 indexing. Anthropic reported that top-20 retrieval failures fell from 5.7 percent to 2.9 percent with contextual embeddings plus contextual BM25, and to 1.9 percent with reranking added. Writing a note means re-reading the whole document for each chunk, so **prompt caching** (reusing an already-processed document prefix at a lower price) keeps the indexing bill small.
+
+### Measuring before fixing
+
+Every fix above can also make things worse, so you build a **retrieval test set**: 50 to 200 real questions, each labelled with the chunk that contains the answer. Then:
+
+- **Recall@50 or @100** checks the first stage: did the right chunk at least make the wide net?
+- **Recall@5 or precision@5** (the share of the top 5 that are relevant) checks the reranked short list.
+- Separately check generation: if you hand the model the perfect chunk, is its answer right?
+
+If recall is low, the problem is retrieval and no prompt change will help. If recall is high and answers are still wrong, look at the prompt and the model.
+
+### When to skip all of this
+
+If the whole knowledge base fits in the model's context window (current Claude models accept up to 1M tokens), you can paste everything in once, cache it, and skip chunking and indexes. You keep RAG when the corpus is far larger, or when different users may only see different documents.
+
+### When you will meet this
+
+- Answers cite the wrong section or say "I could not find this" when the document clearly has it: check recall@k first.
+- Users search with SKUs, error codes or function names: add BM25 next to vector search.
+- Chunks read like fragments ("as above, the limit is..."): split on headings and add contextual notes.
+- The right chunk is retrieved but ranked 8th: add a reranker over 50 to 150 candidates.
+- Chat follow-ups like "and for Germany?" retrieve nothing useful: rewrite them into standalone questions.
+- The corpus is a few hundred thousand tokens: compare long context with caching against RAG on the same test questions.
 
 ## Core idea
 
@@ -109,18 +187,6 @@ A large context window is an alternative to retrieval. Anthropic's guidance has 
 | Accuracy risk | Context rot on very long inputs (see [[tokens-context-windows]]) | Missed retrieval |
 
 Hybrids work too: use RAG to pick the best 50 to 100 documents and give them to the model **whole**, or let an agent search iteratively (see [[agents]]). Decide with an eval: run the same questions both ways and compare accuracy and cost.
-
-## Explained simply
-
-Think of a librarian helping you write a report.
-
-- **Chunking** is how the librarian cut books into index cards. Cut mid-sentence and a card is useless; cut at chapter headings and each card makes sense.
-- **Contextual retrieval** is writing on each card, in the corner, which book and chapter it came from.
-- **Hybrid search** is using two catalogues: one by topic, one by exact words.
-- **Reranking** is spreading 50 cards on the desk and reading them properly to pick the best five.
-- **Query rewriting** is asking, "Do you mean the 2026 policy for Germany?" before searching.
-- **Recall@k** is the scorecard: of 100 test questions, in how many did the right card make the pile?
-- **Long context** is skipping the catalogue when the library is one small shelf, and laying every book on the desk.
 
 ## Example
 

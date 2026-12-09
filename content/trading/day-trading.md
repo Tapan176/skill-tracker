@@ -5,7 +5,7 @@ parent: trading-strategies
 order: 20
 level: intermediate
 tags: [trading, day-trading, intraday, vwap, pdt-rule]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.finra.org/rules-guidance/notices/26-10
   - https://www.schwab.com/learn/story/sec-approves-scrapping-25000-day-trader-minimum
@@ -18,6 +18,67 @@ sources:
 ## TL;DR
 
 **Day trading** means every position is opened and closed in the same trading session, so you never hold overnight. Popular setups trade the **opening range** (the first 5 to 30 minutes) and **VWAP** (the volume-weighted average price). The upside is no overnight **gap risk**; the downsides are high costs from frequent trading, lots of noise, and the temptation of **intraday leverage**. Regulators' data is sobering: SEBI found 7 in 10 individual intraday equity traders lost money in FY23. In the US, the old $25,000 **pattern day trader** rule is being replaced by an intraday margin framework from 4 June 2026.
+
+## Explained simply
+
+### The problem, before any jargon
+
+When you own a stock overnight, anything can happen while the market is shut: a company reports bad results at 8 pm, a foreign market crashes, a government announces a new tax. The next morning the stock can open far below where it closed, and your stop-loss order cannot help, because the price simply jumps past it. This jump is called a **gap**, and the risk of it is **gap risk**.
+
+**Day trading** removes that risk with one strict rule: every position you open today is closed today. At the end of the session you hold nothing, which traders call being **flat**. The price you pay for that safety is that you now have to make money from small moves within a few hours, many times a month, against professionals and computer programs who are trying to do the same thing.
+
+### The picture to keep in your head
+
+Think of a market stall that must be emptied and locked every evening.
+
+- You buy goods in the morning and must sell them by evening. Nothing stays on the shelves overnight, so a night-time burglary (news after the close) can never hit you. That is the **no overnight risk** benefit.
+- Every time stock moves in or out you pay a delivery fee: brokerage, taxes and exchange charges. These are **trading costs**, and a day trader pays them far more often than an investor.
+- Most people walking past are just browsing. Most small price wiggles during the day are random **noise**, not a sign of anything.
+- The first half hour is the morning rush when the doors open: overnight orders arrive all at once, prices swing wildly, and the high and low of that period form the **opening range**.
+- Behind the counter you keep a running "average price paid today", weighted by how much was traded at each price. That is **VWAP** (volume-weighted average price). Big institutions measure their own buying against it, so it works like the day's fair price.
+- The shop owner next door offers to lend you goods worth five times your cash for the day. That is **intraday leverage**. In India it is capped at **5x** on equity cash (you must put up at least 20% of the position). It also multiplies every loss by five.
+
+Where the analogy breaks: a shopkeeper usually makes a small profit on each sale. A day trader loses on many trades and only makes money if the winners are bigger than the losers plus costs.
+
+### Step by step: one opening range breakout
+
+A hypothetical NSE stock, 5-minute bars, account ₹5,00,000. The rule: risk 0.5% of the account (₹2,500) per trade.
+
+1. **09:15 to 09:30: watch, do not trade.** Over the first three bars the highest price is 1,015 and the lowest is 1,003. That is the opening range: high 1,015, low 1,003.
+2. **Work out VWAP as you go.** For each bar, typical price = (high + low + close) / 3. The first bar has high 1,012, low 1,003, close 1,010, so typical price = 1,008.33. With one bar, VWAP is just that number. As more bars arrive, VWAP is the running total of (typical price × volume) divided by the running total of volume. By 09:30 it is 1,011.38.
+3. **09:30: the signal.** The bar closes at 1,016. That is above the opening range high (1,015) and above VWAP (1,011.38). Buyers have won the opening fight, so you go long at 1,016.
+4. **Place the stop.** A common choice is the middle of the opening range: (1,015 + 1,003) / 2 = 1,009. Risk per share = 1,016 − 1,009 = ₹7.
+5. **Size from the stop.** ₹2,500 / ₹7 = 357.1, so you buy **357 shares**. The position is worth 357 × 1,016 = ₹3,62,712, which fits inside your own cash. 5x leverage would let you buy up to ₹25,00,000 worth, and that is exactly the temptation to ignore.
+6. **Set the target.** "2R" means twice the amount risked: 1,016 + 2 × 7 = **1,030**. If it is hit, gross profit = 357 × 14 = ₹4,998.
+7. **Subtract costs.** Brokerage, STT, exchange charges, stamp duty and GST come to about ₹176 for this round trip, so the net is about ₹4,822 before income tax.
+8. **If the stop is hit instead**, you lose about ₹2,499 plus about ₹170 in costs, roughly 1.07 times what you planned to risk.
+9. **Before the close, be flat.** If neither stop nor target is hit, you exit yourself before the broker's automatic square-off (typically around 15:15 to 15:25 IST, depending on the broker).
+
+| Item | Value |
+| --- | --- |
+| Opening range | 1,003 to 1,015 |
+| Entry / stop / target | 1,016 / 1,009 / 1,030 |
+| Shares | 357 |
+| Win (net of costs) | ≈ +₹4,822 |
+| Loss (with costs) | ≈ −₹2,669 |
+
+### Why costs and noise decide everything
+
+A single trade looks fine. The trouble is volume of trades. If you take several trades a day, costs of 3 to 7% of each trade's risk add up across hundreds of trades, and that drag alone can turn a small edge into a loss. Meanwhile most intraday moves are random, so a setup only works if it is applied to the few moments that are not random: a real catalyst, unusual volume, a clean break of a level. This is why the data is harsh. SEBI found that 7 in 10 individual intraday equity traders in India lost money in FY23, and a Brazilian study found that 97% of people who day traded for more than 300 days lost money.
+
+### The rules around it
+
+- **India:** intraday equity leverage is at most 5x. Intraday equity profits are generally taxed as speculative business income.
+- **United States:** the old **pattern day trader** rule said a margin account making 4 or more day trades in 5 business days needed at least $25,000. As of December 2026, that is being replaced by an **intraday margin** standard that took effect on 4 June 2026, but brokers may phase it in until 20 October 2027, so check what your broker applies.
+
+### How you will use this
+
+- Prepare before the open: news, yesterday's high and low, and a short watchlist of stocks with a catalyst.
+- Skip the first few minutes and let the opening range form.
+- Only act on a clear break with volume, in the same direction as VWAP.
+- Size every trade from the stop distance, never from the margin your broker offers.
+- Set a maximum loss for the day (for example 2R) and stop trading when you hit it.
+- Be flat before the close, then write the day up in your journal.
 
 ## Core idea
 
@@ -98,12 +159,6 @@ marks: [{ at: 17, text: Breakout, pos: above, kind: bull }]
 ### Routine
 
 A professional-style day has structure: pre-market preparation (news, levels from the previous day, a watchlist of at most a handful of instruments), a defined trading window, a **max daily loss** (for example 2R or 1% of equity) after which you stop, and an end-of-day review in the [[trading-journal]].
-
-## Explained simply
-
-Day trading is like running a shop that must be completely empty and locked every night. You can buy stock in the morning and sell it by evening, but nothing can stay on the shelves overnight, so a burglary (bad news after the close) can never hit you.
-
-The cost: you pay delivery fees every single day, the customers who walk in are mostly browsing (random price wiggles), and a few big supermarket chains (institutions and algorithms) are open in the same street with better prices. You need a very specific reason to expect a sale today, such as a festival (a news catalyst) or a queue forming at the door (a break of the opening range on heavy volume). Without that reason, the best trade is often no trade.
 
 ## Example
 

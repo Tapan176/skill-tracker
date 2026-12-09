@@ -5,7 +5,7 @@ parent: null
 order: 20
 level: beginner
 tags: [prompting]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/overview
   - https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices
@@ -16,6 +16,82 @@ sources:
 ## TL;DR
 
 **Prompt engineering** is the practice of designing the input to a language model so it reliably produces the output you need. The core techniques are: be clear and specific, explain the context and why, show examples, separate the parts of the prompt with tags, let the model reason before answering, and ask for a precise output format. Most importantly, treat a prompt like code: define success first, test it on real cases and iterate.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A language model like Claude only knows two things when it answers you: what it learned in training, and the text you sent it in this request. It has never seen your company, your customers, your style guide or the reason you are asking. When your request leaves a gap, the model does not stop and complain. It fills the gap with the most generic, most likely guess.
+
+That is why the same model can give a brilliant answer to one person and a bland, wrong-shaped answer to another. The difference is usually not the model. It is what was written in the request. **Prompt engineering** is the practice of writing that request so the model reliably produces what you need, and then checking that it really does.
+
+### The picture to keep in your head
+
+Think of hiring a very talented freelancer you will never speak to. You send them one written **brief**, they do the work and send it back. They cannot ask questions, and they will not remember you next time.
+
+- The brief is the **prompt**: everything the model sees in a request.
+- The part of the brief that sets standing rules for the whole job ("you are writing for our support team, always be polite") is the **system prompt**. The specific job is a **user message**. Earlier back-and-forth, if any, is included as previous **messages**, each with a **role** of `user` or `assistant`.
+- Telling the freelancer *why* a rule exists ("no abbreviations, because a speech engine reads this aloud") is **giving context and motivation**. With the reason, they can handle cases you never listed.
+- Attaching two samples of work you liked is **few-shot prompting**: showing 3 to 5 input and output examples instead of describing everything in words.
+- Putting the reference material in clearly labelled folders ("documents", "instructions", "the customer's message") is **structuring with XML tags**, such as `<message>...</message>`, so the model never confuses your instructions with the text it should work on.
+- Saying "think it through before giving the final answer" is **letting the model reason**.
+- Saying "deliver an SVG and a PNG" is **specifying the output format**.
+
+The analogy breaks in one useful way: unlike a freelancer, you can run the same brief fifty times in a minute. So you do not have to guess whether a brief is good. You can test it.
+
+### Step by step: building a ticket classifier
+
+Goal: sort customer messages into one of five categories: `billing`, `bug`, `feature_request`, `account_access`, `other`.
+
+1. **Define success first.** "Works well" is not testable. Write: "matches the human label on every test case, answers with the category name only, in lowercase."
+2. **Collect test cases**, including an awkward one:
+
+| Message | Correct label |
+| --- | --- |
+| I was charged twice this month, please refund one. | billing |
+| The export button does nothing when I click it. | bug |
+| Could you add a dark mode? | feature_request |
+| My 2FA codes stopped working after I changed phones. | account_access |
+| Your app crashed and I want my money back for this month. | billing |
+
+The last one is deliberately ambiguous: it mentions a crash (bug) and a refund (billing).
+
+3. **Write a first prompt**: list the five categories, wrap the customer text in `<message>` tags, and say "respond with the category name only, in lowercase."
+4. **Run it on all five cases**, not just one. Result: 4 of 5 pass. The crash-and-refund message comes back as `bug`.
+5. **Read the failure and change one thing.** The model did not know which concern wins. Add a rule with the reasoning built in: "Charges, refunds and invoices are billing, even if the user is angry about a bug."
+6. **Re-run all five.** Result: 5 of 5. Because only one thing changed, you know that rule fixed it, and you can see that nothing else broke.
+7. **Save the prompt in version control** with its test cases, so the next change is tested the same way.
+
+This loop (define success, test, change one thing, re-test) is a small **evaluation**, or **eval**: a repeatable test of a prompt against known answers.
+
+### Why positive instructions and reasons work
+
+A prohibition only says what to avoid. "Don't use bullet points" leaves the model guessing what to produce instead. "Write in flowing paragraphs" tells it. When a rule really is a "never", add the reason. A bare "never use abbreviations" might still let "km" or "TGV" through, because the model did not know those counted. "This is read aloud by a text-to-speech voice that mispronounces abbreviations and units" lets it spell out both on its own.
+
+Shouting does not help with current models. ALL CAPS and "CRITICAL!!!" were common with older models, but today's models follow instructions closely, and aggressive wording can make them over-apply a rule. Calm, specific sentences work better.
+
+### A good order for a longer prompt
+
+Not every prompt needs every part. A quick question needs one sentence. For a production task, this order works well:
+
+1. Who the model is acting as and who the output is for.
+2. Long reference documents, wrapped in tags, near the top.
+3. The task and steps.
+4. Rules, each with its reason.
+5. Examples.
+6. The exact output format.
+7. The specific input or question, last.
+
+A handy check from Anthropic's docs: imagine giving the prompt to a smart colleague who knows nothing about the project. If they would need to ask questions, the model needs those answers written down too.
+
+### When you will meet this
+
+- The model answers with a generic or wrong-shaped result: look for missing context (audience, purpose, definitions, the current date).
+- A rule gets followed too literally or too narrowly: add the reason behind it.
+- Output is sometimes not valid JSON for your code: specify the format exactly, then use schema-enforced structured output.
+- You fixed one case and another broke: you did not have a test set, or changed several things at once.
+- You switch to a newer model: re-run your test cases, because prompts tuned for older models can overshoot.
+- Before fine-tuning or swapping models: try a better prompt first; it is the cheapest lever you have.
 
 ## Core idea
 
@@ -108,14 +184,6 @@ flowchart TB
 ```
 
 Not every prompt needs every part. A quick question needs one sentence. A production classifier needs most of them.
-
-## Explained simply
-
-Writing a prompt is like writing a brief for a freelancer you will never speak to: they receive one message, do the work, and hand it back. They are talented and fast, but they cannot ask follow-up questions (unless you invite them to), they have never seen your company, and they will fill any gaps with the most generic choice.
-
-A bad brief says "Make a logo." A good brief says what the company does, who the customers are, which colours are off-limits and why, shows two logos you like, and says you need an SVG and a PNG. Same freelancer, completely different result.
-
-And just as you would not judge a freelancer on one job, you do not judge a prompt on one output. You try it on several realistic jobs and tweak the brief where it keeps going wrong.
 
 ## Example
 

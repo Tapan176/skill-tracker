@@ -5,7 +5,7 @@ parent: trading-strategies
 order: 60
 level: intermediate
 tags: [trading, algorithmic-trading, systematic, python, regulation]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.investor.gov/introduction-investing/investing-basics/glossary/algorithmic-trading
   - https://www.sec.gov/files/algo_trading_report_2020.pdf
@@ -18,6 +18,74 @@ sources:
 ## TL;DR
 
 **Algorithmic trading** ("algo trading") means a computer program decides and/or places orders according to precise, pre-defined rules. It is not a strategy in itself: any rule-based idea (trend following, mean reversion, arbitrage, market making, or simply executing a big order efficiently) can be automated. Algos remove hesitation and emotion and let you test ideas on historical data, but they also execute mistakes at machine speed. In India, retail API-based algos fall under SEBI's February 2025 framework (fully applicable from 1 April 2026): orders must carry exchange-issued algo IDs, APIs need static IPs, and algos above 10 orders per second must be registered.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Most people who trade by hand know roughly what they *should* do: cut a loss at a certain point, only buy when a certain pattern appears, never risk more than a fixed amount. Then the moment arrives, the price is moving, and they hesitate, hope, or break their own rules. They also cannot honestly say whether their rules ever worked, because they never tested them on past data. **Algorithmic trading** ("algo trading") is the answer to both problems: write the rules down so precisely that a computer program can follow them, test them on history, and let the program place the orders. The catch is that a program follows *bad* rules just as faithfully, and much faster than any human can notice.
+
+### The picture to keep in your head
+
+Think of a railway network.
+
+- A **discretionary** trader is a train driver who looks out of the window and decides when to speed up or brake.
+- A **systematic** trader writes the timetable and signalling rules in advance. Algorithmic trading is that timetable run automatically by code.
+- Before the trains run, you replay the timetable against records of past journeys. That replay is a **backtest**: running the rules over historical prices to see what would have happened. A timetable tuned so carefully to past journeys that it only works on them is **overfitted**.
+- The safety systems that override the timetable are the **risk checks**: a speed limit (**maximum position size**), automatic brakes when something looks wrong (a **price sanity check** that rejects an order far from the last price, or a **maximum daily loss**), and an emergency stop for the whole network (the **kill switch**, which closes every position and stops trading).
+- The signal box that actually throws the points is the **broker API**: the programming interface your code uses to send orders to your broker.
+
+Where the analogy breaks: trains on a timetable get where they are going. A trading algorithm only makes money if its rules have a real **edge** (a repeatable reason to profit after costs). Automation adds discipline and speed, not edge.
+
+### Step by step: a toy bot on thirteen prices
+
+Here is a toy bot (the same one built in code further down this page). It starts with $100,000 in cash, pays $0.01 per share in costs on every trade, buys at most 100 shares, and has a $300 maximum daily loss. Its rule: buy when the price is above the highest of the previous two prices, sell when it is below the lowest of the previous two. The hypothetical prices arrive one at a time: 100, 101, 102, 103, 102.5, 101, 102, 104, 103, 101, 100.5, 99, 98.
+
+1. **Prices 100 and 101.** The bot needs at least three prices to compare, so it waits.
+2. **Price 102.** The previous two were 100 and 101, highest 101. 102 is higher, so it buys 100 shares. Cash = 100,000 − 10,200 − 1 (costs) = **$89,799**.
+3. **Prices 103, 102.5.** It holds. 102.5 is not below the lowest of the previous two (102, 103).
+4. **Price 101.** The previous two were 103 and 102.5, lowest 102.5. 101 is lower, so it sells 100. Cash = 89,799 + 10,100 − 1 = **$99,898**, a $102 loss including costs.
+5. **Price 102.** Previous two 102.5 and 101, highest 102.5, so no buy.
+6. **Price 104.** Previous two 101 and 102, highest 102. Buy 100. Cash = 99,898 − 10,400 − 1 = **$89,497**.
+7. **Price 103.** Holds.
+8. **Price 101.** Before looking at the signal, the bot checks risk. Equity (cash plus shares at the current price) = 89,497 + 100 × 101 = **$99,597**, which is $403 below the start, past the $300 limit. The kill switch sells everything: cash = 89,497 + 10,100 − 1 = **$99,596**. The bot then ignores every later price.
+9. **Prices 100.5, 99, 98.** Ignored. Without the kill switch the bot would still have held 100 shares at 98.
+
+| Price | Action | Cash after | Shares |
+| --- | --- | --- | --- |
+| 102 | buy 100 | 89,799 | 100 |
+| 101 | sell 100 | 99,898 | 0 |
+| 104 | buy 100 | 89,497 | 100 |
+| 101 | kill switch, sell 100 | 99,596 | 0 |
+
+Two lessons from this tiny trace. The rule itself lost money (a breakout rule chosen for teaching, not because it works). And the risk check ran *before* the strategy on every bar, which is what stopped a bad day from becoming a worse one.
+
+### The pipeline every bot shares
+
+From a hobby script to a hedge fund, the same stages appear: **data** (fetch, clean and store prices with correct timestamps), **research** (backtest with realistic costs, then test on data the rules never saw), **signal** (code that turns current data into a desired position), **risk** (limits that can override the signal), **execution** (orders through the broker API, handling rejections and partial fills) and **monitoring** (logs, alerts, and comparing live results with the backtest). The strategy is a small part of the work; most of the effort goes into data, error handling and monitoring.
+
+### The main kinds of algorithms
+
+- **Trend following** buys strength and sells weakness, holding days to months.
+- **Mean reversion** bets that a stretched move snaps back toward an average.
+- **Statistical arbitrage** trades related instruments (such as a **pair** of similar stocks) when their usual price relationship breaks.
+- **Market making** continuously offers to buy and sell, earning the gap between the two prices; it needs exchange-level speed.
+- **High-frequency trading** exploits tiny, very short-lived price differences with servers placed next to the exchange.
+- **Execution algorithms** such as **TWAP** (spread an order evenly over time) and **VWAP** (spread it in line with typical trading volume) answer "how do I buy this large amount?", not "what should I buy?".
+
+For an individual, the first two (and sometimes event-driven rules) are realistic. The speed-based ones are not.
+
+### Rules you must follow
+
+Automation does not exempt you from market rules. In India, SEBI's February 2025 framework for retail algo trading applies fully from 1 April 2026: every algo order carries an exchange-issued ID, API access needs a static IP, and self-built algos above 10 orders per second must be registered through your broker. In the US there is no special licence to trade your own account through an API, but manipulative patterns such as **spoofing** (placing orders you intend to cancel to mislead others) are illegal whether a human or a bot does them.
+
+### How you will use this
+
+- Before automating anything, write the rule so precisely that two people would place the same trades.
+- Build the kill switch and loss limit before the strategy, and test that they fire.
+- Run on paper or at tiny size first, and compare each live fill with what the backtest assumed.
+- Treat any algo sold with a spectacular backtest and hidden logic as a warning sign.
+- Check your broker's current API rules (static IP, registration, order-rate limits) before writing code.
 
 ## Core idea
 
@@ -91,15 +159,6 @@ flowchart LR
 The original start date of 1 August 2025 was extended; SEBI's September 2025 circular phased it in from 1 October 2025, with the framework applying fully to all brokers from **1 April 2026**. Check your broker's current API rules before building anything.
 
 **United States.** There is no special licence for an individual trading their own account through a broker API, but the surrounding rules matter: brokers must run pre-trade risk controls under the SEC's **Market Access Rule** (Rule 15c3-5), FINRA requires people who primarily design or significantly modify algorithmic strategies at member firms to register, and margin rules apply to automated trading exactly as to manual trading (including the intraday margin standard replacing the pattern day trader rule from 4 June 2026; see [[day-trading]]). **Spoofing** (placing orders you intend to cancel to mislead others) and other manipulative patterns are illegal whether a human or a bot does them.
-
-## Explained simply
-
-Think of a train network.
-
-- A **discretionary trader** is a driver who looks out of the window and decides when to speed up or brake.
-- An **algorithmic trader** writes the timetable and the signalling rules in advance, and the train runs automatically. The rules were tested on simulations of past journeys (the backtest).
-
-The automation is great: the train never panics, never gets tired, and can run hundreds of routes at once. But if there is a mistake in the timetable, every train follows it perfectly, all at once. That is why the network needs safety systems that override the timetable: speed limits (position limits), automatic brakes when something looks wrong (price sanity checks), and an emergency stop for the whole network (the kill switch). Building and maintaining those safety systems is most of the real work.
 
 ## Example
 

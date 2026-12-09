@@ -5,7 +5,7 @@ parent: null
 order: 40
 level: intermediate
 tags: [javascript, oop, prototypes, classes]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Inheritance_and_the_prototype_chain
   - https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Classes
@@ -17,6 +17,90 @@ sources:
 ## TL;DR
 
 JavaScript has no classical classes at runtime: every object has a hidden link (its **prototype**) to another object, and property lookups walk that chain until they find the name or reach `null`. The `class` keyword (ES2015) is syntax over this mechanism, plus extras such as `extends`, `super`, `static`, getters/setters and truly private `#fields`. Interviews probe the chain, `new`, `this` in methods, and when composition beats inheritance.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Say you build 1,000 dog objects, and every dog can `bark()`. If each object carried its own copy of the `bark` function, you would store the same code 1,000 times, and fixing a bug in it would mean touching 1,000 objects. You want all dogs to *share* one `bark`, while each dog still keeps its own `name`.
+
+Languages like Java solve this with classes that exist at runtime as blueprints. JavaScript solves it differently: objects simply point at other objects and borrow what they lack. The `class` keyword you see in modern code is a friendlier way of writing that same pointing. If you know only the `class` syntax, puzzles like "why is `this` undefined here?" or "why do all my instances share one array?" look random. Once you see the pointing underneath, they become obvious.
+
+### The picture to keep in your head
+
+Think of each object as a person with a personal notebook and one mentor they can ask.
+
+- What is written in a person's own notebook are their **own properties** (for a dog: `name`).
+- Their mentor is their **prototype**: a single hidden link to another object. You read it with `Object.getPrototypeOf(obj)`.
+- When you ask an object for something (`dog.bark`), it checks its own notebook first. If the answer is not there, it asks its mentor, who checks their notebook and may ask *their* mentor, and so on. This hand-off is called **delegation**, and the line of mentors is the **prototype chain**.
+- The chain ends at `null`. If nobody along the chain has the name, the answer is `undefined`.
+- Writing is different from reading. `dog.color = "brown"` always writes in the dog's own notebook. It never edits the mentor's notebook.
+
+Shared methods like `bark` are written once in the mentor's notebook, and every dog that has that mentor can use them. That is the whole trick.
+
+A **class** is then a recipe for making people who all get the same mentor. `class Dog { bark() {...} }` creates a function `Dog` plus an object `Dog.prototype` that holds `bark`. Every `new Dog()` gets its own notebook (with `name`) and gets `Dog.prototype` as its mentor. `extends` gives that mentor a mentor of its own: `class Dog extends Animal` makes `Dog.prototype` delegate to `Animal.prototype`.
+
+### Step by step: following a lookup
+
+```js
+const animal = { eats: true, walk() { return "walking"; } };
+const rabbit = Object.create(animal, { jumps: { value: true, enumerable: true } });
+
+console.log(rabbit.jumps);   // true
+console.log(rabbit.eats);    // true
+console.log(rabbit.fly);     // undefined
+rabbit.eats = false;
+console.log(animal.eats, rabbit.eats); // true false
+```
+
+`Object.create(animal)` makes a new object whose mentor is `animal`. Now trace it:
+
+| Line | Look in `rabbit` | Look in `animal` | Look in `Object.prototype` | Result |
+| --- | --- | --- | --- | --- |
+| `rabbit.jumps` | found | (not asked) | (not asked) | `true` |
+| `rabbit.eats` | missing | found | (not asked) | `true` |
+| `rabbit.fly` | missing | missing | missing, then `null` | `undefined` |
+
+1. `rabbit.jumps` is in rabbit's own notebook, so the lookup stops at step one.
+2. `rabbit.eats` is not, so rabbit asks its mentor `animal`, which has it.
+3. `rabbit.fly` is nowhere. After `animal` comes `Object.prototype` (where built-in helpers like `toString` live), and after that, `null`. Answer: `undefined`.
+4. `rabbit.eats = false` writes into rabbit's own notebook. `animal.eats` is still `true`. The rabbit's new `eats` now hides (or **shadows**) the inherited one.
+
+`Object.hasOwn(rabbit, "eats")` was `false` before step 4 and is `true` after it: it checks only the object's own notebook.
+
+### What `new` does, in four plain steps
+
+When you write `new Dog("Rex")`, the engine:
+
+1. Creates an empty object.
+2. Sets its mentor to `Dog.prototype`.
+3. Runs the `Dog` function with `this` meaning that new object, so `this.name = "Rex"` writes into its own notebook.
+4. Returns the object.
+
+Watch the two similar names. `Dog.prototype` is a property on the *function*: the object that future instances will get as their mentor. `Object.getPrototypeOf(rex)` is the instance's *actual* mentor link. For `rex`, they are the same object.
+
+### What `class` adds on top
+
+The `class` keyword does the steps above with cleaner syntax and a few stricter rules:
+
+- Methods written in the class body go on the shared prototype, once.
+- **Fields** (like `count = 0;`) are created in each instance's own notebook. Put state here, never on the prototype, or every instance shares one copy.
+- **Private fields** (`#balance`) are enforced by the engine: code outside the class body cannot even name them.
+- **`static`** members live on the class function itself, not on instances (for example a factory `Dog.create()`).
+- `super(...)` in a child constructor runs the parent's setup. You must call it before using `this`.
+- Calling a class without `new` throws an error, which protects you from a classic bug in older constructor functions.
+
+### Inheritance or composition?
+
+Inheritance says "a `Dog` *is an* `Animal`". It works well for short, stable chains. Deep chains get fragile: change a parent and every child changes behaviour. The common alternative is **composition**: build an object from small independent pieces of behaviour (a `canFly` piece, a `canSwim` piece) instead of from a tall family tree. A duck gets both pieces; a robot can reuse `canFly` without pretending to be an animal.
+
+### How to spot it
+
+- A method works as `obj.method()` but throws when passed as a callback (`setTimeout(obj.method)`): the method was borrowed from the prototype and lost its `this`.
+- Every instance suddenly shares one list: someone put an array on the prototype instead of in a field.
+- `for...in` shows keys you did not set: it walks inherited enumerable keys too; `Object.keys` does not.
+- `x instanceof Foo` is true: `Foo.prototype` sits somewhere in `x`'s chain.
+- Custom errors (`class HttpError extends Error`) and framework base classes are where you will write `extends` most in practice.
 
 ## Core idea
 
@@ -179,12 +263,6 @@ Problems with deep inheritance: tight coupling (the **fragile base class problem
 ### Built-in prototypes and their risks
 
 Array methods live on `Array.prototype`; adding to built-ins (monkey patching) can collide with future standard methods. This is why `Array.prototype.flatten` became `flat`: the old library name broke the web (**SmooshGate**). Do not modify built-ins in application code; use polyfills that follow the spec.
-
-## Explained simply
-
-Think of a company's policy handbook. You ask your team lead a question. If they know the answer they reply; if not, they ask their manager, then the director, and so on until someone knows or the question reaches the top and the answer is "nobody knows" (`undefined`). The chain of people is the prototype chain, and nobody copies the handbook into their own head: they ask upward when needed.
-
-A `class` is a form template: it describes what each new person gets (own fields like `name`) and which shared rules they can ask the handbook about (methods). `extends` says "this department's handbook falls back to the parent company's handbook". Composition is the alternative: instead of belonging to a bigger company, a person simply has a tool belt of helpers and calls them.
 
 ## Example
 
