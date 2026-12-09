@@ -68,8 +68,8 @@ There is also **UDP-Lite** (RFC 3828), which lets a checksum cover only the head
 | --- | --- |
 | **DNS** | One tiny question, one tiny answer: a handshake would triple the cost; the client just retries |
 | **DHCP, NTP, SNMP, syslog, TFTP** | Simple request/response, broadcast or fire-and-forget |
-| **VoIP and video calls (RTP, WebRTC)** | A late packet is useless; skipping it beats waiting. See [[webrtc]] |
-| **Online games** | Latest position matters, not old ones; low latency ([[realtime-game-networking]]) |
+| **VoIP and video calls (RTP, WebRTC)** | A late packet is useless; skipping it beats waiting. See [[realtime/webrtc]] |
+| **Online games** | Latest position matters, not old ones; low latency ([[realtime/realtime-game-networking]]) |
 | **Streaming and live video (SRT, RIST)** | Add selective retransmission or FEC on top |
 | **VPNs (WireGuard, OpenVPN-UDP)** | Avoid running TCP inside TCP ("TCP meltdown") |
 | **QUIC / HTTP/3** | Build streams, TLS and congestion control in user space ([[http3-quic]]) |
@@ -248,5 +248,5 @@ It sends no packets. It records a default peer, lets you use `send`/`recv`, make
 - [[sockets-and-ports]] for the socket API, ports and the 5-tuple
 - [[http3-quic]] for the modern reliable transport built on UDP
 - [[dns-deep-dive]] for the most common UDP application
-- [[webrtc]] and [[realtime-game-networking]] for real-time use cases
+- [[realtime/webrtc]] and [[realtime/realtime-game-networking]] for real-time use cases
 - [[network-security-attacks]] for amplification and spoofing

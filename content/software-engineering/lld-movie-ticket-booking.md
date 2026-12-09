@@ -182,7 +182,7 @@ Rules that make it correct:
 
 - **Hold before payment.** Never take money for seats you have not reserved.
 - **Check the hold at confirmation.** If the hold expired while the user was on the payment page, the seat may now belong to someone else. Re-verify `held_by == user && hold_expires_at > now()` inside the confirming transaction.
-- **Idempotency**: payment callbacks are retried. Use an idempotency key (the booking id) so a duplicate callback does not book twice or charge twice. See [[idempotency-exactly-once]].
+- **Idempotency**: payment callbacks are retried. Use an idempotency key (the booking id) so a duplicate callback does not book twice or charge twice. See [[system-design/idempotency-exactly-once]].
 - **Release on failure** and by a background sweeper for any holds missed (`UPDATE ... SET status='AVAILABLE' WHERE status='HELD' AND hold_expires_at < now()`).
 
 ## Explained simply
@@ -347,5 +347,5 @@ Serve seat maps from cache, do holds in Redis with TTL, shard by show id, queue 
 - [[concurrency-concepts]] for races, atomicity and locking trade-offs
 - [[backend/transactions-isolation]] for isolation levels and row locks
 - [[redis/distributed-locks]] for `SET NX EX` and its failure modes
-- [[idempotency-exactly-once]] for safe payment retries
-- [[design-ticket-booking]] for the system-design (distributed) version
+- [[system-design/idempotency-exactly-once]] for safe payment retries
+- [[system-design/design-ticket-booking]] for the system-design (distributed) version

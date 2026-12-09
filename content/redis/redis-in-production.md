@@ -65,7 +65,7 @@ ACL LIST
 ACL LOG            # shows denied commands and failed auths
 ```
 
-   `~app:*` limits key patterns, `&` limits Pub/Sub channels, `+@read` allows a command category, `-@dangerous` removes `FLUSHALL`, `KEYS`, `CONFIG` and similar. Store passwords in a secrets manager ([[secrets-management]]), not in code.
+   `~app:*` limits key patterns, `&` limits Pub/Sub channels, `+@read` allows a command category, `-@dangerous` removes `FLUSHALL`, `KEYS`, `CONFIG` and similar. Store passwords in a secrets manager ([[devops/secrets-management]]), not in code.
 3. **TLS**: enable `tls-port`, certificates and optionally client certificate auth (`tls-auth-clients`); managed services expose "encryption in transit". Encrypt replication and cluster bus too (`tls-replication yes`, `tls-cluster yes`).
 4. **Rename or disable dangerous commands**: prefer ACL categories over the older `rename-command`.
 5. **Encryption at rest**: provided by managed services (disk and backups); in self-hosted, use encrypted volumes.
@@ -85,7 +85,7 @@ The key sources:
 | `MEMORY USAGE key`, `MEMORY STATS`, `MEMORY DOCTOR`, `--bigkeys`, `--memkeys` | Memory diagnosis |
 | `CLIENT LIST`, `CLIENT KILL` | Connection debugging |
 | `MONITOR` | Streams every command; severe overhead, use for seconds only |
-| `redis_exporter` + Prometheus + Grafana, or CloudWatch (ElastiCache/MemoryDB) | Dashboards and alerts; see [[prometheus-grafana]] and [[monitoring-alerting]] |
+| `redis_exporter` + Prometheus + Grafana, or CloudWatch (ElastiCache/MemoryDB) | Dashboards and alerts; see [[devops/prometheus-grafana]] and [[devops/monitoring-alerting]] |
 
 Metrics worth alerting on:
 
@@ -114,7 +114,7 @@ Common causes of latency spikes: slow O(N) commands on big collections, `KEYS`, 
 - **Reuse connections**: opening a TCP (and TLS) connection per request is expensive. Use a **connection pool** or a single multiplexed connection. Node.js (`ioredis`, `node-redis`) and Lettuce (Java) multiplex many commands over one connection (pipelining), so a pool of one or a few is typical; blocking commands (`BLPOP`, `XREAD BLOCK`), transactions with `WATCH` and Pub/Sub subscriptions need dedicated connections. Jedis and redis-py use pools whose size you must set.
 - **Pool sizing**: cap total connections across all app instances below `maxclients` (default 10,000), and remember serverless functions can explode connection counts (use a proxy or an HTTP-based client).
 - **Timeouts**: set connect, read and command timeouts; no timeout means threads hang during failover.
-- **Retries** with exponential backoff and jitter, but only for idempotent commands; see [[resilience-patterns]].
+- **Retries** with exponential backoff and jitter, but only for idempotent commands; see [[backend/resilience-patterns]].
 - **Pipelining** to cut round trips ([[redis-transactions-lua]]); cluster-aware clients to follow `MOVED`/`ASK`; Sentinel-aware clients to find the new primary.
 - **Fail open or closed**: decide per use case what happens when Redis is down: a cache should fall back to the database (with protection against the herd); a rate limiter might fail open; a lock might fail closed.
 - **Key hygiene**: namespaced keys (`app:env:entity:id`), TTLs on everything cache-like, small values (keep under roughly 100 KB; avoid multi-MB values), no unbounded collections.
@@ -133,7 +133,7 @@ Common causes of latency spikes: slow O(N) commands on big collections, `KEYS`, 
 | Extras | Pub/Sub, Lua, transactions, streams, modules | Simple CAS, no scripting |
 | Best for | Cache plus rich features (sessions, queues, rate limits, leaderboards) | Pure large-scale, simple, multi-threaded object cache |
 
-Pick Memcached only when you need a plain cache and its multi-threaded simplicity matters; otherwise Redis/Valkey covers more use cases with one system to operate. See [[caching]] and [[caching-patterns]].
+Pick Memcached only when you need a plain cache and its multi-threaded simplicity matters; otherwise Redis/Valkey covers more use cases with one system to operate. See [[backend/caching]] and [[caching-patterns]].
 
 ### Operations checklist
 
@@ -270,7 +270,7 @@ When you only need a simple, very large, multi-threaded key-value cache and want
 - [[redis-persistence]] for durability settings and fork behaviour
 - [[redis-memory-eviction]] for maxmemory, big keys and hot keys
 - [[redis-use-cases]] for what you will be running on it
-- [[caching]] for the backend view of caching
-- [[observability]] for the wider monitoring approach
-- [[secrets-management]] for storing Redis credentials safely
-- [[prometheus-grafana]] for dashboards and alerting
+- [[backend/caching]] for the backend view of caching
+- [[backend/observability]] for the wider monitoring approach
+- [[devops/secrets-management]] for storing Redis credentials safely
+- [[devops/prometheus-grafana]] for dashboards and alerting

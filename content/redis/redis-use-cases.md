@@ -32,7 +32,7 @@ A **session** is the server-side state tied to a logged-in user (user id, roles,
 - Generate ids with a cryptographically secure random source; never use sequential ids.
 - Session fixation defence: issue a new id after login.
 - Index by user (`SADD user:7:sessions <id>`) to support "log out everywhere".
-- Persistence matters: with no persistence ([[redis-persistence]]) a restart logs everyone out; enable AOF or accept it. See [[auth]] for session versus token design.
+- Persistence matters: with no persistence ([[redis-persistence]]) a restart logs everyone out; enable AOF or accept it. See [[backend/auth]] for session versus token design.
 
 Alternatives: signed stateless tokens (JWT) avoid the lookup but cannot be revoked easily; a database table is durable but slower on every request.
 
@@ -53,7 +53,7 @@ See [[redis-advanced-structures]] for bitmaps and HyperLogLog. Beware read-modif
 
 ### Pattern 3: rate limiting
 
-A **rate limiter** restricts how many requests a client can make in a period (see [[rate-limiting]] for policy and [[design-rate-limiter]] for the architecture). Redis fits because all app servers share one counter and operations are atomic. Algorithms, all in detail:
+A **rate limiter** restricts how many requests a client can make in a period (see [[backend/rate-limiting]] for policy and [[system-design/design-rate-limiter]] for the architecture). Redis fits because all app servers share one counter and operations are atomic. Algorithms, all in detail:
 
 #### Fixed window counter
 
@@ -123,7 +123,7 @@ A **queue** hands work from **producers** to **workers**. Redis offers several b
 | **Sorted-set delay queue** | Score = run-at timestamp; poll `ZRANGEBYSCORE` | Depends on implementation | Scheduled and retry jobs |
 | **Library: BullMQ / Sidekiq / RQ / Celery** | Built on lists, sorted sets, streams and Lua | At-least-once with retries, backoff, rate limits, repeatable jobs, priorities | Production default |
 
-**BullMQ** (Node.js) is the maintained successor of Bull. A **Queue** adds jobs; a **Worker** processes them with configurable concurrency; features include delayed jobs, retries with backoff, priorities, repeatable (cron) jobs, rate limiting, **flows** (parent-child jobs) and a stalled-job checker that returns jobs from crashed workers. Because delivery is at-least-once, handlers must be **idempotent** ([[idempotency-exactly-once]]). For heavy durability, ordering across partitions or replay at scale you may need a broker like Kafka or RabbitMQ; see [[message-queues]].
+**BullMQ** (Node.js) is the maintained successor of Bull. A **Queue** adds jobs; a **Worker** processes them with configurable concurrency; features include delayed jobs, retries with backoff, priorities, repeatable (cron) jobs, rate limiting, **flows** (parent-child jobs) and a stalled-job checker that returns jobs from crashed workers. Because delivery is at-least-once, handlers must be **idempotent** ([[system-design/idempotency-exactly-once]]). For heavy durability, ordering across partitions or replay at scale you may need a broker like Kafka or RabbitMQ; see [[backend/message-queues]].
 
 ```mermaid
 flowchart LR
@@ -145,7 +145,7 @@ A **sorted set** keeps members ordered by a numeric score, with O(log N) updates
 - Around me: get rank r, then `ZREVRANGE board r-5 r+5`
 - Time-boxed boards: one key per day or week (`board:2026-W50`) with TTL, or `ZUNIONSTORE` to merge
 - Ties: sorted sets break equal scores lexicographically by member; to break ties by time encode `score * 2^k + (MAX - timestamp)` or keep a combined score
-- Scale: one key lives on one shard ([[redis-cluster]]); a single board with tens of millions of members fits in memory but a very hot board is a hot key ([[cache-invalidation-stampede]]); shard by region or season and merge top-K. See [[design-typeahead-leaderboard]].
+- Scale: one key lives on one shard ([[redis-cluster]]); a single board with tens of millions of members fits in memory but a very hot board is a hot key ([[cache-invalidation-stampede]]); shard by region or season and merge top-K. See [[system-design/design-typeahead-leaderboard]].
 
 ### Pattern 6: more everyday uses
 
@@ -318,8 +318,8 @@ When you need strong durability guarantees (Redis can lose recent writes on fail
 - [[redis-data-structures]] for the structures behind each pattern
 - [[redis-transactions-lua]] for atomic scripts and pipelines
 - [[redis-streams]] for consumer-group queues
-- [[rate-limiting]] for policy, headers and client behaviour
-- [[design-rate-limiter]] for the system design case study
-- [[design-typeahead-leaderboard]] for leaderboards at scale
-- [[message-queues]] for when to choose a dedicated broker
+- [[backend/rate-limiting]] for policy, headers and client behaviour
+- [[system-design/design-rate-limiter]] for the system design case study
+- [[system-design/design-typeahead-leaderboard]] for leaderboards at scale
+- [[backend/message-queues]] for when to choose a dedicated broker
 - [[distributed-locks]] and [[caching-patterns]] for the other major Redis use cases

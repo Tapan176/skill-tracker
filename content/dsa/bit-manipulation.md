@@ -285,4 +285,4 @@ JavaScript converts operands to 32-bit signed integers, so large values truncate
 - [[tries]] for the binary trie used in maximum XOR problems
 - [[hashing]] for the other common way to find duplicates and uniques
 - [[math-for-interviews]] for modular arithmetic and number theory
-- [[computer-architecture-basics|software-engineering/computer-architecture-basics]]
+- [[software-engineering/computer-architecture-basics|software-engineering/computer-architecture-basics]]

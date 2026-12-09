@@ -294,6 +294,6 @@ With `return p` the function returns the promise without waiting, so a rejection
 - [[nodejs/async-patterns]] for Node-specific async patterns and streams
 - [[scope-closures-hoisting]] for the closures that every callback depends on
 - [[objects-arrays-es]] for array methods used with `Promise.all`
-- [[react-effects]] for cancelling requests in effect cleanup
-- [[data-fetching-tanstack-query]] for libraries that handle retries, caching and cancellation for you
-- [[resilience-patterns]] for retries, timeouts and circuit breakers at system level
+- [[react/react-effects]] for cancelling requests in effect cleanup
+- [[react/data-fetching-tanstack-query]] for libraries that handle retries, caching and cancellation for you
+- [[backend/resilience-patterns]] for retries, timeouts and circuit breakers at system level

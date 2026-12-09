@@ -21,7 +21,7 @@ The skill that outlasts every framework is the ability to learn new things quick
 
 ### Why this matters more with AI
 
-AI can explain almost anything on demand, which makes the feeling of understanding cheap. The danger is **the illusion of competence**: reading a clear explanation, or accepting generated code, feels like learning but leaves nothing you can reproduce under pressure (an interview, an outage). The durable advantage is knowing things well enough to judge AI output, which means you must still build real memory and skill. See [[reviewing-ai-code]] and [[ai-for-learning]] for the tool side.
+AI can explain almost anything on demand, which makes the feeling of understanding cheap. The danger is **the illusion of competence**: reading a clear explanation, or accepting generated code, feels like learning but leaves nothing you can reproduce under pressure (an interview, an outage). The durable advantage is knowing things well enough to judge AI output, which means you must still build real memory and skill. See [[ai-productivity/reviewing-ai-code]] and [[ai-productivity/ai-for-learning]] for the tool side.
 
 ### The techniques that have strong evidence
 
@@ -41,7 +41,7 @@ Good SRS cards for software: one fact or one idea per card, phrased as a questio
 
 #### Interleaving and varied practice
 
-**Interleaving** mixes different problem types in one session instead of doing ten of the same. It feels harder and produces worse practice-session scores but better transfer. For algorithm practice, mix arrays, graphs and DP in a session rather than a week of only trees. Pair it with [[dsa-interview-patterns]].
+**Interleaving** mixes different problem types in one session instead of doing ten of the same. It feels harder and produces worse practice-session scores but better transfer. For algorithm practice, mix arrays, graphs and DP in a session rather than a week of only trees. Pair it with [[dsa/dsa-interview-patterns]].
 
 #### Deliberate practice
 
@@ -183,9 +183,9 @@ One deep specialism plus broad working knowledge of adjacent areas. AI makes bro
 
 ## Related
 
-- [[ai-for-learning]] for using AI as a tutor without outsourcing the thinking
+- [[ai-productivity/ai-for-learning]] for using AI as a tutor without outsourcing the thinking
 - [[durable-skills-map]] for what to learn first
 - [[domain-expertise]] for building the vertical bar of your T
 - [[personal-brand-open-source]] for turning learning into visible work
-- [[problem-solving-approach]] for a deliberate method for DSA practice
-- [[ai-interview-prep]] for applying these methods to interviews
+- [[dsa/problem-solving-approach]] for a deliberate method for DSA practice
+- [[ai-productivity/ai-interview-prep]] for applying these methods to interviews

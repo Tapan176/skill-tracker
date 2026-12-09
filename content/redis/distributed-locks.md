@@ -169,9 +169,9 @@ With Redis, you can produce a token by `INCR lock:key:fence` in the same Lua scr
 | **Database row lock** | `SELECT ... FOR UPDATE`, `SKIP LOCKED` | Same transaction as your data; no extra system | Holds a connection |
 | **PostgreSQL advisory lock** | `pg_advisory_lock(key)` (session) / `pg_advisory_xact_lock` | Auto released when session or transaction ends | Tied to a single database |
 | **Optimistic concurrency** | Version column, `UPDATE ... WHERE version = ?` | No lock at all; scales | Retries on conflict |
-| **Idempotency + queue** | Single consumer per partition or idempotent operations | Avoids locks by design | Design effort, see [[idempotency-exactly-once]] |
+| **Idempotency + queue** | Single consumer per partition or idempotent operations | Avoids locks by design | Design effort, see [[system-design/idempotency-exactly-once]] |
 
-The best lock is often no lock: make the operation idempotent, partition work so one worker owns each key (a queue with per-key ordering), or use optimistic concurrency in the database. See [[distributed-systems-cap]] and [[consensus-raft]] for why consensus-backed systems offer stronger guarantees.
+The best lock is often no lock: make the operation idempotent, partition work so one worker owns each key (a queue with per-key ordering), or use optimistic concurrency in the database. See [[backend/distributed-systems-cap]] and [[system-design/consensus-raft]] for why consensus-backed systems offer stronger guarantees.
 
 ### Redis Cluster and failover specifics
 
@@ -327,8 +327,8 @@ A semaphore: keep a sorted set of holder tokens scored by expiry time. A Lua scr
 - [[redis-transactions-lua]] for the atomic scripts used to release and renew locks
 - [[redis-replication-sentinel]] for the failover window that threatens single-node locks
 - [[cache-invalidation-stampede]] for lock-based stampede protection
-- [[idempotency-exactly-once]] for avoiding locks with idempotent operations
-- [[consensus-raft]] for how etcd-style consensus gives stronger guarantees
-- [[distributed-systems-cap]] for the consistency trade-offs behind lock safety
-- [[transactions-isolation]] for database-level locking and optimistic concurrency
+- [[system-design/idempotency-exactly-once]] for avoiding locks with idempotent operations
+- [[system-design/consensus-raft]] for how etcd-style consensus gives stronger guarantees
+- [[backend/distributed-systems-cap]] for the consistency trade-offs behind lock safety
+- [[backend/transactions-isolation]] for database-level locking and optimistic concurrency
 - [[redis-use-cases]] for other coordination patterns built on Redis

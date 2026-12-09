@@ -349,5 +349,5 @@ Render a sentinel element after the list, observe it with `IntersectionObserver`
 - [[react-performance]] for memo, the React Compiler and profiling
 - [[react-19-features]] for Actions, use() and optimistic UI
 - [[react-server-components]] for the server/client component model
-- [[js-interview-questions]] for JavaScript language questions that accompany React rounds
-- [[swe-interview-prep]] for general interview strategy
+- [[javascript/js-interview-questions]] for JavaScript language questions that accompany React rounds
+- [[software-engineering/swe-interview-prep]] for general interview strategy

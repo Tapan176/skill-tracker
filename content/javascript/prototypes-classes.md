@@ -318,4 +318,4 @@ An object with no prototype, so it has no inherited keys such as `toString` or `
 - [[js-basics]] for the object and primitive types underneath
 - [[typescript-basics]] for `private`, `protected`, `abstract` and interfaces layered on classes
 - [[js-interview-questions]] for prototype and `this` puzzles in interview form
-- [[react-fundamentals]] for why modern React favours composition and function components over class inheritance
+- [[react/react-fundamentals]] for why modern React favours composition and function components over class inheritance

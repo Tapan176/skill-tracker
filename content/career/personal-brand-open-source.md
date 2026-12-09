@@ -40,7 +40,7 @@ A strong project has these properties:
 1. **A real user or real problem**, even if the user is you or a friend. "I built this to track my gym sets and used it for 6 months" beats a cloned tutorial.
 2. **Evidence of engineering, not only features**: tests, CI, a deployed URL, monitoring or logs, a README with architecture, a decision log (why Postgres, why queue), and known limitations.
 3. **Depth in one area** aligned with the role you want. Backend: a service with auth, migrations, rate limiting, load test results. Data: a pipeline with data-quality checks. AI: an app with a real evaluation set and cost numbers.
-4. **Honest AI disclosure.** Using AI to code is normal. Be ready to explain every line and design choice in an interview; that is what the interviewer will test. See [[reviewing-ai-code]].
+4. **Honest AI disclosure.** Using AI to code is normal. Be ready to explain every line and design choice in an interview; that is what the interviewer will test. See [[ai-productivity/reviewing-ai-code]].
 
 Project ideas by target role:
 
@@ -93,7 +93,7 @@ Writing is a compounding asset. Good topics: a bug you spent two days on, a comp
 
 - Headline stating the value, not just the title: "Backend engineer building reliable payment APIs" beats "Seeking opportunities".
 - An About section with 3-4 sentences, concrete achievements with numbers, and a link to your portfolio.
-- Experience bullets with outcomes ("cut p95 latency from 800 ms to 200 ms") rather than duties. See [[resume-and-job-search]].
+- Experience bullets with outcomes ("cut p95 latency from 800 ms to 200 ms") rather than duties. See [[software-engineering/resume-and-job-search]].
 - Turn on recruiter signals (open to work visible to recruiters only) if you are searching.
 - Post occasionally about real work; comment helpfully on others' posts.
 
@@ -206,10 +206,10 @@ Acquaintances move in different circles than close contacts, so they surface opp
 
 ## Related
 
-- [[resume-and-job-search]] for turning evidence into a CV and an application strategy
+- [[software-engineering/resume-and-job-search]] for turning evidence into a CV and an application strategy
 - [[learning-how-to-learn]] for the learn-in-public loop
 - [[career-strategy-negotiation]] for how visibility feeds offers
-- [[code-review-collaboration]] for the collaboration skills OSS tests
-- [[git-advanced]] for the Git workflow behind pull requests
+- [[software-engineering/code-review-collaboration]] for the collaboration skills OSS tests
+- [[software-engineering/git-advanced]] for the Git workflow behind pull requests
 - [[communication-for-engineers]] for writing well
 - [[ai-resilient-roles]] for choosing what to showcase

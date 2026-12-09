@@ -288,6 +288,6 @@ Change detection compares references; if you mutate an object in place the refer
 - [[prototypes-classes]] for what spread and `structuredClone` do not copy (prototypes)
 - [[async-js]] for `forEach` with `async`, `Promise.all` and `Array.fromAsync`
 - [[this-and-functions]] for arrow callbacks used in array pipelines
-- [[react-state]] for immutable state updates in React
+- [[react/react-state]] for immutable state updates in React
 - [[typescript-basics]] for `readonly`, `as const` and typing destructured values
 - [[js-interview-questions]] for coercion and array-method puzzles

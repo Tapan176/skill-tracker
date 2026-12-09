@@ -321,7 +321,7 @@ It defines a package's public entry points with conditions (`import`, `require`,
 - [[nodejs/modules-esm-commonjs]] for Node's module resolution and interop details
 - [[nodejs/npm-packages]] for publishing, semver and lockfiles in practice
 - [[typescript-basics]] for how TypeScript compiles and type-checks separately from bundling
-- [[react-fundamentals]] for JSX compilation and the React toolchain
-- [[nextjs-production]] for how a framework wraps bundling, splitting and deployment
+- [[react/react-fundamentals]] for JSX compilation and the React toolchain
+- [[react/nextjs-production]] for how a framework wraps bundling, splitting and deployment
 - [[browser-rendering]] for why bundle size and chunking affect load performance
-- [[web-security-cors-csp]] for supply-chain and CSP considerations around loaded scripts
+- [[backend/web-security-cors-csp]] for supply-chain and CSP considerations around loaded scripts

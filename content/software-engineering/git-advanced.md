@@ -279,7 +279,7 @@ Run `git reflog` to find the commit ID `HEAD` pointed at before the reset, then 
 <details>
 <summary>How does git bisect work, and how would you automate it?</summary>
 
-It binary-searches the commits between a known good and known bad commit, checking out the midpoint each time; you mark it good or bad until Git reports the first bad commit, in about log2(N) steps. Automate with `git bisect run <script>`, where exit code 0 means good, 1 to 127 (except 125) means bad, and 125 means skip.
+It binary-searches the commits between a known good and known bad commit, checking out the midpoint each time; you mark it good or bad until Git reports the first bad commit, in about log2(N) steps. Automate with `git bisect run <cmd>`, where exit code 0 means good, 1 to 127 (except 125) means bad, and 125 means skip.
 
 </details>
 

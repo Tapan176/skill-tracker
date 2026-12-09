@@ -241,6 +241,6 @@ Both are single-threaded for JS and have task and microtask queues, but Node's l
 - [[nodejs/event-loop]] for the Node.js phase-based loop
 - [[browser-rendering]] for the style, layout, paint and composite pipeline
 - [[dom-and-events]] for event propagation and handlers that run as tasks
-- [[react-concurrent]] for how React schedules and yields work on the main thread
-- [[react-performance]] for avoiding long tasks and layout thrash in React apps
+- [[react/react-concurrent]] for how React schedules and yields work on the main thread
+- [[react/react-performance]] for avoiding long tasks and layout thrash in React apps
 - [[js-interview-questions]] for more output-order puzzles

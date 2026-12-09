@@ -83,7 +83,7 @@ flowchart TD
 #### Security engineer
 
 **What it is.** Application security, cloud security, detection and response, or security architecture.
-**Needs.** Threat modelling, OWASP-class vulnerabilities (see [[owasp-top-10]]), identity and access, cryptography basics, secure code review.
+**Needs.** Threat modelling, OWASP-class vulnerabilities (see [[software-engineering/owasp-top-10]]), identity and access, cryptography basics, secure code review.
 **Why resilient.** AI both widens the attack surface (generated code, prompt injection, agent permissions) and speeds attackers. Adversarial settings need judgement.
 **Entry path.** Threat-model your own service; get comfortable reviewing AI-generated diffs for security flaws.
 
@@ -239,4 +239,4 @@ List adjacent skills, sample real job descriptions, talk to people in the role, 
 - [[production-ownership]] for the SRE and platform mindset
 - [[leadership-influence]] for the staff+ and management paths
 - [[career-strategy-negotiation]] for levelling and moving between roles
-- [[owasp-top-10]] for the security baseline
+- [[software-engineering/owasp-top-10]] for the security baseline

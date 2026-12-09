@@ -146,8 +146,8 @@ A scheduled job recomputes the top N hot keys before expiry (**refresh-ahead**).
 
 1. **Input validation**: reject IDs of the wrong shape or range before touching any store.
 2. **Negative caching**: cache "not found" with a short TTL (30 to 60 s), as a sentinel value like `__NULL__`. Cheap, but random IDs fill memory with junk entries.
-3. **Bloom filter**: keep a **Bloom filter** (a compact probabilistic set: "definitely not present" or "probably present", never a false negative for added items) of all valid IDs. If the filter says "definitely not", return 404 without touching cache or database. False positives just fall through to the normal path. Redis 8 includes Bloom filter commands (`BF.ADD`, `BF.EXISTS`, `BF.RESERVE`) in the core distribution; earlier you needed the RedisBloom module (part of Redis Stack). See [[probabilistic-data-structures]] for how they work and how to size them.
-4. **Rate limiting and auth** on abusive callers; see [[rate-limiting]].
+3. **Bloom filter**: keep a **Bloom filter** (a compact probabilistic set: "definitely not present" or "probably present", never a false negative for added items) of all valid IDs. If the filter says "definitely not", return 404 without touching cache or database. False positives just fall through to the normal path. Redis 8 includes Bloom filter commands (`BF.ADD`, `BF.EXISTS`, `BF.RESERVE`) in the core distribution; earlier you needed the RedisBloom module (part of Redis Stack). See [[system-design/probabilistic-data-structures]] for how they work and how to size them.
+4. **Rate limiting and auth** on abusive callers; see [[backend/rate-limiting]].
 
 #### Avalanche defences
 
@@ -157,7 +157,7 @@ A scheduled job recomputes the top N hot keys before expiry (**refresh-ahead**).
 2. **Redundancy**: replicas with failover ([[redis-replication-sentinel]]) or a cluster ([[redis-cluster]]) so one node loss is partial.
 3. **Persistence** ([[redis-persistence]]) so a restart reloads data instead of starting cold.
 4. **Warm-up** before taking traffic after a deploy.
-5. **Load shedding and circuit breakers**: when the database is overloaded, fail fast or serve degraded data instead of queueing; see [[resilience-patterns]].
+5. **Load shedding and circuit breakers**: when the database is overloaded, fail fast or serve degraded data instead of queueing; see [[backend/resilience-patterns]].
 6. **Multi-level cache**: a small in-process cache in front of Redis absorbs bursts when Redis is slow.
 
 #### Hot key defences
@@ -354,10 +354,10 @@ Run a CDC tool such as Debezium to stream database log changes into Kafka, and a
 ## Related
 
 - [[caching-patterns]] for cache-aside, write-through and write-behind in depth
-- [[caching]] for the backend overview of caching layers
+- [[backend/caching]] for the backend overview of caching layers
 - [[redis-memory-eviction]] for eviction policies and hot or big keys
 - [[distributed-locks]] for safe locking used in stampede prevention
-- [[probabilistic-data-structures]] for Bloom filters, Cuckoo filters and sizing
+- [[system-design/probabilistic-data-structures]] for Bloom filters, Cuckoo filters and sizing
 - [[redis-streams]] for durable event-driven invalidation
-- [[resilience-patterns]] for circuit breakers and load shedding
+- [[backend/resilience-patterns]] for circuit breakers and load shedding
 - [[redis-in-production]] for finding hot keys and monitoring hit ratio

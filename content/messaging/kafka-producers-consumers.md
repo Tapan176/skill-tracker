@@ -189,7 +189,7 @@ await consumer.run({
 });
 ```
 
-If the process dies between `handleIdempotently` and the commit, the record is redelivered, which is why the handler must be idempotent (see [[idempotency-exactly-once]]).
+If the process dies between `handleIdempotently` and the commit, the record is redelivered, which is why the handler must be idempotent (see [[system-design/idempotency-exactly-once]]).
 
 ### Inspect lag
 
@@ -272,6 +272,6 @@ With a key it hashes it with murmur2 modulo the partition count, otherwise it us
 - [[kafka]] for partitions, replication and the ISR
 - [[kafka-exactly-once]] for transactions and read_committed
 - [[kafka-ecosystem]] for serializers and schema registries
-- [[delivery-guarantees]] and [[idempotency-exactly-once]]
+- [[delivery-guarantees]] and [[system-design/idempotency-exactly-once]]
 - [[messaging-patterns]] for dead-letter queues and claim check
 - [[event-driven-architecture]] for consumer design in larger systems

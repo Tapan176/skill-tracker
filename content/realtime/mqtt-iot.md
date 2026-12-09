@@ -78,7 +78,7 @@ sequenceDiagram
   Note over B: delivers to subscribers once, on PUBLISH or after PUBREL
 ```
 
-"Exactly once" in MQTT only covers the protocol hop. Your application can still process a message twice (for example after a crash between receiving and saving), so the end-to-end problem is the same one covered in [[idempotency-exactly-once]]. Many production systems use QoS 1 plus idempotent consumers.
+"Exactly once" in MQTT only covers the protocol hop. Your application can still process a message twice (for example after a crash between receiving and saving), so the end-to-end problem is the same one covered in [[system-design/idempotency-exactly-once]]. Many production systems use QoS 1 plus idempotent consumers.
 
 ### Retained messages
 
@@ -213,7 +213,7 @@ mosquitto_sub -h localhost -V mqttv5 -t '$share/workers/factory/+/events' -q 1
 - Shared passwords and no TLS. Use per-device credentials or client certificates, ACLs that restrict each device to its own topic subtree, and `mqtts` (port 8883) or `wss`.
 - Treating the LWT as instantaneous. It fires only after the keep-alive timeout (around 1.5 times the interval) unless the TCP connection is visibly reset.
 
-> **Note:** Retained messages are not a database. Each topic keeps only the last one, and it survives only as long as the broker persists it. Use retain for "current state" and a real store (see [[time-series-databases]]) for history.
+> **Note:** Retained messages are not a database. Each topic keeps only the last one, and it survives only as long as the broker persists it. Use retain for "current state" and a real store (see [[databases/time-series-databases]]) for history.
 
 ## Revision questions
 
@@ -248,7 +248,7 @@ They let a client that disconnects (for example a device on a flaky cellular lin
 <details>
 <summary>How would you scale a fleet of backend consumers reading from MQTT without each processing every message?</summary>
 
-Use MQTT 5 shared subscriptions (`$share/<group>/<filter>`): the broker distributes messages across the group members. On a broker without it (or with MQTT 3.1.1) bridge the broker into Kafka or a queue and scale consumers there; see [[kafka-ecosystem]] and [[message-queues]].
+Use MQTT 5 shared subscriptions (`$share/<group>/<filter>`): the broker distributes messages across the group members. On a broker without it (or with MQTT 3.1.1) bridge the broker into Kafka or a queue and scale consumers there; see [[messaging/kafka-ecosystem]] and [[backend/message-queues]].
 
 </details>
 
@@ -263,9 +263,9 @@ MQTT is broker-based publish/subscribe over TCP with QoS, retain, will and sessi
 
 - [[realtime-overview]] for where MQTT sits among real-time options
 - [[websockets-protocol]] for the transport used by MQTT over WebSockets
-- [[message-queues]] for the broker concepts that MQTT shares and differs on
-- [[messaging-fundamentals]] for pub/sub vs queues
-- [[delivery-guarantees]] for at-most-once, at-least-once and exactly-once
+- [[backend/message-queues]] for the broker concepts that MQTT shares and differs on
+- [[messaging/messaging-fundamentals]] for pub/sub vs queues
+- [[messaging/delivery-guarantees]] for at-most-once, at-least-once and exactly-once
 - [[presence-and-fanout]] for application-level presence
 - [[realtime-managed-services]] for AWS IoT Core and other managed brokers
-- [[udp]] for the transport CoAP uses
+- [[networking/udp]] for the transport CoAP uses

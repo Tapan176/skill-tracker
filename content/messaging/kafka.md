@@ -66,7 +66,7 @@ When a producer sends a record with a **key**, the default partitioner hashes th
 
 - Ordering is guaranteed per key (strictly: per partition), never across the whole topic.
 - Adding partitions later changes the key-to-partition mapping for new records, which breaks per-key ordering across the change. Choose the partition count with headroom up front.
-- A hot key (one customer producing 50% of traffic) makes a hot partition. See [[sharding-partitioning]] for the general problem.
+- A hot key (one customer producing 50% of traffic) makes a hot partition. See [[system-design/sharding-partitioning]] for the general problem.
 
 ### Replication and the ISR
 
@@ -96,7 +96,7 @@ sequenceDiagram
 
 ### KRaft: no more ZooKeeper
 
-Older Kafka kept topic metadata, broker membership and controller election in **ZooKeeper**. **KRaft** (Kafka Raft) moves this into Kafka itself: a small quorum of **controller** nodes runs a Raft-style consensus protocol (see [[consensus-raft]]) over an internal log topic, `__cluster_metadata`. Brokers replicate that metadata log and apply it locally.
+Older Kafka kept topic metadata, broker membership and controller election in **ZooKeeper**. **KRaft** (Kafka Raft) moves this into Kafka itself: a small quorum of **controller** nodes runs a Raft-style consensus protocol (see [[system-design/consensus-raft]]) over an internal log topic, `__cluster_metadata`. Brokers replicate that metadata log and apply it locally.
 
 - Kafka 3.3 declared KRaft production-ready for new clusters; **Kafka 4.0 (March 2025) removed ZooKeeper entirely**. Kafka 4.x runs KRaft only, so you must migrate from ZooKeeper clusters (via 3.x bridge releases) before upgrading to 4.0. As of December 2026 the current line is 4.2 (released February 2026).
 - A node has `process.roles` of `broker`, `controller`, or both (combined mode, fine for dev, discouraged for large production). A typical production setup is 3 dedicated controllers and N brokers.
@@ -274,5 +274,5 @@ In a consumer group each partition is assigned to one consumer, so parallelism i
 - [[kafka-ecosystem]] for Connect, Streams and Schema Registry
 - [[choosing-a-broker]] to compare Kafka with other brokers
 - [[messaging-fundamentals]] and [[delivery-guarantees]]
-- [[consensus-raft]] and [[replication]] for the theory behind KRaft and ISR
+- [[system-design/consensus-raft]] and [[system-design/replication]] for the theory behind KRaft and ISR
 - [[backend/message-queues]] for the overview

@@ -27,8 +27,8 @@ A WebSocket ([[websockets-protocol]]) rides on a single TCP connection. TCP deli
 
 ### Building blocks
 
-- **QUIC** (RFC 9000): a transport protocol built on UDP with built-in TLS 1.3, multiplexed streams, connection migration (survive a Wi-Fi to cellular change) and per-stream loss recovery. See [[http3-quic]].
-- **HTTP/3** (RFC 9114): HTTP semantics mapped onto QUIC. See [[http-evolution]].
+- **QUIC** (RFC 9000): a transport protocol built on UDP with built-in TLS 1.3, multiplexed streams, connection migration (survive a Wi-Fi to cellular change) and per-stream loss recovery. See [[networking/http3-quic]].
+- **HTTP/3** (RFC 9114): HTTP semantics mapped onto QUIC. See [[networking/http-evolution]].
 - **WebTransport over HTTP/3**: the client sends an **extended CONNECT** request (`:protocol = webtransport`) to a URL. If the server accepts (status 200), that request stream becomes the **session**, and further streams and datagrams are associated with it. Many sessions can share one HTTP/3 connection to the same origin. The specification is an IETF draft (`draft-ietf-webtrans-http3`) with the browser API in a W3C specification, so details can still shift.
 - **HTTP/2 fallback**: a companion draft defines WebTransport over HTTP/2 (TCP) for networks that block UDP; the API exposes this through a fallback option, but it loses the datagram and HOL benefits.
 
@@ -72,7 +72,7 @@ Key properties:
 - **Rust**: `wtransport`, `quinn`-based stacks; Cloudflare's `quiche`.
 - **Node**: community packages built on `@fails-components/webtransport` (the built-in Node QUIC support is still experimental in recent releases).
 - **Python**: `aioquic`.
-- **Infrastructure**: media and real-time companies (for example LiveKit, Cloudflare Calls) and CDNs are adding support; many load balancers and proxies still do not forward UDP/QUIC with WebTransport extended CONNECT, so check yours. Terminating at a reverse proxy ([[web-servers-reverse-proxies]]) usually will not work unless it understands WebTransport.
+- **Infrastructure**: media and real-time companies (for example LiveKit, Cloudflare Calls) and CDNs are adding support; many load balancers and proxies still do not forward UDP/QUIC with WebTransport extended CONNECT, so check yours. Terminating at a reverse proxy ([[backend/web-servers-reverse-proxies]]) usually will not work unless it understands WebTransport.
 
 ### Browser support (as of December 2026, verify on MDN or caniuse)
 
@@ -248,6 +248,6 @@ UDP/443 blocked by firewalls (need HTTP/2 fallback or a different transport), lo
 - [[websockets-protocol]] for the incumbent transport
 - [[server-sent-events]] for the simplest one-way option
 - [[webrtc]] for peer-to-peer and media
-- [[http3-quic]] for the underlying protocol
-- [[udp]] for what datagrams are built on
+- [[networking/http3-quic]] for the underlying protocol
+- [[networking/udp]] for what datagrams are built on
 - [[realtime-game-networking]] for the main use case

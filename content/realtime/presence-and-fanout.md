@@ -38,7 +38,7 @@ Best practice combines them: use connection events for fast updates and a heartb
 
 #### Heartbeat + TTL in Redis
 
-Redis (see [[redis-basics]]) is the usual store because keys expire automatically and operations are fast. There are two common layouts.
+Redis (see [[redis/redis-basics]]) is the usual store because keys expire automatically and operations are fast. There are two common layouts.
 
 **Layout A: one key per connection with TTL.** `SET presence:user:42:conn:abc 1 EX 45` refreshed every 20 seconds. A user is online if any `presence:user:42:conn:*` key exists (use a small per-user set or a `SCAN`; avoid `KEYS` in production). Handles multiple devices and tabs naturally.
 
@@ -67,7 +67,7 @@ sequenceDiagram
 #### Presence at scale
 
 - **Debounce transitions**: a phone switching networks disconnects and reconnects within seconds. Delay announcing "offline" by 5 to 10 seconds, and only publish when the aggregate state (any device online) changes.
-- **Avoid the fan-out explosion**: a user with 5,000 friends changing status triggers 5,000 notifications. Only push presence for visible entities (the open room, the visible contact list), and let clients poll or subscribe lazily for the rest. This is the core scaling issue in real chat products; see [[design-chat-system]].
+- **Avoid the fan-out explosion**: a user with 5,000 friends changing status triggers 5,000 notifications. Only push presence for visible entities (the open room, the visible contact list), and let clients poll or subscribe lazily for the rest. This is the core scaling issue in real chat products; see [[system-design/design-chat-system]].
 - **Per-node ownership**: each gateway node tracks its own connections and periodically refreshes them; if a node dies, its keys expire together.
 - **CRDT-style presence**: libraries such as Yjs Awareness ([[collaborative-editing]]) store ephemeral presence per client with timeouts and merge it peer to peer.
 
@@ -101,17 +101,17 @@ With several WebSocket servers behind a load balancer, a message published on se
 | Backplane | Semantics | Notes |
 | --- | --- | --- |
 | **Redis Pub/Sub** | At-most-once, no history, subscribers must be connected | Simplest; Socket.IO Redis adapter uses it; in Redis Cluster use sharded Pub/Sub (`SSUBSCRIBE`) to avoid broadcasting to every node |
-| **Redis Streams** | Persistent log, consumer groups, replay | Lets a gateway catch up after a restart; see [[redis-streams]] |
-| **Kafka / NATS** | Durable or fast brokers | Better when the same events feed other services; see [[kafka]] and [[nats-jetstream]] |
+| **Redis Streams** | Persistent log, consumer groups, replay | Lets a gateway catch up after a restart; see [[redis/redis-streams]] |
+| **Kafka / NATS** | Durable or fast brokers | Better when the same events feed other services; see [[messaging/kafka]] and [[messaging/nats-jetstream]] |
 | **Database triggers** (Postgres `LISTEN/NOTIFY`) | Small payloads, limited scale | Fine for modest systems |
 
 #### Fan-out strategies for feeds and notifications
 
 - **Fan-out on write (push model)**: when an item is created, write a copy (or pointer) into each recipient's inbox or timeline. Reads are cheap. Writes cost N operations, painful for celebrities with millions of followers.
 - **Fan-out on read (pull model)**: store the item once; when a user opens their feed, gather and merge items from everyone they follow. Writes are cheap; reads are expensive.
-- **Hybrid**: push for normal accounts, pull for high-follower accounts, and merge at read time. This is the standard answer in [[design-news-feed]].
+- **Hybrid**: push for normal accounts, pull for high-follower accounts, and merge at read time. This is the standard answer in [[system-design/design-news-feed]].
 - **Fan-out via pub/sub**: for ephemeral live events, publish once to a topic; each gateway delivers to its local subscribers. Nothing is stored per recipient.
-- **Fan-out via queue per consumer**: each consumer has its own durable queue bound to an exchange (a RabbitMQ fanout exchange, SNS to SQS); see [[sns-eventbridge]].
+- **Fan-out via queue per consumer**: each consumer has its own durable queue bound to an exchange (a RabbitMQ fanout exchange, SNS to SQS); see [[messaging/sns-eventbridge]].
 - **Multicast tree / hierarchical fan-out**: large broadcasts are relayed through intermediate nodes (a root sends to 100 relays, each sends to 100 clients) to bound per-node work.
 
 ```mermaid
@@ -133,7 +133,7 @@ If one client is slow, its send buffer grows. Set a per-connection outbound limi
 
 Chat apps show a progression: sent, delivered, read.
 
-1. **Sent**: the server accepted and persisted the message. Return an ack with a server-assigned ID and timestamp. Clients attach a **client-generated ID** so retries are idempotent ([[idempotency-exactly-once]]).
+1. **Sent**: the server accepted and persisted the message. Return an ack with a server-assigned ID and timestamp. Clients attach a **client-generated ID** so retries are idempotent ([[system-design/idempotency-exactly-once]]).
 2. **Delivered**: the recipient's device received it. The device sends a small ack; the server records it and notifies the sender.
 3. **Read**: store a **read cursor** per user per conversation (the last message ID seen) rather than a flag per message. One tiny write marks thousands of messages as read, and group chats stay cheap.
 4. **Offline recipients**: queue the message, send a push notification ([[push-notifications-webhooks]]), and deliver on reconnect, resuming from the last ID the client has (`since=<id>`), as in SSE's `Last-Event-ID` ([[server-sent-events]]).
@@ -265,8 +265,8 @@ As ephemeral, unacknowledged, throttled events sent only to the conversation's p
 - [[realtime-overview]] for the bigger picture
 - [[scaling-websockets]] for backplanes and sticky sessions
 - [[websockets-protocol]] for ping/pong keep-alive
-- [[redis-pubsub]] for the pub/sub semantics used here
-- [[redis-streams]] for durable fan-out
-- [[design-chat-system]] for the full chat case study
-- [[design-notification-system]] for notification fan-out
+- [[redis/redis-pubsub]] for the pub/sub semantics used here
+- [[redis/redis-streams]] for durable fan-out
+- [[system-design/design-chat-system]] for the full chat case study
+- [[system-design/design-notification-system]] for notification fan-out
 - [[collaborative-editing]] for awareness and cursors
