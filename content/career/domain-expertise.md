@@ -5,7 +5,7 @@ parent: durable-skills-map
 order: 50
 level: intermediate
 tags: [career, domain, specialisation, strategy]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.bls.gov/ooh/computer-and-information-technology/information-security-analysts.htm
   - https://www.nist.gov/cyberframework
@@ -17,6 +17,63 @@ sources:
 ## TL;DR
 
 **Domain expertise** is deep knowledge of the field your software serves: its rules, vocabulary, data, failure modes and money flows. It is hard for AI to replace because much of it is tacit, regulated, context-specific and tied to accountability. Pairing solid engineering with one domain makes you the person who knows what to build and what can go wrong. Choose deliberately, learn by working on real problems, and keep it current.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Two engineers can write equally good code and still be worth very different amounts to a company. The difference is often what they know about the field the software serves. One engineer builds what the ticket says. The other knows what the ticket means, which cases the ticket forgot, and what happens (in money, safety or legal trouble) if the code is wrong.
+
+That knowledge is called **domain expertise**: deep understanding of the area your software exists for, such as payments, healthcare records, security, logistics or trading. It includes the vocabulary (what a "settlement" or a "claim" is), the rules (laws, standards, contracts), the data (what is stored and how messy it is), the workflows and the people, and the failure modes (what a bug costs).
+
+It matters more as AI writes more code. A model can write a function. It is much weaker on the undocumented, organisation-specific details that decide whether the function is right, and it is not the one held accountable when it is wrong.
+
+### The picture to keep in your head
+
+Anyone can learn to use a hammer. A carpenter also knows which wood warps in humid weather, which joint holds a heavy shelf, and which shortcut will fail in a year.
+
+- The **hammer** is general engineering skill: languages, databases, frameworks. It transfers across jobs and fields.
+- The **carpenter's trade knowledge** is the domain: why certain rules exist, what usually goes wrong, what the customer will complain about.
+- **AI** is a very good hammer, getting better at being told which nail to hit. The carpenter's judgement, built from years of seeing failures in one trade, is harder to copy.
+
+Where the analogy breaks: public domain knowledge (tax rules, common financial maths, open standards) is easy for a model to recite. The durable part is applying it to messy specifics, judging exceptions, and being accountable. Also, domains change. A shrinking industry shrinks your options, so check market evidence before choosing.
+
+### Step by step: one payment, end to end
+
+The best way to learn a domain is to trace one real thing through the system, including exceptions. Take a made-up small online shop on one day:
+
+1. **Customers pay.** Three orders are charged to cards: 100.00, 50.00 and 25.00. Total charged: 175.00.
+2. **The payment processor takes fees.** Suppose fees of 3.20, 1.75 and 1.05 (made-up numbers), total 6.00.
+3. **Settlement.** A day or two later the processor pays the shop. Expected deposit: 175.00 - 6.00 = 169.00. The gap between "charged" and "paid out" is normal, because payments settle later than they are authorised.
+4. **The bank statement shows 144.00.** Something is off by 25.00.
+5. **An engineer without domain knowledge** sees "the sum is wrong" and starts debugging the addition. They find nothing, because the addition is right.
+6. **An engineer with domain knowledge** asks domain questions. Was there a refund? A chargeback (a customer disputing the payment with their bank)? A timing difference between the order date and the settlement date? In this case, the 25.00 order was refunded after the report ran, and the refund was not yet in the shop's ledger.
+7. **The fix is to the process,** not the arithmetic: load refunds and chargebacks into the same ledger, and run a daily **reconciliation** (matching your records to the bank's, line by line) that flags any difference.
+
+A second domain habit comes from the same trace: **idempotency**. If a payment request times out and the client retries, the system must not charge the customer twice. You only think to ask that if you know how often networks fail around money.
+
+### Why domain knowledge is hard to automate
+
+Careful claims only, since nobody can say exactly what AI will do in five years. Several structural reasons make domain expertise durable compared with generic coding:
+
+- **Tacit knowledge:** much of what experts know was never written down, such as why a rule exists or which edge case happened in 2019.
+- **Regulation and accountability:** someone with a name must sign off that a payment system meets PCI DSS, or that a medical device follows its standard.
+- **Private, messy data:** your organisation's data and its quirks are not public.
+- **Cost of error:** in money, health and safety, the gap between a plausible answer and a correct one is large, so experts are the control.
+- **Slow change:** procurement, compliance and trust build over years.
+
+### How to pick and learn a domain
+
+Score candidate domains from 1 to 5 on four filters: **demand** (current postings and pay in your region), **interest** (will you read about it for fun?), **access** (can you get a job, project or mentor in it within 6 to 12 months?) and **durability** (regulated, costly to get wrong, tied to physical or financial reality). Prefer a domain adjacent to your current work, since the move is cheaper. A backend engineer at an e-commerce company may find payments the nearest deep domain.
+
+Then learn it in a loop: build a glossary of 50 to 100 terms with examples from your own system's data; read primary sources such as standards and regulator guidance; trace one transaction end to end as above; sit with the practitioners (support, analysts, clinicians, traders) and ask what hurts; take domain-heavy work such as reconciliation bugs, compliance features and incident reviews; and write up what you learned. Use AI as a tutor and quiz-maker, but verify regulatory details against the primary source, and never paste confidential or regulated data into tools that are not approved. See [[learning-how-to-learn]].
+
+### How you will use this
+
+- When a ticket arrives, ask what real-world outcome it serves, and what the exceptions are.
+- Keep a glossary of the domain's terms and look up each unfamiliar one the first time it appears.
+- Volunteer for audits, incident reviews and compliance work: these teach the rules fastest.
+- Pair engineering depth with one domain. That combination leads to roles such as staff engineer, solutions engineer, security engineer or quant developer. See [[ai-resilient-roles]].
 
 ## Core idea
 
@@ -107,10 +164,6 @@ flowchart TD
 ### Using AI to learn and apply a domain
 
 Use AI as a tutor and checker: ask it to quiz you on vocabulary, explain a regulation in plain words, or generate test scenarios, then verify against the primary source because models can misstate regulatory details. Never upload confidential or regulated data to an unapproved tool. See [[ai-productivity/ai-for-learning]] and [[ai-productivity/ai-safety-privacy-users]].
-
-## Explained simply
-
-Anyone can learn to use a hammer, but a carpenter knows which wood warps in humid weather. A programmer who knows only code is the hammer; a programmer who also knows how payments settle, or how clinicians really use a chart, is the carpenter. AI is a very good hammer and is getting better at being told which nail to hit. The carpenter's judgement, built from years of seeing what goes wrong in a specific trade, is harder to copy.
 
 ## Example
 

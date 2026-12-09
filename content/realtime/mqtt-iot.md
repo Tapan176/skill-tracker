@@ -5,7 +5,7 @@ parent: null
 order: 40
 level: intermediate
 tags: [realtime, mqtt, iot, pubsub]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://docs.oasis-open.org/mqtt/mqtt/v5.0/mqtt-v5.0.html
   - https://docs.oasis-open.org/mqtt/mqtt/v3.1.1/mqtt-v3.1.1.html
@@ -17,6 +17,74 @@ sources:
 ## TL;DR
 
 **MQTT** (originally "MQ Telemetry Transport") is a tiny publish/subscribe protocol that runs over TCP and is built for unreliable networks and constrained devices such as sensors, meters and vehicles. Clients never talk to each other directly. They publish to named **topics** on a central **broker**, which routes each message to every client subscribed to a matching topic filter. Three delivery levels (QoS 0, 1, 2), retained messages, a Last Will message and persistent sessions cover most IoT needs; MQTT 5 added reason codes, shared subscriptions, message expiry and more.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Picture 10,000 small sensors on batteries: thermometers, electricity meters, trackers on trucks. Each sends a few bytes every few seconds, often over a weak mobile or Wi-Fi connection that drops out now and then. You also want to send commands back, such as "turn the heater on".
+
+Plain HTTP is a poor fit. Every report would pay for opening a connection, a security handshake and hundreds of bytes of headers, and HTTP clients call servers, not the other way round, so you cannot push a command down to a sensor. (Workarounds exist, see [[polling-long-polling]], but they cost battery and bandwidth.)
+
+**MQTT** was designed for this. Each device keeps one long-lived connection open, the smallest packet is only 2 bytes of overhead, and a central server pushes messages down that same connection whenever something is published.
+
+### The picture to keep in your head
+
+Think of a building's notice board with labelled sections.
+
+- The board is the **broker**, the central server. Devices (**clients**) connect to it; they never talk to each other directly.
+- A section heading is a **topic**, such as `home/kitchen/temp`. Levels are separated by `/`. A topic exists the moment someone publishes to it.
+- Pinning a note under a heading is **publishing**.
+- Asking the board "tell me about anything under this heading" is **subscribing**. The heading you subscribe with is called a **topic filter**, and it can use wildcards.
+- The sensor and the dashboard never know about each other. They only know the board. That is why you can add a new dashboard without touching any sensor.
+
+Where it bends: unlike a real board, the broker normally forgets a note once it has delivered it, unless you ask it to keep the latest one (the retained message, below).
+
+### Step by step: a small smart home
+
+Three clients connect to a broker: a kitchen sensor, a living-room sensor and a dashboard.
+
+1. The dashboard subscribes to the filter `home/+/temp`. The `+` matches exactly one level, so this covers `home/kitchen/temp` and `home/livingroom/temp`, but not `home/a/b/temp`. (The other wildcard, `#`, matches any number of remaining levels and must be last: `home/kitchen/#`.)
+2. The kitchen sensor publishes `21.5` to `home/kitchen/temp`.
+3. The broker checks its list of subscriptions, finds that the dashboard's filter matches, and forwards the message.
+4. The dashboard receives topic `home/kitchen/temp`, payload `21.5`.
+5. The living-room sensor publishes `19.0`. The dashboard receives that too. The sensors never learned that a dashboard exists.
+
+Wildcards are only allowed in subscriptions. You always publish to one exact topic.
+
+### Delivery promises: QoS 0, 1 and 2
+
+**QoS** (quality of service) is how hard the protocol tries to deliver, chosen per message and per hop (device to broker, then broker to subscriber; the lower of the two levels applies on the second hop).
+
+| QoS | Meaning | How | Use for |
+| --- | --- | --- | --- |
+| 0 | At most once | Send and forget. Lost if the link drops | Frequent telemetry where one lost reading is fine |
+| 1 | At least once | Sender repeats until the receiver acknowledges, so duplicates are possible | Most commands and events (make handlers safe to repeat) |
+| 2 | Exactly once | A four-packet handshake (PUBLISH, PUBREC, PUBREL, PUBCOMP) | Cases where a duplicate is harmful |
+
+"Exactly once" covers the protocol hop only. Your own code can still process a message twice after a crash, so many systems use QoS 1 plus handlers that tolerate repeats.
+
+### Three features that handle flaky devices
+
+- **Retained message**: if you publish with the retain flag, the broker keeps the latest message on that topic and hands it to anyone who subscribes later. A thermostat that publishes `ON` once will still show `ON` on a dashboard that starts an hour later.
+- **Last Will**: when connecting, a client can leave a note for the broker: "if I vanish without a clean goodbye, publish `offline` on `devices/d42/status`". The broker also notices vanishing through the **keep-alive**: the client promises to send something within N seconds, and after about 1.5 times N of silence the broker declares it dead.
+- **Persistent session**: the broker can remember a client's subscriptions and queued QoS 1 and 2 messages while it is offline. In MQTT 5 you set how long to keep them (the session expiry interval), so abandoned sessions do not fill memory forever.
+
+Combine retain and Last Will for online status: on connect, publish retained `online` to `devices/d42/status` and register a retained `offline` will on the same topic. Anyone who subscribes to `devices/+/status` immediately sees the true state of every device.
+
+### What MQTT 5 added and where it runs
+
+MQTT 5 (2019) adds reason codes (the broker says why it refused something), message expiry, shared subscriptions (`$share/workers/topic` spreads messages across a group of workers, so backend consumers scale out), and request/response properties.
+
+Brokers include Mosquitto (small, single node, good for the edge and development) and EMQX (clustered, for very large fleets), plus cloud services such as AWS IoT Core. Browsers cannot open raw TCP sockets, so brokers also accept MQTT inside a WebSocket (`wss://`), which lets a web dashboard see the same topics as the devices. Use short-lived tokens for those logins, never a shared password in the page's code.
+
+### How to spot it
+
+- You meet MQTT when many small or unreliable devices report data, or when you need to send commands to devices that sit behind home or mobile networks.
+- If a design says "devices poll an HTTP endpoint every few seconds", ask whether MQTT with a retained state topic would be cheaper.
+- Pick QoS by the cost of loss versus duplicates: telemetry QoS 0, commands QoS 1, rare billing-like events QoS 2.
+- Design topics from general to specific, include a stable device ID, and keep them short, because the topic string travels with every publish.
+- CoAP is the other well-known IoT protocol. It looks like compact HTTP over UDP and suits direct device requests; MQTT suits broker-based fan-out.
 
 ## Core idea
 
@@ -137,10 +205,6 @@ Browsers cannot open raw TCP sockets, so brokers expose a **WebSocket listener**
 ### CoAP, briefly
 
 **CoAP** (Constrained Application Protocol, RFC 7252) is the other well-known IoT protocol. It looks like a compact HTTP: request/response with GET/POST/PUT/DELETE over **UDP**, with optional confirmable messages, plus an **Observe** extension for subscriptions. It suits very constrained devices and local networks and maps cleanly to REST. MQTT wins when you need many-to-many fan-out through a broker over TCP; CoAP wins for direct device-to-device requests and when UDP is preferred. Related: **MQTT-SN** adapts MQTT for non-TCP networks like Zigbee and UDP.
-
-## Explained simply
-
-Picture a building's notice board with labelled sections. A sensor pins a note under the heading "kitchen / temperature". Anyone who asked the board to tell them about "kitchen anything" gets a copy at once. The board (broker) remembers the latest note on a section if asked (retained). When you give the board your name, you can also leave a pre-written note: "if I vanish without saying goodbye, post 'offline' for me" (Last Will). If you tell the board to keep a mailbox for you while you are away (persistent session), it holds the important notes (QoS 1 and 2) until you return.
 
 ## Example
 

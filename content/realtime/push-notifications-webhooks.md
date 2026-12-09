@@ -5,7 +5,7 @@ parent: null
 order: 80
 level: intermediate
 tags: [realtime, push, webhooks, hmac, idempotency]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://developer.apple.com/documentation/usernotifications/sending-notification-requests-to-apns
   - https://firebase.google.com/docs/cloud-messaging/concept-options
@@ -18,6 +18,76 @@ sources:
 ## TL;DR
 
 A **push notification** is a message that reaches a user's device even when your app is closed, delivered through the platform vendor's service: APNs (Apple), FCM (Google), or a browser's Web Push service. A **webhook** is the server-to-server equivalent: your system sends an HTTP POST to a URL the receiver registered when something happens. Both are "do not make me poll" tools, both are at-least-once and unordered in practice, so you need signatures, retries with backoff and idempotent handlers.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Sometimes something happens on your server and someone else needs to know, but the other side is not listening on an open connection. Two common cases:
+
+- A human: your app is closed on their phone, and a message just arrived for them. You want their phone to buzz.
+- A program: a customer's system must learn that a payment succeeded, without asking your API every few seconds.
+
+Asking again and again (polling) wastes effort. The better pattern is: **tell them when it happens**. For humans that is a **push notification**. For programs it is a **webhook**: your server sends an HTTP `POST` to a URL the customer registered earlier.
+
+Neither is a guaranteed live stream. Both only say "something happened". The real data stays in your database, and the receiver can fetch the latest state when it needs it.
+
+### The picture to keep in your head
+
+**Push** is a hotel front desk with a phone line to every room. You never knock on the guest's door yourself. You give the desk (Apple's APNs, Google's FCM, or a browser's push service) a room number and a note. The desk delivers it when the guest is in. The room number is a **device token**: a string that identifies one app installed on one device. Your server stores it next to the user.
+
+**A webhook** is you posting a letter to another company's mailbox each time something happens. The receiving company:
+
+- checks the **signature** on the envelope to be sure it truly came from you (**HMAC**, explained below),
+- ignores any letter it has already read (**idempotency**),
+- sends back a "received" slip quickly (a `200` response).
+
+If you get no slip, you post the letter again later (**retry**). That means the same letter can arrive twice. The analogy bends here: a real letter is not reposted unless lost, but a webhook sender cannot tell whether the letter or the slip was lost, so duplicates are normal.
+
+### Step by step: one push, from token to buzz
+
+1. The user installs your app and accepts the notification permission prompt.
+2. The phone's OS registers with the vendor (APNs for iPhone, FCM for Android) and gives your app a token.
+3. Your app uploads the token to your server: "token T belongs to user 42".
+4. Later, user 42 gets a message. Your server sends a request to the vendor, naming token T and a small payload (about 4 KB maximum), such as a title and body.
+5. The vendor holds the phone's single power-efficient connection and delivers the notification, even if your app is closed.
+6. If the vendor answers "this token is no longer valid" (APNs: `410 Unregistered`; FCM: `UNREGISTERED`), you delete the token. Tokens change after reinstalls and restores.
+
+A successful response from the vendor means "accepted", not "shown" or "read". Track opens inside your app.
+
+### Step by step: one webhook, with a duplicate
+
+A payment provider sends your shop the event `evt_901`, "payment succeeded".
+
+1. The provider builds the body (JSON text) and a timestamp.
+2. It computes a signature: `HMAC_SHA256(secret, timestamp + "." + body)`. An **HMAC** is a short code that only someone knowing the shared secret could produce, and any change to the body changes the code. It sends the signature in a header.
+3. Your server receives the request and reads the **raw bytes** of the body. (Parsing the JSON and re-writing it changes bytes and breaks the check.)
+4. It recomputes the HMAC with its own copy of the secret and compares in constant time (so response timing leaks nothing). A mismatch gets a `401` and nothing else happens.
+5. It checks the timestamp is recent (for example within 5 minutes). That blocks **replay**: an attacker re-sending an old, genuine request.
+6. It tries to insert `evt_901` into a table with a unique constraint, in the same database transaction as the order update. This is the idempotency step.
+7. It enqueues the work and replies `200` within a few seconds.
+
+Now suppose your reply is lost on the way back. The provider sees a timeout and retries later with the exact same `evt_901`. At step 6 the insert fails because the ID already exists, so your handler skips the work and still answers `200`. The order is not processed twice.
+
+### How senders retry
+
+A sender uses **at-least-once delivery**: no `2xx` in time means try again. Typical spacing grows with **exponential backoff**, for example 1 minute, 5 minutes, 30 minutes, 2 hours, 6 hours (an illustrative schedule; Stripe retries for up to 3 days in live mode), plus random jitter so retries do not all land together. Retry on `5xx`, timeouts and `429`. Most other `4xx` codes are not retried, and `410 Gone` means "stop, disable this endpoint". Events that never succeed go to a dead-letter queue, so the customer can press "resend".
+
+Order is not guaranteed. Include an event time and a resource version so a receiver can ignore a stale event that arrives late.
+
+Because customers supply the URL, a sender must also defend itself against **SSRF**: someone registering a URL that points to your internal network or cloud metadata address. Block private and loopback ranges.
+
+### Web push in one paragraph
+
+Browsers use the same idea. The page asks permission, the browser's own push service returns a **subscription** (an endpoint URL plus encryption keys), and your server posts an encrypted message to that endpoint, signed with your **VAPID** key. The browser then wakes your service worker, which shows the notification.
+
+### How you will use this
+
+- Store tokens as `(user, device, token, last seen)` and delete invalid ones as soon as the vendor says so.
+- Use a collapse key for "latest wins" messages (unread count, score) so a phone coming back online does not receive 50 stale alerts.
+- Ask for notification permission after the user has seen the value of it. A denial is hard to undo.
+- As a webhook receiver: verify the signature on the raw body, check the timestamp, dedupe on the event ID, answer fast, work later.
+- As a webhook sender: sign every request, retry with backoff, log each attempt, and offer a replay option. See [[server-sent-events]] and [[websockets-protocol]] if the user is already inside your app and a live stream is better.
 
 ## Core idea
 
@@ -156,10 +226,6 @@ Asymmetric signatures (Ed25519 public key published by the sender) let receivers
 #### Idempotency in handlers
 
 An operation is **idempotent** if running it twice has the same effect as once. Give each event a unique id (`evt_...`). The receiver inserts the id into a table with a unique constraint **in the same transaction** as the side effect; a duplicate insert fails, so the handler skips. See [[system-design/idempotency-exactly-once]].
-
-## Explained simply
-
-Push is like a hotel front desk that has a phone line to every guest room. You (the app server) never knock on the guest's door; you give the desk (APNs/FCM) a room number (token) and a note, and the desk delivers it when the guest is in. A webhook is you posting a letter to another company's mailbox each time something happens. They stamp-check the letter (signature), ignore any letter they already read (idempotency), and if you get no "received" slip back you mail it again later (retry).
 
 ## Example
 

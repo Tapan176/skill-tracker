@@ -5,7 +5,7 @@ parent: null
 order: 30
 level: intermediate
 tags: [career, roles, ai]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.bls.gov/ooh/computer-and-information-technology/software-developers.htm
   - https://newsletter.pragmaticengineer.com/p/state-of-the-job-market-2026
@@ -17,6 +17,77 @@ sources:
 ## TL;DR
 
 AI tools are absorbing the cheapest part of software work: turning a clear spec into code. Roles that are **resilient** sit where the work is ambiguous, risky, or human: deciding what to build, running systems in production, securing them, connecting them to messy customers, and leading people. This topic compares ten roles, what each needs, and how to move toward them without abandoning your current job. Evidence is mixed rather than apocalyptic: as of 2026 official projections still show software employment growing, while entry-level hiring and some task types are under pressure.
+
+## Explained simply
+
+### The problem, before any jargon
+
+AI tools are getting good at one specific part of software work: turning a clear description into code. If that is the main thing your job consists of, it is natural to worry. But software work has other parts: deciding what to build, running systems when they break, keeping them secure, connecting products to messy customers, and leading people. This topic asks a practical question: which roles put most of their value in those other parts, and how do you move toward them?
+
+A role is called **AI-resilient** here if the value it creates is hard to replace with a model. That does not mean AI never touches it. Every role in this topic now uses AI tools heavily. The real question is whether AI makes you a multiplier or makes you redundant.
+
+The evidence is mixed, not apocalyptic. As of December 2026, the US Bureau of Labor Statistics projects software developer employment to grow 10% from 2025 to 2035, and postings that mention AI have been growing. At the same time, entry-level hiring is weaker, and one Stanford working paper (2025) found relative employment declines for early-career workers in highly AI-exposed jobs. Forecasts are not guarantees, so use these as a reason to plan, not to panic.
+
+### The picture to keep in your head
+
+Think of a restaurant that buys a machine making perfect dough.
+
+- **Typing code from a spec** is the dough. The machine now does it cheaply.
+- **Deciding the menu** is choosing what to build (product work, staff-level direction).
+- **Running the kitchen when the oven fails** is keeping production working (SRE, platform).
+- **Checking suppliers and locks** is security.
+- **Dealing with the angry customer** is working with real customers (forward-deployed and solutions engineers).
+- **Training new cooks** is leading people (managers, staff engineers, developer relations).
+
+The dough machine does not remove the need for these jobs. It makes the people who do them more valuable if they use the machine well. The analogy breaks in one way: restaurants rarely cut cooks because of a dough machine, while software companies do adjust headcount. That is why the advice is to move your share of time, not to hope.
+
+### Step by step: three filters applied to one week of work
+
+Three questions help you judge any task or role:
+
+1. **Verification cost.** Is checking the output about as hard as producing it? If yes, a human stays in the loop.
+2. **Accountability.** Must a named person be on call, sign off, or answer to a regulator or customer? Models cannot be fired or sued, so organisations keep humans accountable.
+3. **Context and relationships.** Does the work depend on knowledge that is not written anywhere, such as why billing is odd or which executive will block a launch?
+
+Now apply them to three tasks in one engineer's week.
+
+| Task | Verification cost | Accountability | Context | Verdict |
+| --- | --- | --- | --- | --- |
+| Write a CRUD endpoint from a clear spec | Low (tests tell you) | Low | Low | Highly automatable |
+| Decide whether to split the payments service | High (no test answers it) | High (you own the outcome) | High (team, history) | Resilient |
+| Lead the 3am response to a database outage | High | High (you are on call) | High | Resilient |
+
+The first task is real work, but it is the part getting cheaper. The other two are where a person with judgement is hard to replace. You do not have to quit the first task; you have to make sure it is not the only thing you do.
+
+### The roles, in one plain sentence each
+
+- **AI/ML engineer:** builds products on top of models (retrieval, agents, evaluation, cost control). Demand is high, but many people are entering, so your edge is evals, reliability and domain knowledge, not clever prompts.
+- **Platform/infrastructure engineer:** builds the internal "paved road" (deployment pipelines, cloud, developer environments) that other engineers use. More AI-written code means more load on that road.
+- **Site reliability engineer (SRE):** applies software engineering to operations: service targets, incident response, removing repetitive toil. Production failures are where accountability concentrates.
+- **Security engineer:** finds and prevents vulnerabilities. AI widens the attack surface (generated code, agents with permissions) and also speeds attackers.
+- **Data engineer:** builds the pipelines that feed analytics and models. Model quality is capped by data quality.
+- **Forward-deployed or solutions engineer:** works with customers to integrate and customise products. Titles are inconsistent, so ask how much of the job is coding.
+- **Staff-plus engineer:** a senior individual contributor who sets technical direction across teams. See [[leadership-influence]].
+- **Engineering manager:** responsible for a team's output and growth. Flatter organisations mean fewer seats, so do not treat it as a safe harbour.
+- **Developer relations:** helps outside developers succeed with a product (docs, talks, community). Generic content is now cheap, so only distinctive, experienced voices stand out.
+- **Technical product manager:** decides what to build for technical products. See [[problem-framing-product-thinking]]. These roles are scarce and often ask for a track record.
+
+### Step by step: a 12-month move without quitting
+
+Scenario: a backend engineer with 3 years of experience wants to move toward SRE or platform work and stay at the same company.
+
+1. **Months 1 to 3:** join the on-call rotation and write three blameless postmortems (written reviews of incidents that focus on systems, not blame). This builds the habit of production thinking. See [[production-ownership]].
+2. **Months 4 to 6:** define service level objectives (SLOs, measurable reliability targets) for one service, and add alerts that fire when the target is at risk.
+3. **Months 7 to 9:** take ownership of the build pipeline and cut the median build time, recording before and after numbers.
+4. **Months 10 to 12:** present a cost or reliability win to leadership and ask for a transfer to the platform team.
+
+Each stage leaves an artefact (postmortems, an SLO document, build-time numbers). Those are also your interview evidence. A pivot needs evidence, not just a certificate.
+
+### How to spot a good move
+
+- Score each target role from 1 to 5 on: do I enjoy the daily work (read five real job descriptions and talk to two people in the role), do I already have two adjacent skills, can I build one portfolio artefact in six weeks, how many postings exist in my region this week, and is the pay acceptable. Pick the highest total, not the most hyped title.
+- Read job descriptions for real content. Green flags: owns production integrations, named stack, an engineering manager who comes from engineering. Red flags: "client-facing" with no mention of code ownership, no named product. A good question: "What did the last person in this role ship in their first 90 days?"
+- Treat reported growth multiples (for example forward-deployed engineer demand) as estimates from small bases and vendor studies, not forecasts. Recheck BLS, Indeed Hiring Lab and local postings before a big decision.
 
 ## Core idea
 
@@ -139,12 +210,6 @@ flowchart TD
 | Eng manager | Team output and growth | Senior engineer | Low | Low-medium | High, few seats |
 | DevRel | Developer trust | Engineer + writer | Low-medium | High (content) | High, subjective |
 | Technical PM | What to build | Engineer or PM | Low | Medium | High |
-
-## Explained simply
-
-Imagine a restaurant that buys a machine making perfect dough. Dough-makers worry. But the restaurant still needs someone to decide the menu, check suppliers, run the kitchen when the oven fails, handle the angry customer, and train new cooks. The machine makes those people *more* valuable if they use it well, and the dough-makers who learn the rest of the kitchen move up.
-
-Software is the same. Typing code is the dough. Deciding, operating, securing, integrating and leading are the rest of the kitchen. You do not need to jump to a new title; you need to move your *share of time* toward the harder-to-automate parts.
 
 ## Example
 

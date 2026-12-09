@@ -5,7 +5,7 @@ parent: null
 order: 80
 level: advanced
 tags: [os, containers, linux, namespaces, cgroups]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://man7.org/linux/man-pages/man7/namespaces.7.html
   - https://docs.kernel.org/admin-guide/cgroup-v2.html
@@ -18,6 +18,56 @@ sources:
 ## TL;DR
 
 There is no "container" object in the Linux kernel. A container is an ordinary process (tree) that the kernel has put in a set of **namespaces** (what it can see), a **cgroup** (how much it can use), a root file system assembled from image layers with **overlayfs**, and a reduced set of privileges via **capabilities**, **seccomp** and LSMs like AppArmor or SELinux. Containers share the host kernel, so they start in milliseconds but isolate less strongly than **virtual machines**, which run their own kernel on virtualised hardware.
+
+## Explained simply
+
+### The problem, before any jargon
+
+You build an app on your laptop and it works. On the server it breaks because a library is a different version, or another program already uses the same port. Worse, if you run ten apps on one server, a bug in one can eat all the memory and take down the other nine.
+
+One fix is a **virtual machine (VM)**: a full pretend computer with its own operating system. It works, but each one is heavy: gigabytes of disk, a minute to boot. People wanted something lighter: separate apps on the same machine that feel isolated, start in milliseconds, and cannot hog everything. That is a **container**. The surprising part is that the Linux kernel has no "container" feature. A container is an ordinary process that the kernel has been told to restrict in four ways.
+
+### The picture to keep in your head
+
+An **apartment building**. The building (the host **kernel**, the core of the operating system) is shared by everyone.
+
+- Each apartment gets its own front door and numbering. Tenants only see their own address and neighbours. These are **namespaces**: they control what a process can **see** (its own process list, hostname, network interfaces, mounts, user ids).
+- Each apartment has meters limiting electricity and water. These are **cgroups** (control groups): they control how much a process can **use** (CPU, memory, number of processes).
+- Each apartment has its own furnishing, assembled from stacked layers of stuff. That is the container's **root file system**, built from image layers merged by **overlayfs**.
+- Each tenant gets a key ring that opens only some doors. That is **capabilities** and **seccomp**, which limit what the process is **allowed to do** (for example, which system calls it may make).
+
+A VM is instead a separate house with its own foundation: stronger separation, but heavier and slower to build. Where the picture breaks: tenants in one building share the plumbing, so a flaw in the building (a kernel bug) can affect all of them. That is why containers isolate less strongly than VMs.
+
+### Step by step: what `docker run --memory 256m` really does
+
+Say you run `docker run --memory 256m --cpus 0.5 alpine sh`.
+
+1. The runtime (`containerd`, then a small tool called `runc`) asks the kernel to start a new process with fresh namespaces: its own PID, mount, network, hostname (UTS), IPC and cgroup views, and optionally its own user ids.
+2. Inside the PID namespace, `sh` is process number 1. On the host it is some ordinary pid such as 4312. Same process, two numbers.
+3. The runtime creates a cgroup and writes two values into it: `memory.max` = 268435456 bytes (256 MiB) and `cpu.max` = `50000 100000`, meaning 50 ms of CPU time in every 100 ms period, which is 0.5 CPU.
+4. It mounts an overlay file system: read-only image layers underneath, a thin writable layer on top, then switches the process's root directory to it (`pivot_root`).
+5. It drops most capabilities, applies the default seccomp filter, and runs `sh`.
+
+Now the limits bite. If the process allocates more than 256 MiB and the kernel cannot reclaim memory, the **OOM killer** kills a process inside that cgroup. The exit code is 137 (128 plus signal 9, SIGKILL), which Kubernetes reports as `OOMKilled`. With the CPU limit, a busy process gets 50 ms, then is paused for the rest of the 100 ms period.
+
+You can do steps 1 and 2 by hand: `sudo unshare --pid --fork --mount-proc --uts bash` gives you a shell where `ps` shows only a couple of processes and a changed hostname does not affect the host. No Docker involved.
+
+### Layers and why writes are special
+
+An image is a stack of read-only layers. **overlayfs** shows them as one folder: a lower stack merged with a writable **upper** layer. Reading finds the file in the highest layer containing it. Writing to a file from a lower layer first copies it up into the writable layer (**copy-up**). Deleting one leaves a **whiteout** marker. The writable layer disappears with the container, so keep real data in **volumes** (storage that outlives the container).
+
+### Containers versus virtual machines
+
+A VM runs its own guest kernel on virtual hardware, so a kernel bug inside it does not reach the host directly. A container shares the host kernel, so it starts in milliseconds and adds almost no overhead, but a kernel exploit or a risky setting (`--privileged`, mounting the Docker socket) can reach the host. For hostile multi-tenant code, people use VMs, microVMs (Firecracker) or a sandbox like gVisor. On macOS and Windows, Docker runs Linux containers inside a hidden Linux VM, because containers need a Linux kernel.
+
+### How to spot it
+
+- `ps` on the host shows the container's processes as normal entries.
+- `ls -l /proc/<pid>/ns` and `lsns` list a process's namespaces.
+- Exit code 137 or `OOMKilled`: the memory limit was hit.
+- Latency spikes with low average CPU: CPU throttling, visible as `nr_throttled` in `cpu.stat`.
+- `nproc` or `free` inside a container showing host numbers: the tool is not reading cgroup files.
+- A service that ignores SIGTERM in a container: it is PID 1 and has no default signal handling; use an init process such as `--init`.
 
 ## Core idea
 
@@ -146,10 +196,6 @@ flowchart TB
     RT --> C2["App B + libs"]
   end
 ```
-
-## Explained simply
-
-Imagine an apartment building. The building (host kernel) is shared. Each apartment (container) gets its own front door and mailbox numbers (namespaces: "you only see your own neighbours and your own address"), a meter limiting electricity and water (cgroups: "no more than this much"), and a key that opens only some doors (capabilities and seccomp). A virtual machine is instead a separate house with its own foundation: stronger separation, but more to build and slower to move into.
 
 ## Example
 

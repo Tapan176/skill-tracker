@@ -5,7 +5,7 @@ parent: durable-skills-map
 order: 30
 level: intermediate
 tags: [career, debugging, incidents, reliability]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://sre.google/sre-book/effective-troubleshooting/
   - https://sre.google/sre-book/postmortem-culture/
@@ -18,6 +18,56 @@ sources:
 ## TL;DR
 
 **Production ownership** means you are accountable for how your software behaves after it ships: you can find out when it is broken, diagnose it systematically, restore service, and make sure the same failure does not recur. AI can write code faster than people can understand it, so the person who can debug an unfamiliar system under pressure is increasingly the scarce one.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Shipping code is not the end of the job. Live software meets things no test imagined: a slow partner service, odd data, a traffic spike, a changed setting. Then users cannot pay or sign in, and every minute costs money and trust. Someone has to notice, figure out what is wrong in a system they may only half know, get users working again, and make sure it does not happen the same way twice.
+
+**Production ownership** is the name for taking on that whole job. **Production** just means the live system real users touch (as opposed to your laptop or a test copy). Owning it means you do not stop caring at "merged". With AI tools writing code faster than anyone reads it, the person who can calmly work out why it broke is increasingly valuable.
+
+### The picture to keep in your head
+
+Think of a building with a fire alarm, and you are on the building's safety team.
+
+- A **bug** (or defect) is a fault in the wiring. **Debugging** is the detective work of finding which wire is faulty. A good detective writes down facts, lists suspects, and checks the cheapest suspects first instead of accusing the first one that comes to mind.
+- The fire alarm is an **alert**: an automatic message that fires when something users would feel (lots of errors, very slow pages) crosses a line. Alerts are built on **observability**, which is how well you can tell what is happening inside the building from the outside: **logs** (a diary of individual events), **metrics** (numbers over time, like "errors per minute") and **traces** (the path one request took through several services, with timings).
+- Being **on-call** means your phone is the one the alarm rings this week. Teams take turns in a **rotation**.
+- An actual fire is an **incident**: an unplanned event that makes the service worse for users. The first job in a fire is to get people out, not to find who left the toaster on. In software that is **mitigation**: restore service quickly, usually by undoing the last change (a **rollback**), switching a feature off, or adding capacity. Understanding comes after.
+- In a big fire, people take separate jobs. The **incident commander** coordinates and decides but does not fight the fire personally. The **operations lead** has hands on the hose (the keyboard). The **communications lead** keeps the people outside informed. The **scribe** writes down what happened and when.
+- After the fire, the inspector writes a report: a **postmortem**. A **blameless** postmortem asks "why did the alarm ring late and why were the exits blocked?" rather than "whose fault was it?", because people who fear punishment hide the facts you need.
+
+The analogy breaks in one useful way: a building fire is obvious, while many software failures are partial. Often only some users, some requests or some servers are affected, which is exactly what makes the detective work necessary.
+
+### Step by step: a checkout failure on a Thursday afternoon
+
+Here is the realistic scenario used later on this page. You are on-call for an online shop.
+
+1. **14:02, the alert fires.** The checkout error rate is 12%. The team's target is under 1%. In plain terms, about 1 in 8 orders is failing. You acknowledge the page so others know someone is on it.
+2. **14:03, judge size and declare.** Users are losing orders, so this is a real incident. You declare it, pick a severity level (a label such as SEV2 that decides who else is paged and how often updates go out), and ask a colleague to act as incident commander so you can focus on the system.
+3. **14:05, ask "what changed?"** Most incidents follow a change. You check: a new version, v412, was deployed at 13:55, seven minutes before the alert. No configuration changed.
+4. **14:07, form one hypothesis and test it cheaply.** Hypothesis: v412 has a bug. Cheapest test: are the errors coming only from servers running v412? You filter the logs by version. Yes, every error comes from v412.
+5. **14:09, mitigate before fully understanding.** You do not yet know which line is wrong, and you do not need to. You roll back to v411 because it is the fastest and most reversible fix. The communications lead posts a status update.
+6. **14:14, confirm recovery.** The error rate drops to 0.4%, back under target. The incident is mitigated. Total user impact: 13:55 to 14:14, about 19 minutes.
+7. **Afterwards, find the cause.** Now there is time to debug properly. You reproduce the failure with a test, then discover that a missing coupon code was not handled. If you could not see it by reading the change, you could use **`git bisect`**, a git command that binary-searches the history between a known good version and a bad one. Each test run halves the suspects, so about 1,000 commits take only about 10 runs.
+8. **Write the postmortem.** It records the timeline, the impact, and several **contributing factors**: the coupon bug itself, a test rollout (the **canary**, a small slice of traffic that gets the new version first) that never exercised coupons, and an alert that took 7 minutes to fire. Each fix becomes an **action item** with a named owner and a due date.
+
+### How good debugging differs from guessing
+
+Guessing means changing several things at once and hoping. That destroys evidence: if the problem goes away, you do not know which change fixed it. Systematic debugging is a loop. Describe the symptom precisely (expected versus actual, since when, who is affected). Reproduce it if you can. Pick the most likely and cheapest hypothesis, change one thing, observe, write it down, repeat. When stuck, cut the problem in half: is the fault before or after this point in the system? Then fix the cause, not just the symptom, and add a test and an alert so it would be caught next time.
+
+### Keeping on-call sustainable
+
+Being paged all night by alarms that mean nothing teaches people to ignore alarms. Healthy teams keep only **actionable alerts**, write a **runbook** for each one (a short page saying what it means and what to try), and share the load fairly. Many teams also set a **service level objective (SLO)**, a reliability target such as "99.9% of requests succeed over 30 days". The leftover 0.1% is the **error budget**: while there is budget left, the team ships features; once it is spent, reliability work comes first.
+
+### When you will meet this
+
+- Your first on-call rotation, where you are expected to acknowledge pages, follow runbooks and escalate early.
+- A bug report that says "only in production" or "only for some users", which calls for evidence and comparison, not guesses.
+- A regression after a release, where rollback first and `git bisect` later is the standard move.
+- An incident review meeting, where you will be asked for a timeline and contributing factors, not a culprit.
+- Code an AI agent wrote: read it, reproduce the bug with a failing test, and ask for logs or traces as evidence before accepting any explanation.
 
 ## Core idea
 
@@ -126,10 +176,6 @@ Employers value engineers who reduce incident frequency and recovery time becaus
 - Make agents show evidence (logs, query plans) rather than assert causes.
 
 See [[ai-productivity/reviewing-ai-code]] and [[ai-productivity/agentic-coding-workflow]].
-
-## Explained simply
-
-Debugging is detective work. A detective does not accuse the first suspect; they note facts, list possibilities, and test the ones that are cheap to rule out. On-call is being the person the fire alarm calls. Your first job is to get people out (restore service), not to find who left the toaster on. Afterwards, the fire inspection (postmortem) asks why the alarm was late and why the exits were blocked, so the next fire is smaller.
 
 ## Example
 

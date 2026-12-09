@@ -5,7 +5,7 @@ parent: null
 order: 100
 level: intermediate
 tags: [realtime, managed-services, websockets, pubsub]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://pusher.com/docs/channels/
   - https://ably.com/docs
@@ -19,6 +19,71 @@ sources:
 ## TL;DR
 
 Running your own WebSocket fleet means owning connection scaling, reconnection, fan-out, presence and global latency. **Managed real-time services** sell that as an API: you publish messages from your backend and subscribers receive them over a connection the vendor runs. Choose among pub/sub platforms (Pusher, Ably), cloud-native gateways (AWS API Gateway, AppSync), database-synced products (Firebase, Supabase) and compute-plus-state platforms (Cloudflare Durable Objects). Buy when real-time is not your product's core; build when you need control, cost efficiency at huge scale, or unusual semantics.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Normal web pages work by asking: the browser sends a request, the server answers, and the conversation ends. That is fine for loading a page, but useless for "tell me the moment my order ships" or "show me the other person typing". For that, the browser keeps a connection open so the server can push news at any time. The usual tool is a **WebSocket**: a long-lived, two-way connection between one browser and one server.
+
+Keeping one such connection open is easy. Keeping 100,000 of them open, across many servers and continents, is a whole job. Every server must know which users care about which updates. When a phone switches from Wi-Fi to mobile data, its connection drops and must reconnect without missing messages. Someone has to check who is allowed to listen to what, and someone gets woken at night when it breaks. **Managed real-time services** are companies (Pusher, Ably, Firebase, Supabase, AWS and others) that run all of this for you and sell it as an API.
+
+### The picture to keep in your head
+
+Think of a radio broadcasting company that you rent airtime from.
+
+- **Channels** are radio frequencies with names, such as `private-order-1001` or `room-1`. Listeners tune in to the frequencies they care about. Tuning in is called **subscribing**.
+- **Your backend** (your own server) is the studio. When something happens, it sends one message to the broadcaster over ordinary HTTPS: "on channel X, announce Y". That is **publishing**.
+- **The vendor's network** is the set of transmitter towers. It holds every listener's open connection, usually from data centres close to them, and copies your one announcement to everyone tuned in. Copying one message to many receivers is **fan-out**.
+- Some frequencies are scrambled. A **private channel** can only be received with a key, and the key is handed out by your backend, which checks the user first. That short-lived key is a **token**. Your secret account key never leaves the studio.
+- The broadcaster can also offer extras: a list of who is tuned in right now (**presence**), a recording of the last few minutes of announcements (**history**), and the ability for a listener who drove through a tunnel to catch up on what they missed (**connection recovery** or replay).
+
+The key design point: listeners never talk to your servers over the live connection. Your backend stays a plain web service that checks permissions and publishes. Where the analogy breaks: real radio is one-way, while WebSockets are two-way, so some products also let clients send messages to each other on a channel (cursor positions, "typing..." indicators).
+
+### Step by step: "your order has shipped"
+
+A shop wants the order page to update live. Here is the flow with a Pusher-style service, matching the code example further down.
+
+1. **The customer opens the page for order 1001.** The browser loads the vendor's small client library and opens one WebSocket to the vendor (not to the shop).
+2. **The browser asks to tune in to `private-order-1001`.** Because the name starts with `private-`, the vendor refuses until the browser proves it is allowed.
+3. **The browser asks the shop's backend for permission.** It calls the shop's own endpoint, `/pusher/auth`, sending its connection id and the channel name.
+4. **The backend checks the user.** Is this logged-in customer the owner of order 1001? If not, it answers 403 (forbidden). If yes, it signs a short permission slip with the secret key, which only the backend holds, and returns it.
+5. **The browser shows the slip to the vendor**, which verifies the signature and subscribes the connection to the channel.
+6. **Later, a warehouse worker marks the order shipped.** The shop's backend makes one HTTPS call: publish event `status` with `{ state: "shipped" }` on `private-order-1001`.
+7. **The vendor fans out.** It finds every connection subscribed to that channel (perhaps the customer's laptop and phone) and pushes the event down each one.
+8. **The page updates** to "shipped" without a refresh.
+9. **If the phone briefly lost signal**, the client library reconnects on its own. With a vendor that supports recovery, missed messages are replayed. With one that does not, the page should re-fetch the order from the shop's database, which remains the real record. The vendor is a delivery service, not storage.
+
+### Why fan-out dominates the bill
+
+Vendors typically charge for connections and messages, and many count each delivered copy, not just each publish (check each vendor's pricing page; figures change often). Take a chat room with 200 people, where each person sends one message a minute for an hour:
+
+| Quantity | Calculation | Result |
+| --- | --- | --- |
+| Messages published | 200 people x 60 minutes | 12,000 |
+| Copies delivered (not echoed to the sender) | 12,000 x 199 receivers | 2,388,000 |
+
+Twelve thousand messages in, almost 2.4 million out. That multiplication is the main reason managed services feel cheap for small apps and expensive at very large scale.
+
+### The four kinds of service, one sentence each
+
+- **Pub/sub platforms** (Pusher, Ably, PubNub): pure channels and publishing, quick to adopt; Ably adds history and connection recovery.
+- **Cloud gateways** (AWS API Gateway WebSockets, AppSync): AWS holds the connections, but you store connection ids yourself and loop over them to send, and connections close after 10 minutes idle or 2 hours at most (as documented as of December 2026).
+- **Database-synced products** (Firebase, Supabase Realtime): clients listen to data in a database and get changes pushed, guarded by database security rules.
+- **Compute plus state** (Cloudflare Durable Objects, PartyKit): one small program per room, which every participant connects to, good for games and shared documents.
+
+### Buy or build
+
+Buying makes sense when live updates are a feature of your product rather than the product itself, and your team does not want to run servers that hold connections. Building (or self-hosting an open-source server such as Centrifugo) makes sense at very large scale where per-message pricing dominates, when you need an unusual protocol, or when data must stay in a particular country. Either way, hide the vendor behind two functions of your own, `publish` and `subscribe`, so you can switch later.
+
+### How you will use this
+
+- A product asks for notifications, live dashboards, chat or "who is online": reach for a managed service before building a WebSocket fleet.
+- You see a vendor secret in front-end code: move it to the backend and hand clients tokens instead.
+- A channel carries user data: make it private (or protect it with row-level rules) and check ownership in your auth endpoint.
+- A bill jumps: look at fan-out (receivers per message) and at clients reconnecting in a loop.
+- Users report missed updates after going offline: add replay or re-fetch from your database on reconnect.
+- You are planning serverless functions to hold sockets: most cannot, so use a gateway or a real-time service.
 
 ## Core idea
 
@@ -129,10 +194,6 @@ Also examine: connection limits and quotas, message size, **fan-out limits** per
 | Durable Objects / PartyKit | Stateful edge actors | Rooms, games, collaborative docs | DIY | In object storage | Per-room consistency |
 | Liveblocks | Collaboration SaaS | Presence, cursors, comments, CRDT storage | Yes | Yes | Product-level SDKs |
 | Centrifugo / Soketi (self-host) | Open-source servers | Pusher-like API under your control | Yes | Optional | You run them |
-
-## Explained simply
-
-Building real-time yourself is like running your own phone network so that your staff can call each other. Managed services are renting phone lines from a carrier: you tell them who may call which number (tokens and channel rules), and you drop a message into a mailbox (publish) to reach every subscriber. You pay per call and lose some control, but you do not install towers.
 
 ## Example
 

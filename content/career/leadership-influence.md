@@ -5,7 +5,7 @@ parent: null
 order: 60
 level: intermediate
 tags: [career, leadership, communication]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://lethain.com/staff-engineer-archetypes/
   - https://staffeng.com/guides/staff-archetypes/
@@ -17,6 +17,69 @@ sources:
 ## TL;DR
 
 **Leadership** in engineering means getting good outcomes through other people, with or without a manager title. Most senior work is done through **influence without authority**: earning trust, writing things down, aligning stakeholders and making the right thing the easy thing for others. As code generation gets cheaper, the scarce skill is coordinating humans and agents around the right problem, so this is one of the most durable skills you can build.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Early in a career, work looks simple: someone gives you a task, you do it well, you are rewarded. As you grow senior, the important problems stop fitting inside your own team. The service you depend on belongs to another team. The roadmap belongs to a product manager. The security review belongs to a security team. You cannot order any of them to do anything.
+
+Yet the senior job is exactly to get these people to move. **Leadership** in engineering means getting good outcomes through other people, with or without a manager title. The main tool is **influence**: changing what others decide or do without having formal power over them. (**Authority** is the formal right to assign work, like a manager has.) As AI makes writing code cheaper, the scarce skill becomes coordinating humans, and now agents, around the right problem.
+
+### The picture to keep in your head
+
+Imagine a neighbourhood where nobody is your boss, but you want a pedestrian crossing built on the main road. You cannot order the council. So you:
+
+- collect accident data (**credibility**: evidence people can check),
+- ask neighbours to sign a petition (**relationships** and support),
+- talk to the councillor privately before the public meeting (**no surprises**),
+- offer a cheap trial version with painted lines first (**an easy yes**, a small first slice),
+- and thank everyone in the local paper afterwards (**credit**, so people help next time).
+
+Every part maps to something you do at work: data, allies, private pre-conversations, a small first step and public credit. Where the analogy breaks: a neighbourhood vote ends once. At work you meet the same people again for years, so how you treated them last time is part of your evidence.
+
+Mentoring is a second small picture. It is like teaching someone to ride a bike: you run alongside holding the seat, then let go before they feel ready, and you do not grab the handlebars the moment they wobble.
+
+### The four ingredients of influence
+
+- **Credibility:** people believe your technical judgement because you ship reliably, admit mistakes and write clear postmortems.
+- **Relationships:** people know you and assume good intent, which comes from regular conversations and helping before you need help.
+- **Clarity:** your request is easy to understand and act on (a one-page proposal, explicit decisions and deadlines). See [[communication-for-engineers]].
+- **Aligned incentives:** the other side gains something. Learn what their team is measured on and frame your ask in their terms.
+
+### Step by step: leading a cross-team change nobody assigned you
+
+Scenario: three teams each have their own, slightly different retry code for payments. In this made-up scenario, checkout failures are 3% of attempts, and you suspect a shared approach could cut them to 1%. No manager has asked you to fix this.
+
+1. **Problem and evidence.** You pull the data: 3% of checkout attempts fail, and most of those trace back to retry bugs. Numbers beat opinions.
+2. **One-pager with options.** You write one page: the problem, who is affected, three options (do nothing, a shared library, a shared service), the trade-offs and your recommendation. A **design doc** or **RFC** (request for comments) lets people object cheaply in writing, before code exists.
+3. **Talk privately first.** Before sharing widely, you meet each of the three team leads one-to-one. You ask what their team is measured on. The payments lead cares about incident counts, so you frame the change as fewer incidents. This is the "no surprises" rule: nobody should first hear about a decision that affects them in a group meeting.
+4. **Review, then record the decision.** You run a review with the owners and write down the decision, owner and date, so later arguments are about content, not memory.
+5. **Name a DRI for each piece.** A **DRI** (directly responsible individual) is the one named person accountable for a piece of work. "The team" is not a DRI.
+6. **Define a smallest useful first slice.** One team adopts the shared library on one flow in a few weeks. Sceptics now have evidence instead of promises.
+7. **Report bad news early.** If the first slice slips, you say so at 20% of the timeline, when it is a re-plan, not at 95%, when it is a crisis.
+8. **Close the loop with credit.** You measure the result (say failures fall from 3% to 1%), share it, and name the people who did the work.
+
+At no point did you have authority. You had evidence, relationships, clarity and an easy first step.
+
+### Mentoring, sponsoring and feedback
+
+- **Mentoring** shares knowledge so someone else grows. Good mentoring is mostly asking questions. A useful loop: agree one goal for the quarter, review their design before they code ("what would you do if X failed?"), let them present their own work, give specific feedback within a day, and share your own mistakes.
+- **Sponsoring** means using your standing to create opportunities for someone, such as recommending them for a project. It often moves careers more than advice does.
+- With AI tools, mentoring also covers how to use them: ask juniors to explain generated code line by line and keep building their own debugging skill. See [[ai-leverage-skill]].
+- **Feedback** is information about the effect of someone's behaviour. A simple structure is **SBI**: the *Situation* (when and where), the *Behaviour* (what you observed, factually) and the *Impact* (the effect on the team or goal). Receive feedback by listening, asking for an example, thanking the person and taking time before replying.
+
+### The career ladder in one paragraph
+
+Most companies have an individual contributor (IC) track and a management track. The IC track runs roughly junior, mid, senior, then staff-plus (staff, principal). Each step grows **scope**: the size and ambiguity of the problems you own. The senior-to-staff gap is where many stall, because the job changes from "do assigned work very well" to "find and frame the work that matters and get several teams to do it". Management is a different job, not a promotion: you trade hands-on output for hiring, planning and unblocking. Many people try it for a year or two and return to IC. Choose by which daily work gives you energy, not by title. See [[career-strategy-negotiation]].
+
+### How you will use this
+
+- Before asking another team for something, learn what they are measured on and frame the ask that way.
+- Write a one-pager before a meeting, and record the decision after it.
+- Talk to affected people privately before a group decision.
+- Name a DRI for every piece of a project, and credit others publicly.
+- Report bad news early, with a proposed re-plan.
 
 ## Core idea
 
@@ -139,12 +202,6 @@ A usable structure is **SBI**:
 - **Impact**: the effect on you, the team or the goal.
 
 Receiving feedback well is a skill too: listen, ask for a concrete example, thank the person, take time before replying, then decide what to change. Seek it actively: "What is one thing I could do differently in design reviews?" gets better answers than "any feedback?".
-
-## Explained simply
-
-Imagine a neighbourhood where nobody is your boss but you want a new crossing built on the main road. You cannot order the council. Instead you collect accident data, ask neighbours to sign, talk to the councillor privately before the public meeting, offer a cheap trial version and thank everyone in the newspaper afterwards. That is influence without authority: evidence, relationships, an easy yes, and credit.
-
-Mentoring is similar to teaching someone to cycle: you run alongside holding the seat at first, then let go before they feel ready, and you do not grab the handlebars the moment they wobble.
 
 ## Example
 

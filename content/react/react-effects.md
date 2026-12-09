@@ -5,7 +5,7 @@ parent: null
 order: 30
 level: intermediate
 tags: [react, hooks, useeffect, side-effects]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://react.dev/learn/synchronizing-with-effects
   - https://react.dev/learn/you-might-not-need-an-effect
@@ -18,6 +18,93 @@ sources:
 ## TL;DR
 
 An **Effect** runs code after React has rendered and committed, to **synchronise** your component with something outside React: a server connection, a browser API, a timer, a non-React widget. You declare *what to synchronise with* and *which values it depends on*; React re-runs it when dependencies change and runs your **cleanup** first. Most things people reach for effects for (derived data, resetting state, handling clicks) do not need one.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A React component is supposed to be a plain calculation: give it props and state, and it returns a description of the screen. Nothing else should happen while it calculates, and React may run it several times.
+
+But real pages must also talk to things React does not control: a chat server, a timer, the browser window's size, a map widget from another library. Those things need to be started, kept up to date and shut down. Where should that code live?
+
+It cannot go in the calculation (it would run at the wrong times, over and over). It cannot only live in click handlers either, because sometimes the reason to act is not a click: the page simply appeared, or a value on screen changed. The place for that code is an **Effect**, written with `useEffect`.
+
+### The picture to keep in your head
+
+An effect is a **thermostat setting** for something outside your house.
+
+- You do not say "when the component mounts, turn the heating on; when it updates, turn it off and on again". You say "keep the room at the temperature *t*".
+- The **setup** function is the plan: start heating to *t*.
+- The **cleanup** function undoes the plan: stop heating.
+- The **dependency array** is the list of dials the plan reads, such as `[t]`.
+- When a dial changes, React runs the old plan's cleanup, then starts a new plan with the new reading. When you leave the house (the component disappears), it runs cleanup one last time.
+
+Where the analogy bends: a real thermostat has one setting at a time, but your component can have many effects, each with its own dials and its own cleanup.
+
+So the way to think is not "what happens on mount or update?" but "what outside thing am I keeping in sync, and which values does it depend on?"
+
+### Step by step: switching chat rooms
+
+```tsx
+function ChatRoom({ roomId }: { roomId: string }) {
+  useEffect(() => {
+    const conn = createConnection(roomId);
+    conn.connect();
+    return () => conn.disconnect();
+  }, [roomId]);
+  return <h1>Room {roomId}</h1>;
+}
+```
+
+Suppose the user opens room "a", then picks room "b", then leaves the page. Here is what React does:
+
+| Step | What happens | Connection open afterwards |
+| --- | --- | --- |
+| 1 | First render with `roomId = "a"`, screen updates | none yet |
+| 2 | After the screen is updated, setup runs: connect to "a" | a |
+| 3 | User picks "b"; render again with `roomId = "b"` | a |
+| 4 | React compares `["b"]` with `["a"]`, they differ. Cleanup from step 2 runs: disconnect from "a" | none |
+| 5 | Setup runs again with the new value: connect to "b" | b |
+| 6 | Component leaves the page. Cleanup runs: disconnect from "b" | none |
+
+If a re-render happened but `roomId` stayed `"a"`, the comparison (done with `Object.is`, a strict "same value" check) would find no change and React would skip the effect completely.
+
+In development, React's **StrictMode** deliberately runs setup, cleanup, setup on the first mount. That is a test: if your cleanup truly reverses your setup, the extra cycle is invisible. If you see two connections or double analytics events, your cleanup is missing or wrong. This extra cycle does not happen in production.
+
+### The dependency array is a fact, not a choice
+
+You do not decide what goes in the array. The code decides: every value from the component (props, state, anything declared in its body) that the effect reads must be listed. The `react-hooks/exhaustive-deps` lint rule checks this.
+
+If you leave one out, the effect keeps using the value from the render when it was created. That is a **stale closure**: the thermostat is reading an old dial. If the lint rule's demands make the effect run too often, change the code instead of the array:
+
+- Move values that never change outside the component.
+- Create objects and functions inside the effect, so they are not dependencies.
+- Use the updater form `setCount(c => c + 1)` so you do not need to read `count`.
+- Use `useEffectEvent` (stable in React 19.2) for logic that should read the latest value without restarting the sync. For example, a "Connected" toast that uses the current theme should not reconnect when only the theme changes.
+
+### Fetching data and the race condition
+
+Say the effect fetches `/api/users/${id}`. The user clicks user 1, then quickly user 2. Request 1 is slow, request 2 is fast:
+
+1. Request 1 starts. Request 2 starts.
+2. Request 2 finishes: the screen shows user 2.
+3. Request 1 finally finishes: the screen now shows user 1, while the page says user 2.
+
+This is a **race condition**. The fix uses cleanup: when `id` changes, cleanup runs first and calls `controller.abort()` on an `AbortController`, which cancels the old request. The stale response can no longer update state. (A simpler variant is a flag `ignore = true` set in cleanup.) For real apps, a data library or Server Components also give you caching and retries, so a hand-written fetch effect is usually a stepping stone.
+
+### You might not need an effect
+
+The most common mistake is using an effect for something React can do during rendering. Ask: "Is there an outside system involved?" If you only touch props and state, you probably do not need one.
+
+- Computing `fullName` from `first` and `last`? Just calculate it during render. An effect plus `setFullName` causes a second render and a flash of stale data.
+- Reacting to a click or submit? Put the code in the event handler. Effects are for "because it is on screen", handlers are for "because the user did this".
+- Resetting a form when a different item is chosen? Give the component a `key` that changes with the item.
+
+### How to spot it
+
+- Reach for an effect when you open a connection, add a window or document listener, start a timer, send a page-view event, or drive a non-React widget. Always ask what the cleanup is.
+- Suspect a bug when you see an effect that only calls `setState` from other state, an `eslint-disable` on the dependency line, or an `async` function passed straight to `useEffect` (it returns a Promise, which React does not accept as cleanup).
+- Infinite render loops usually mean the effect sets a value it also depends on, or lists an object or function that is recreated on every render.
 
 ## Core idea
 
@@ -156,10 +243,6 @@ Rules: only call an Effect Event from inside effects (not during render and not 
 | `useInsertionEffect` | Before DOM mutations | CSS-in-JS library authors |
 
 Effects never run on the server during server rendering; `useEffect` runs only in the browser after hydration ([[rendering-strategies]]).
-
-## Explained simply
-
-An effect is a **thermostat setting** for something outside your house. You do not say "when the component mounts, turn on the heating; when it updates, turn it off and on again". You say: "the room should be kept at the temperature *t*". When *t* changes, the system turns off the old plan (cleanup) and starts a new one (setup). When you leave the house, it turns everything off (cleanup on unmount). The dependency array is the list of dials the plan reads from. If you hide a dial from the list, the thermostat keeps working from an old reading.
 
 ## Example
 

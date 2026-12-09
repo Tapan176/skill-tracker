@@ -5,7 +5,7 @@ parent: technical-analysis
 order: 130
 level: intermediate
 tags: [trading, technical-analysis, fibonacci, retracement, levels]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://chartschool.stockcharts.com/table-of-contents/chart-analysis/chart-annotation-tools/fibonacci-retracements
   - https://en.wikipedia.org/wiki/Fibonacci_retracement
@@ -16,6 +16,69 @@ sources:
 ## TL;DR
 
 A **Fibonacci retracement** tool takes a completed price swing (low to high, or high to low) and draws horizontal lines at fixed percentages of it: **23.6%, 38.2%, 50%, 61.8% and 78.6%**. Traders watch these as possible places for a pullback to stop. **Extensions** (127.2%, 161.8%, sometimes 261.8%) project how far the next leg might go. The ratios come from the Fibonacci sequence and the golden ratio (1.618…), except 50%, which is not a Fibonacci ratio at all. The levels are easy to compute and widely watched, which may make them mildly self-fulfilling, but careful studies have not found that pullbacks stop at Fibonacci levels more often than at other depths. Use them as one input for **confluence**, not as a signal.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Prices rarely move in a straight line. A stock that climbs from ₹200 to ₹250 usually does not keep going; it falls back some of the way, pauses, and only then (maybe) climbs again. That falling back is a **pullback**. If you missed the first rise and want to buy, the obvious question is: how far might it fall back before it turns up again? Buy too early and you sit through the rest of the drop. Wait too long and the move leaves without you.
+
+Nobody can know the answer. But traders like having a few pre-planned prices to watch instead of staring at every tick. **Fibonacci retracements** are one popular way to pick those prices: a fixed set of percentages of the move, drawn as horizontal lines on the chart. This topic is about how those lines are calculated, how people use them, and why the evidence that markets respect them is weak.
+
+### The picture to keep in your head
+
+Picture a runner who sprints up a long staircase, then walks back down a few steps to catch their breath before continuing.
+
+- The climb from the bottom step to the top step is the **swing**. The bottom is the **swing low**, the top is the **swing high**, and the distance between them is the **range**.
+- Walking back down is the **retracement**: how much of the climb the runner gives back. Giving back a third of the climb is a 33% retracement.
+- Someone paints marks on the staircase at fixed fractions of the way back down: 23.6%, 38.2%, 50%, 61.8% and 78.6%. These are the **Fibonacci retracement levels**, and the claim is "runners often rest near these marks".
+- Marks painted *above* the top step, at 127.2% and 161.8% of the climb measured from the bottom, guess how high the next climb might reach. These are **extensions**.
+- If a painted mark also lines up with something else that might make the runner stop (a landing, a water fountain), the spot is more interesting. Traders call several independent reasons pointing at the same price **confluence**.
+
+Where the analogy is honest: with five marks on the staircase, almost every rest stop will be "near a mark". The marks help you organise where to look. They are not why the runner stopped.
+
+### Where the strange percentages come from
+
+The **Fibonacci sequence** is 0, 1, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89, ..., where each number is the sum of the two before it. Divide one term by the next and you get close to 0.618: 55 / 89 = 0.618. Divide by the term two places later: 34 / 89 = 0.382. Three places later: 21 / 89 = 0.236. The square root of 0.618 gives 0.786. Above 100%, 1.618 is the **golden ratio** (often written φ, "phi"), and the square root of 1.618 is 1.272.
+
+One level is the odd one out: **50% is not a Fibonacci ratio**. It comes from Dow Theory, an older idea that markets often give back about half of a move. Charting tools include it out of habit.
+
+### Step by step: drawing levels on a ₹200 to ₹250 rally
+
+A hypothetical stock rises from a swing low of ₹200 to a swing high of ₹250, then starts to pull back.
+
+1. **Confirm the swing is finished and obvious.** You can see a clear low and a clear high on the chart you trade from. Decide whether you use candle wicks or closing prices, and stick with that choice.
+2. **Measure the range.** R = 250 − 200 = ₹50.
+3. **For each level, take that share of the range away from the high.** Level = high − ratio × range.
+4. **For extensions, add a multiple of the range to the low.** Extension = low + ratio × range.
+
+| Level | Arithmetic | Price |
+| --- | --- | --- |
+| 23.6% | 250 − 0.236 × 50 = 250 − 11.80 | ₹238.20 |
+| 38.2% | 250 − 0.382 × 50 = 250 − 19.10 | ₹230.90 |
+| 50% | 250 − 0.5 × 50 = 250 − 25.00 | ₹225.00 |
+| 61.8% | 250 − 0.618 × 50 = 250 − 30.90 | ₹219.10 |
+| 78.6% | 250 − 0.786 × 50 = 250 − 39.30 | ₹210.70 |
+| 127.2% extension | 200 + 1.272 × 50 = 200 + 63.60 | ₹263.60 |
+| 161.8% extension | 200 + 1.618 × 50 = 200 + 80.90 | ₹280.90 |
+
+5. **Look for confluence.** Suppose ₹225 was also the top of an earlier trading range, so old sellers there may now be buyers. The 50% line and that old level agree, so ₹225 deserves attention. ₹219.10 has nothing else nearby, so it gets little weight.
+6. **Wait for price to show something.** Say the stock falls to ₹226, a 48% pullback ((250 − 226) / 50 = 0.48), and the next day closes back above ₹230. A trader might buy there, with a stop below the 78.6% level at ₹210.70 so that ordinary noise around 61.8% does not knock them out, and a first target at the old high, ₹250, then the 127.2% extension at ₹263.60.
+7. **If price falls through ₹200**, the swing has failed. The old lines are no longer useful; you would redraw on the next clear swing.
+
+For a falling market, everything flips: you measure bounces up from the low (level = low + ratio × range) and extensions below it.
+
+### Why the evidence is weak
+
+Five levels spread between 23.6% and 78.6% cover a lot of ground. If "near a level" means within 2 percentage points either side, each level owns a 4-point band, and five bands cover 20 out of 100 possible pullback depths. So one pullback in five lands "on a Fib level" by pure chance, before you add the 50% habit, round numbers or a second grid. Careful studies (Merrill in 1977, Kempen in 2016) did not find pullbacks stopping at Fibonacci depths more often than at other depths. The best argument for the levels is that so many traders watch them that orders may cluster there, an effect that is probably small and unreliable.
+
+### How you will use this
+
+- Before a pullback starts, mark the 38.2% to 61.8% zone so you know where to watch, instead of reacting to every candle.
+- Give a level weight only when something independent agrees with it: an old support or resistance level, a moving average, a round number.
+- Still require a reason in price (a strong close, a change in structure) before entering, and place the stop where your idea is wrong, not exactly on a line.
+- Use extensions as places to reassess or take partial profit, not as forecasts.
+- Be suspicious of any chart, including your own, where the swing was chosen after the fact so that a level lines up perfectly.
 
 ## Core idea
 
@@ -104,12 +167,6 @@ marks: [{ at: 42, text: Bounce, pos: below, kind: bull }]
 - The best case for Fibonacci levels is **reflexivity**: because many traders watch them, orders may cluster there. That effect, if it exists, is likely small and inconsistent.
 
 > **Note:** Use Fibonacci levels to pre-define *where to look*, not *what will happen*. Your entry still needs a reason in price (structure, a signal bar) and your stop needs a reason beyond the level.
-
-## Explained simply
-
-Imagine running up a long staircase and then walking back down a few steps to catch your breath before continuing. Fibonacci retracements are like painting marks on the staircase at about a quarter, a third, a half and two thirds of the way back down, and saying "runners often rest around these marks."
-
-Sometimes a runner does stop at a painted mark. But runners also stop at unpainted steps, and with enough marks on the staircase, almost every stop will be "near a mark". The marks are a handy way to organise where to watch. They are not the reason the runner stopped.
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: nextjs-app-router
 order: 30
 level: advanced
 tags: [nextjs, server-actions, forms, security]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://nextjs.org/docs/app/getting-started/mutating-data
   - https://nextjs.org/docs/app/guides/server-actions
@@ -17,6 +17,108 @@ sources:
 ## TL;DR
 
 A **Server Function** is an async function marked with `"use server"` that runs on the server but can be called from client code like a normal function; when used for a mutation (usually from a form) it is called a **Server Action**. Next.js turns each one into a hidden `POST` endpoint, so you must authenticate, authorise and validate inside every action as if it were a public API. After mutating, call `updateTag`, `revalidateTag`, `revalidatePath` or `refresh`, then optionally `redirect`.
+
+## Explained simply
+
+### The problem, before any jargon
+
+In a normal web app, changing data takes a lot of plumbing. To let a user create a blog post you write a form, a JavaScript function that sends the form to a URL, a server route that receives it, code to show errors, and code to refresh the page afterward. Every piece is boilerplate that has nothing to do with your actual feature.
+
+Next.js offers a shortcut. You write one function that runs on the server, and you let the form call it as if it were a local function. The framework builds the URL, sends the data and refreshes the page for you. That function is called a **Server Action**.
+
+The shortcut hides something important: the function is still reachable over the network, so strangers can call it too. Most of what you need to learn here is how to stay safe while enjoying the convenience.
+
+### The picture to keep in your head
+
+Think of a bank branch.
+
+- Your app is the branch. The form on the page is a paper slip.
+- A **Server Function** is a teller window: an `async` function marked with `"use server"` that runs in the back room (the server) but that customers can ask for from the lobby (the browser).
+- When that window is used to change something (a **mutation**, meaning create, update or delete), it is called a **Server Action**. Reading data is a different job, done by Server Components.
+- Next.js quietly assigns each window a number, the **action ID**. Handing in a slip means sending an HTTP `POST` request that says "window 7, here is the slip".
+
+Where the analogy matters most: you might think "only customers holding my nice slip can use window 7". They are not. Anyone can walk up and say "window 7, here is a slip I wrote myself, with whatever numbers I like". So the teller must check ID, check the account belongs to this person, and check the amount makes sense, every single time. A hidden button or a pretty form is not a lock.
+
+### Step by step: one safe delete, and one attack
+
+Our app has posts. Post `p7` belongs to Alice (user `u1`). Mallory (user `u2`) is signed in too and wants to delete it.
+
+First, the careless version:
+
+```ts
+"use server";
+export async function deletePost(postId: string) {
+  await db.post.delete({ where: { id: postId } });
+}
+```
+
+1. Alice's page shows a Delete button only on her own posts. Mallory's page does not show one for `p7`.
+2. Mallory opens the browser's network tab, copies the request Alice's button would send (the `POST` with the action ID) and replays it with `postId = "p7"`.
+3. The server finds the action by its ID and runs it. Nothing in the function asks who is calling. Post `p7` is deleted.
+
+This bug has a name: **IDOR** (insecure direct object reference). One user acts on another user's object just by changing an ID.
+
+Now the safe version:
+
+```ts
+"use server";
+import { revalidateTag } from "next/cache";
+
+export async function deletePost(postId: string) {
+  const user = await getSessionUser();              // who is calling?
+  if (!user) throw new Error("Unauthorized");
+
+  const post = await db.post.findUnique({ where: { id: postId } });
+  if (!post || post.authorId !== user.id) throw new Error("Forbidden");
+
+  await db.post.delete({ where: { id: postId } });
+  revalidateTag("posts", "max");                    // refresh cached lists
+}
+```
+
+Replaying Mallory's attack against this version:
+
+| Step | What the server checks | Result for Mallory |
+| --- | --- | --- |
+| 1 | Is there a signed-in session? | Yes, `u2` |
+| 2 | Does post `p7` exist? | Yes |
+| 3 | Is `p7.authorId` equal to `u2`? | No, it is `u1` |
+| 4 | Outcome | `Forbidden`, nothing deleted |
+
+When Alice calls it, step 3 passes, the row is deleted, and `revalidateTag` tells Next.js that cached pages showing posts are out of date.
+
+### How a call actually travels
+
+When you build the app, Next.js replaces your function in the browser bundle with a tiny stub holding the action ID. Using the stub sends a `POST` to the page you are currently on. The server looks up the ID, runs your function, and replies with two things in one round trip: your function's return value and the freshly rendered page. That is why the page updates without you writing a second fetch.
+
+A few facts that follow from this:
+
+- Only `POST` can trigger an action, and Next.js compares the `Origin` header to the host and rejects mismatches. This blocks most **CSRF** (cross-site request forgery: another website tricking your browser into sending a request).
+- Calls from one page are sent one at a time. That is fine for writes, and it is why you should not use actions to read data.
+- Values captured by an inline action (for example a `userId` from the surrounding component) are encrypted on the way to the browser. If you run several server instances, they must share the same key (`NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`), or you will see "Failed to find Server Action" errors.
+
+### Forms, errors and the pending state
+
+The usual way to call an action is the form's `action` prop. The action receives a `FormData` object. Every value in it is a string or file from the user, never trust it as typed data. Parse it with a schema library such as Zod.
+
+To show validation errors and a "Saving..." button, wrap the action with `useActionState`. It gives back three things: the last state your action returned (for example `{ errors }`), a new action function for the form, and a `pending` flag. Your action's first parameter becomes the previous state, so the signature is `(prevState, formData)`.
+
+Return expected problems as data (`{ errors: { title: ["Too short"] } }`). Throw only for unexpected failures. Never return a whole database row: pick the fields the page needs, so password hashes and internal fields never leave the server.
+
+### After the change: telling Next.js what is stale
+
+Next.js caches pages and data. After a successful write, say what changed:
+
+- `updateTag("posts")` expires tagged data immediately, so the author sees their own new post straight away.
+- `revalidateTag` and `revalidatePath` mark data or a route as out of date.
+- `redirect("/posts/7")` sends the user elsewhere. It works by throwing a special error, so nothing after it runs. Call your revalidation first, and never put `redirect` inside a `try/catch` that swallows errors.
+
+### How you will use this
+
+- Checklist for every action: authenticate, authorise this specific resource, validate input, return safe errors, rate-limit sensitive ones.
+- Put the auth check in a shared server-only module (a data access layer) so actions, route handlers and components all go through the same gate.
+- Use an action when your own React UI is the caller. If a mobile app or a partner needs the same operation, expose a Route Handler (a plain HTTP endpoint) and let both call the same server function.
+- If a mutation "worked" but the page still shows old data, you forgot to revalidate.
 
 ## Core idea
 
@@ -110,10 +212,6 @@ Next.js and React support several ways to change data. Choose by who the caller 
 | Client `fetch` to an external API | Browser calls a separate backend | Existing backend, SPA style | Separate auth and CORS, more boilerplate |
 | tRPC or GraphQL mutation | Typed RPC or graph API | Large apps sharing types across clients | Extra layer and tooling |
 | Native HTML form `POST` to a route | No JavaScript | Maximum resilience | Full page reload unless enhanced |
-
-## Explained simply
-
-Imagine a bank branch. Your Next.js app is the branch, the form is the paper slip. A Server Action is the teller window: you hand over the slip and the teller does the work in the back room (the server). The tempting mistake is to think "only customers who see the slip can use the window". But anyone can walk up to the window and say anything. So the teller must check ID (authentication), check the account belongs to you (authorisation), and check the amount makes sense (validation) every single time, regardless of how nice the slip looked.
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: null
 order: 140
 level: intermediate
 tags: [react, typescript, types]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://react.dev/learn/typescript
   - https://www.typescriptlang.org/docs/handbook/jsx.html
@@ -17,6 +17,112 @@ sources:
 ## TL;DR
 
 TypeScript checks your React code at compile time: props, state, events, refs and context all get types, so mistakes such as a missing prop or a wrong event handler are caught in the editor. Type props with an `interface` or `type`, let TypeScript infer hook state where it can, type events with `React.ChangeEvent<HTMLInputElement>` and friends, and use **generics** and **discriminated unions** for reusable components whose prop combinations are related. Types disappear at runtime, so they never replace validation of external data.
+
+## Explained simply
+
+### The problem, before any jargon
+
+JavaScript lets you pass anything anywhere. You can give a `Button` a number where it expects a label, forget a required prop, or write `user.nmae` instead of `user.name`. Nothing complains until a user hits that screen and it breaks, or worse, shows `undefined`.
+
+**TypeScript** is JavaScript plus a checker that reads your code before it runs. You describe the shape of your data (a **type**), and the checker flags every place that does not match, right in your editor. When the code is built, the types are removed and plain JavaScript is what runs.
+
+In React, this is especially helpful because components are functions that receive an object of **props**, and typos or missing props are the most common bugs.
+
+### The picture to keep in your head
+
+Think of each component as a vending machine with labelled slots.
+
+- Without TypeScript, anyone can jam anything into any slot. You find out when the machine breaks.
+- With TypeScript, each slot is shaped: the coin slot only fits coins (`number`), the card reader only fits cards (`string`).
+- Some slots are marked optional (`disabled?: boolean`).
+- Some machines have a mode switch. When the switch says "confirm", two extra slots appear (OK and Cancel). When it says "loading", no slots are needed. That switch is a **discriminant**, and the whole setup is a **discriminated union**.
+- A **generic** component is a machine that adapts to what you load it with (apples or batteries) but promises that what comes out matches what went in.
+
+Where it bends: the slots only exist while you write code. At runtime, types are erased, so data from the network is never checked by TypeScript. That needs separate validation.
+
+### Step by step: letting the checker catch mistakes
+
+Here is a small component and some uses of it:
+
+```tsx
+interface ButtonProps {
+  label: string;
+  onClick: () => void;
+  disabled?: boolean;
+}
+
+function Button({ label, onClick, disabled = false }: ButtonProps) {
+  return <button onClick={onClick} disabled={disabled}>{label}</button>;
+}
+```
+
+| Usage | What the checker says | Why |
+| --- | --- | --- |
+| `<Button label="Save" onClick={save} />` | OK | `disabled` is optional |
+| `<Button label="Save" />` | Error | `onClick` is required |
+| `<Button label={42} onClick={save} />` | Error | `label` must be a string |
+| `<Button label="Save" onClick={save} color="red" />` | Error | `color` is not in `ButtonProps` |
+
+All four are caught while typing. Without types, the second would fail only when someone clicked the button.
+
+Now a mode switch. A message alert needs text. A confirm alert needs text and two callbacks. A loading alert needs nothing:
+
+```tsx
+type AlertProps =
+  | { kind: "message"; text: string }
+  | { kind: "confirm"; text: string; onConfirm: () => void; onCancel: () => void }
+  | { kind: "loading" };
+
+function Alert(props: AlertProps) {
+  switch (props.kind) {
+    case "message": return <p>{props.text}</p>;
+    case "confirm": return <div>{props.text}<button onClick={props.onConfirm}>OK</button></div>;
+    case "loading": return <span role="status">Loading</span>;
+  }
+}
+```
+
+1. Inside `case "confirm"`, the checker has **narrowed** the type: it knows `props.kind` is `"confirm"`, so `onConfirm` exists and is safe to use.
+2. Inside `case "message"`, writing `props.onConfirm` is an error, because that variant does not have it.
+3. At the call site, `<Alert kind="confirm" text="Delete?" />` is an error: `onConfirm` and `onCancel` are required for that kind.
+
+This makes impossible states impossible: you cannot render a confirm dialog with no way to confirm.
+
+### Typing the everyday pieces
+
+- **State**: `useState(0)` is inferred as `number`. When the starting value does not show all possibilities, say it: `useState<User | null>(null)`. Without the annotation, the type would be just `null` and you could never store a user.
+- **Events**: React wraps browser events. The type is `React.<Kind>Event<Element>`, for example `React.ChangeEvent<HTMLInputElement>` for an input's `onChange`. Inline handlers (`onChange={e => setName(e.target.value)}`) need no annotation, because the context supplies the type. Prefer `event.currentTarget` (the element the handler is on) over `event.target` (could be any child).
+- **Children**: use `React.ReactNode` for "anything that can be rendered".
+- **Refs**: `useRef<HTMLInputElement>(null)` gives a `current` that is either the element or `null`, so you must check before using it. In React 19, `ref` is an ordinary prop on function components, so `forwardRef` is no longer needed in new code.
+- **Wrapping a native element**: reuse its props instead of retyping them: `React.ComponentProps<"button"> & { variant?: "primary" | "ghost" }`.
+- **Custom hook returning a pair**: write `return [on, toggle] as const` so the type is a fixed pair `[boolean, () => void]` and not an array of "either".
+
+### Generic components
+
+Suppose a `List` should work for users, products and invoices, yet still check that `renderItem` receives the right kind of item:
+
+```tsx
+interface ListProps<T> {
+  items: T[];
+  getKey: (item: T) => string | number;
+  renderItem: (item: T) => React.ReactNode;
+}
+function List<T>({ items, getKey, renderItem }: ListProps<T>) { /* ... */ }
+```
+
+`T` is a placeholder. When you write `<List items={[{ id: 1, name: "Ada" }]} ... />`, TypeScript infers `T` as `{ id: number; name: string }` from `items`, so `renderItem={u => u.name}` is checked and `u.nmae` is an error. You can limit what `T` may be: `T extends { id: string }`.
+
+### Types stop at the network edge
+
+`const user = (await res.json()) as User` is a promise to the checker, not a test. If the server sends something else, the code still crashes at runtime. For API responses, form data and URL parameters, validate with a schema library such as Zod, then derive the type from the schema (`z.infer<typeof UserSchema>`), so the runtime check and the type can never disagree.
+
+### How you will use this
+
+- Turn on `"strict": true` in `tsconfig.json` from day one. It enables the null checks that catch most real bugs.
+- Annotate the props parameter of a function component; skip annotations where inference already works.
+- Reach for a discriminated union when some props only make sense together.
+- Read errors from the bottom up: the last line of a long TypeScript error usually names the real mismatch.
+- Never use `as` to silence an error about external data. Validate instead.
 
 ## Core idea
 
@@ -216,10 +322,6 @@ function Text<E extends React.ElementType = "span">({ as, ...rest }: TextProps<E
 ### Types at the boundary: validate external data
 
 TypeScript types are erased. `const user = (await res.json()) as User` is a promise, not a check. For API responses, form input and URL params, validate at runtime with a schema library (Zod, Valibot, ArkType) and infer the type from the schema: `type User = z.infer<typeof UserSchema>`.
-
-## Explained simply
-
-Imagine every component is a vending machine with a labelled slot for each input. Without TypeScript, anyone can jam anything into any slot and you find out when the machine breaks. With TypeScript, the slots are shaped: a coin slot accepts only coins (`number`), a card reader only cards (`string`), and some machines have a "choose mode" switch (the discriminant) that changes which other slots exist. Generic components are machines that adapt to what you load them with (apples or batteries) but still guarantee that whatever goes in is what comes out.
 
 ## Example
 

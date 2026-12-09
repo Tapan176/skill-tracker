@@ -5,7 +5,7 @@ parent: null
 order: 70
 level: intermediate
 tags: [career, negotiation, compensation]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.levels.fyi/2025/
   - https://www.levels.fyi/
@@ -17,6 +17,60 @@ sources:
 ## TL;DR
 
 Your career is a series of bets on **scope**, **learning rate** and **compensation**. Levels define what you are expected to do and roughly what you are paid; promotions follow demonstrated scope, not tenure. Switch jobs when your learning rate or growth path stalls, not on impulse, and always negotiate: **total compensation** is made of base, bonus, equity and benefits, and the offer is rarely final. Know your alternatives before you talk numbers.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Most people treat a job offer like a price tag in a shop: read it, accept it, move on. But an offer is the start of a conversation, and the number on the first page is only part of what you are paid. Without understanding how pay is built, how levels work and what your alternatives are, you can easily leave a lot of money (and growth) on the table, or take a job that looks good this year and stalls your career.
+
+This topic gives you the vocabulary and a method for three decisions: how to get promoted, when to switch jobs, and how to compare and negotiate offers.
+
+### The picture to keep in your head
+
+Think of a career as a game with three meters: **money**, **skill growth** and **options** (the doors you can open next). A job that raises all three is a keeper. A job that raises only money can be fine for a while if you are saving for freedom. A job that raises none should be left.
+
+Negotiation is like asking a shop owner whether the price on the tag is the lowest. It works best when you have done research, stay polite, and have another shop you are genuinely willing to walk to. That other shop has a name in negotiation: your **BATNA** (best alternative to a negotiated agreement). It might be another offer or simply your current job. The stronger it is, the less you need this particular deal.
+
+The analogy breaks in one place: a shop price is fixed by the owner, while a salary band is set by the company's **level** system, and your level is something you can influence.
+
+### The words you need
+
+- **Level:** the company's label for expected scope and independence (entry, mid, senior, staff, principal). Each level has a **pay band**, a range of pay. Names and numbers (L4, E5, IC4) differ between companies, so compare scope, not titles.
+- **Total compensation (TC):** everything you are paid in a year: base salary, bonus, equity, sign-on, benefits.
+- **RSUs (restricted stock units):** a grant of real shares that **vest** (become yours) on a schedule. In the US they are taxed as income when they vest, at the market price.
+- **Stock options:** the right to buy shares at a fixed **strike price**. They are worth something only if the share price ends up above the strike. At a private company they may be hard to sell.
+- **Cliff:** a common vesting rule where nothing vests in the first year, then a block vests. A typical schedule is four years with a one-year cliff.
+
+### Step by step: reading one offer and negotiating it
+
+Use the made-up numbers from the topic. Offer A, a large public company in the US: base 150,000, bonus target 10% of base, RSUs worth 200,000 over 4 years, sign-on bonus 20,000.
+
+1. **Compute the yearly pieces.** Bonus: 150,000 x 10% = 15,000. RSUs: 200,000 / 4 = 50,000 per year.
+2. **Add them up.** Ongoing TC is 150,000 + 15,000 + 50,000 = 215,000 per year. Year one also includes the one-time 20,000, so about 235,000. (The bonus is a target, not a promise, and the RSU value moves with the share price.)
+3. **Compare with a second offer.** Offer B: base 165,000, bonus 5% = 8,250, RSUs 120,000 over 4 years = 30,000 per year. TC is 165,000 + 8,250 + 30,000 = 203,250 every year, with no sign-on. So A wins year one (235,000 against 203,250), and still wins later years (215,000 against 203,250). B has the higher base, which is why comparing base alone misleads.
+4. **Check the level.** Ask whether your interview performance supports a higher level. A higher level raises the whole band, which is worth more than haggling over a small base bump.
+5. **Do not reveal your current salary if you can avoid it.** If asked early for expectations, redirect: "I would rather learn more about the role and level first. What is the budgeted range?" If they insist, give a range grounded in research (for example from Levels.fyi), with your target near the bottom of the range.
+6. **Respond to the offer, with warmth and a specific ask.** For example: "I am very excited about the team. I have another offer with total compensation of Z. If you can move base to A and the equity grant to B, I can commit this week." Only say what is true. Never invent a competing offer.
+7. **Take time and get it in writing.** "Thank you, I would like to review this and respond by Friday." Do not resign before you hold the written offer.
+8. **If they refuse on base,** ask for other levers: sign-on bonus, an earlier review at six months, or more equity.
+
+### Valuing startup equity
+
+An offer from an early startup often has a lower base and a percentage of the company, such as 0.1% in options. If the company were later valued at 500 million, 0.1% would be 500,000 before the strike price, dilution (new shares issued to investors) and investor preferences (who gets paid first). The chance of reaching that number is low, so treat it as a lottery ticket and judge the offer mostly on base, scope and learning. To value it properly, ask for the total shares outstanding, the strike price, the last valuation, the preference stack and the **exercise window** (how long you have to buy your options after leaving, often 90 days).
+
+### Promotions and when to switch jobs
+
+Promotion usually needs three things: **sustained performance** at the next level (often 6 to 12 months), **evidence** in a document (projects, outcomes with numbers, people you helped), and a **sponsor** who argues for you in the meeting where managers compare people. Keep a **brag document**, a dated list of accomplishments and their impact, updated weekly. Then promotion packets and resumes are an editing job, not a memory test.
+
+Good reasons to leave: your learning has stalled for six months or more and you cannot change scope internally, a bad manager you cannot work around, pay far below market after you raised it, or a shrinking company. Poor reasons: one bad week, a rejected idea, envy of a friend's offer. Before leaving, ask for a concrete change with a deadline, have about six months of expenses saved, and search while still employed.
+
+### How you will use this
+
+- Compare offers on total compensation per year, and also on risk, liquidity and level.
+- Write down your BATNA and your walk-away number before any salary conversation.
+- Keep the brag document. Update it on Fridays.
+- For a remote or cross-border role, check tax residency, how you are paid and the legal terms before signing, and consult a local professional. This is general information, not financial, tax or legal advice.
 
 ## Core idea
 
@@ -151,10 +205,6 @@ For roles across borders, check **tax residency** rules, **permanent establishme
 
 AI shifts this too: companies compare remote hiring against automation and smaller teams, so demonstrable scope and domain knowledge (see [[domain-expertise]]) justify global-band pay more than output volume does.
 
-## Explained simply
-
-Think of a career as a game with three meters: **money**, **skill growth** and **options**. A job that raises all three is a keeper; one that raises only money for a while can be fine if you are saving for freedom; one that raises none should be left. Negotiation is simply asking a shop owner whether the price on the tag is the lowest, but with research, a polite tone and another shop you are willing to walk to.
-
 ## Example
 
 ### Example 1: comparing two offers using a yearly TC table
@@ -179,11 +229,11 @@ for name, o in offers.items():
 Expected output:
 
 ```text
-A year1: 215000 year2: 195000
+A year1: 235000 year2: 215000
 B year1: 203250 year2: 203250
 ```
 
-Offer A is better in year 1 because of the sign-on bonus, B wins from year 2. Add stock price uncertainty and tax to see real value.
+Offer A is ahead in both years (the 20,000 sign-on adds to year 1 only), even though B has the higher base. Add stock price uncertainty and tax to see real value.
 
 ### Example 2: a promotion packet outline
 

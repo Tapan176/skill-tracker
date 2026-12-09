@@ -5,7 +5,7 @@ parent: null
 order: 40
 level: beginner
 tags: [career, learning, productivity]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://journals.sagepub.com/doi/10.1177/1529100612453266
   - https://journals.sagepub.com/doi/10.1111/j.1467-9280.2006.01693.x
@@ -16,6 +16,69 @@ sources:
 ## TL;DR
 
 The skill that outlasts every framework is the ability to learn new things quickly and keep them. The research is consistent: you learn more from **testing yourself** than re-reading, more from **spacing** practice than cramming, and more from **building** things slightly beyond your ability than from watching tutorials. Add a small, regular learning budget and a deliberate choice of what to ignore, and you can stay current without burning out.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Technology changes constantly: frameworks, tools and now AI assistants. The one skill that keeps paying off is learning new things quickly and keeping them. The trouble is that the study habits most people use feel productive but work poorly. Re-reading a chapter, highlighting lines and watching a tutorial all feel smooth, so you believe you are learning. A week later you cannot reproduce any of it.
+
+AI makes this worse. It can explain almost anything on demand, so the feeling of understanding is now very cheap. Reading a clear explanation or accepting generated code feels like learning, but it leaves nothing you can use in an interview or an outage. This is the **illusion of competence**. The durable advantage is knowing things well enough to judge AI output, and that needs real memory and real skill.
+
+Research is fairly clear on what works better. In a 2013 review (Dunlosky and colleagues), **practice testing** and **spacing** practice over time were rated high utility, while highlighting, re-reading and summarising were rated low. In a 2006 experiment (Roediger and Karpicke), students who took a recall test remembered more a week later than students who re-read the text, even though the re-readers felt more confident.
+
+### The picture to keep in your head
+
+Think of memory as a path through tall grass.
+
+- **Reading about the path** is looking at a photo of it. You recognise it, but you cannot walk it.
+- **Walking it from memory** wears the grass down. This is **retrieval practice**: pulling information out instead of putting it in.
+- **Walking it again just as you are starting to forget the way** wears it in deeper than walking it ten times in one afternoon. This is **spacing**.
+- **Building a project** is walking through a real forest where nobody has cut a path for you. It forces you to choose the route, not follow a guide.
+
+One more idea fits the picture: learning feels worst when it is working. Effortful recall is uncomfortable, while smooth, fluent study is often not producing much learning. The analogy breaks in that grass only wears down, while memory also needs sleep to consolidate, so rest is part of the process.
+
+### Step by step: learning one fact so it sticks
+
+Take something concrete you want to remember: what `EXPLAIN ANALYZE` adds over `EXPLAIN` in a database.
+
+1. **First exposure (day 0).** Read one good explanation. Do not re-read it. Close the page.
+2. **Make a card.** One idea per card, phrased as a question: front "What does `EXPLAIN ANALYZE` add over `EXPLAIN`?", back "It actually runs the query and reports real timings and row counts, not just the plan." Bad cards are pasted paragraphs.
+3. **Test yourself right away.** Without looking, write the answer on paper. Check it. You will probably get part wrong. That is the point: the gap tells you what to study.
+4. **Space the reviews.** The **forgetting curve** says memory fades roughly exponentially unless reinforced. So you review at growing gaps. A typical pattern: day 1, day 3, day 7, day 21. A **spaced repetition system (SRS)** such as Anki schedules these for you.
+5. **Run the schedule.**
+
+| Review | Day | What you do | If you forgot |
+| --- | --- | --- | --- |
+| 1 | 1 | Answer the card from memory | Restart the gaps, relearn |
+| 2 | 3 | Answer again | Reset to a shorter gap |
+| 3 | 7 | Answer again | Reset to a shorter gap |
+| 4 | 21 | Answer again | Reset to a shorter gap |
+
+6. **Use it for real.** Within a week, run `EXPLAIN ANALYZE` on one of your own slow queries. Using a fact in a project makes it far more durable than reviewing it alone.
+
+Total time on this fact across three weeks is perhaps ten minutes, spread over five short moments. Compare that with one hour of re-reading that is mostly gone in a week.
+
+### Practice that builds skill, not just facts
+
+- **Interleaving:** mix different problem types in one session instead of ten of the same. It feels harder and gives worse scores during practice, but better transfer later. For algorithms, mix arrays, graphs and dynamic programming in one session.
+- **Deliberate practice:** practice with a narrow target slightly beyond your level, fast feedback and reflection. "Learn databases" is too broad. "Rewrite my slowest query three ways and measure each" is deliberate. If you succeed every time, it is too easy. Aim to fail roughly 20 to 30% of the time.
+- **The Feynman technique:** explain the idea in plain words to an imaginary beginner. Wherever you stall or reach for jargon you cannot define, you have found a gap. Writing it up doubles as portfolio material.
+- **Projects over tutorials:** **tutorial hell** is finishing tutorial after tutorial without being able to build anything alone. Tutorials remove the hardest parts, such as choosing the problem and debugging unknown errors. A workable loop: learn just enough, build a small project that needs it, read the official docs and others' code to fix mistakes, then write down what you would do differently.
+
+### Staying current without burning out
+
+You cannot follow everything, so use a budget and a filter. Budget: schedule 3 to 5 hours a week, because consistency beats weekend marathons. Filter by durability: fundamentals (networking, databases, operating systems, algorithms) last for decades, frameworks for years, tools for months. A rough split is 60% fundamentals, 30% your main stack and 10% new things. For a hyped new tool, read one good summary, try it for an hour, and decide later. Learn by **pull** (pick a problem at work and learn what it needs) rather than by **push** (reading every newsletter).
+
+A **T-shaped** engineer has one deep area (the vertical bar) and broad working knowledge across neighbouring areas (the horizontal bar). With AI, breadth is cheaper to get, so depth is the scarce part. See [[domain-expertise]].
+
+### How you will use this
+
+- Before opening a topic's answer, try to answer the revision question from memory.
+- Turn each new idea into one small card, and review on a schedule instead of cramming.
+- Replace one tutorial with one small project that needs the same skill.
+- When AI explains something, close the chat and write the explanation yourself. If you cannot, you did not learn it yet.
+- Keep a weekly learning slot in your calendar, and treat sleep as part of studying.
 
 ## Core idea
 
@@ -95,12 +158,6 @@ You cannot follow everything. Use a **learning budget** and a **filter**.
 | Deliberate practice | Targeted reps with feedback | High | Needs good feedback | Skills (debugging, design) |
 | Projects | Build something real | High for integration | Time | Putting skills together |
 | Teaching/writing | Explain to others | High | Time | Understanding and visibility |
-
-## Explained simply
-
-Think of memory as a path through grass. Reading about the path is looking at a photo. Walking it (retrieval) wears it in. Walking it again just as you are starting to forget the way (spacing) wears it in deeper than walking it ten times in one afternoon. Building a project is walking through a real forest where nobody has cut a path for you.
-
-Learning feels worst when it is working: effortful recall is uncomfortable. Effort that feels fluent and easy is often not producing learning.
 
 ## Example
 
