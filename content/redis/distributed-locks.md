@@ -5,7 +5,7 @@ parent: null
 order: 100
 level: advanced
 tags: [redis, distributed-systems, concurrency, locking]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://redis.io/docs/latest/develop/use/patterns/distributed-locks/
   - https://redis.io/docs/latest/commands/set/
@@ -18,6 +18,75 @@ sources:
 ## TL;DR
 
 A **distributed lock** makes sure only one process across many machines runs a critical section at a time. With one Redis node, the standard recipe is `SET lock:key <random-token> NX PX <ttl>` to acquire, and a Lua script that deletes the key only if the token still matches to release. This is "efficiency-grade" locking: good for avoiding duplicate work. It is not safe for correctness-critical mutual exclusion on its own, because pauses, clock issues and failover can let two holders run. For correctness, add **fencing tokens** checked by the protected resource, or use a consensus system or the database itself.
+
+## Explained simply
+
+### The problem, before any jargon
+
+You run the same app on five servers. Every night at 02:00, each server wakes up and wants to send the "your invoice is ready" emails. Without coordination, every customer gets five emails. Inside one program you would use a **mutex** (a "only one thread at a time" switch the operating system enforces), but five servers share no memory, no clock and no operating system. Any of them can crash, freeze for a few seconds or lose the network at any moment.
+
+A **distributed lock** is a shared "only one of you at a time" switch that lives somewhere all servers can reach. Here that place is Redis. The hard part is not taking the lock; it is what happens when the holder dies or stalls while holding it.
+
+### The picture to keep in your head
+
+Think of a meeting room with a door sign.
+
+- Hanging the sign "in use" is **acquiring** the lock. The room is the **critical section**: the work only one process may do at a time.
+- The sign has your name on it, so you never take down someone else's sign by mistake. That name is the **token**: a unique random value (a UUID) you generate each time you take the lock.
+- The sign removes itself after a set time, in case you leave without taking it down. That timer is the **TTL** (time to live), and a lock with a TTL is called a **lease**.
+- If your meeting runs long, you go out and reset the timer. That is **renewal**, and a background thread that does it for you is often called a **watchdog**.
+
+Where the analogy shows the real danger: you fall asleep inside the room. Your timer runs out, the sign disappears, someone else hangs theirs and walks in, then you wake up and carry on working. Now two people are in the room and neither knows. A better sign cannot fix this, because you were asleep and could not notice. What fixes it is the filing cabinet inside (the **protected resource**, such as a database) remembering a number: "the latest meeting is number 34". When you wake up holding number 33, the cabinet refuses you. That number is a **fencing token**.
+
+### Step by step: two servers and one lock
+
+Server A and server B both want `lock:invoice:42`. The TTL is 30,000 ms.
+
+1. A sends `SET lock:invoice:42 tokA NX PX 30000`. `NX` means "only set it if the key does not exist", `PX 30000` means "delete it automatically after 30,000 ms". The key did not exist, so Redis answers OK. A holds the lock.
+2. B sends `SET lock:invoice:42 tokB NX PX 30000`. The key exists, so Redis answers nil. B did not get the lock and waits or gives up.
+3. A finishes its work after 4 seconds and releases. It must not just delete the key; it runs a tiny script: "if the value is still `tokA`, delete it, else do nothing". The value is `tokA`, so the key is deleted.
+4. B tries again and gets the lock.
+
+Why one command and not two: the old style was `SETNX` (set if missing) followed by `EXPIRE` (add a timer). If the client crashes between those two commands, the key exists forever with no timer, and nobody can ever take the lock again. A single `SET ... NX PX` does both atomically.
+
+Why the release checks the token: suppose A's work took 35 seconds instead of 4.
+
+| Time (s) | What happens | Value of the key |
+| --- | --- | --- |
+| 0 | A acquires with `tokA` | `tokA` |
+| 30 | TTL expires, Redis deletes the key | (none) |
+| 31 | B acquires with `tokB` | `tokB` |
+| 35 | A finishes and releases | ? |
+
+With a plain `DEL`, A would delete B's lock at second 35, and a third server could walk in alongside B. With the token check, A's script sees `tokB`, not `tokA`, and does nothing. The check and the delete happen inside one Lua script because Redis runs one command or script at a time, so nobody can sneak in between "check" and "delete".
+
+### Why the TTL is a trade-off
+
+- Too short, and the lease expires while honest work is still running, so two holders overlap.
+- Too long, and a crashed holder blocks everyone for that whole time.
+
+The usual answer is a moderate TTL plus renewal: the Java client Redisson uses a 30 second lease and its watchdog extends it every 10 seconds while the work continues. If the process freezes, renewal stops too and the lock expires, which is correct for everyone else but does nothing to stop the frozen process from acting when it wakes.
+
+### Efficiency locks versus correctness locks
+
+Ask what happens if the lock fails once.
+
+- **Efficiency**: two servers occasionally both send the email or both rebuild a cache entry. Annoying, wasted work, nothing corrupted. A single Redis node lock is a good fit.
+- **Correctness**: two servers both write a bank balance and one overwrites the other. Data is now wrong. A Redis lock alone is not enough, because pauses, clock jumps and Redis failover (a replica that never received the lock key being promoted) can all produce two holders.
+
+For correctness, the resource must check a fencing token. With Redis you can produce one by running `INCR` on a counter key in the same script that takes the lock, so each grant gets the next number. The database then only accepts a write if the token is higher than the last one it stored.
+
+### Redlock in one paragraph
+
+**Redlock** is a scheme from the Redis docs that takes the lock on a majority (3 of 5) of independent Redis servers within the TTL, so losing one server does not lose the lock. Martin Kleppmann argued in 2016 that it still depends on timing assumptions and gives no fencing token, so it is not safe for correctness; Redis's creator replied that the timing model is realistic. The practical takeaway: if correctness depends on the lock, use fencing with a consensus system (ZooKeeper, etcd) or the database's own locking.
+
+### When you will meet this
+
+- Cron jobs or schedulers running on several instances that must fire once.
+- Stopping a "cache stampede", where many requests try to rebuild the same expired cache entry at once.
+- Limiting how many workers call a fragile external API (a lock that allows N holders, called a **semaphore**).
+- Code review red flags: `SETNX` then `EXPIRE`, a lock with no TTL, release by plain `DEL`, a constant token like the hostname, or a lock "protecting" money with no version or fencing check in the database.
+- Often the best answer is no lock at all: an idempotent operation (safe to run twice), a unique constraint, or an `UPDATE ... WHERE version = ?` check.
 
 ## Core idea
 
@@ -176,12 +245,6 @@ The best lock is often no lock: make the operation idempotent, partition work so
 ### Redis Cluster and failover specifics
 
 In Redis Cluster ([[redis-cluster]]) a lock key lives on one shard; if that primary fails and a replica is promoted without the lock key (asynchronous replication), another client can acquire the same lock. `WAIT 1 100` after acquiring reduces but does not eliminate the window. This is precisely the scenario Redlock tries to address with independent masters.
-
-## Explained simply
-
-A lock is a "meeting room in use" sign. A **lease** is a sign that removes itself after an hour in case you forget it. Trouble starts when you fall asleep inside the room: your hour ends, someone else enters, and you wake up and keep working with them in the room. A better sign cannot fix that; what fixes it is the door to the filing cabinet (the resource) holding a number: "meeting 34 is the latest", and rejecting you when you come with number 33. That number is the **fencing token**.
-
-Releasing the lock only if the token matches is like making sure the sign you take down is your own, not the next person's.
 
 ## Example
 

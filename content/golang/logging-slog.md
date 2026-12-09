@@ -5,7 +5,7 @@ parent: null
 order: 75
 level: intermediate
 tags: [golang, logging, observability]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://pkg.go.dev/log/slog
   - https://go.dev/blog/slog
@@ -17,6 +17,84 @@ sources:
 ## TL;DR
 
 The classic `log` package prints lines of free text. **`log/slog`** (standard library since **Go 1.21**) prints **structured** records: a message, a **level**, and key-value **attributes**, written by a **handler** as readable text or as JSON for log systems. Create a logger with `slog.New(slog.NewJSONHandler(os.Stdout, opts))`, add context with `logger.With(...)`, group fields with `slog.Group`, pass a `context.Context` with `InfoContext`, and plug in a custom `slog.Handler` when you need special behaviour. For most services slog is enough; zap and zerolog still win on raw speed.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Programs write **logs**: short notes about what they are doing ("server started", "payment failed"), so that when something goes wrong in production you can find out what happened. Go's original `log` package writes each note as a line of free text, for example `2026/12/08 user ada paid 30 EUR`.
+
+That is fine to read by eye, but painful for a machine. Suppose you need every payment over 20 EUR from yesterday. You must write a text pattern that pulls the amount out of the sentence, and it breaks the moment a colleague rewords the message to "ada paid EUR 30". There is also no way to say how serious a line is, so debug chatter and real errors are mixed together, and no clean way to attach a request ID that ties together all lines from one web request.
+
+**Structured logging** fixes this by keeping the message fixed and putting the changing parts into named fields. Since **Go 1.21** the standard library has a package for it: **`log/slog`**.
+
+### The picture to keep in your head
+
+Think of a hospital's paperwork.
+
+- The old `log` package is a nurse scribbling a sticky note: "patient ada paid 30". Readable, but nobody can search a pile of sticky notes.
+- slog gives everyone a **form** with fixed boxes. One filled-in form is a **record**: the time, a severity, a short message, and extra boxes.
+- The severity box is the **level**: `Debug`, `Info`, `Warn` or `Error`. Under the hood each is a number (-4, 0, 4, 8), so "only file Info and worse" is just "level 0 or higher".
+- Each extra box, a name plus a value such as `user=ada` or `amount=30`, is an **attribute**.
+- The person writing on the forms is the **logger** (`*slog.Logger`). Your code calls `logger.Info(...)`, `logger.Error(...)` and so on.
+- The clerk who files the forms is the **handler**. One clerk types them neatly for humans (`TextHandler`, which prints `key=value` pairs). Another stores them as database rows (`JSONHandler`, which prints one JSON object per line, ready for log systems such as Loki, Elasticsearch or Datadog). You can hire a custom clerk who, for example, stamps each form with the visitor badge number from the front door (a request ID taken from the **context**, Go's per-request bag of values).
+- `logger.With(...)` is pre-printing the ward name on a whole stack of forms, so you never rewrite it.
+- A **group** is a labelled section of the form, such as an "http" section holding `method` and `status`.
+
+### Step by step: one logger, four calls
+
+```go
+opts := &slog.HandlerOptions{Level: slog.LevelInfo}
+logger := slog.New(slog.NewJSONHandler(os.Stdout, opts)).With("service", "billing")
+
+logger.Debug("cache miss", "key", "user:7")
+logger.Info("payment", "user", "ada", "amount", 30)
+logger.Warn("slow query", slog.Int("rows", 1200))
+logger.WithGroup("http").Info("request", "method", "GET", "status", 200)
+```
+
+Walk through it like the clerk (time fields left out here to keep the lines short; real output starts with `"time":"..."`):
+
+1. `slog.New(slog.NewJSONHandler(os.Stdout, opts))` hires a JSON clerk who writes to standard output and files only Info (0) and above.
+2. `.With("service", "billing")` returns a new logger whose every form already has `service=billing` filled in.
+3. `Debug("cache miss", ...)`: Debug is -4, below the minimum of 0. The handler's "enabled?" check says no, so nothing is printed and no record is even built.
+4. `Info("payment", "user", "ada", "amount", 30)`: the arguments alternate key, value, key, value. Output:
+   `{"level":"INFO","msg":"payment","service":"billing","user":"ada","amount":30}`
+5. `Warn("slow query", slog.Int("rows", 1200))`: same idea, but with a typed attribute that cannot get its key and value mixed up. Output:
+   `{"level":"WARN","msg":"slow query","service":"billing","rows":1200}`
+6. `WithGroup("http")` makes everything after it nest under `http`. Output:
+   `{"level":"INFO","msg":"request","service":"billing","http":{"method":"GET","status":200}}`
+
+| Call | Level value | Passes minimum (0)? | Printed? |
+| --- | --- | --- | --- |
+| Debug | -4 | no | no |
+| Info | 0 | yes | yes |
+| Warn | 4 | yes | yes |
+| Info (grouped) | 0 | yes | yes, nested under `http` |
+
+Now "all payments over 20 EUR" is a simple filter on the `amount` field, and "everything from billing" is a filter on `service`. Swap `NewJSONHandler` for `NewTextHandler` and step 4 prints `level=INFO msg=payment service=billing user=ada amount=30` instead. Your logging calls do not change; only the clerk does.
+
+### Two ways to pass attributes
+
+Alternating pairs (`"user", "ada"`) are short, but if you forget a value the leftover key shows up as `!BADKEY` in the output. Typed helpers such as `slog.String("user", "ada")` and `slog.Int("amount", 30)` are safer. In hot code paths, `logger.LogAttrs(...)` accepts only typed attributes and does fewer memory allocations.
+
+### Hiding secrets and changing levels live
+
+- If a type implements `LogValue()`, slog asks it how it wants to appear. A `User` struct can return only its id and email, so the password field never reaches the log even when someone logs the whole struct.
+- `HandlerOptions.ReplaceAttr` is a function that sees every attribute before it is written. Use it to rename keys, mask values, or drop the time in tests.
+- A `slog.LevelVar` is a level you can change while the program runs, for example switching to Debug during an incident without restarting.
+
+### Old code and other libraries
+
+`slog.SetDefault(logger)` makes your logger the default for top-level calls like `slog.Info(...)`, and it also routes the old `log.Println` calls through your handler, so legacy code becomes structured for free. Before slog, Go teams used **zap** and **zerolog**, which are still faster in micro-benchmarks. Because slog defines a shared handler interface, libraries can log through `*slog.Logger` while an application plugs zap in underneath via an adapter. For a new project in December 2026, start with slog.
+
+### How you will use this
+
+- In a service, create one JSON logger at startup in `main`, add `With("service", ...)`, and call `slog.SetDefault`.
+- In HTTP middleware, put a request ID into the context and log with `InfoContext(r.Context(), ...)`; a small custom handler copies the ID onto every line.
+- Locally, use `TextHandler` for readable output; in production, use `JSONHandler` so your log platform can index fields.
+- Keep messages constant ("payment failed") and put variable data in attributes; never build the message with `fmt.Sprintf`.
+- Redact secrets with `LogValue` or `ReplaceAttr`, not by hoping nobody logs the struct.
 
 ## Core idea
 
@@ -145,10 +223,6 @@ classDiagram
   Handler <|.. ContextHandler
   ContextHandler o-- Handler : wraps
 ```
-
-## Explained simply
-
-Think of a hospital. The old `log` package is a nurse scribbling free text on a sticky note: "patient ada paid 30". slog is a **form** with fixed boxes: event, severity, patient, amount. Anyone, including a computer, can find all forms where severity is high. The **handler** is the clerk who files the forms: one clerk types them neatly for humans (Text), another stores them as database rows (JSON), and a custom clerk stamps each with the visitor badge number from the door log (context). The **level** is a rule such as "only file warnings and worse today". `With` is pre-printing the ward name on a stack of forms so you do not rewrite it each time.
 
 ## Example
 

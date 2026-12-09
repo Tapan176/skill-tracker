@@ -5,7 +5,7 @@ parent: oop
 order: 10
 level: intermediate
 tags: [python]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://docs.python.org/3/reference/datamodel.html
   - https://docs.python.org/3/library/functools.html#functools.total_ordering
@@ -18,6 +18,103 @@ sources:
 ## TL;DR
 
 Python's **data model** is the set of rules that turns syntax into method calls: `len(x)` calls `x.__len__()`, `a + b` calls `a.__add__(b)`, `x[i]` calls `x.__getitem__(i)`, `for` uses `__iter__`. These **special methods** are called **dunder methods** ("double underscore"). Implement them in your classes and your objects work with built-in functions, operators, loops and `with` statements just like native types. Python cares about which methods an object has, not what it inherits from: that is **duck typing**, formalised as **protocols**.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Built-in Python types feel natural to use. You can write `len(my_list)`, `"a" in my_set`, `x + y`, `for item in things:` and `print(thing)`. Then you write your own class, say a `Playlist`, and none of that works: `len(playlist)` raises `TypeError`, `print(playlist)` shows something like `<__main__.Playlist object at 0x7f...>`, and `playlist + other` fails. You end up inventing method names like `playlist.size()` and `playlist.has(song)`, and every user of your class has to learn them.
+
+Python solves this with one simple rule: every piece of built-in syntax is really a call to a method with a reserved name. If your class has that method, the syntax works on your objects too. That set of rules is called the **data model**.
+
+### The picture to keep in your head
+
+Think of Python's syntax as a wall of standard power sockets: a `len` socket, a `+` socket, an `in` socket, a `for` socket, a `with` socket, a `print` socket. Lists, strings and dicts already have the right plugs fitted.
+
+- Each plug is a **special method**, a method whose name starts and ends with two underscores, like `__len__` or `__add__`. People say "dunder" for "double underscore", so these are **dunder methods**. `len(x)` plugs into `__len__`, `x + y` into `__add__`, `item in x` into `__contains__`, `for` into `__iter__`.
+- You never call the plug yourself. You use the socket (the syntax) and Python finds the plug. You write `len(x)`, not `x.__len__()`.
+- Python checks the plug on the appliance's **type** (its class), not on one individual object. Sticking a plug onto one instance does nothing.
+- Python does not care what brand the appliance is (which class it inherits from). It only checks whether the plug fits. This is **duck typing**: "if it quacks like a duck, treat it as a duck". A named set of plugs that together fill a role, such as `__iter__` plus `__next__` for iteration, is called a **protocol**.
+- Sometimes your plug looks at the other object and decides it does not know how to handle it. It then returns a special value, **`NotImplemented`**, which means "wrong shape for me, try the other appliance". Python then asks the other object, and only if both decline does it raise an error.
+
+### Step by step: tracing a tiny `Box` class
+
+```python
+class Box:
+    def __init__(self, items):
+        self.items = list(items)
+    def __repr__(self):
+        return f"Box({self.items!r})"
+    def __len__(self):
+        return len(self.items)
+    def __contains__(self, thing):
+        return thing in self.items
+    def __add__(self, other):
+        if not isinstance(other, Box):
+            return NotImplemented
+        return Box(self.items + other.items)
+
+a = Box(["pen", "key"])
+b = Box(["coin"])
+print(len(a))
+print("key" in a)
+print(a + b)
+print(bool(Box([])))
+a + 5
+```
+
+Walk through each line after the two boxes are built:
+
+| Line | Python turns it into | Result |
+| --- | --- | --- |
+| `len(a)` | `Box.__len__(a)` returns `len(["pen", "key"])` | `2` |
+| `"key" in a` | `Box.__contains__(a, "key")` | `True` |
+| `a + b` | `Box.__add__(a, b)`: `b` is a Box, so build a new Box | a new `Box` with 3 items |
+| `print(...)` of that Box | `print` needs text, no `__str__`, so it uses `__repr__` | `Box(['pen', 'key', 'coin'])` |
+| `bool(Box([]))` | no `__bool__`, so Python falls back to `__len__`; length 0 counts as false | `False` |
+| `a + 5` | `Box.__add__(a, 5)` returns `NotImplemented`; Python asks `int` for `__radd__`, which also declines | `TypeError: unsupported operand type(s) for +: 'Box' and 'int'` |
+
+The printed output is:
+
+```text
+2
+True
+Box(['pen', 'key', 'coin'])
+False
+```
+
+followed by the `TypeError` traceback. Five lines of methods and the class now behaves like a small built-in container.
+
+### Two kinds of text: `__repr__` and `__str__`
+
+`__repr__` is for developers. It should be unambiguous and ideally look like the code that rebuilds the object, such as `Box(['pen'])`. It is shown in the interactive prompt, inside lists, in debuggers and in logs. `__str__` is for end users: what `print` and `f"{x}"` show. If you only write one, write `__repr__`, because `str()` falls back to it.
+
+### Why equality and hashing are a pair
+
+A **hash** is a number computed from an object that sets and dicts use to find it quickly, like a shelf number in a library. The rule is: if two objects are equal, they must have the same hash, otherwise a set would file two "equal" things on different shelves.
+
+By default, an object only equals itself, and its hash is based on its identity. As soon as you write `__eq__` to compare by value (two `Version("3.12")` objects are equal), the identity-based hash would break the rule. So Python quietly sets `__hash__` to `None` and your objects become **unhashable**: putting them in a set raises `TypeError`. The fix, for objects that never change, is to write `__hash__` from the same fields `__eq__` compares, for example `hash(self.parts)`. If the object can change, leave it unhashable: a hash that changes after the object is stored makes it impossible to find.
+
+### Operators that work from both sides
+
+`2 * v` first asks `int` how to multiply by your `Vector`. `int` does not know, so it returns `NotImplemented`, and Python tries the **reflected** method on the right-hand object, `v.__rmul__(2)`. That is why classes that support `v * 2` often add `__rmul__ = __mul__` so `2 * v` works too. Returning `NotImplemented` (rather than raising an error yourself) is what keeps this hand-off possible. Do not confuse it with `NotImplementedError`, an exception for unfinished methods.
+
+### A few more plugs worth knowing
+
+- `__lt__` (less than) plus `__eq__` let `sorted()`, `min()` and `max()` work. `@functools.total_ordering` fills in the other comparisons.
+- `__iter__`, often written as a generator with `yield`, makes `for` loops work.
+- `__getitem__` makes `x[0]`, `x[-1]` and slices work.
+- `__call__` lets you call an object like a function: `obj(3)`.
+- `__enter__` and `__exit__` make an object usable in a `with` block. `__exit__` always runs at the end, even after an error.
+
+### How to spot it
+
+- You find yourself writing methods like `.size()`, `.has()` or `.combine()`: those are `__len__`, `__contains__` and `__add__` waiting to happen.
+- Logs show `<... object at 0x...>`: the class needs a `__repr__`.
+- `TypeError: unhashable type` right after adding `__eq__`: add a matching `__hash__` or accept that the object is mutable.
+- `TypeError: unsupported operand type(s)`: both sides returned `NotImplemented` for that pair of types.
+- A library function accepts your object even though it does not inherit from anything special: duck typing at work.
+- For plain data holders, `@dataclass` writes `__init__`, `__repr__` and `__eq__` for you, so reach for it before writing them by hand.
 
 ## Core idea
 
@@ -124,14 +221,6 @@ classDiagram
 
 - `__call__` makes instances callable like functions, useful for configurable function-like objects or stateful decorators (see [[decorators]]).
 - `__enter__` runs at the start of a `with` block (its return value is bound by `as`); `__exit__(exc_type, exc, tb)` always runs at the end, even on exceptions. Returning `True` from `__exit__` suppresses the exception; return `None`/`False` to let it propagate. `contextlib.contextmanager` builds the same thing from a generator.
-
-## Explained simply
-
-Think of Python's built-in syntax as a set of standard sockets in a wall: a `len` socket, a `+` socket, a `for` socket, a `with` socket. Built-in types already have the right plugs. When you write a class, each dunder method is a plug you can fit: add `__len__` and your object now fits the `len` socket; add `__iter__` and it fits the `for` socket.
-
-Python does not care what brand your appliance is (its class hierarchy). It only checks whether the plug fits. That is duck typing.
-
-`NotImplemented` is your appliance saying "this socket is the wrong shape for me, try the other one", so Python asks the other object before giving up.
 
 ## Example
 

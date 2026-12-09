@@ -5,7 +5,7 @@ parent: postgresql
 order: 20
 level: advanced
 tags: [postgresql, indexes, jsonb, full-text-search]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.postgresql.org/docs/current/indexes.html
   - https://www.postgresql.org/docs/current/datatype-json.html
@@ -17,6 +17,86 @@ sources:
 ## TL;DR
 
 An **index** is a separate sorted or hashed structure that lets PostgreSQL find rows without scanning the whole table. Postgres ships several index types because no single structure fits every question: **B-tree** for equality and ranges, **GIN** for "contains" over arrays, JSONB and text, **GiST** and **SP-GiST** for geometry and nearest-neighbour, **BRIN** for huge naturally ordered tables, **hash** for equality only. JSONB plus GIN gives you document-style queries, and `tsvector` plus GIN gives you built-in full-text search.
+
+## Explained simply
+
+### The problem, before any jargon
+
+PostgreSQL stores the rows of a table in no particular order, in fixed-size pages on disk (this storage is called the **heap**). If you ask for "orders of customer 42" and there is nothing else to help, Postgres must read every page and check every row. That is a **sequential scan**. On a table of 50 rows nobody notices. On a table of 200 million rows it can take minutes, and it competes with every other query for disk and memory.
+
+An **index** is a second, separate structure, organised so that Postgres can jump straight to the matching rows. The catch is that different questions need differently shaped structures. "Customer 42" and "dates between March and May" need something sorted. "Which rows have the tag `urgent` inside a list?" or "which documents contain the word *fox*?" need something that looks inside a value. "Which shops are near this point?" needs something that understands space. That is why Postgres ships several index types, and why picking the right one matters.
+
+### The picture to keep in your head
+
+Think of a **library**, where the books on the shelves are the table rows.
+
+- A **B-tree** (the default index) is the **catalogue sorted by title**. Because it is sorted, it answers "this exact title" and "every title from M to P", and it can hand you results already in order. It is a shallow tree, usually 3 or 4 levels even for hundreds of millions of rows, so a lookup takes only a few steps.
+- A **GIN** index (Generalized Inverted Index) is the **subject index at the back of a book**: for each word, a list of every page where it appears. In Postgres, for each element inside a value (an array item, a JSON key or value, a word in a document), it lists the rows that contain it. Ideal for "contains" questions.
+- A **GiST** index is a **map divided into regional boxes**: to find places near you, you only open the boxes that overlap your area. Used for geometry, ranges ("no two bookings for the same room may overlap") and nearest-neighbour search.
+- A **BRIN** index (Block Range Index) is a **sign on each shelf** saying "books 1000 to 1099". If the books were shelved in order, you skip whole shelves. If they were shelved at random, every sign says "anything" and is useless. In Postgres it records only the minimum and maximum per group of pages, so it is tiny and suits huge, append-only tables ordered by time.
+- A **partial index** is a catalogue of **only the books currently on loan**: it covers only rows matching a condition, so it is smaller and faster.
+
+Each index entry points to a row's physical location, called a **TID** (tuple identifier: page number plus slot).
+
+### Step by step: one query, with and without the right index
+
+Take the `orders` table (`id`, `customer_id`, `status`, `total`, `created_at`) and the query the app runs most:
+
+```sql
+SELECT total FROM orders
+WHERE customer_id = 42 AND status = 'open'
+ORDER BY created_at DESC LIMIT 10;
+```
+
+**With no index:**
+
+1. Postgres reads every heap page (sequential scan).
+2. It keeps rows where `customer_id = 42` and `status = 'open'`.
+3. It sorts those rows by `created_at`, newest first.
+4. It returns the first 10. Almost all the work was reading rows it threw away.
+
+**With this index:**
+
+```sql
+CREATE INDEX orders_open_by_customer
+  ON orders (customer_id, created_at DESC)
+  INCLUDE (total)
+  WHERE status = 'open';
+```
+
+1. The index only contains open orders (the partial condition `WHERE status = 'open'`), so closed orders cost nothing.
+2. Its entries are sorted by `customer_id` first, then by `created_at` newest first. Postgres walks down the tree to the first entry for customer 42.
+3. The next entries are customer 42's open orders, already newest first, so no sort step is needed.
+4. Each entry also carries `total`, thanks to `INCLUDE`. Every column the query needs is in the index, so Postgres can skip the heap entirely: an **Index Only Scan**.
+5. It reads 10 entries and stops.
+
+You confirm this with `EXPLAIN (ANALYZE, BUFFERS)`, which should show `Index Only Scan using orders_open_by_customer` and `Heap Fetches: 0`. If Heap Fetches is high, the table needs a `VACUUM`: Postgres must still check the heap for pages it has not yet confirmed are visible to everyone.
+
+### Why column order in an index matters
+
+A multicolumn B-tree is sorted like a phone book: by the first column, then by the second within it. An index on `(customer_id, created_at)` helps queries that filter on `customer_id`, or on `customer_id` plus `created_at`. It helps much less with a query on `created_at` alone, just as a phone book sorted by surname does not help you find everyone named "Anna". (PostgreSQL 18 added a **skip scan** that can sometimes do it anyway when the first column has few distinct values.) Rule of thumb: equality columns first, then the range or sort column.
+
+### JSONB and searching inside values
+
+Postgres can store JSON documents in a column. Use **jsonb**, a parsed binary form that can be indexed, rather than **json**, which stores raw text and reparses it every time. Then there are two ways to make JSON queries fast:
+
+- A **GIN index on the whole column** answers containment questions such as `data @> '{"type":"click"}'` ("does this document contain this piece?").
+- A **B-tree on one extracted field**, an **expression index** like `CREATE INDEX ON events ((data ->> 'user_id'))`, answers `WHERE data ->> 'user_id' = '42'` and ranges on that field.
+
+They are not interchangeable: the GIN index does not help the `->>` equality query, and the expression index does not help containment. The query must match the index's shape.
+
+### Full-text search in one paragraph
+
+**Full-text search** matches by words, not exact strings. Postgres turns a document into a **tsvector**: a sorted list of normalised words (**lexemes**) with positions, so "The quick foxes" becomes `'fox':3 'quick':2` (the stop word "the" is dropped and "foxes" is reduced to "fox"). A search is turned into a **tsquery**, and the `@@` operator checks whether they match, with a GIN index on the tsvector making it fast. It does not tolerate typos and has a simpler ranking than dedicated search engines.
+
+### How to spot it
+
+- `EXPLAIN` shows `Seq Scan` on a big table for a query that returns few rows: a missing or unusable index.
+- A query wraps the column in a function (`WHERE lower(email) = ...`): a plain index on `email` will not be used; build an expression index on `lower(email)`.
+- `LIKE '%term%'` searches are slow: they need the `pg_trgm` extension with a GIN index.
+- Writes are getting slower and many indexes show zero use in `pg_stat_user_indexes`: too many indexes; every one is updated on every write.
+- A huge log table filtered by time: a BRIN index on `created_at` may be a few kilobytes instead of gigabytes.
+- On a live production table, use `CREATE INDEX CONCURRENTLY`, otherwise the build blocks writes.
 
 ## Core idea
 
@@ -136,10 +216,6 @@ Indexing JSONB, three approaches:
 - **Configuration** (`'english'`, `'simple'`, etc.) selects the dictionary and stemmer.
 
 Limits: no typo tolerance and no relevance model like BM25; for fuzzy and large-scale relevance use `pg_trgm` or a dedicated engine (see [[elasticsearch-opensearch]]). Vector similarity belongs to `pgvector` (see [[vector-databases-overview]]).
-
-## Explained simply
-
-Think of a library. A **B-tree** is the catalogue sorted by title: great for "find this exact title" and "everything from M to P". A **GIN** index is the subject index at the back of a book: for the word "recursion" it lists every page where it appears. A **GiST** index is a map with regional boxes: to find places near you, check only boxes that overlap your area. **BRIN** is a sign on each shelf saying "books 1000-1099": if books were shelved in order, you skip whole shelves, but if shelved randomly the sign is useless. A **partial** index is a catalogue only of the books currently on loan.
 
 ## Example
 

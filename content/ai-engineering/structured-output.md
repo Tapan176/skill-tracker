@@ -5,7 +5,7 @@ parent: prompt-engineering
 order: 40
 level: intermediate
 tags: [prompting]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://platform.claude.com/docs/en/build-with-claude/structured-outputs
   - https://platform.claude.com/docs/en/agents-and-tools/tool-use/strict-tool-use
@@ -17,6 +17,83 @@ sources:
 ## TL;DR
 
 When code consumes a model's answer, you need **structured output**: data in a fixed shape such as JSON. Asking nicely in the prompt usually works but can still produce broken JSON. Claude's **structured outputs** feature takes a **JSON schema** and uses **constrained decoding** so the response is guaranteed to match it, and **strict tool use** does the same for tool inputs. You still validate the *content* (is the date plausible? did the response get cut off?) and retry when needed.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A language model writes text, one small piece at a time. That is perfect when a person reads the answer. It is a problem when a program reads it. Imagine code that takes a customer email, asks the model to pull out the sender's name, email address and what they want, and then saves those three things into a database. The code needs the answer in exactly the same shape every time, for example:
+
+```json
+{"name": "Tom Becker", "email": "tom.becker@northwind.example", "intent": "sales"}
+```
+
+If you just ask "please return JSON", the model usually complies, but now and then it adds a friendly sentence before the data, wraps it in Markdown code fences, leaves a trailing comma, writes `"34"` instead of `34`, or renames a field. Each of these makes the parsing code crash, and because it happens rarely, it slips past testing and fails in production. **Structured output** means getting the answer in a fixed, machine-readable shape you can rely on.
+
+### The picture to keep in your head
+
+Think of the difference between asking someone to write you a **letter** and asking them to fill in a **paper form**.
+
+- A letter can say anything in any order. That is free text.
+- A form has labelled boxes, a date box printed "YYYY-MM-DD", and tick boxes with fixed options. The description of that form, written as JSON, is a **JSON schema**: a document listing which fields exist, their types (text, number, true/false, list), which are required, and which fixed values are allowed (an **enum**, like the tick boxes).
+- Now imagine a form with a special pen that physically cannot write outside the boxes or tick an option that is not printed. That is **constrained decoding**: while the model writes, the API only lets it choose the next piece of text if the result can still match your schema. Broken JSON simply cannot come out. Claude's feature that does this is called **structured outputs**.
+- Even with the special pen, someone can still write a wrong date in the date box, or run out of paper halfway. So you still read the completed form in your own code (**validation**) and hand it back with a note if something is off (**retry**).
+
+The analogy holds closely. The one place it breaks: a model does not "see" the whole form at once like a person; it writes left to right, and the API checks each step against a grammar built from your schema.
+
+### Step by step: extracting one contact
+
+Take this message: "Hi, I'm Tom Becker from Northwind Logistics. We'd like a quote for 200 seats of your product. You can reach me at tom.becker@northwind.example."
+
+**Attempt 1, prompt only.**
+
+1. You write: "Extract the name, email, company and intent. Return JSON."
+2. The model replies with the right data, but inside Markdown fences: three backticks, the word `json`, then the object.
+3. Your code calls `json.loads` on the whole reply.
+4. It fails on the very first character, because a backtick is not valid JSON. The data was correct; the wrapping broke it.
+
+**Attempt 2, with a schema.**
+
+1. You describe the shape once. In Python you can write it as a **Pydantic** class (a library that defines data shapes as classes; **Zod** plays the same role in TypeScript): `name` is text, `email` is text or null, `company` is text or null, `intent` must be one of `sales`, `support`, `partnership`, `other`.
+2. The Anthropic SDK turns that class into a JSON schema and sends it with the request.
+3. The API compiles the schema into a grammar. The first request with a new schema is a little slower while this happens; the result is then cached for a while.
+4. The model generates. At the `intent` field it can only produce one of the four allowed words, so it writes `sales`.
+5. The response arrives as pure JSON, and the SDK parses it into a typed object: `name='Tom Becker' email='tom.becker@northwind.example' company='Northwind Logistics' intent='sales'`.
+6. Your code reads `contact.intent` directly. No string cleaning, no fences, no surprise field names.
+
+Notice that `email` was allowed to be null. If the message had contained no email, the model could honestly return null instead of being pushed to invent one.
+
+### What the schema cannot promise
+
+The pen guarantees the **shape**, not the **truth**. Four things still need your code:
+
+- **Cut-off output.** Every response carries a **stop reason** that says why the model stopped. If it is `max_tokens`, the model hit the length limit you set mid-answer, and the output may be incomplete. Raise the limit and retry.
+- **Refusal.** If the stop reason is `refusal`, the model declined for safety reasons, and the output may not match the schema. Handle it as its own case instead of parsing.
+- **Wrong values.** `"2026-02-30"` is a perfectly well-formed date string. An invoice whose lines add up to 300 but whose total says 310 is perfectly valid JSON. Check business rules (sums, date ranges, IDs that must exist) in code, and on failure either retry with the error message or send the item to a human.
+- **Invented values.** If you mark `phone` as required and the text has no phone number, the model must put something there. Make such fields nullable and say "use null when not stated".
+
+### Two ways to ask for structure
+
+- **JSON outputs**: you attach the schema to the request (`output_config.format` in the Messages API), and the model's reply itself is JSON matching it. Use this when the answer is data: an extraction, a classification, a summary with fields.
+- **Strict tool use**: a **tool** is a function you describe to the model so it can ask your code to run it, such as `create_ticket(title, priority)`. Adding `"strict": true` guarantees the arguments the model passes match the tool's input schema. Use this when the structured thing is really an action.
+
+An older trick was **prefill**: starting the model's reply for it with `{` so it continued in JSON. On current Claude models (4.6 and later) a request ending with a partial assistant reply is rejected with an HTTP 400 error, so structured outputs replace it.
+
+### Schema habits that save trouble
+
+- Put `"additionalProperties": false` on every object; the feature requires it, and it stops extra keys.
+- Give each field a clear name and a short description; the model reads them.
+- Use enums for categories, and include an `other` or `unknown` option.
+- Keep schemas shallow and mostly required. Some JSON Schema features (as of December 2026: recursion, `oneOf`, numeric `minimum`/`maximum`, string length limits) are not supported, and very complex schemas hit limits.
+- Compare enum values case-insensitively, since capitalisation is not strictly guaranteed.
+
+### When you will meet this
+
+- Any pipeline that saves model output to a database, spreadsheet or API: invoices, support tickets, form filling, tagging.
+- Classifiers that must return one of a fixed list of labels.
+- Agents that call tools, where wrong arguments would trigger the wrong action.
+- A bug report saying "JSON parse error, happens about once a day": the classic sign of prompt-only JSON.
+- Code that checks `stop_reason` before parsing and runs a validate-then-retry loop: that is the production pattern.
 
 ## Core idea
 
@@ -123,12 +200,6 @@ classDiagram
 - Make fields nullable when information may be absent, instead of letting the model guess.
 - If you want the model's justification, add a short `explanation` field after the answer fields; for heavy reasoning, rely on thinking rather than a "step-by-step reasoning" field (such fields can even trigger refusals on some models).
 - Keep schemas shallow and mostly required to stay within complexity limits.
-
-## Explained simply
-
-Imagine asking someone to fill in a paper form versus writing a letter. A letter can say anything in any order. A form has labelled boxes, tick boxes with fixed options, and a date field with "DD/MM/YYYY" printed in it. A computer can read the form; it cannot easily read the letter.
-
-Structured outputs are a form that physically will not let the pen write outside the boxes. That is great, but someone can still write a wrong date in the date box, or run out of paper before finishing. So you still glance over the completed form (validation) and hand it back if something is off (retry).
 
 ## Example
 

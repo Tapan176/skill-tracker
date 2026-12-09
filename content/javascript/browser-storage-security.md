@@ -5,7 +5,7 @@ parent: dom-and-events
 order: 20
 level: intermediate
 tags: [browser, security, storage, xss]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://developer.mozilla.org/en-US/docs/Web/API/Web_Storage_API
   - https://developer.mozilla.org/en-US/docs/Web/API/IndexedDB_API
@@ -19,6 +19,69 @@ sources:
 ## TL;DR
 
 Browsers offer several storages with different lifetimes, sizes and security properties: cookies (sent with every request), `localStorage` and `sessionStorage` (small, synchronous, readable by any script on the origin), IndexedDB, Cache API and OPFS (large, asynchronous). The main front-end attacks are **XSS** (attacker script runs on your origin and can read everything JS can) and **CSRF** (attacker makes the victim's browser send authenticated requests). Defend with output encoding, `HttpOnly` + `SameSite` cookies, CSRF tokens and a strict **CSP**.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A web app needs to remember things on your computer: that you are logged in, that you chose dark mode, the draft you were typing, a copy of data so the app works offline. The browser offers several places to keep that data, and they differ in size, how long they last, and who can read them.
+
+At the same time, every page you visit runs code written by strangers. If your banking site and a hostile site could read each other's data, the web would be unusable. So the browser enforces walls between sites, and attackers spend their time looking for ways around those walls. The two most common tricks are getting their own code to run inside your site (**XSS**) and getting your browser to send a request to your site on their behalf (**CSRF**). Where you store data decides how much damage each trick can do.
+
+### The picture to keep in your head
+
+Think of each website as an **apartment building**, and the browser as a strict city that keeps buildings apart.
+
+- A building's address is its **origin**: the scheme, host and port together, such as `https://app.example.com:443`. The rule that a building's residents can only open their own lockers is the **same-origin policy**. A **site** is a looser idea: the whole block, such as everything under `example.com`. Cookies care about the block; most other rules care about the building.
+- The residents are the **scripts** running on the page. Any script in the building, including one you loaded from someone else, has the same keys as every other script.
+- A **cookie** is a ticket stub the server hands you. You automatically show it every time you walk through any door of that building (the browser attaches it to every matching request). Convenient, but anyone who can push you through a door gets to use your ticket.
+- **localStorage** is a locker in the lobby. Any resident can open it, it holds a few megabytes of text, and it stays until someone empties it. **sessionStorage** is the same locker but emptied when you close the tab.
+- **IndexedDB**, the **Cache API** and **OPFS** are the basement warehouse: large, structured, and accessed without blocking (asynchronous).
+
+Now the attacks in the same picture:
+
+- **XSS (cross-site scripting)** is a stranger sneaking in and living in the building as a resident. Their script has every key the real scripts have: it can read the lobby locker and act as you.
+- **CSRF (cross-site request forgery)** is a stranger in another building tricking you into walking through your bank's door while holding your ticket. They never see the ticket; they just get you to use it.
+- **CSP (Content Security Policy)** is the doorman's list: a header that tells the browser exactly which scripts are allowed in.
+
+Where the picture breaks: a "stranger" is often not a person but a piece of text. If your page treats a user's comment as code instead of as text, that comment becomes a resident.
+
+### Step by step: one comment, two attacks
+
+You run a notes app. The session id lives in `localStorage`, and the "delete account" endpoint accepts a plain form POST.
+
+1. **The attacker posts a comment** whose text is an image tag with a broken source and an `onerror` handler containing JavaScript. Your server saves it unchanged. This is **stored XSS**.
+2. **Another user opens the page.** Your code inserts the comment with `innerHTML`, which tells the browser "parse this as HTML". The browser builds the image, it fails to load, and the handler runs. The attacker's script is now a resident of your origin.
+3. **The script reads `localStorage`** and sends the session id to the attacker's server. The attacker can now log in as that user from anywhere, until the session expires.
+4. **Fix 1: treat text as text.** Insert the comment with `textContent`, which never parses HTML. Now the comment shows up as harmless characters. Frameworks such as React do this for you unless you use escape hatches like `dangerouslySetInnerHTML`.
+5. **Fix 2: move the session id into a cookie** set with `HttpOnly` (scripts cannot read it), `Secure` (HTTPS only) and `SameSite=Lax`. Even if some XSS slips through later, the script cannot steal the id. It can still send requests while the page is open, which is why fixing XSS comes first.
+6. **The attacker switches to CSRF.** They put a hidden form on their own site that auto-submits a POST to your "delete account" endpoint. The victim visits it while logged in. Without protection, the browser attaches your cookie and the server obeys.
+7. **Fix 3: SameSite plus a token.** With `SameSite=Lax`, the browser does not send the cookie on a cross-site POST, so the request arrives logged out. As a second layer, the server requires a random **CSRF token** that your own pages include in forms or a header. The attacker's site cannot read it, because of the same-origin policy.
+8. **Fix 4: a strict CSP.** The server sends a header that allows only scripts carrying a random **nonce** generated for that response. Injected markup does not have the nonce, so even if an encoding mistake happens, the browser refuses to run it.
+
+### Which storage for what
+
+- Small, non-secret preferences (theme, language): `localStorage`.
+- Per-tab temporary state (a multi-step form): `sessionStorage`.
+- Large or structured data, offline copies, queued writes: IndexedDB, usually through a small wrapper library.
+- Anything the server needs on every request, especially a session id: a cookie with `HttpOnly`, `Secure` and `SameSite`.
+- Short-lived access tokens: a JavaScript variable in memory, refreshed through an HttpOnly cookie.
+- Never: long-lived tokens or secrets in `localStorage`.
+
+Sizes are approximate and vary by browser: cookies are about 4 KB each, Web Storage about 5 to 10 MB per origin, the asynchronous stores much more. Browsers may also delete stored data under disk pressure unless the site asks for persistent storage.
+
+### Why XSS is the bigger problem
+
+CSRF only lets an attacker fire blind requests. XSS lets them read and act inside your origin, so it also defeats CSRF tokens (a resident can read the token). That is why the order of defenses is: encode output correctly, sanitize any rich HTML you must render, add a strict CSP, and then make cookies `HttpOnly` and `SameSite` to limit what a mistake can cost.
+
+### How to spot it
+
+- Any place user text reaches `innerHTML`, `document.write`, `eval`, or an `href` built from user input: possible XSS.
+- Tokens or session ids in `localStorage`, or in URLs: one XSS away from theft.
+- A cookie set without `HttpOnly`, `Secure` or `SameSite`: ask why.
+- An endpoint that changes data on a GET request, or accepts cross-site form posts with no token or `Origin` check: possible CSRF.
+- A CSP containing `'unsafe-inline'` or whole CDN domains: weaker than it looks.
+- Your site loading in someone else's invisible frame: clickjacking, blocked with `frame-ancestors`.
 
 ## Core idea
 
@@ -152,12 +215,6 @@ Details of the server side (headers, CORS) are in [[backend/web-security-cors-cs
 | **Sensitive data in URLs** | Tokens in query strings leak via history and Referer | Use headers/bodies, `Referrer-Policy` |
 | **MIME sniffing** | Browser executes a file as script | `X-Content-Type-Options: nosniff` |
 | **HSTS** | Force HTTPS | `Strict-Transport-Security` |
-
-## Explained simply
-
-Your browser is a building with several lockers. A cookie is a ticket stub the server hands you; you show it at every door of that building without asking, which is convenient but means anyone who can make you walk through the door can use it (CSRF). `localStorage` is a locker in the lobby any resident (script) can open: fine for your theme preference, not for the vault key. IndexedDB is the warehouse for big stuff.
-
-XSS is a stranger sneaking into the building as if they lived there, so everything the residents can do, they can do. CSRF is someone tricking you into walking through a door while holding your ticket. CSP is the doorman's list of allowed visitors.
 
 ## Example
 

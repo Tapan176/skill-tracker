@@ -5,7 +5,7 @@ parent: null
 order: 90
 level: intermediate
 tags: [networking, tls, security, cryptography]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.rfc-editor.org/rfc/rfc8446
   - https://www.rfc-editor.org/rfc/rfc7301
@@ -19,6 +19,78 @@ sources:
 ## TL;DR
 
 **TLS** (Transport Layer Security) gives a TCP connection (or QUIC) three guarantees: **confidentiality** (nobody can read it), **integrity** (nobody can alter it undetected) and **authentication** (you are talking to the real server, proven by a certificate). TLS 1.3 (RFC 8446, 2018) completes its handshake in **one round trip**, always uses ephemeral Diffie-Hellman key exchange so past traffic stays secret even if the server key leaks later (**forward secrecy**), and removed all the weak legacy options of earlier versions.
+
+## Explained simply
+
+### The problem, before any jargon
+
+When your laptop talks to your bank, the bytes pass through your Wi-Fi router, your internet provider and other networks you do not control. Plain TCP, which carries those bytes, offers no protection: anyone along the path can read the traffic, change it, or pretend to be the bank.
+
+**TLS (Transport Layer Security)** is the layer that fixes this. It sits between your application protocol (such as HTTP) and TCP, and it promises three things:
+
+- **Confidentiality**: nobody in the middle can read the data.
+- **Integrity**: nobody can change the data without being detected.
+- **Authentication**: you are really talking to the bank, not an impostor.
+
+The tricky part is that the two sides have never met. They must agree on a secret key over a network where everyone can listen, and check identity, before any real data flows. That opening negotiation is the **handshake**. TLS 1.3, the current version (2018), does it in one round trip.
+
+### The picture to keep in your head
+
+Two strangers in a crowded room want to talk privately, and one of them must prove they are who they claim.
+
+- **Mixing paint** stands for **Diffie-Hellman** key exchange. Both start with a common public colour. Each secretly picks a private colour, mixes it into the public one, and shouts the mixture across the room. Each then adds their own private colour to what they heard. Both end up with the same final colour, but listeners heard only the mixtures and cannot un-mix them. The shouted mixture is the **key share**; the final colour is the **shared secret**.
+- In TLS 1.3, both sides pick fresh private colours for every conversation and throw them away afterwards. Fresh, throwaway keys are called **ephemeral**, and the elliptic-curve version used in practice is **ECDHE** (common curves: X25519 and P-256).
+- An **ID card** issued by an authority both trust is the **certificate**, signed by a **certificate authority (CA)**. Showing a card is not enough (cards can be copied), so the server also **signs** a note describing the whole conversation so far with the card's private key. Only the real owner can produce that signature.
+- Once they share the final colour, they use it to lock every message with fast **symmetric encryption** (the same key locks and unlocks), such as AES-GCM. This kind of encryption, called **AEAD**, hides the data and detects tampering in one step.
+
+Because each conversation used throwaway colours, a thief who steals the server's ID-card key next year still cannot unlock recordings of today's conversation. That property is **forward secrecy**.
+
+### Step by step: mixing numbers instead of paint
+
+The real maths uses huge numbers on elliptic curves, but the idea works with tiny ones. Public values everyone sees: a prime `p = 23` and a base `g = 5`.
+
+| step | client | server | what an eavesdropper sees |
+| --- | --- | --- | --- |
+| 1. pick a private number | a = 6 | b = 15 | nothing |
+| 2. compute and send key share | A = 5^6 mod 23 = 8 | B = 5^15 mod 23 = 19 | 8 and 19 |
+| 3. combine with the other's share | 19^6 mod 23 = 2 | 8^15 mod 23 = 2 | |
+
+Both sides land on 2 without ever sending it. The eavesdropper knows 23, 5, 8 and 19, but recovering 6 or 15 from them is the hard problem (trivial here, practically impossible with real key sizes). Real TLS then feeds the shared secret through a key-derivation function (**HKDF**) to produce the actual encryption keys.
+
+### Step by step: the TLS 1.3 handshake
+
+You type `https://example.com`. After TCP connects:
+
+1. **ClientHello (client to server).** The client lists the TLS versions and **cipher suites** (encryption-plus-hash combinations) it supports, and, already, its key share for a guessed curve, usually X25519. It also names the site it wants (**SNI**, Server Name Indication, so one IP can host many sites) and the application protocols it speaks (**ALPN**, for example `h2` for HTTP/2).
+2. **ServerHello (server to client).** The server picks a version and cipher suite and sends its own key share. Both sides now compute the shared secret and derive handshake keys. **Everything after this point is encrypted.**
+3. **Server proves its identity**, in the same flight: its certificate chain, a **CertificateVerify** (the signature over everything said so far), and a **Finished** message (a checksum of the whole handshake, so any tampering shows up).
+4. **Client checks** that the certificate chains to a trusted CA, is in date, and names `example.com`; then checks the signature and the Finished checksum. It sends its own Finished.
+5. **Both derive application keys**, and the client sends its HTTP request straight away.
+
+The server could answer in step 2 only because the client guessed the curve and sent its key share up front. That is why TLS 1.3 needs **one round trip (1-RTT)** after TCP, where TLS 1.2 needed two. If the guess is wrong, the server asks again (a HelloRetryRequest) and it costs two.
+
+### Coming back faster, and the catch
+
+After a handshake the server can hand the client a **session ticket**. Next time, the client presents it and skips the certificate work (**resumption**). It may even send its request inside the very first message, called **0-RTT early data**. The catch: an attacker can record that first message and **replay** it, so the server might process it twice. Servers should only accept early data for requests that are safe to repeat, such as a plain page load, never a payment.
+
+### What TLS 1.3 removed, and what it does not hide
+
+TLS 1.3 dropped every option that had caused trouble: encrypting the session key directly with the server's long-term RSA key (no forward secrecy), old cipher modes, RC4, SHA-1 and MD5. Only five cipher suites remain. Versions SSL 3.0, TLS 1.0 and 1.1 are deprecated; TLS 1.2 is still acceptable as a fallback when configured well.
+
+TLS does not hide everything. The SNI site name travels in the clear unless **ECH** (Encrypted Client Hello) is used, and IP addresses, packet sizes and timing remain visible. It also does nothing about a malicious server or data stored on disk.
+
+### Variations you will hear about
+
+- **Mutual TLS (mTLS)**: the server also asks the client for a certificate. Common between internal services and for devices.
+- **Hybrid post-quantum key exchange**: X25519 combined with ML-KEM-768, widely enabled in major browsers and CDNs since 2024-2025, so recordings made today stay safe from future quantum computers. As of December 2026 certificates and signatures are still classical.
+
+### How to spot it
+
+- A padlock or `https://` in the browser; `curl -v` lines such as `TLSv1.3 / TLS_AES_256_GCM_SHA384 / X25519`.
+- `openssl s_client` output showing the protocol, cipher and "Verification: OK".
+- Errors like "certificate has expired", "hostname mismatch" or "unable to get local issuer certificate": the authentication step failed.
+- Code that sets `verify=False` or uses `curl -k`: authentication is switched off, which is a red flag in anything shipped.
+- Config lines such as `ssl_protocols`, `ssl_early_data` or `ssl_verify_client` in a web server.
 
 ## Core idea
 
@@ -120,10 +192,6 @@ Ticket keys (STEKs) on servers must be rotated frequently and shared safely acro
 ### Where TLS ends
 
 TLS is often **terminated** at a load balancer or reverse proxy ([[proxies-load-balancers]]), which decrypts and forwards plain or re-encrypted HTTP. **TLS passthrough** forwards the encrypted stream by SNI without decrypting. **End-to-end** TLS between the client and the application keeps the proxy blind.
-
-## Explained simply
-
-Two strangers want to talk privately in a crowded room. First, each whispers a mixed paint colour (the public key share) to the other; each adds their own secret colour to what they received. Both end up with the same final colour that nobody listening could rebuild, because they never heard the secret ingredients: that is Diffie-Hellman. The server also shows an ID card (the certificate) issued by an authority the client trusts and signs a note to prove the ID is theirs. Then both use the shared colour as a secret code for the rest of the conversation. If the server's ID card key is stolen next year, old recordings stay unreadable because each conversation used its own throwaway colours.
 
 ## Example
 

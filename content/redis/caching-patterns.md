@@ -5,7 +5,7 @@ parent: null
 order: 90
 level: intermediate
 tags: [redis, caching, patterns, ttl, architecture]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://docs.aws.amazon.com/whitepapers/latest/database-caching-strategies-using-redis/caching-patterns.html
   - https://redis.io/docs/latest/develop/use/client-side-caching/
@@ -17,6 +17,86 @@ sources:
 ## TL;DR
 
 A caching pattern answers two questions: who loads data into the cache (the application or the cache layer), and when writes reach the cache and the database (together, or one later). The main patterns are **cache-aside**, **read-through**, **write-through**, **write-around**, **write-behind** and **refresh-ahead**. Add disciplined TTLs, negative caching and layered caches (in-process, Redis, CDN) and you get big speedups with bounded staleness. This topic goes deeper than [[backend/caching]]; invalidation and failure modes are in [[cache-invalidation-stampede]].
+
+## Explained simply
+
+### The problem, before any jargon
+
+Your shop's product page needs data from the database: name, price, description. The query takes 20 ms, and the same product is viewed thousands of times a minute. Almost every query returns exactly the same answer as the one before it. You are paying the database to repeat itself, and under a traffic spike it slows down for everyone.
+
+A **cache** is a fast store (here Redis, answering in well under a millisecond inside a datacenter) that keeps copies of answers you computed recently. The catch is that a copy can go out of date. So every caching design has to settle two questions:
+
+1. **Who puts data into the cache, and when?** Your application on a miss, the cache itself, or a background job.
+2. **When someone changes the data, which gets updated first, the cache or the database, and does the other follow now or later?**
+
+The named "patterns" are just the common answers to those two questions.
+
+### The picture to keep in your head
+
+A restaurant with a shelf of ready-made salads next to the counter.
+
+- The **kitchen** is the database, the **source of truth**: the place that owns the correct data.
+- The **shelf** is the cache. Taking a salad from it is a **hit**; finding it empty is a **miss**. The share of requests that are hits is the **hit ratio**.
+- The date label on each salad is the **TTL** (time to live): after it, the salad is thrown away automatically, whatever else happens.
+- How old a shelf salad may be compared to what the kitchen would make now is **staleness**. That is a product decision ("prices may be 30 seconds old"), not a bug.
+
+The read patterns:
+
+- **Cache-aside**: the waiter checks the shelf; if it is empty, the waiter asks the kitchen and puts a copy on the shelf. Your application code does the loading.
+- **Read-through**: the shelf is smart and calls the kitchen itself on a miss. A cache library does the loading, and can make ten waiters asking for the same missing salad share one kitchen order.
+- **Refresh-ahead**: staff restock the popular salad just before its label expires, so nobody ever finds it missing.
+
+The write patterns:
+
+- **Write-through**: when the recipe changes, the chef updates the kitchen and the shelf together, and only then says "done".
+- **Write-around**: the chef updates the kitchen only and throws away the shelf copy; the next waiter refills it.
+- **Write-behind**: the waiter jots changes on a pad, says "done" at once, and passes the pad to the kitchen in batches later. Fast, but if the pad is lost, so are the changes.
+
+### Step by step: cache-aside with delete on write
+
+Key `product:7`, TTL 600 seconds. The database row has price 20.
+
+| Time | Event | Redis `product:7` | Database price |
+| --- | --- | --- | --- |
+| 0 s | Reader A: `GET product:7` returns nothing (miss) | (none) | 20 |
+| 0 s | A queries the database, gets price 20 | (none) | 20 |
+| 0 s | A runs `SET product:7 {price:20} EX 600` | price 20 | 20 |
+| 5 s | Reader B: `GET` hits, price 20, no database query | price 20 | 20 |
+| 60 s | Admin updates the database to price 25 | price 20 | 25 |
+| 60 s | Admin's code runs `DEL product:7` | (none) | 25 |
+| 61 s | Reader C misses, loads 25, sets it again | price 25 | 25 |
+
+Three details matter here.
+
+1. `SET ... EX 600` stores the value and its TTL in one command. Doing `SET` then `EXPIRE` separately risks a crash in between, leaving a key that never expires.
+2. On update the code **deletes** the key rather than writing the new value into it. If two updates race, they can reach the cache in the opposite order from the database and leave the older price cached. Deleting avoids that ordering problem.
+3. Deleting still leaves a small gap. If a slow reader loaded price 20 just before the update and writes it to Redis just after the `DEL`, the old price is cached again. The TTL is what guarantees it will not stay wrong for more than 600 seconds. **Always set a TTL**, even when you also invalidate.
+
+### Picking a TTL
+
+- Start from the business: how stale may this be? A price, seconds. A description, minutes or hours. An avatar, a day.
+- Add **jitter**: a random extra amount (the example in this topic uses 600 seconds plus 0 to 120) so thousands of keys written together do not all expire in the same second and flood the database.
+- **Negative caching**: when a product does not exist, store a marker such as `__NULL__` for 30 to 60 seconds. Otherwise every request for a missing id goes to the database, because "nothing in Redis" looks the same as "not cached yet".
+
+### Layers of cache
+
+Caches stack. An **in-process** cache inside each app server answers in nanoseconds but every server holds its own copy, so keep its TTL short (1 to 10 seconds). **Redis** is shared by all servers and is the usual main layer. A **CDN** or browser cache sits in front of everything for whole HTTP responses. Each layer absorbs traffic before it reaches the next.
+
+### Choosing in one line each
+
+- Most read-heavy data: cache-aside with a TTL and delete on write. Start here.
+- You need the cache to be right immediately after a write: add write-through.
+- Data written once and rarely read (logs, uploads): write-around.
+- Very hot, expensive keys like a home page summary: refresh-ahead.
+- Counters and "last seen" times where losing a few seconds of updates is acceptable: write-behind. Never for money.
+
+### How to spot problems
+
+- Users see an old value long after an update: missing invalidation, or a TTL far longer than the business tolerates.
+- Database load spikes at regular intervals: many keys sharing the same TTL with no jitter.
+- Redis memory full of keys with no expiry: a `SET` without `EX` somewhere.
+- One user sees another user's data: the cache key is missing the user or tenant id.
+- Repeated database queries for ids that do not exist: no negative caching.
 
 ## Core idea
 
@@ -147,10 +227,6 @@ Use short L1 TTLs (1-10 seconds) so staleness stays bounded without cross-instan
 ### HTTP and CDN caching (a third family)
 
 Not Redis, but part of the "types" picture: **browser cache**, **shared proxy cache** and **CDN** are governed by `Cache-Control` (`max-age`, `s-maxage`, `no-store`, `no-cache`, `private`, `public`, `stale-while-revalidate`, `immutable`), `ETag`/`If-None-Match` revalidation and `Vary` (RFC 9111). Rule: version static asset URLs and cache forever; cache API responses briefly or revalidate.
-
-## Explained simply
-
-Think of a restaurant. Cache-aside is the waiter checking the shelf for the pre-made salad and, if it is gone, asking the kitchen and leaving a new one on the shelf. Read-through is a shelf that calls the kitchen itself. Write-through is the chef plating every dish and also filling the shelf at the same time. Write-around is the chef sending dishes straight to tables without touching the shelf. Write-behind is the waiter jotting orders on a pad and telling the kitchen in batches later: fast, but if the pad is lost, so are the orders. Refresh-ahead is the staff restocking the popular salad just before it runs out. The TTL is the date on each salad's label.
 
 ## Example
 

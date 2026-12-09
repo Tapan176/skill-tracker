@@ -5,7 +5,7 @@ parent: nextjs-app-router
 order: 10
 level: advanced
 tags: [react, server-components, nextjs, rsc]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://react.dev/reference/rsc/server-components
   - https://react.dev/reference/rsc/use-client
@@ -18,6 +18,76 @@ sources:
 ## TL;DR
 
 A **Server Component** is a React component that runs only on the server (at build time or per request), can be `async`, can read databases and secrets directly, and sends no JavaScript for itself to the browser. A **Client Component** (marked `"use client"`) is the familiar kind that hydrates and uses state, effects and event handlers. You compose them: server components render the data-heavy structure and pass serialisable props into small interactive client "islands". This shrinks bundles and removes client-side fetch waterfalls, at the cost of learning a strict boundary.
+
+## Explained simply
+
+### The problem, before any jargon
+
+In classic React, every component you write is shipped to the browser as JavaScript. That has two costs.
+
+First, size. A blog page that turns Markdown into HTML would send the Markdown parser, and every library it depends on, to every visitor, just to display text that never changes. Second, data. A component running in the browser cannot read your database. It has to load, then call an API, then wait for the answer, then render. The user sees HTML, then JavaScript downloads, then a spinner, then data. Each "then" is a round trip, and a chain of them is called a **waterfall**.
+
+**React Server Components (RSC)** fix both by letting some components run only on the server. They can read the database directly, use secret keys safely, and send back only their finished output. Their own code never reaches the browser.
+
+### The picture to keep in your head
+
+Think of a restaurant.
+
+- The **kitchen** is the server. It has the pantry, the fridge and the supplier's phone number: your database, files and secrets.
+- A **Server Component** is a dish cooked in the kitchen. The diner receives the finished plate, not the recipe or the pantry. In code: a normal React component with no special marker, which may be `async` and `await` a database query. No JavaScript for it is sent to the browser.
+- A **Client Component** is a tool handed to the diner, such as a pepper grinder, because it needs the diner's own hands. In code: a component in a file that starts with `"use client"`. It can use state (`useState`), effects (`useEffect`) and click handlers, and its JavaScript *is* sent to the browser.
+- The **pass** between kitchen and dining room is the **boundary**. Only things that can be packed and carried can cross it. Props sent from a Server Component to a Client Component must be **serialisable**: turned into text and rebuilt on the other side. Numbers, strings, plain objects, arrays, dates and JSX are fine. A function or a live database connection is like trying to hand the diner a lit gas stove: it cannot cross.
+- The packed description of everything that crosses, finished output plus "put a pepper grinder here with these settings", is the **RSC payload**.
+- Sometimes the diner needs to ask the kitchen to do something, such as "add this to my order". That is a **Server Function** (marked `"use server"`): code that stays on the server but can be called from a Client Component like a normal async function.
+
+One common confusion: RSC is not the same as **SSR** (server-side rendering). SSR renders components to HTML on the server for a fast first paint, and then runs them *again* in the browser to make them interactive (this is called **hydration**). Client Components still get SSR. Server Components are never run in the browser at all.
+
+### Step by step: a product list with an "Add to cart" button
+
+Files:
+
+- `page.tsx` (no directive, so a Server Component): `async`, queries `products` and renders a list.
+- `AddToCart.tsx` (starts with `"use client"`): a button with `useState` that shows "Adding..." then "Added".
+- `actions.ts` (starts with `"use server"`): an `addToCart(productId)` function.
+
+Walk through one visit:
+
+1. The browser requests `/products`.
+2. On the server, `ProductsPage` runs and awaits the database. Say it gets two rows: `{id: 1, name: "Mug", price: 8}` and `{id: 2, name: "Pen", price: 2}`.
+3. It renders `<li>Mug: $8 <AddToCart productId={1} /></li>` and the same for Pen. React sees that `AddToCart` comes from a `"use client"` file, so it does not need to know its insides here; it records "a client component goes here, with prop `productId: 1`". The number 1 is serialisable, so this is allowed.
+4. The server sends two things, streamed together: **HTML** for an instant first paint (the button's initial HTML included, via SSR), and the **RSC payload** describing the tree.
+5. The browser downloads JavaScript for `AddToCart` and React itself. It downloads nothing for `ProductsPage` or the database library.
+6. React **hydrates** only the two buttons, attaching their click handlers. The list text is already final.
+7. The user clicks "Add to cart" on Mug. The button calls `addToCart(1)`. Behind the scenes this becomes an HTTP POST to the server, the function runs there, and the result comes back. The button state changes to "Added".
+8. The user clicks a link to `/products/1`. The browser fetches only the RSC payload for the new page (no full HTML reload), and React merges it in, keeping state in shared layouts.
+
+| Piece | Runs on | JavaScript sent to browser? |
+| --- | --- | --- |
+| `ProductsPage` | Server only | No |
+| Database library | Server only | No |
+| `AddToCart` | Server (initial HTML) and browser | Yes |
+| `addToCart` Server Function | Server only, called from browser | Only a small reference |
+
+### The rules that fall out of the boundary
+
+- `"use client"` goes at the top of the file where interactivity *starts*. Everything that file imports also becomes client code, so put the marker as close to the leaves as you can.
+- A Server Component can import and render a Client Component.
+- A Client Component cannot import a Server Component. It can, however, receive one already rendered as `children` or another prop. Example: a client `Modal` with open/close state can wrap `<ExpensiveServerSpecs />` passed from the page. The kitchen cooked the dish; the client only decides when to show it.
+- Server Components cannot use state, effects, click handlers or context. If something must react to the user, it belongs in a Client Component.
+- Anything you pass as a prop to a Client Component is visible in the browser. Never pass secrets or full database rows with private columns. Adding `import "server-only"` to a module makes the build fail if client code ever imports it.
+
+### Fetching data without waterfalls
+
+Because a Server Component can `await`, you fetch data where it is needed. Two warnings. If you write three `await`s in a row for unrelated data, they run one after another on the server, which is a waterfall again; start them together with `Promise.all`, or put slow parts in separate `<Suspense>` boundaries so the page streams in pieces. And if two components need the same data, React deduplicates identical `fetch` calls within one render, and `React.cache` does the same for other functions.
+
+### How you will use this
+
+- Default to Server Components for pages, layouts, lists and anything that only displays data.
+- Add `"use client"` only for buttons, forms, inputs, and widgets that need state or browser APIs (`window`, `localStorage`).
+- Wrap context providers and client-only libraries in a small `"use client"` file and render `{children}` through it.
+- Use Server Functions for writes, and treat each one as a public endpoint: check who is calling and validate every input.
+- An error like "functions cannot be passed directly to Client Components" means a non-serialisable prop is crossing the boundary.
+- Keep React and Next.js patched; serious RSC protocol vulnerabilities were disclosed in December 2025.
 
 ## Core idea
 
@@ -155,10 +225,6 @@ Each `<Suspense>` boundary is a streaming unit: the server sends the shell and f
 - Re-rendering happens per request or navigation, not per state change.
 - Because they are `async`, Server Components cannot be rendered with React Testing Library today; test their data helpers as plain functions and verify the page in E2E ([[react-testing]]).
 - Debugging: the React DevTools show server and client components, and `next build` output marks routes static or dynamic.
-
-## Explained simply
-
-Imagine a restaurant. The kitchen (server) cooks the meal with access to the pantry, the fridge and the supplier's phone number (database and secrets). It sends out a finished plate; the diner does not receive the pantry or the recipe (no JavaScript for server components). A few things at the table need the diner's own hands: a pepper grinder, a candle to light (client components with interactivity). Those are handed over as small tools. You can place a decorated cover over a plate (a client wrapper) and the plate beneath is still cooked in the kitchen. What you cannot do is hand the diner a live gas stove (a function or a database connection) as a "prop"; only plain, packable things cross the pass.
 
 ## Example
 

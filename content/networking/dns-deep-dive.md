@@ -5,7 +5,7 @@ parent: null
 order: 70
 level: intermediate
 tags: [networking, dns, dnssec, debugging]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.rfc-editor.org/rfc/rfc1034
   - https://www.rfc-editor.org/rfc/rfc1035
@@ -19,6 +19,70 @@ sources:
 ## TL;DR
 
 **DNS** (Domain Name System) is the distributed, hierarchical database that turns names like `example.com` into IP addresses and other data. A client asks a **recursive resolver**, which walks root, TLD and authoritative servers and caches answers for each record's **TTL**. You need to know the record types (A, AAAA, CNAME, MX, TXT, NS, SOA, SRV, CAA, HTTPS and more), the caching layers that make changes slow to propagate, how DNSSEC signs data, how DoT/DoH encrypt queries, and how to debug with `dig`.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Computers on the internet find each other by numeric **IP addresses** such as `93.184.216.34`. People remember names such as `www.example.com`. Something has to translate one into the other, billions of times a day, for names owned by millions of different organisations, and every owner must be able to change their own entries without asking anyone else. No single computer could hold or serve that list.
+
+**DNS** (Domain Name System) is the answer: a huge phone book split into many small volumes held by different owners, plus helpers who look things up and remember answers for a while. Most of what confuses people about DNS (why a change "takes hours to propagate", why a site works for you but not your colleague) comes from that remembering.
+
+### The picture to keep in your head
+
+Imagine an office with a patient receptionist and a phone book split into volumes kept in different buildings.
+
+- Your computer has a tiny helper that only knows one phone number: the receptionist's. That helper is the **stub resolver** (built into your OS or browser).
+- The receptionist is the **recursive resolver**: a server run by your ISP, company or a public service such as `1.1.1.1` or `8.8.8.8`. She does the whole lookup for you and keeps a notepad of recent answers, her **cache**.
+- Names are read right to left, like a filing hierarchy. At the top is head office, the **root** servers, which only know who handles each ending such as `.com` or `.uk`. Those endings are **top-level domains (TLDs)**, run by **TLD servers**. The TLD servers only know who holds the volume for each name under them. The final holder is the **authoritative server** for that name's **zone** (the slice of names one owner controls). Only it gives the real answer.
+- A pointer saying "ask those people instead" is a **referral**, carried in **NS** (nameserver) records.
+- Each entry is a **record** with a type. An **A** record maps a name to an IPv4 address; **AAAA** to IPv6; **CNAME** says "this name is an alias for that other name"; **MX** names the mail servers; **TXT** holds free text used for email security and ownership checks.
+- Every answer comes with a "throw away after N seconds" sticker, the **TTL** (time to live). Until the sticker expires, the receptionist reads from her notepad instead of asking again. Your OS and browser keep their own small notepads too.
+- "This name does not exist" (**NXDOMAIN**) is also written down and remembered, which is called **negative caching**.
+
+Where the picture needs an addition: anyone in the room can overhear or forge an answer, because classic DNS is unencrypted and unsigned. **DNSSEC** adds a tamper-proof seal (digital signatures) to each page, and **DoT/DoH** (DNS over TLS or HTTPS) move your conversation with the receptionist into a private room.
+
+### Step by step: one lookup with an empty cache
+
+You type `www.example.com`. Nobody has asked recently.
+
+1. Your stub asks the recursive resolver: "A record for `www.example.com`?" It asks for the final answer, not a referral.
+2. The resolver's cache is empty, so it asks a root server. The root replies with a referral: "`.com` is handled by these servers", plus their addresses.
+3. The resolver asks a `.com` TLD server. Referral: "`example.com` is held by `ns1.example.com`", plus that server's address. (When a nameserver's own name sits inside the zone it serves, the parent must include its address, called a **glue record**, or nobody could ever reach it.)
+4. The resolver asks the authoritative server. Answer: `93.184.216.34`, TTL 300.
+5. The resolver stores the answer for 300 seconds and returns it to your stub. It also remembers the `.com` and `example.com` referrals for their own (much longer) TTLs.
+6. A colleague using the same resolver asks 100 seconds later. The resolver answers straight from its notepad and reports the remaining TTL, 200.
+
+All of this normally runs over UDP port 53. If an answer is too big for one UDP packet, the server marks it truncated and the client retries over TCP port 53.
+
+### Step by step: why a change "takes a day"
+
+You move your site to a new server and must change `www`'s A record. The record currently has a TTL of 86,400 seconds (24 hours).
+
+| When | What you do | What a busy resolver does |
+| --- | --- | --- |
+| Naive plan: Monday 09:00 | Change the IP, nothing else | It cached the old IP at 08:59 with 86,400 s left, so it keeps serving the old IP until Tuesday 08:59 |
+| Better plan: Sunday 09:00 | Lower the TTL to 60 s, keep the old IP | Still holds the old 24 h copy; after that expires, its new copies only live 60 s |
+| Better plan: Monday 09:00 | Change the IP | Every resolver now refreshes within 60 s |
+| Better plan: Monday afternoon | Raise the TTL back to 3,600 s | Fewer queries, still fine for future changes |
+
+Nothing actually "propagates": every cache simply waits out the TTL it already has. Lowering the TTL only helps if you do it at least one old TTL in advance.
+
+### The other moving parts
+
+- **Encryption.** DoT uses TLS on port 853; DoH hides DNS inside ordinary HTTPS on port 443; DoQ uses QUIC. They protect the hop from you to the resolver, not the resolver's own lookups, and the resolver still sees everything you ask.
+- **Signatures.** With DNSSEC, each zone signs its records, and the parent zone publishes a fingerprint of the child's key (a **DS** record), forming a chain of trust up to the root. A resolver that checks signatures returns `SERVFAIL` if anything does not verify, so an expired signature or a forgotten DS update takes a whole domain offline for those users.
+- **Different answers for different askers.** An authoritative server can answer by location (**GeoDNS**), by weights for a canary release, or by health checks for failover. The answer still gets cached for the TTL, so DNS steering is coarse.
+- **CNAME at the top.** A CNAME must be the only record at its name, so it cannot sit at `example.com` itself, which needs NS and SOA records. Providers offer ALIAS or "flattening" instead.
+
+### How to spot it
+
+- A site works on one network but not another: different resolvers holding different cached answers.
+- `dig` statuses: `NOERROR` success, `NXDOMAIN` no such name, `SERVFAIL` the resolver failed (often DNSSEC or unreachable nameservers), `REFUSED` not allowed to ask.
+- The TTL number in `dig` output counts down if you ask twice: you are seeing a cached copy.
+- To see the truth without caches, ask the authoritative server directly (`dig @ns1.example.com www.example.com`); `dig +trace` walks the whole chain yourself.
+- Failover never happens even after DNS changed: an application or connection pool resolved the name once at startup and never again.
+- Vague timeouts everywhere at once: check name resolution first ("it's always DNS").
 
 ## Core idea
 
@@ -144,10 +208,6 @@ An authoritative server may return **different answers depending on who asks**:
 - **Split-horizon DNS**: different answers for internal and external clients (private IPs inside the VPC).
 
 Traffic steering via DNS is coarse: clients and resolvers cache for the TTL, and the resolver location may be far from the user. Layer-7 load balancers ([[proxies-load-balancers]]) give finer control.
-
-## Explained simply
-
-DNS is a phone book split into volumes with a very patient receptionist. You ask your local receptionist (the recursive resolver) for "www.example.com". If she has recently looked it up, she reads it from her notepad. If not, she calls the head office (root), who says "dot-com numbers are with this department". The dot-com department says "example.com's numbers are held by these two people", and those people give the real answer. She writes it on her notepad with a "throw away after N seconds" sticker (the TTL) and tells you. DNSSEC is a tamper-proof seal on each page, and DoH/DoT is whispering to the receptionist in a private room instead of shouting across the office.
 
 ## Example
 

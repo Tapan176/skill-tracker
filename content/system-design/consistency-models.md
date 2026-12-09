@@ -5,7 +5,7 @@ parent: replication
 order: 10
 level: advanced
 tags: [distributed-systems, consistency, replication, databases]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://jepsen.io/consistency
   - https://www.cs.umd.edu/~abadi/papers/abadi-pacelc.pdf
@@ -18,6 +18,75 @@ sources:
 ## TL;DR
 
 A **consistency model** is a contract that says which values a read is allowed to return when data is copied across machines. Strong models (linearizability) make the system behave like one machine but cost latency and availability; weak models (eventual consistency) are fast and available but let clients see stale or reordered data. **PACELC** says: during a Partition choose Availability or Consistency, **E**lse (normally) choose Latency or Consistency.
+
+## Explained simply
+
+### The problem, before any jargon
+
+One database server is simple: a write happens, and every read after it sees the new value. But one server is also a single point of failure and sits far from users on other continents. So real systems keep several copies of the data, called **replicas**, on different machines. Now a write reaches the copies at different moments. For a short window, one replica says your name is "Ana Brown" and another still says "Ana Smith".
+
+The obvious question is: when you read, which value may you get? There is no single right answer, because every promise has a price. Promising "always the newest value" means waiting for copies to agree, which is slow and stops working when machines cannot talk. Promising very little is fast and always available, but users see confusing things. A **consistency model** is the written contract that says exactly which answers a read is allowed to return.
+
+### The picture to keep in your head
+
+A family shopping list, with a paper copy on the fridge in each of several houses.
+
+- **Linearizable** (the strongest, often loosely called "strong consistency"): there is one master list, and every time anyone reads or writes, they phone the keeper of that list. Once your call to add "milk" ends, everyone who looks afterwards sees "milk". Always correct, but every action costs a phone call, and if the line is down you cannot use the list at all.
+- **Eventual**: you write on your own fridge's copy and a courier carries changes to the other houses over the next hours. Fast and always usable, but your sister may buy the milk you already bought. The only promise: if people stop writing, all copies end up the same (**converge**).
+- **Causal**: the courier may be slow, but it never delivers a note before the note it refers to. "Cross out milk" never arrives before "milk".
+- **Session guarantees** such as **read-your-writes**: you always look at your own fridge, so you at least see what you wrote yourself, even if other houses do not yet.
+
+Between linearizable and causal sits **sequential consistency**: everyone sees changes in the same order, but possibly late.
+
+Two words you need for the step-by-step:
+
+- A **stale read** returns an older value even though a newer write has already finished.
+- A **quorum** is "enough replicas to guarantee overlap", usually a majority.
+
+### Step by step: a profile rename with a lagging replica
+
+One primary (leader) and one replica. The replica copies the primary's changes about 2.4 seconds late (its **replication lag**).
+
+| Time | Event | Primary | Replica |
+| --- | --- | --- | --- |
+| 0.0 s | Ana saves the name "Ana Brown" on the primary; the write completes | Ana Brown | Ana Smith |
+| 0.5 s | Ana refreshes; the load balancer sends her read to the replica | Ana Brown | Ana Smith |
+| 1.0 s | Ana refreshes again and this time hits the primary | Ana Brown | Ana Smith |
+| 2.4 s | The replica catches up | Ana Brown | Ana Brown |
+
+What each model says about those reads:
+
+1. **Linearizable**: the read at 0.5 s started after the write finished, so it must return "Ana Brown". This system breaks the rule.
+2. **Read-your-writes**: Ana wrote the value herself, so her own reads must show it. Also broken: she saved her profile and it seems not to have changed.
+3. **Monotonic reads** (once you have seen a value, you never see an older one): if Ana's read at 1.0 s returned "Ana Brown" and her next read went back to the replica before 2.4 s, the old name would reappear. Broken if that happens.
+4. **Eventual**: every read is allowed. By 2.4 s all copies agree, which is all eventual consistency promises.
+
+The fixes are cheap for the session guarantees: send a user's reads to the primary for a few seconds after they write, pin each user to one replica, or have the client carry a **session token** (the log position it has seen) so a replica only answers once it has caught up that far. Making the whole system linearizable is much more expensive.
+
+### Step by step: quorums that overlap
+
+Leaderless stores such as Cassandra keep **N** copies. A write waits for **W** replicas to acknowledge, and a read asks **R** replicas and takes the newest answer. Take N = 3 replicas, A, B and C.
+
+1. With W = 2, a write of version 2 reaches A and B, then returns. C still has version 1.
+2. With R = 2, a read asks any two replicas. The possible pairs are A+B, A+C and B+C. Every pair contains A or B, so every read sees version 2.
+3. The rule: if **R + W > N** (here 2 + 2 = 4 > 3), the read set and the write set must share at least one replica.
+4. With W = 1 and R = 1 (1 + 1 = 2, not more than 3), the write might hit only A and the read only C, returning version 1. Faster, but stale reads are allowed.
+
+Overlap alone still does not make a system fully linearizable: concurrent writes and clock-based conflict resolution can still produce surprises.
+
+### CAP and PACELC in plain words
+
+A **partition** is when the network splits and some replicas cannot reach others. The **CAP theorem** says that during a partition you must choose: refuse some requests to stay correct (**C**onsistency, here meaning linearizable), or keep answering and risk stale data (**A**vailability).
+
+Partitions are rare. **PACELC** adds the everyday trade-off: **P**artition, then **A** or **C**; **E**lse (normal operation), **L**atency or **C**onsistency. Even on a healthy network, waiting for replicas to agree costs time. Cassandra by default is PA/EL (fast and available, eventually consistent). Spanner and etcd are PC/EC (correct, but every write waits for a majority, including across regions).
+
+### How you will use this
+
+- Name a model per kind of data, not one for the whole system: balances, locks and unique usernames need linearizable; a user's own profile needs read-your-writes; like counts and feeds can be eventual.
+- "I saved it but it did not change" usually means reads go to a lagging replica.
+- Data that appears and then vanishes on refresh means a load balancer is spreading reads over replicas with different lag.
+- In Cassandra or DynamoDB, consistency is chosen per request (`QUORUM`, `ConsistentRead=true`), so check what each query uses.
+- Do not confuse this with ACID's "C" (data rules hold) or with serializability (transactions do not interfere); linearizability is about how recent a single value is.
 
 ## Core idea
 
@@ -128,10 +197,6 @@ flowchart TD
   C --> F["Sticky replica or session token"]
   D --> G["Cache or async replicas freely"]
 ```
-
-## Explained simply
-
-Imagine a shared family shopping list, with a paper copy on every fridge in different houses. Linearizable: there is one master copy, and every time you read or write you phone the master. Always correct, but slow, and useless if the phone line is down. Eventual: you write on your own fridge copy and a courier updates the others over the next hours. Fast and always usable, but your sister might buy milk that you already bought. Causal: the courier makes sure a "crossed out milk" note never arrives before the "milk" note it refers to. Read-your-writes: you always look at your own fridge, so you at least see what you wrote, even if others do not yet.
 
 ## Example
 

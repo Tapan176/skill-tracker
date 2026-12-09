@@ -5,7 +5,7 @@ parent: algo-trading-python
 order: 20
 level: intermediate
 tags: [trading, python, backtesting, pandas]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://kernc.github.io/backtesting.py/
   - https://kernc.github.io/backtesting.py/doc/backtesting/backtesting.html
@@ -16,6 +16,76 @@ sources:
 ## TL;DR
 
 A **vectorised backtest** computes a position for every bar, multiplies it by the next bar's return, subtracts costs whenever the position changes, and compounds the result into an equity curve: about ten lines of pandas. The single most important line is `signal.shift(1)`, which makes you trade *after* the signal is known. Then rebuild the same strategy in an **event-driven** library such as **backtesting.py** to get realistic order handling and a full statistics report, and check that both versions roughly agree. On the synthetic data used here, the classic 20/50 moving-average crossover loses to buy-and-hold, which is a useful lesson in itself.
+
+## Explained simply
+
+### The problem, before any jargon
+
+You have a trading idea, for example "own the stock when its short-term average price is above its long-term average, otherwise hold cash". Before risking money, you want to know how that rule would have done in the past. Doing it by hand on a spreadsheet for six years of daily prices is slow and error-prone. A **backtester** is a program that replays history, applies your rule day by day, and reports what your money would have become.
+
+The hard part is not the arithmetic. It is making sure the program only uses information you would really have had at each moment. A backtester can very easily "trade" on today's closing price using a signal that was only known *after* that close. The result looks great and is completely fake. That mistake is called **look-ahead bias**, and most of this topic is about avoiding it and about counting trading costs honestly.
+
+### The picture to keep in your head
+
+Picture a **flipbook** with one page per trading day, each page showing that day's price.
+
+- A **vectorised backtest** lays **every page out on the table at once** and, with one sweep of a ruler, marks "in" or "out" on each page according to your rule. In code, that means working on whole columns of a pandas table at once (no loop over days). It is fast, but because every page is visible, it is easy to use tomorrow's page while marking today's.
+- The fix is a discipline: **slide your mark one page to the right**. If the rule says "in" at Monday's close, you can first earn Tuesday's price move. In pandas that is one line, `signal.shift(1)`.
+- An **event-driven backtest** flips the book **one page at a time with the future pages covered**. It is slower, but you physically cannot peek. The library used in this topic, **backtesting.py**, works this way: your code's `next()` method is called once per day and only sees data up to that day.
+
+Terms you will need:
+
+- A **bar** is one row of price data for a period (here one day), usually with Open, High, Low, Close and Volume.
+- A **simple moving average**, **SMA(n)**, is the average of the last n closing prices.
+- The **signal** is what your rule says at each close (1 = want to own, 0 = want cash). The **position** is what you actually hold during the next bar.
+- **Costs** (commission plus **slippage**, the gap between the price you expected and the price you got) are charged whenever the position changes. They are often written in **basis points** (bps): 10 bps = 0.10%.
+- The **equity curve** is the value of your account over time, starting at 1.0 (meaning "100% of starting money").
+
+### Step by step: a seven-day backtest by hand
+
+Use closing prices 100, 99, 98, 103, 104, 102, 100. The rule: want to own when SMA(2) > SMA(3). Each change of position costs 0.1% (10 bps). The daily **return** is today's close divided by yesterday's, minus 1.
+
+| Day | Close | SMA(2) | SMA(3) | Signal | Position (signal shifted) | Return | Cost | Net | Equity |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 0 | 100 | | | 0 | 0 | 0 | 0 | 0 | 1.0000 |
+| 1 | 99 | 99.5 | | 0 | 0 | -1.00% | 0 | 0 | 1.0000 |
+| 2 | 98 | 98.5 | 99.00 | 0 | 0 | -1.01% | 0 | 0 | 1.0000 |
+| 3 | 103 | 100.5 | 100.00 | 1 | 0 | +5.10% | 0 | 0 | 1.0000 |
+| 4 | 104 | 103.5 | 101.67 | 1 | 1 | +0.97% | 0.10% | +0.87% | 1.0087 |
+| 5 | 102 | 103.0 | 103.00 | 0 | 1 | -1.92% | 0 | -1.92% | 0.9893 |
+| 6 | 100 | 101.0 | 102.00 | 0 | 0 | -1.96% | 0.10% | -0.10% | 0.9883 |
+
+Walk through it:
+
+1. **Days 0 to 2:** not enough history for both averages, or the short one is below, so the signal is 0.
+2. **Day 3:** the price jumps from 98 to 103, which *causes* SMA(2) to rise above SMA(3). The signal turns 1, but only at the close, after that 5.10% move already happened. The position for day 3 is still yesterday's signal, 0.
+3. **Day 4:** now you own it. You earn +0.97% and pay 0.10% to enter: net +0.87%.
+4. **Day 5:** the averages are equal (103.0 = 103.0), "greater than" is false, so the signal goes to 0. You still hold during day 5 and lose 1.92%.
+5. **Day 6:** you are out, but you pay 0.10% to exit. Final equity: 0.9883, a 1.2% loss.
+
+Now remove the shift, so the position equals the signal on the same day. Day 3's +5.10% is suddenly "earned", and the final equity becomes about 1.0592, a 5.9% gain. The rule did not change; only the timing cheat did. That is look-ahead bias in seven rows.
+
+### What the costs line is doing
+
+`position.diff().abs()` is 1 on every day the position changes (an entry or an exit) and 0 otherwise. Multiplying by the cost rate charges you exactly once per change. In the topic's six-year example the rule changes position 42 times (21 entries, 21 exits); at 0.10% each that is roughly 4.2% of capital lost to costs, which is enough to turn a small edge into a loss.
+
+### Why build it twice
+
+The vectorised version assumes you trade at the close, always get filled, and can buy fractions of a share. backtesting.py fills orders at the **next bar's open** by default, buys whole shares only, and handles stop-losses and position sizes. So two honest implementations of the same rule give somewhat different numbers (in this topic, about -29% versus -22.5%). If they tell a *wildly* different story, one of them has a bug. Agreement between the two is a cheap sanity check.
+
+### Reading the results without fooling yourself
+
+- Always print **buy-and-hold** (just owning the stock the whole time) next to the strategy. In this topic's synthetic data the crossover loses to it.
+- **Maximum drawdown** is the worst fall from a previous peak; it tells you how painful the strategy was to live with.
+- A **parameter sweep** (trying many average lengths and keeping the best) always finds something that looks good on the data it searched. Treat that as a hypothesis and test it on later data.
+
+### How you will use this
+
+- Prototype any rule-based idea in ten lines of pandas before investing more time.
+- Suspicious result? Remove the `shift(1)` on purpose: if results improve further, you know where a leak would come from.
+- Include costs from the very first run, starting around 10 bps per side for liquid large-cap stocks.
+- Port promising ideas to an event-driven library for realistic fills, stops and a full statistics report.
+- Keep the benchmark, the cost assumption and the date range next to every number you quote.
 
 ## Core idea
 
@@ -61,12 +131,6 @@ flowchart TD
   G --> H["equity = cumprod of 1 + net"]
   H --> I["Metrics vs buy and hold"]
 ```
-
-## Explained simply
-
-Picture a flipbook of daily price charts. The vectorised method lays every page out on a table at once and, with one sweep of a ruler, marks "in" or "out" on each page according to the rule. It is fast, but because every page is visible, it is easy to accidentally use tomorrow's page when marking today's; the `shift(1)` is the discipline of always sliding your mark one page to the right.
-
-The event-driven method flips the book one page at a time with the future pages covered. Slower, but you physically cannot peek. A good habit is to do both and check that they tell roughly the same story.
 
 ## Example
 

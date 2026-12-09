@@ -19,6 +19,70 @@ sources:
 
 **Redis** (REmote DIctionary Server) is an in-memory data store that holds rich data structures (strings, lists, hashes, sets, sorted sets and more) under string keys and serves them over a simple text protocol. Commands execute one at a time on a single main thread, which makes each command atomic and keeps latency in the sub-millisecond range. It is used as a cache, session store, queue, counter and leaderboard engine. **Valkey** is the Linux Foundation fork created after Redis changed its license in 2024.
 
+## Explained simply
+
+### The problem, before any jargon
+
+Most databases keep their data on disk. Disk is safe but slow compared to memory, so a page that needs the same small facts over and over ("is this user logged in?", "how many views does this post have?", "what are today's top 10 scores?") ends up asking the database the same question thousands of times a second. The database gets busy, pages get slow, and you start adding hacks: copies of data in each app server, counters that drift because two servers updated them at once, cleanup jobs to delete old sessions.
+
+**Redis** exists to be the shared, very fast, in-memory place for exactly that kind of small, hot data. It keeps everything in RAM, so a read or write usually finishes in well under a millisecond, and it does a few clever things (atomic counters, automatic expiry, ready-made sorted lists) so you do not have to build them yourself.
+
+### The picture to keep in your head
+
+Picture a big whiteboard in the middle of a busy office, with one very fast clerk standing in front of it.
+
+- Every note on the board has a name written at the top. That name is the **key**, a string like `user:1001:profile` or `page:views`. Redis has no tables, so teams use colons to group names, like folders.
+- Under the name is the note's content, the **value**. It need not be plain text: a note can be a list, a set of unique items, a small table of fields (a **hash**), or a list kept sorted by score (a **sorted set**). Because the clerk understands these shapes, you can say "add job42 to the end of the jobs list" and the clerk does it on the board, instead of you copying the list, editing it, and writing it back. That is why Redis is called a **data structure server**.
+- Only the clerk touches the board, and the clerk does **one request at a time**, from start to finish. This is the **single main thread**. Because no two requests ever overlap, each command is **atomic**: nobody can see or interfere with a half-done change. It sounds slow, but each request takes microseconds, so the queue moves very quickly.
+- Some notes have a small timer stuck on them. When the timer runs out, the note is gone. That timer is the key's **TTL** (time to live), set with commands like `EXPIRE` or `SET ... EX 30`.
+- The board is wiped if the power fails, unless you also take photos of it now and then or keep a diary of every change. Those are Redis's optional **persistence** features.
+
+Where the picture matters most: if someone asks the clerk for a huge job, like "read me every note in the building" (`KEYS *`), every other person waits until that job is finished. One slow command blocks everyone.
+
+### Step by step: two app servers sharing a counter and a session
+
+Two web servers, A and B, use the same Redis. Follow the board after each command (the clerk handles them in arrival order):
+
+| # | Who | Command | Reply | Board afterwards |
+| --- | --- | --- | --- | --- |
+| 1 | A | `INCR page:views` | `1` | `page:views = 1` (a missing key counts as 0, then becomes 1) |
+| 2 | B | `INCR page:views` | `2` | `page:views = 2` |
+| 3 | A | `INCRBY page:views 10` | `11` | `page:views = 11` |
+| 4 | A | `SET session:abc "user-1001" EX 30` | `OK` | session note with a 30 s timer |
+| 5 | B | `GET session:abc` | `"user-1001"` | unchanged |
+| 6 | B, 2 s later | `TTL session:abc` | `28` | about 28 seconds left |
+| 7 | anyone, 30 s after step 4 | `GET session:abc` | `(nil)` | the session note is gone |
+| 8 | anyone | `TTL session:abc` | `-2` | `-2` means "no such key" (`-1` would mean "exists, no timer") |
+
+Two things to notice. First, steps 1 and 2 can arrive at the same moment from different servers and the count is still correct, because the clerk does them one after the other; if each server instead did "read the number, add one in the app, write it back", one increment could be lost. Second, no cleanup job was needed for the session: the timer removed it.
+
+### What the requests look like on the wire
+
+Apps talk to Redis over a network connection (TCP, port **6379** by default) using a simple text format called **RESP**. Every command is sent as a list of strings with their lengths. `SET name Ada` becomes:
+
+```text
+*3\r\n$3\r\nSET\r\n$4\r\nname\r\n$3\r\nAda\r\n
+```
+
+Read it as: "a list of 3 items; a 3-character string SET; a 4-character string name; a 3-character string Ada". Replies start with a one-character type marker: `+OK` for a simple success, `:11` for a number, `$3` followed by `Ada` for a string, `-ERR ...` for an error. You never write this by hand (client libraries do it), but its simplicity is why you can even poke Redis with `nc`. Each command waits for its reply, so sending 100 commands one by one costs 100 network round trips; batching them (**pipelining**) avoids that.
+
+### How expiry actually happens
+
+Redis removes expired keys in two ways. **Lazily**: whenever someone asks for a key, Redis checks its timer first and deletes it if it is overdue. **Actively**: about 10 times a second, a background cycle samples some keys that have timers and deletes the expired ones. So an expired key can sit in memory for a moment, but it is never returned to anyone. One trap: a plain `SET` on a key that had a timer **removes the timer**, making the key permanent, unless you pass `EX` again or `KEEPTTL`.
+
+### Redis and Valkey in one paragraph
+
+Redis was open source (BSD licence) up to version 7.2. In March 2024 newer versions moved to a source-available licence, and within days the Linux Foundation started **Valkey**, an open-source fork of Redis 7.2.4. In 2025 Redis 8 added the AGPLv3 open-source licence as an option. For the basics on this page, the commands are the same on both; newer features differ, so check which engine and version a managed service gives you.
+
+### When you will meet this
+
+- **Caching**: store the result of a slow database query under a key with a TTL so it refreshes itself.
+- **Sessions**: look up a logged-in user by session id; the TTL logs them out automatically.
+- **Counters and rate limits**: `INCR` per user per minute, safe across many app servers.
+- **Leaderboards**: a sorted set keeps players ordered by score as scores change.
+- **Queues and messaging**: lists, streams and pub/sub for passing work between services.
+- **Warning signs**: a command that scans everything (`KEYS *`), multi-megabyte values, or using Redis as the only copy of important data without persistence configured.
+
 ## Core idea
 
 ### What Redis is
@@ -147,12 +211,6 @@ Redis can run in four shapes. Pick the simplest that meets your availability and
 | **Cluster** | Keys sharded over 16384 hash slots across primaries, each with replicas | Automatic per shard | Reads and writes, memory | Dataset or throughput beyond one node |
 
 Managed services (ElastiCache, Azure Cache, Redis Cloud, Memorystore) offer these same modes. Details: [[redis-replication-sentinel]] and [[redis-cluster]].
-
-## Explained simply
-
-Think of Redis as a very fast, very smart whiteboard in the middle of a busy office. Everyone (your app servers) walks up and writes or reads small notes by name. Only one person is allowed to touch the whiteboard at a time, which sounds slow, but each action takes a microsecond, so the queue moves quickly and nobody can scribble over someone else's half-finished edit. The whiteboard is erased if the power fails unless you also photograph it regularly (snapshots) or keep a diary of every change (the append-only file).
-
-The danger: if someone asks the whiteboard keeper to do a huge job, like "list every note in the building", everyone else waits.
 
 ## Example
 

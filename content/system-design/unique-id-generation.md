@@ -5,7 +5,7 @@ parent: null
 order: 70
 level: intermediate
 tags: [system-design, ids, distributed-systems]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.rfc-editor.org/rfc/rfc9562
   - https://github.com/ulid/spec
@@ -18,6 +18,78 @@ sources:
 ## TL;DR
 
 Every row, message and event needs an **ID** that never collides, even when many servers create IDs at the same time without talking to each other. The main families are database counters (simple, but a bottleneck), random IDs such as UUID v4 (no coordination, but bad for index locality), and time-ordered IDs such as UUID v7, ULID and Snowflake (no coordination and roughly sortable). The hard parts in interviews are clocks, uniqueness guarantees and what the ID leaks.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Every order, message, user and event needs a label that no other record will ever have, so you can find it, link to it and refer to it from other tables. On one database that is easy: the database counts 1, 2, 3. The trouble starts when many servers create records at the same moment. If two shards each count from 1, both produce order 1. If every server instead asks one central counter, that counter becomes a queue everyone waits in and a single machine whose failure stops all writes.
+
+So the real question is: how can many machines invent labels independently, at high speed, without ever producing the same one? And, as a bonus, can those labels also sort by creation time, stay small and fast to index, and avoid revealing things such as how many orders you have?
+
+### The picture to keep in your head
+
+Think of a cloakroom at a big event with several attendants handing out tickets.
+
+- **One central desk with numbered tickets** 1, 2, 3: no two coats get the same ticket, but everyone queues at one desk. That is a database **auto-increment** counter or a **ticket server** (a small service whose only job is handing out numbers).
+- **Each attendant invents a long random code**: nobody queues and collisions are practically impossible, but the codes have no order. That is a random **UUID v4** (Universally Unique Identifier, 128 bits, 122 of them random).
+- **Each attendant writes the time, their station number and a running count** on the ticket: "10:04:05.123, station 7, ticket 3". Nobody coordinates, two stations can never print the same ticket, and tickets sort by time. That is **Snowflake**, the 64-bit scheme Twitter published in 2010. UUID v7 and ULID follow the same idea with a timestamp followed by random bits instead of a station number.
+
+Why sort order matters: databases usually index keys in a **B-tree**, a sorted structure stored in pages. Keys that increase over time are added at the right-hand edge, so the same few pages stay in memory. Random keys land on random pages all over the tree, causing extra disk reads and **page splits** (a full page being divided in two). That is why time-ordered IDs are much kinder to write-heavy tables.
+
+Where the analogy breaks: wall clocks in computers can jump backwards (for example when time synchronisation corrects them). An attendant whose clock jumps back could reprint an old ticket, and that is the main danger of time-based schemes.
+
+### Step by step: building Snowflake IDs by hand
+
+A Snowflake ID is one 64-bit integer made of four fields, from left to right:
+
+| Bits | Field | Meaning |
+| --- | --- | --- |
+| 1 | Sign | Always 0, so the number is positive |
+| 41 | Timestamp | Milliseconds since a chosen start date (the **epoch**) |
+| 10 | Worker ID | Which machine made it: 1,024 possible workers |
+| 12 | Sequence | A counter within the same millisecond: 4,096 values, reset every millisecond |
+
+To combine them, shift each field left past the fields to its right: ID = time × 2^22 + worker × 2^12 + sequence (2^22 = 4,194,304 and 2^12 = 4,096). Use tiny values: 1,000 ms after the epoch, worker 7.
+
+1. First ID: time 1,000, worker 7, sequence 0. 1,000 × 4,194,304 = 4,194,304,000. Worker part: 7 × 4,096 = 28,672. Total **4,194,332,672**.
+2. Second ID in the same millisecond: sequence becomes 1. Total **4,194,332,673**, one higher.
+3. The clock ticks to 1,001: sequence resets to 0. Total **4,198,526,976**. Larger than both previous IDs, so time order is preserved.
+4. Worker 8 at time 1,000, sequence 0: **4,194,336,768**. Different from worker 7's IDs at the same moment, because the worker field differs.
+
+| Time (ms) | Worker | Sequence | ID |
+| --- | --- | --- | --- |
+| 1,000 | 7 | 0 | 4,194,332,672 |
+| 1,000 | 7 | 1 | 4,194,332,673 |
+| 1,001 | 7 | 0 | 4,198,526,976 |
+| 1,000 | 8 | 0 | 4,194,336,768 |
+
+Capacity follows from the field sizes: 4,096 IDs per millisecond means about 4.1 million per second per worker, and 41 bits of milliseconds last about 69.7 years from the epoch.
+
+### The two things that can go wrong
+
+- **The clock goes backwards.** If worker 7's clock jumps from 1,001 back to 1,000 and its sequence restarts at 0, it would issue 4,194,332,672 again: a duplicate. A correct generator remembers the last timestamp it used. If the current time is earlier, it either waits until the clock catches up (for small jumps) or refuses to issue IDs and raises an alert.
+- **Two machines share a worker ID.** After autoscaling or a container restart, two machines might both believe they are worker 7. Worker IDs must be handed out by something that guarantees uniqueness, such as a lease in etcd or ZooKeeper, a database row, or a Kubernetes StatefulSet's numbered pods.
+
+A smaller one: more than 4,096 requests in one millisecond. The generator simply waits for the next millisecond.
+
+### The main families in one sentence each
+
+- **Auto-increment**: perfect on one database; breaks with several writers and reveals row counts.
+- **Ticket server with ranges**: app servers grab a block of, say, 1,000 numbers at a time and hand them out from memory; a crash wastes the rest of the block, which is fine because IDs need to be unique, not gap-free.
+- **UUID v4**: no coordination at all, 128 bits, but random order hurts indexes.
+- **UUID v7** (standardised in RFC 9562, May 2024): 48-bit millisecond timestamp then random bits; sortable, works in any UUID column, and PostgreSQL 18 has a built-in `uuidv7()`.
+- **ULID**: same timestamp-plus-random idea, written as 26 case-insensitive characters.
+- **Snowflake and TSID**: 64-bit, so they fit a `BIGINT` column; need worker IDs.
+
+### How you will use this
+
+- In a design interview, start with the requirements: unique across what, coordination-free or not, sortable, 64 or 128 bits, guessable or not.
+- Default for new tables: UUID v7, or Snowflake when you need compact 64-bit keys.
+- Send 64-bit IDs to browsers as strings, because JavaScript numbers are exact only up to 2^53.
+- Never use a sortable ID as a secret (reset links, API keys); its timestamp is predictable.
+- Do not read ID order as true event order across machines; clocks differ by milliseconds.
+- Store UUIDs in a native `uuid` or 16-byte binary column, not as 36-character text.
 
 ## Core idea
 
@@ -88,10 +160,6 @@ Time-based schemes trust the machine clock, and clocks misbehave:
 - **Sequence overflow.** If more than 4096 IDs are requested in one millisecond, spin-wait until the next millisecond.
 - **Worker ID assignment.** Two workers with the same machine ID collide. Assign IDs from ZooKeeper, etcd, a database row lease, or the Kubernetes StatefulSet ordinal, and release them when a node dies (but avoid reuse until its clock window has passed).
 - **Cross-node order is only approximate.** Clocks differ by milliseconds, so ID order is not a true happens-before order. If you need causality, use logical clocks (see [[consistency-models]]).
-
-## Explained simply
-
-Think of a coat check. With one attendant handing out numbered tickets 1, 2, 3, nobody collides, but everyone queues at one desk (a counter). If each attendant instead picks a long random code, nobody queues, but the coats end up scattered across the racks in no order (random UUID). Snowflake gives each attendant a station number and writes the time on the ticket, then a count for that second: "station 7, 10:04:05.123, ticket 3". Nobody coordinates, tickets sort by time, and two stations can never print the same ticket. The risk is a station whose wall clock jumps backwards, which would let it reprint an old ticket unless it checks.
 
 ## Example
 

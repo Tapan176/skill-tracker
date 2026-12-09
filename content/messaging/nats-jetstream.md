@@ -5,7 +5,7 @@ parent: null
 order: 60
 level: intermediate
 tags: [nats, jetstream, messaging, pubsub]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://docs.nats.io/nats-concepts/what-is-nats
   - https://docs.nats.io/nats-concepts/subjects
@@ -18,6 +18,78 @@ sources:
 ## TL;DR
 
 **NATS** is a small, very fast messaging server written in Go. **Core NATS** is fire-and-forget publish/subscribe over hierarchical subjects with wildcards, request-reply and queue groups; it keeps nothing, so a subscriber that is offline misses messages (at-most-once). **JetStream** is the built-in persistence layer: it stores messages in **streams**, and **consumers** track delivery with acknowledgements, giving at-least-once delivery and, with deduplication, effectively-once publishing. JetStream also provides a key-value store and an object store built on streams.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Services in a system need to tell each other things: "an order was created", "what is the price of sku-1?", "please resize this image". Calling each other directly over HTTP ties them together: the caller must know the receiver's address, and if the receiver is down, the call fails. A **messaging system** sits in the middle. Senders hand messages to it, receivers ask it for messages, and neither needs to know where the other runs.
+
+**NATS** is one such system: a single small, very fast server program. On its own (called **core NATS**) it is like live radio: messages go to whoever is listening right now and are not kept. That is perfect for quick questions and live updates, but if the billing service is restarting when "order created" goes out, billing never hears it. **JetStream** is the part of the same server that writes messages down so they can be read later, retried after failures and replayed.
+
+### The picture to keep in your head
+
+Picture a hallway with a loudspeaker, and later a notebook beside it.
+
+- A **subject** is the channel name you shout on, a dotted string from general to specific: `orders.eu.created`. Publishing means shouting a message on a subject.
+- Subscribing means standing in the hallway listening for certain subjects. Listeners can use **wildcards**: `*` matches exactly one word (`orders.*.created` hears `orders.eu.created`), and `>` matches one or more words at the end (`orders.>` hears everything under `orders`).
+- A **queue group** is a team of workers who all listen under the same team name. Each message goes to only *one* member of the team, which spreads the work. Adding a worker is just starting another listener with the same team name.
+- **Request-reply** is asking a question and waiting for one answer: the asker includes a private return address (an "inbox" subject), and the responder shouts the answer there.
+- In core NATS, if nobody is in the hallway, the message is simply lost. This is **at-most-once** delivery: zero or one copies arrive.
+
+JetStream adds the notebook:
+
+- A **stream** is the notebook. It writes down every message on the subjects it watches (stream `ORDERS` watches `orders.>`) and numbers each one with a **sequence number**: 1, 2, 3...
+- A **consumer** is a reader with a bookmark into the stream. Several consumers can read the same stream independently (billing, analytics, audit), each with its own bookmark. A **durable** consumer has a name and keeps its bookmark when its program restarts.
+- An **ack** (acknowledgement) is the reader ticking an item: "done with this one". If no tick arrives within the **ack wait** time (30 seconds by default), the stream offers the message again. This makes delivery **at-least-once**: every message arrives, but sometimes twice, so the handling code must be safe to run twice (**idempotent**).
+
+### Step by step: one order through billing
+
+Setup: stream `ORDERS` on `orders.>`, durable consumer `billing` reading `orders.*.created`, with `ack_wait` 30 seconds, `max_deliver` 5 and explicit acks.
+
+1. The order service publishes `{"id":42}` to `orders.eu.created` with the header `Nats-Msg-Id: order-42-created`. The stream stores it as sequence 1 and replies with an ack saying `ORDERS 1`. The publisher now knows the message is safely stored.
+2. The publisher's network blips and it is not sure the first publish worked, so it sends the same message again with the same id. The stream remembers ids for its **duplicate window** (2 minutes by default), recognises `order-42-created` and does not store a second copy.
+3. The billing worker pulls a batch and receives sequence 1 (delivery attempt 1). It starts charging the card and crashes before acking.
+4. 30 seconds pass with no ack. JetStream makes sequence 1 available again.
+5. The restarted worker, or a second worker sharing the `billing` consumer, receives it (attempt 2). Because the charge code checks "was order 42 already charged?", a half-finished first attempt does not cause a double charge.
+6. This time the payment provider is down. The worker sends a **nak** with a 5 second delay ("not now, try again later").
+7. Attempt 3 succeeds and the worker sends an ack. The `billing` bookmark moves past sequence 1.
+8. Meanwhile the analytics consumer read the same sequence 1 at its own pace. Billing's acks do not affect it.
+
+| Step | Event | Delivery attempt | Outcome |
+| --- | --- | --- | --- |
+| 1 | Publish with id | | Stored as seq 1 |
+| 2 | Retry publish, same id | | Duplicate dropped |
+| 3 | Worker crashes | 1 | No ack |
+| 4-5 | Ack wait expires, redelivered | 2 | Payment provider down, nak with 5 s delay |
+| 7 | Redelivered | 3 | Ack, done |
+
+If a message failed five times (`max_deliver` 5), JetStream would stop redelivering it and publish an advisory event. You can listen for that event to move the message aside as a **dead letter** for a human to inspect.
+
+### When messages leave the notebook
+
+Each stream has a **retention policy**, which decides when stored messages are deleted:
+
+- **limits** (the default): keep messages until a limit is hit, such as 7 days or a maximum size. Readers can replay history, like a log.
+- **interest**: delete a message once every existing consumer has acked it.
+- **workqueue**: delete a message as soon as one consumer acks it, so each task is done once, like a classic job queue.
+
+### Push or pull
+
+A **pull consumer** asks for messages in batches when it is ready, so a slow worker is never flooded; this is the recommended choice for workers. A **push consumer** has the server send messages as they arrive, which is simple for low-latency streaming but easier to overwhelm. The setting `max_ack_pending` caps how many unacked messages a consumer may have out at once, which is the main brake against overload.
+
+### Extras built on streams
+
+JetStream reuses streams for a **key-value store** (keep only the latest message per key, with revision numbers for safe "update only if unchanged" writes) and an **object store** for larger files split into chunks. In a cluster, each stream can be copied to 3 servers using the Raft agreement protocol, so losing one server loses nothing.
+
+### How you will use this
+
+- Live updates, quick service-to-service questions, telemetry where a lost message is fine: core NATS.
+- Anything that must not be lost (orders, payments, jobs): publish to a JetStream stream and check the publish ack.
+- Retrying publishes safely: set a message id so duplicates are dropped.
+- Workers: durable pull consumers with explicit acks, `max_deliver` and idempotent handlers.
+- Long-running work: send "in progress" signals or raise `ack_wait`, or the message is redelivered while still being processed.
+- Clustering: use 3 or 5 servers and replicas, never 2.
 
 ## Core idea
 
@@ -147,10 +219,6 @@ JetStream builds higher-level features out of streams:
 | Ops footprint | One tiny binary | Same binary | Brokers plus KRaft controllers | Erlang node cluster |
 
 See [[choosing-a-broker]] for a full decision flow.
-
-## Explained simply
-
-Core NATS is a loudspeaker in a hallway: you shout "orders.eu.created", and everyone who is currently listening for that (or for `orders.>`) hears it. If you are not in the hallway at that moment, you miss it. A queue group is a team of workers who all listen for the same shout, but only one of them takes each job. JetStream adds a notebook (the stream) next to the loudspeaker: whatever is shouted on the subjects it watches gets written down. Consumers are readers with bookmarks; a durable reader keeps their bookmark when they leave, and ticking an item (ack) says "I'm done with this one". If a reader fails to tick within the wait time, the notebook offers that item again, maybe to another worker.
 
 ## Example
 

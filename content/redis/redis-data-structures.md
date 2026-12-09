@@ -17,6 +17,110 @@ sources:
 
 Redis values are typed. The five core types are **strings** (also counters and bytes), **lists** (ordered, push/pop at the ends), **hashes** (field-value maps), **sets** (unique unordered members) and **sorted sets** (unique members ordered by a score). Each command has a documented time complexity; knowing it tells you which commands are safe on large keys and which will block the server.
 
+## Explained simply
+
+### The problem, before any jargon
+
+Redis is a database that keeps everything in memory and stores data under **keys**: names like `user:1001` or `board`. In many simple key-value stores, the value is just a blob of text, and if you want "the top 10 players" or "add this job to the end of the queue", your program has to download the blob, change it, and upload it again. That is slow, and if two programs do it at the same time, one overwrites the other's change.
+
+Redis avoids this by giving values a **type**. Each type comes with its own commands that run inside Redis, on the data where it lives: "add 100 points to grace", "take the next job off the queue", "which friends do these two people share?". Because Redis runs commands one after another on a single main thread, each command finishes completely before the next one starts, so there is no half-finished state for another client to see. The skill is to pick the type whose built-in commands match the question you will ask most often.
+
+### The picture to keep in your head
+
+Think of a **kitchen**, where every key is a labelled container on the shelf.
+
+- A **string** is a **jar holding one thing**: a piece of text, a JSON blob, or a number. If it holds a number, `INCR` adds 1 to it inside the jar. Good for cached values, counters and simple locks.
+- A **list** is a **stack of plates in a row**: you add plates at either end and take them from either end, quickly. Reaching for the plate in the middle means counting along the row. Good for queues and "the latest 100 items".
+- A **hash** is a **recipe card** with named lines (flour: 200g, eggs: 2). One key holds many **fields**, each with a value. Good for objects such as a user profile.
+- A **set** is a **bag of unique stickers**. Adding a sticker you already have does nothing, and "do I have the red one?" is instant. You can also compare two bags: what is in both (**intersection**), in either (**union**), in one but not the other (**difference**).
+- A **sorted set** is a **scoreboard**. Every name (a **member**) has points (a **score**), and the board keeps itself in order, so "top 10" or "what rank is Ada?" is cheap.
+
+The command names tell you the container: list commands start with `L` or `R` (left or right end), hash commands with `H`, set commands with `S`, sorted set commands with `Z`.
+
+### Step by step: a small game backend
+
+You run a quiz game. Each block shows commands and what Redis replies.
+
+**1. A player profile (hash).**
+
+```text
+HSET user:1001 name "Ada" plan "pro" logins 0    -> 3      (three fields created)
+HINCRBY user:1001 logins 1                        -> 1      (logins is now 1)
+HGET user:1001 plan                               -> "pro"
+```
+
+One key holds the whole player. You change one field without touching the others.
+
+**2. The leaderboard (sorted set).**
+
+```text
+ZADD board 1500 ada 1320 grace 1800 linus         -> 3
+ZINCRBY board 100 grace                            -> "1420"
+ZRANGE board 0 1 REV WITHSCORES                    -> linus 1800, ada 1500
+ZREVRANK board grace                               -> 2
+```
+
+Trace of the board after each step:
+
+| After | 1st | 2nd | 3rd |
+| --- | --- | --- | --- |
+| `ZADD` | linus 1800 | ada 1500 | grace 1320 |
+| `ZINCRBY grace 100` | linus 1800 | ada 1500 | grace 1420 |
+
+`REV` means highest score first. Ranks count from 0, so grace in third place has rank 2.
+
+**3. A queue of emails to send (list).**
+
+```text
+RPUSH queue:email job1 job2 job3                      -> 3   (added at the right end)
+LMOVE queue:email processing:worker1 LEFT RIGHT       -> "job1"
+```
+
+`LMOVE` takes job1 off the left of the queue and puts it on a "processing" list in one step. When the worker finishes, it removes job1 from `processing:worker1`. If the worker crashes halfway, job1 is still sitting there and can be retried, instead of being lost.
+
+**4. Mutual friends (sets).**
+
+```text
+SADD friends:ada grace linus ken        -> 3
+SADD friends:linus ada ken dennis       -> 3
+SINTER friends:ada friends:linus        -> ken
+SISMEMBER friends:ada ken               -> 1   (yes)
+```
+
+**5. Failed-login counter (string).**
+
+```text
+SET login:fail:ada 0 EX 900 NX   -> OK   (create only if missing, expire in 900 s)
+INCR login:fail:ada              -> 1
+INCR login:fail:ada              -> 2
+```
+
+Even if two servers send `INCR` at the same moment, Redis applies them one after the other, so no increment is lost.
+
+### Why the cost of each command matters
+
+Every command in the Redis docs lists its **time complexity**, a way of saying how the work grows as the key gets bigger. Here **N** is the number of elements in the key.
+
+- **O(1)** means the same small cost whatever the size: `INCR`, `HGET`, `SADD`, `SISMEMBER`, pushing or popping at the end of a list.
+- **O(log N)** grows very slowly: a sorted set with a million members needs about 20 steps per `ZADD` or rank lookup, because it is stored as a **skip list** (a sorted linked list with express lanes) plus a hash table.
+- **O(N)** reads or touches every element: `SMEMBERS`, `HGETALL`, `LRANGE key 0 -1`, `LINDEX` in the middle of a list.
+
+Since one main thread runs everything, an O(N) command on a key with a million elements makes every other client wait. That is why big keys are read in batches with `SCAN`-style commands (`SSCAN`, `HSCAN`, `ZSCAN`).
+
+### Small values are stored more compactly
+
+Each type has a compact internal form for small values and switches to a heavier general form when the value grows. For example, a hash with up to 128 fields and short values is stored as one packed block (a **listpack**); past that it becomes a full hash table that uses more memory. This is why storing a user as one hash is much cheaper than one string key per field. `OBJECT ENCODING key` shows which form a key currently uses, and `MEMORY USAGE key` shows its size in bytes.
+
+### How you will use this
+
+- Cache a page or API response: string with an expiry (`SET key value EX 300`).
+- Count things safely across many servers: `INCR` or `HINCRBY`.
+- Store an object you update field by field: hash.
+- Simple job queue with crash recovery: list with `LMOVE`.
+- Tags, "who liked this", unique visitors at small scale, mutual friends: set.
+- Leaderboards, jobs scheduled for a time (score = timestamp), "latest N" feeds: sorted set.
+- Before running `SMEMBERS`, `HGETALL` or `LRANGE 0 -1`, ask how big the key could get.
+
 ## Core idea
 
 ### Choosing a type is choosing an access pattern
@@ -150,12 +254,6 @@ Each type has several internal representations. Small values use compact ones an
 | Sorted set | `listpack` | `skiplist` plus hash table | More than 128 members or a member over 64 bytes |
 
 Example: `SET n 100` then `OBJECT ENCODING n` returns `int`; `APPEND n x` flips it to `raw`. Use this to explain surprising memory use, and keep objects small enough for the compact form. Other types (streams, bitmaps, HyperLogLog, geo, JSON) are in [[redis-advanced-structures]] and [[redis-streams]].
-
-## Explained simply
-
-Imagine a kitchen. A **string** is a labelled jar holding one thing. A **list** is a queue of plates: you add at one end and take from either end. A **hash** is a recipe card with named fields (flour: 200g, eggs: 2). A **set** is a bag of unique stickers: you can ask "do I have the red one?" instantly, or compare two bags. A **sorted set** is a scoreboard: every name has points, and the board stays sorted so "top 10" is cheap.
-
-The only rule of thumb you need: pick the container whose "natural question" matches yours, then check the complexity of the commands you plan to run.
 
 ## Example
 

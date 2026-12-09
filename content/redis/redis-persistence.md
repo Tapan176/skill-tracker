@@ -5,7 +5,7 @@ parent: null
 order: 50
 level: intermediate
 tags: [redis, persistence, rdb, aof, durability]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/
   - https://redis.io/docs/latest/operate/oss_and_stack/management/config-file/
@@ -16,6 +16,79 @@ sources:
 ## TL;DR
 
 Redis keeps data in RAM, so durability is opt-in. **RDB** writes compact point-in-time snapshots by forking a child process: fast restarts, small files, but you lose everything since the last snapshot. **AOF** (append-only file) logs every write command: with `appendfsync everysec` you lose at most about one second, with `always` almost nothing at a throughput cost. Most production setups enable both (or AOF with the RDB preamble) and also rely on replication and backups.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Redis is fast because it keeps all its data in RAM. RAM forgets everything when the process stops or the power goes out. So on its own, a restarted Redis is empty.
+
+Sometimes that is fine. If Redis is a **cache** in front of a database, you can rebuild everything from the database (slowly, but correctly). But people also keep sessions, job queues, rate-limit counters and leaderboards in Redis, and losing those hurts. **Persistence** is Redis writing its data to disk so it can rebuild after a restart. It is opt-in and tunable, because every bit of safety costs speed. The question you are really answering is: **if Redis crashes right now, how many already-confirmed writes am I willing to lose?** That amount is the **loss window**.
+
+### The picture to keep in your head
+
+A busy office whiteboard that the cleaner might wipe at any moment.
+
+- **RDB** (Redis Database file) is taking a **photograph** of the whole whiteboard every few minutes. The photo is small and quick to copy back onto a clean board, but anything written after the last photo is gone.
+- **AOF** (append-only file) is a **diary**: every time someone writes on the board, a clerk notes the exact command ("add 1 to counter"). After a wipe, you replay the diary from the start.
+- The clerk's notes first go into an outbox on the desk (the operating system's **page cache**, RAM the OS uses to batch disk writes) and only become safe once they are locked in the filing cabinet. Forcing that "lock it in the cabinet now" step is **fsync**. How often the clerk does it is the **`appendfsync`** policy:
+  - `always`: after every note. Safest, slowest.
+  - `everysec` (the default): once a second. Lose about a second at most.
+  - `no`: never; trust the OS to get round to it, often within 30 seconds on Linux.
+- From time to time the diary gets too long ("add 1" a million times), so the clerk writes a fresh, short summary of the current state ("counter is 1,000,000") and starts a new diary from there. That is **AOF rewrite**.
+
+### Step by step: one crash, three setups
+
+A counter is incremented about once a second. The setup takes an RDB photo at 12:00:00, when the counter is 100. At 12:05:00 the counter has reached 400 (300 more increments, each acknowledged to the client). At 12:05:00.4 the machine loses power.
+
+| Setup | What is on disk at 12:05:00.4 | Counter after restart | Confirmed writes lost |
+| --- | --- | --- | --- |
+| No persistence | Nothing | Key missing (empty Redis) | All of them |
+| RDB only | Photo from 12:00:00 | 100 | About 300 (5 minutes) |
+| AOF `everysec` | Diary fsynced at 12:05:00.0 | 400 | At most about 1 second's worth |
+| AOF `always` | Every acknowledged command | 400 | None that were acknowledged |
+
+Walk through the AOF `everysec` row:
+
+1. At 12:04:59.9 a client sends `INCR counter`. Redis updates RAM (400) and appends the command to its AOF buffer, then replies OK.
+2. The buffer is written into the OS page cache.
+3. At 12:05:00.0 a background thread calls fsync, so everything up to that moment is physically on disk.
+4. Power fails at 12:05:00.4. Commands accepted in the last 0.4 seconds were only in RAM or the page cache, so they are lost. Here there were none or one.
+5. On restart Redis replays the AOF and the counter is back to 400.
+
+A detail worth knowing: if only the Redis **process** crashes (not the whole machine), the OS still holds the page cache and writes it out, so `everysec` and even `no` lose less than in a power cut.
+
+If the disk is slow and fsync stalls, `everysec` can lose up to about 2 seconds. That is why "about one second" is a typical figure, not a promise.
+
+### How RDB takes a photo without stopping
+
+Writing gigabytes to disk takes time, and Redis cannot pause its clients for that long. So `BGSAVE` uses `fork()`: the operating system creates a child process that starts with an identical view of memory. The child writes the photo to a temporary file and then renames it over `dump.rdb`, so the file is never half-written.
+
+Meanwhile the parent keeps serving clients. Parent and child share memory pages until the parent changes one; at that moment the OS copies just that page. This is **copy-on-write**. Two consequences:
+
+- Memory use grows during a save, by roughly however much data is modified while it runs (worst case close to double).
+- The `fork()` call itself briefly blocks Redis, from milliseconds to over a second on very large datasets. `INFO stats` shows it as `latest_fork_usec`.
+
+By default (Redis 7) a photo is taken if there was at least 1 change in an hour, 100 changes in five minutes, or 10,000 changes in a minute.
+
+### Why most setups use both
+
+RDB loads fast and makes great backups (copy one file to object storage). AOF loses far less. With `aof-use-rdb-preamble yes` (default since Redis 5.0), an AOF rewrite produces a base that is an RDB photo, followed by a short diary of commands since then. You get fast loading and a small loss window. Since Redis 7.0 these pieces live in a directory (`appendonlydir`) as a base file, incremental files and a manifest listing them.
+
+At startup, if AOF is enabled, Redis loads the AOF and ignores the RDB file, because the AOF is more complete.
+
+### Persistence is not the whole story
+
+Persistence protects against restarts of one machine. It does not protect against losing that machine's disk, so you still need **replicas** (copies on other servers) and tested **backups**. Replication is asynchronous, so a failover can lose recent writes even with AOF. For a write that must survive, `WAITAOF 1 1 100` (Redis 7.2 and later) waits up to 100 ms until the write is fsynced locally and on one replica.
+
+### How you will use this
+
+- Pure cache: persistence off, or RDB only so restarts come back warm.
+- Sessions, queues, counters: AOF `everysec` with the RDB preamble, plus a replica and backups.
+- Data you truly cannot lose: AOF with `WAITAOF`, replicas in separate zones, rehearsed restores, and an honest question about whether a database is the better home.
+- Latency spikes every few minutes: look at `latest_fork_usec` and the save schedule.
+- Out-of-memory kills during saves: leave headroom for copy-on-write.
+- Switching a live server to AOF: use `CONFIG SET appendonly yes`, not a config edit plus restart, which can start empty.
 
 ## Core idea
 
@@ -103,10 +176,6 @@ If the AOF is truncated by a crash, `aof-load-truncated yes` (default) loads up 
 | Cache that is costly to refill | RDB every few minutes, replicas |
 | Sessions, queues, counters | AOF `everysec` with RDB preamble, replica, backups |
 | Primary data store | AOF `always` or `everysec` plus `WAITAOF`/`WAIT`, replicas in separate zones, tested restores; consider if a durable database is the better fit |
-
-## Explained simply
-
-An **RDB** snapshot is taking a **photograph** of your whiteboard every few minutes: tidy, small and quick to reload, but anything written after the last photo is lost if the board is wiped. **AOF** is a **diary**: every time someone writes on the board, a clerk notes it down. If the board is wiped you replay the diary. A careful clerk puts each note in a safe immediately (`always`, slow); a relaxed one files the notes once a second (`everysec`); a lazy one just leaves them on the desk and trusts the office cleaner (`no`). From time to time the clerk rewrites the diary as a short summary of the current state so it does not fill the building.
 
 ## Example
 

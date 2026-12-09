@@ -5,7 +5,7 @@ parent: null
 order: 120
 level: advanced
 tags: [redis, operations, security, monitoring]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://redis.io/docs/latest/operate/oss_and_stack/management/
   - https://redis.io/docs/latest/operate/oss_and_stack/management/security/acl/
@@ -18,6 +18,69 @@ sources:
 ## TL;DR
 
 Production Redis is mostly about four things: choosing where it runs (managed service versus self-hosted, and which topology), locking it down (private network, TLS, ACL users, no default user), watching it (memory, hit ratio, latency, slow commands, replication lag) and using it safely from clients (connection pooling, timeouts, `SCAN` not `KEYS`, no big keys). Know when Memcached or a database is the better tool. Facts here are as of December 2026; check your provider's documentation for current versions and limits.
+
+## Explained simply
+
+### The problem, before any jargon
+
+On a laptop, Redis feels effortless: start it, store keys, read them back in microseconds. In production the same server sits in the middle of every request, so small habits turn into outages. A single slow command makes every user wait, because Redis runs commands one at a time on one main thread. A server reachable from the internet with no password gets found by scanners within minutes. An app that opens a new connection per request can exhaust the server's connection limit during a deploy. And a team that thought of Redis as "the database" discovers after a failover that the last few seconds of writes are gone.
+
+Running Redis in production therefore comes down to four jobs: decide **where** it runs, **lock it down**, **watch** it, and **use it safely** from your application code.
+
+### The picture to keep in your head
+
+Think of Redis as a tiny, extremely fast warehouse with a single counter clerk.
+
+- **Where it runs**: you can rent the warehouse (a **managed service** such as Amazon ElastiCache, Amazon MemoryDB, Redis Cloud or Google Memorystore) or build and staff your own (**self-hosted**). Renting means the provider handles patching, backups and **failover** (automatically promoting a copy when the main server dies). Some rented warehouses are built as fast caches that can lose the last few seconds of goods on failover (ElastiCache); others write every change to a durable log across zones first (MemoryDB), which is slower but keeps acknowledged writes.
+- **The door**: by default Redis was designed for trusted networks and the door is unlocked. Security means a private address only, **TLS** (encryption on the wire), and **ACL users**: named accounts, each allowed only certain commands and key patterns. The built-in `default` user should be switched off.
+- **The single clerk**: Redis executes one command at a time. Fast commands (get one key) take microseconds. A command that touches every item, like `KEYS *`, makes everyone else queue behind it. `SCAN` does the same job in small batches, handing back a **cursor** (a bookmark) so the clerk can serve other customers between batches.
+- **The gauges on the wall**: `INFO` reports memory, hit counts, connections and replication; `SLOWLOG` lists recent commands that took longer than a threshold (10,000 microseconds, so 10 ms, by default); latency tools show spikes.
+- **Tickets at the entrance**: a **connection pool** reuses a small number of open connections instead of opening a new one for every request, which is expensive, especially with TLS.
+
+Where the analogy breaks: Redis can use extra threads for network reading and writing, so the "single clerk" is only about executing commands. That is still the part that blocks.
+
+### Step by step: a latency spike investigation
+
+Users report slow pages. The app's p99 Redis latency jumped. You work through it the way an on-call engineer would.
+
+1. **Check memory.** `INFO memory` shows `used_memory_human:1.82G` against `maxmemory_human:4.00G`, and `mem_fragmentation_ratio:1.12`. Plenty of room, fragmentation normal (above about 1.5 would be worrying; below 1.0 means swapping). Memory is not the cause.
+2. **Check the hit ratio.** `INFO stats` shows `keyspace_hits:9123456` and `keyspace_misses:412345`. Hit ratio = 9,123,456 ÷ (9,123,456 + 412,345) = about **95.7%**, and `evicted_keys:0`. The cache is working and not too small.
+3. **Check slow commands.** `SLOWLOG GET 2` shows an entry taking **48,210 microseconds** (about 48 ms) for `SMEMBERS followers:1`. That command returns every member of a set. One key has grown huge.
+4. **Confirm the big key.** `redis-cli --bigkeys` samples the keyspace and lists the largest key of each type. `followers:1` stands out.
+5. **Understand the effect.** For those 48 ms the clerk did nothing else. Every other request queued behind it, which is exactly the p99 spike.
+6. **Fix it.** Read the set in pages with `SSCAN` instead of `SMEMBERS`, or redesign so no single collection grows without limit. If the key must be deleted, use `UNLINK` (frees memory in the background) rather than `DEL`.
+
+| Check | Value seen | Verdict |
+| --- | --- | --- |
+| Memory used | 1.82G of 4.00G | Fine |
+| Fragmentation | 1.12 | Fine |
+| Hit ratio | 95.7%, 0 evictions | Fine |
+| Slow log | 48 ms `SMEMBERS` on one key | Cause found |
+
+### Why KEYS and SCAN behave so differently
+
+`KEYS sess:*` walks the whole keyspace in one blocking command. On millions of keys, the server freezes for everyone until it finishes. `SCAN` starts at cursor `0`, returns a small batch plus the next cursor, and you repeat until the cursor comes back as `0`. Each call is short. The trade-offs: `COUNT` is only a hint, the same key can appear twice (so deduplicate), and keys added or removed during the scan may or may not appear. `SSCAN`, `HSCAN` and `ZSCAN` do the same inside one big collection.
+
+### Using Redis safely from the application
+
+- **Reuse connections.** Node.js clients such as ioredis send many commands over one connection, so one or a few connections is normal. Blocking commands (`BLPOP`) and Pub/Sub subscriptions need their own dedicated connection.
+- **Stay under the limit.** All app instances together must stay below `maxclients` (10,000 by default). Serverless functions can each open connections and blow through it.
+- **Set timeouts.** Without connect and command timeouts, app threads hang for minutes during a failover.
+- **Retry carefully.** Use backoff with random jitter, and only for commands that are safe to repeat.
+- **Decide what happens when Redis is down.** A cache falls back to the database; a rate limiter might let traffic through; a lock should refuse.
+- **Keep keys tidy.** Namespaced names, a TTL (expiry time) on anything cache-like, values well under about 100 KB, no collections that grow forever.
+
+### Redis or Memcached
+
+Memcached is a simpler, multi-threaded cache that stores plain values only, with no persistence or replication built in. Redis (and Valkey, its Linux Foundation fork) adds data structures, persistence, replication, scripting and streams. Pick Memcached only for a pure, very large, simple object cache.
+
+### When you will meet this
+
+- Choosing between ElastiCache (fast cache, can lose recent writes on failover) and MemoryDB (durable, slower writes), as of December 2026.
+- Reviewing a config with `ACL SETUSER`, `default off`, `tls-port` and a private subnet.
+- A dashboard alerting on memory against `maxmemory`, hit ratio, evictions, p99 latency, rejected connections and replication lag.
+- A code review that replaces `KEYS` with `SCAN`, `DEL` of a big value with `UNLINK`, or `SMEMBERS` with `SSCAN`.
+- A deploy that causes a connection storm, pointing to missing pooling or timeouts.
 
 ## Core idea
 
@@ -138,10 +201,6 @@ Pick Memcached only when you need a plain cache and its multi-threaded simplicit
 ### Operations checklist
 
 Backups (RDB snapshots copied off host; test restores), maintenance windows and rolling upgrades with replicas first, game-day failover tests, `maxmemory` plus an explicit eviction policy, `min-replicas-to-write` where durability matters, disabling transparent huge pages on Linux, `vm.overcommit_memory=1`, adequate `tcp-backlog`, and a runbook for "memory full", "replica lag" and "latency spike".
-
-## Explained simply
-
-Running Redis in production is like running a very fast, very small warehouse. You decide whether to rent one (managed service) or build your own. You put a lock on the door (private network, TLS, ACL users) because by default the door is open. You install gauges (INFO, SLOWLOG) to see when the shelves fill up or one worker is stuck. You teach staff not to do slow things that stop the whole line (`KEYS` makes everyone wait while one person counts every item; `SCAN` counts a little at a time). And you give each customer a numbered ticket (connection pool) instead of letting everybody run through the door at once.
 
 ## Example
 

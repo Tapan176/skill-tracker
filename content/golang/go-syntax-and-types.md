@@ -5,7 +5,7 @@ parent: go-basics
 order: 10
 level: beginner
 tags: [golang]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://go.dev/ref/spec
   - https://go.dev/tour/basics/1
@@ -17,6 +17,93 @@ sources:
 ## TL;DR
 
 Every Go variable has a fixed **type** decided at compile time, and every variable starts at its type's **zero value** (`0`, `""`, `false`, `nil`) so there is no "uninitialised" state. Declare with `var x int` (anywhere) or `x := 5` (inside functions, type inferred). Constants are compile-time values, often numbered with `iota`. Go never converts types silently: you write `float64(n)` yourself.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A program spends its life moving data around: counts, prices, names, yes/no flags. Two kinds of bugs come up again and again in every language. First, treating one kind of data as another: adding text to a number, or quietly losing the decimal part of a price. Second, reading a variable that was never given a value and getting garbage or a crash.
+
+Go was designed to catch the first kind before the program even runs, and to make the second kind impossible. It does that with three rules: every variable has one fixed **type**, the compiler checks every use of it, and every variable starts with a sensible "empty" value. The price is that you sometimes have to write a conversion by hand. The payoff is that a whole class of surprises simply never happens at runtime.
+
+### The picture to keep in your head
+
+Think of a kitchen pantry where every container is labelled before anything goes in.
+
+- The label says what the container may hold: "whole numbers", "decimal numbers", "text", "yes/no". That label is the variable's **type**. Common ones are `int` (whole numbers), `float64` (decimal numbers), `string` (text), and `bool` (true or false).
+- Labels are checked by an inspector before cooking starts: the **compiler**. If a recipe tries to pour text into a number jar, the inspector stops everything. Checking types before the program runs is called **static typing**.
+- Nobody ever relabels a jar for you. To use whole numbers in a decimal recipe, you pour them into a new decimal jar yourself, written as `float64(n)`. That deliberate step is a **type conversion**. Go performs no **implicit conversion**: it never does this silently.
+- Every new jar arrives pre-filled with its "nothing" amount: `0` for numbers, `""` (empty text) for strings, `false` for yes/no, and `nil` ("points to nothing") for things like maps and pointers. That starting content is the **zero value**. You never open a jar and find leftovers from someone else.
+- Some quantities are printed in the cookbook and never change while you cook, like "1 KB = 1024 bytes". Those are **constants**, declared with `const`.
+
+There are two ways to set out a jar. `var count int` fills in the label completely and leaves the zero value inside. `count := 10` is the shortcut (the **short variable declaration**): Go reads the label off what you pour in. Pour in `10` and the jar becomes `int`; pour in `0.75` and it becomes `float64`. Guessing the type from the value is **type inference**. The shortcut only works inside functions.
+
+### Step by step: tracing a small program
+
+```go
+var total int          // 1
+price := 7             // 2
+count := 2             // 3
+total = price * count  // 4
+avg := float64(total) / 4 // 5
+fmt.Println(total, avg)   // 6
+
+s := "café"            // 7
+fmt.Println(len(s))    // 8
+
+var small int8 = 127   // 9
+small++                // 10
+fmt.Println(small)     // 11
+```
+
+| Line | What happens | Value afterwards |
+| --- | --- | --- |
+| 1 | `total` is declared as `int` with no value given | `0` (zero value) |
+| 2 | `7` is a whole number, so `price` becomes `int` | `7` |
+| 3 | same for `count` | `2` |
+| 4 | both sides are `int`, so multiplying is allowed | `total = 14` |
+| 5 | `total` is converted to `float64`, then divided by 4 | `avg = 3.5` |
+| 6 | prints | `14 3.5` |
+| 7 | `s` is a `string` | `"café"` |
+| 8 | `len` counts **bytes**, and `é` takes 2 bytes in UTF-8 | prints `5` |
+| 9 | `int8` holds whole numbers from −128 to 127 | `127` |
+| 10 | 127 + 1 does not fit, and Go integers **wrap around** | `-128` |
+| 11 | prints | `-128` |
+
+Now one line that does not compile:
+
+```go
+ratio := 0.5
+x := total * ratio // error: mismatched types int and float64
+```
+
+The inspector refuses because `total` is `int` and `ratio` is `float64`. Fix it by choosing which jar you mean: `float64(total) * ratio` gives `7`.
+
+### Text is bytes, characters are runes
+
+A Go `string` is a read-only sequence of bytes, usually in the UTF-8 encoding. English letters take 1 byte each; `é` takes 2; an emoji takes 4. So `len("café")` is 5, not 4. A single Unicode character is called a **rune** (an alias for `int32`). Looping with `for i, r := range s` hands you one rune at a time, with `i` being the byte position where it starts. To count characters, use `utf8.RuneCountInString(s)`. Strings cannot be changed in place; you build a new one.
+
+### Converting safely
+
+- `float64(n)` turns a whole number into a decimal: safe.
+- `int(3.9)` on a variable gives `3`: it chops off the fraction (**truncation**), it does not round.
+- Squeezing into a smaller type like `int8(x)` keeps only what fits and can wrap.
+- Turning text into a number can fail ("42x" is not a number), so it is not a conversion at all. It is a function call, `strconv.Atoi(s)`, which returns the number and an error to check. `strconv.Itoa(n)` goes the other way. Beware `string(65)`: it gives `"A"` (the character with code 65), not `"65"`.
+
+### Naming your own types and counting with iota
+
+`type Celsius float64` creates a new type that stores a `float64` underneath but is treated as different. Now passing a `Fahrenheit` where a `Celsius` is expected is a compile error, which catches unit mix-ups.
+
+For a set of related named numbers (an **enumeration**), Go uses `iota` inside a `const ( ... )` block: it starts at 0 and goes up by one on each line, so `Debug`, `Info`, `Warn`, `Error` become 0, 1, 2, 3 without typing the numbers.
+
+### How to spot it
+
+- Compile error "mismatched types": you mixed types; add an explicit conversion on purpose.
+- A length that seems too big for some text: `len` counted bytes, not characters.
+- A counter that suddenly turns negative: an integer wrapped around because its type was too small.
+- An average that lost its decimals: you divided two `int`s before converting.
+- "declared and not used": Go refuses unused local variables, so delete or use them.
+- A value you expected to be set is `0`, `""` or `nil`: it is the zero value, meaning nothing ever assigned to it.
 
 ## Core idea
 
@@ -117,16 +204,6 @@ Text-to-number conversion is not a type conversion: it can fail, so it lives in 
 ### Defining your own types
 
 `type Celsius float64` creates a **defined type**: a brand new type with `float64` as its **underlying type**. You cannot mix `Celsius` and `Fahrenheit` without converting, which catches unit bugs at compile time, and you can attach methods to it (see [[structs-methods]]). In contrast, `type MyInt = int` (with `=`) is a **type alias**, just another name for the same type.
-
-## Explained simply
-
-Imagine a kitchen where every container is labelled before anything goes in: "flour (kg)", "milk (litres)". You can never pour milk into the flour jar without someone explicitly relabelling it. That is static typing with no implicit conversion.
-
-Every jar also arrives pre-filled with its "nothing" amount: 0 kg of flour, an empty label for text, "no" for a yes/no switch. You never open a jar and find random garbage. That is the zero value.
-
-`var` is filling in the label form completely. `:=` is the shortcut where the kitchen guesses the label from what you are pouring in: pour in `42`, and the jar becomes "whole number".
-
-A constant is the recipe printed in the cookbook: it never changes while you cook.
 
 ## Example
 

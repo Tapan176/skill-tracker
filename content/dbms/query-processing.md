@@ -5,7 +5,7 @@ parent: null
 order: 100
 level: advanced
 tags: [dbms, query-optimizer, joins, explain]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.postgresql.org/docs/current/planner-optimizer.html
   - https://www.postgresql.org/docs/current/using-explain.html
@@ -17,6 +17,71 @@ sources:
 ## TL;DR
 
 SQL is **declarative**: you say what you want, and the **query processor** decides how. It parses the text, converts it to a **logical plan** (relational algebra), rewrites it, then a **cost-based optimizer** uses table statistics to pick the cheapest **physical plan** (access paths, join order and join algorithms), which an executor runs. When a query is slow, the cause is usually a bad estimate or a missing index, and `EXPLAIN` shows you which.
+
+## Explained simply
+
+### The problem, before any jargon
+
+When you write `SELECT ... FROM customers JOIN orders ... WHERE ...`, you describe the rows you want, not how to find them. That is what **declarative** means. Somebody still has to decide the "how": which table to read first, whether to use an index or read every page, and how to match customers to their orders. For one query there can be thousands of valid ways to do this, and the fastest can be a million times quicker than the slowest. The part of the database that makes this decision and then carries it out is the **query processor**. When a query that "should be fast" takes minutes, the cause is almost always a bad decision here, and the tool that shows you the decision is `EXPLAIN`.
+
+### The picture to keep in your head
+
+Think of a travel agent. You say "get me from Lisbon to Rome, cheaply". You do not name flights.
+
+- First the agent checks that your request makes sense: the cities exist, the date is a real date. In the database this is **parsing** (is the SQL grammatically valid?) and **analysis** or binding (do these tables and columns exist, and are you allowed to read them?).
+- Then the agent writes down the request in a standard form: "a trip from A to B". The database turns your SQL into a **logical plan**: a tree of basic operations such as filter, join, group and sort, saying what must be computed but not how.
+- The agent tidies the request with rules that are always sensible, such as "drop the airports you said you will not use before searching". This is **rewriting**: for example, applying a `WHERE` filter as early as possible so later steps handle fewer rows.
+- Next the agent lists real itineraries (direct, via Madrid, via Paris) and prices each using a price list. Each concrete itinerary is a **physical plan**: it fixes which index or scan to use for each table, the order of joins and the join method. The price list is the **statistics**: stored facts about your data, such as how many rows a table has and how common each value is. The price estimate for a plan is its **cost**, and the part that chooses the cheapest plan is the **cost-based optimizer**.
+- Finally the trip is booked and taken. The **executor** runs the chosen plan and hands back rows.
+
+Where the analogy matters most: if the price list is out of date, the "cheapest" itinerary can be terrible. In databases, stale or misleading statistics are the number one cause of slow plans.
+
+### Step by step: choosing how to join two tables
+
+Query: German customers and their orders since 1 January 2026.
+
+```sql
+SELECT c.name, sum(o.total)
+FROM customers c JOIN orders o ON o.customer_id = c.id
+WHERE c.country = 'DE' AND o.created_at >= date '2026-01-01'
+GROUP BY c.name;
+```
+
+1. **Estimate the customers side.** Statistics say `customers` has 30,000 rows and that `'DE'` makes up 8% of them. Estimate: 30,000 x 0.08 = 2,400 rows. The fraction of rows that pass a filter is called **selectivity** (here 0.08), and the estimated row count is the **cardinality**.
+2. **Estimate the orders side.** A histogram (a summary of how dates are spread) suggests about 300,000 orders since the start of 2026.
+3. **Price a naive nested loop join.** For each of the 2,400 customers, scan all 300,000 recent orders looking for matches: 2,400 x 300,000 = 720,000,000 comparisons. Far too slow.
+4. **Price an index nested loop.** If `orders.customer_id` had an index, each customer would need one quick index lookup instead of a full scan. That is good when the outer side is small.
+5. **Price a hash join.** Put the 2,400 customers into an in-memory lookup table keyed by `id` (the **build** phase), then read the 300,000 orders once and look up each `customer_id` (the **probe** phase). About 2,400 + 300,000 = 302,400 row operations.
+6. **Pick the cheapest.** The optimizer chooses the hash join, then groups the result by name.
+7. **Check with EXPLAIN ANALYZE.** The real run found 2,511 German customers (estimate 2,400) and 301,502 orders (estimate 300,000). Estimates match reality, so the plan is sound.
+
+| Join method | Rough work | Good when |
+| --- | --- | --- |
+| Nested loop, no index | 2,400 x 300,000 = 720 million | One side is tiny |
+| Index nested loop | 2,400 index lookups | Small outer side, inner side indexed |
+| Hash join | about 302,400 | Large inputs, equality condition |
+
+### What goes wrong: a bad estimate
+
+Now the query `WHERE city = 'Berlin' AND zip = '10115'`. The optimizer multiplies the two selectivities as if city and zip were unrelated. This shortcut is the **independence assumption**. But every row with zip 10115 is in Berlin, so the second condition removes almost nothing. The optimizer estimates 3 rows; reality is 4,200. Believing "3 rows", it picks a nested loop that would be fine for 3 rows and painful for 4,200. The fix is not a hint: tell the database the columns are related with `CREATE STATISTICS` on both columns and run `ANALYZE` so the estimate becomes close to 4,200.
+
+### The three join methods in one sentence each
+
+- **Nested loop**: for each row on one side, look for matches on the other side; great with a small outer side and an index, awful with two big sides.
+- **Hash join**: build a lookup table from the smaller side, then stream the bigger side past it; the default for large equality joins, and it slows down if the lookup table does not fit in memory and spills to disk.
+- **Sort-merge join**: sort both sides on the join key and walk them together like zipping two sorted lists; best when inputs are already sorted, for example by an index.
+
+### How the executor moves rows
+
+Most databases run the plan as a tree where each step asks the step below it for "the next row". Filters and simple joins can pass rows along as they arrive. Some steps cannot: a sort must see every row before it outputs the first one, and a hash join must finish building its lookup table before probing. These are **blocking** steps, and they are where memory runs out and work spills to disk.
+
+### How you will use this
+
+- A query is slow: run `EXPLAIN ANALYZE` and compare estimated rows with actual rows on each step. A large gap points at statistics.
+- You see `Seq Scan` (read every page) on a big table with a selective filter: an index is missing or your `WHERE` hides the column (for example `year(created_at) = 2026`).
+- You see `Nested Loop` with a large outer side: the optimizer probably underestimated a row count.
+- After loading lots of data: run `ANALYZE` so statistics are fresh.
+- Reading plan output: start from the most indented lines, which run first, and work upward.
 
 ## Core idea
 
@@ -176,10 +241,6 @@ Things to look for:
 - **Buffers** (`EXPLAIN (ANALYZE, BUFFERS)`): shared hit versus read shows cache versus disk.
 
 MySQL: `EXPLAIN` columns `type` (`const`, `eq_ref`, `ref`, `range`, `index`, `ALL`, best to worst), `key`, `rows`, `Extra` (`Using index` = covering, `Using filesort`, `Using temporary`); `EXPLAIN ANALYZE` (8.0.18+) gives tree output with actual timings. SQL Server uses graphical plans and `SET STATISTICS IO ON`.
-
-## Explained simply
-
-Think of asking a travel agent to "get me to Rome cheaply". You do not say which flights or in what order: the agent knows a rough price list (statistics), enumerates plausible itineraries (plans), estimates each (cost), and books the cheapest. If the price list is out of date (stale statistics), the "cheapest" itinerary can actually be awful. Joins are like matching two stacks of cards. Nested loop: for each card in stack A, flip through stack B (fine if A has three cards, or B is sorted with an index). Hash join: spread the smaller stack on a table by suit, then drop each card from the other stack into the right pile. Merge join: sort both stacks and walk down them together.
 
 ## Example
 

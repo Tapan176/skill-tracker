@@ -17,6 +17,72 @@ sources:
 
 A **system design interview** gives you a vague prompt ("design Twitter", "design a URL shortener") and 35 to 45 minutes. The interviewer is not looking for one correct answer; they grade how you clarify, estimate, structure, make trade-offs and communicate. Use a fixed 4-step loop: **requirements, estimates, high-level design, deep dives**, and keep talking through your reasoning the whole time. For the underlying building blocks see [[backend/system-design]].
 
+## Explained simply
+
+### The problem, before any jargon
+
+In a coding interview you get a clear task ("reverse this list") and there is a right answer. In a system design interview you get one vague sentence, such as "design a URL shortener" or "design Twitter", and about 35 to 45 minutes. Nobody has told you how many users there are, what must be fast, or what may be slightly wrong. If you start drawing servers straight away, you are guessing, and the interviewer can see it.
+
+The interview exists because real engineering work starts the same way: someone gives a fuzzy goal, and an engineer has to turn it into a plan that fits the budget, the time and the team. So the interviewer is not checking whether your final drawing matches theirs. They are watching **how you get there**: whether you ask before building, whether your choices are backed by numbers, and whether you can explain what each choice costs.
+
+### The picture to keep in your head
+
+Think of an architect asked by a friend to "build a bridge".
+
+- A bad architect starts pouring concrete. A good one first asks: over what river, how many cars a day, trucks too, what budget? These questions are the **requirements**. Things the bridge must *do* ("carry cars from one bank to the other") are **functional requirements**. Things about *how well* it does them ("survive a flood", "open 99.99% of the year", "no queue longer than 2 minutes") are **non-functional requirements**: speed (**latency**), uptime (**availability**), correctness under concurrent use (**consistency**), and scale.
+- Next they work out the load: how many tonnes per hour must cross. This is the **estimate** step, a rough calculation done on the back of an envelope, just precise enough to decide between a footbridge and a motorway bridge.
+- Then they sketch the overall shape: two towers, cables, a deck. This is the **high-level design**: the boxes (servers, databases, caches, queues) and the arrows between them.
+- Finally they spend real time on the hardest part, such as foundations in soft riverbed. This is the **deep dive**: one or two components examined in detail, with alternatives and what happens when something fails.
+- Throughout, they say why: "a suspension bridge costs more, but it needs no pillar in the water". Every choice has a **trade-off**, something you give up to get something else.
+
+Where the analogy breaks: a real bridge is built once, but in the interview the client changes their mind on purpose ("now it must work in Asia too"). When that happens you go back to the requirements and the estimates, not just add another box.
+
+### Step by step: the first 10 minutes of "design a URL shortener"
+
+1. **Ask questions (minutes 0 to 5).** "Do users need accounts? Analytics? Custom aliases? How many new links per month?" Suppose the interviewer says: about 100 million new links a month, many more reads than writes, analytics can wait.
+2. **Write down the functional requirements.** Create a short link from a long one. Visiting the short link redirects to the long one. Out of scope for now: analytics dashboard, user accounts. Saying what you will *not* do is part of the grade.
+3. **Write down the non-functional requirements.** Redirects must be fast (p99 under 50 ms, meaning 99 out of 100 redirects finish within 50 ms). Redirects should be up 99.99% of the time. Codes must not collide. Reads to writes are about 100 to 1.
+4. **Estimate (minutes 5 to 10).** Do the arithmetic out loud:
+
+| Quantity | Calculation | Result |
+| --- | --- | --- |
+| Writes per second | 100,000,000 / (30 x 86,400 s) | about 40/s |
+| Reads per second (average) | 40 x 100 | about 4,000/s |
+| Reads per second (peak, 3x) | 4,000 x 3 | about 12,000/s |
+| Links after 5 years | 100M x 12 x 5 | 6 billion |
+| Storage at about 500 bytes each | 6B x 500 B | about 3 TB |
+| Codes with 7 letters and digits (62 symbols) | 62^7 | about 3.5 trillion, far more than 6 billion |
+
+5. **Turn numbers into decisions.** 12,000 tiny lookups per second is a job for a cache in front of a database. 3 TB over five years fits on a few machines. 7 characters is plenty. You have not drawn anything yet, but most of the design is already justified.
+6. **Then sketch (minutes 10 to 25).** List the two API calls (`POST /urls`, `GET /{code}`), the one main table (code to long URL), and a box diagram. Trace one write and one read end to end.
+7. **Then go deep (minutes 25 to 40).** For this problem the hard part is generating unique, unguessable codes and keeping the cache hit rate high. Pick one and discuss two options and their costs.
+8. **Wrap up (minutes 40 to 45).** Name the bottleneck, how you would monitor it, and what you would build next.
+
+### Why numbers come before boxes
+
+Estimates are not a ritual. They tell you how much machinery is justified. About 50 requests per second fits on one server and one database, so adding a message queue there is over-engineering. About 100,000 reads per second needs a **cache** (a fast in-memory copy of hot data) and **read replicas** (extra copies of the database that serve reads). About 10 TB of new data a year pushes you toward **sharding** (splitting data across machines). Round aggressively and say your assumptions; the interviewer cares about the order of magnitude, not the third digit.
+
+### What the interviewer writes down
+
+Interviewers usually score you on a handful of dimensions, even if the names vary by company:
+
+- **Exploring the problem**: did you ask, scope and prioritise before designing?
+- **Breadth**: do you know the standard parts (load balancer, cache, queue, database, CDN) and when each fits?
+- **Depth**: can you explain how one or two parts work inside?
+- **Trade-offs**: do your sentences sound like "X, because requirement Y, at cost Z"?
+- **Communication**: do you think out loud, check in, and follow hints?
+
+Seniority changes the bar. A junior candidate needs a working design; a senior one also covers failures, operations and how the design grows.
+
+### How you will use this
+
+- Open every practice problem with five minutes of questions and a written list of requirements, including what is out of scope.
+- Say the assumptions behind every estimate, and follow each estimate with "so this means...".
+- Start with the simplest design that meets the numbers, then add parts only when a requirement demands them.
+- When the interviewer asks "what about hot keys?" or "what if this dies?", treat it as an invitation to deep dive there, not as an attack.
+- When a new constraint arrives, revisit requirements and estimates out loud before changing the diagram.
+- In the first minute, name which familiar shape the problem resembles (read-heavy lookup, feed, chat, payments) so you reach for the right building blocks.
+
 ## Core idea
 
 ### Why the interview exists
@@ -153,12 +219,6 @@ Most interview prompts are variations on a handful of shapes. Recognising the sh
 | **Infrastructure components** | Rate limiter, distributed lock, ID generator, scheduler | Correctness under concurrency and failure | Token bucket, consensus store, leases |
 
 In the first minute say which archetype you think it is, and which requirement (read ratio, consistency, latency) will drive the design. Many real prompts blend two, for example a ride-sharing app is geospatial plus transactional.
-
-## Explained simply
-
-Imagine a friend asks you to "build a bridge". A bad engineer starts pouring concrete. A good one asks: over what river? How many cars a day? Trucks too? Budget? Only after that do they estimate how much load the bridge must carry (estimates), draw the overall shape (high-level design), and then work out the details of the trickiest part, such as the foundations in soft soil (deep dive). Along the way they say why: "a suspension bridge costs more but spans the river without a pillar in the water".
-
-A system design interview is the same conversation about software. The drawing is only the artifact; the interviewer is watching how you think.
 
 ## Example
 

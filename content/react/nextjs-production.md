@@ -5,7 +5,7 @@ parent: nextjs-app-router
 order: 40
 level: advanced
 tags: [nextjs, deployment, docker, performance]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://nextjs.org/docs/app/guides/self-hosting
   - https://nextjs.org/docs/app/api-reference/file-conventions/proxy
@@ -18,6 +18,68 @@ sources:
 ## TL;DR
 
 Production Next.js is mostly decisions about four things: where code runs (deployment target), who is allowed in (auth enforced close to the data, with `proxy.ts` as only a first filter), what ships to the browser (images, fonts, bundles, `NEXT_PUBLIC_` variables inlined at build time) and how caches behave across instances. As of December 2026 (Next.js 16) `middleware.ts` is renamed `proxy.ts` and runs on the Node.js runtime by default.
+
+## Explained simply
+
+### The problem, before any jargon
+
+On your laptop, `next dev` hides almost every hard question. There is one process, one user (you), no attackers, every page rebuilds instantly, and the "server" and the "browser" sit on the same machine. Going live changes all of that. You must decide where the code actually runs. Real users arrive, some of whom will try URLs they should not see. Images and fonts that loaded instantly on localhost now cross slow mobile networks. Settings like database passwords must reach the server without leaking into the browser. And if you run three copies of the app behind a load balancer, each copy has its own memory, so they can disagree about what is cached.
+
+Taking Next.js to production is mostly making four decisions well: **where code runs**, **who is allowed in**, **what ships to the browser**, and **how caches behave across copies**. As of December 2026 this means Next.js 16.
+
+### The picture to keep in your head
+
+Think of opening a shop.
+
+- The building you rent is the **deployment target**. **Vercel** is a unit in a managed mall: the landlord handles electricity, security cameras and expansion. A **Node.js server** (`next build` then `next start`) is a shop you run yourself. **Docker** is a shipping container you can drop in any yard (Kubernetes, Cloud Run, Fly.io); Next.js builds a slim one with `output: "standalone"`. A **static export** is a market stall that sells only pre-packed goods: plain HTML files on a CDN, with no server code at all.
+- The doorman is **`proxy.ts`** (called `middleware.ts` before Next.js 16): code that runs before a request reaches any page, and can redirect, rewrite or add headers. The doorman glances at tickets. Quick and useful, but not who guards the safe.
+- The till and the safe are the **data access layer (DAL)**: a set of server-only functions that every database read or write must go through, and that check who you are and whether this record is yours.
+- Two words for the guard's job: **authentication** proves who you are; **authorisation** decides what you may touch. Your login state is a **session**, usually remembered by a cookie.
+- The shop sign is your images and fonts. `next/image` resizes images and converts them to modern formats; `next/font` downloads fonts at build time and serves them yourself. Both stop the page from jumping around as things load.
+- Price labels are **environment variables**. Public ones, whose names start with `NEXT_PUBLIC_`, are printed onto the signs when the shop is fitted out (copied into the JavaScript at `next build`), so changing them means reprinting. Secret ones, like `DATABASE_URL`, stay in the back office: the server reads them and they never reach the browser.
+- Each branch of a chain keeping its own stockroom is the **cache** problem: with several instances, each one has its own copy unless you give them a shared store.
+
+### Step by step: one request to a protected page
+
+A user opens `/dashboard/invoices/42`. Follow the request through each layer.
+
+1. **The proxy runs first.** It checks whether a `session` cookie exists, without touching the database. No cookie: it redirects to `/login?next=/dashboard/invoices/42`. Cookie present: it lets the request through. This is an **optimistic** check: cheap, but a forged or expired cookie would pass it.
+2. **The page renders on the server.** It calls `getInvoice("42")` from the DAL.
+3. **The DAL verifies the session.** `verifySession()` reads the cookie and looks it up in the database (or checks a signed token). Expired or forged: redirect to login. Valid: it now knows `userId = 7`.
+4. **The DAL checks ownership.** It loads invoice 42 and compares `invoice.ownerId` with `7`. If invoice 42 belongs to user 9, it returns `null` and the page shows "not found". This is the authorisation step.
+5. **The page streams HTML to the browser.** Slow parts wrapped in `<Suspense>` arrive later without blocking the rest.
+
+| Visitor | Proxy (step 1) | DAL session (step 3) | Ownership (step 4) | Result |
+| --- | --- | --- | --- | --- |
+| No cookie | redirect | (not reached) | (not reached) | login page |
+| Forged cookie | passes | fails | (not reached) | login page |
+| User 9 asking for user 7's invoice | passes | passes | fails | not found |
+| User 7 | passes | passes | passes | invoice shown |
+
+The second and third rows are the important ones: the proxy let both through, and only the DAL stopped them. There is another reason proxy alone is not enough. A **Server Action** (a server function your forms call directly) is a POST to a page route, and a proxy `matcher` that skips that route also skips the action. If every data function goes through the DAL, every path is covered.
+
+### Environment variables: build time versus run time
+
+You build one Docker image and want to run it in staging and then in production. The database password is a normal server variable, so you pass a different `DATABASE_URL` to each container at run time, and it works. But if the image was built with `NEXT_PUBLIC_API_BASE=https://staging-api...`, that URL is now baked into the JavaScript files inside the image. Production would call the staging API. The fix: pass public values as build arguments and build once per environment, or keep such values server-side. And never put a secret in a `NEXT_PUBLIC_` variable, because every visitor can read it.
+
+### Several copies of the app
+
+On a single server, Next.js keeps its cache on that server's disk and memory (memory defaults to 50 MB). Run three pods and each has its own cache, so after one pod refreshes a page, the other two may keep serving the old version. Give them a shared cache handler backed by Redis or object storage. Also give every instance the same `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`, so a Server Action started on one pod can be completed on another. If you put nginx in front, turn off response buffering, or streamed pages arrive all at once instead of piece by piece.
+
+### Choosing where to run
+
+- Want the shortest path, with a preview URL for every pull request: Vercel.
+- Want predictable cost and your own infrastructure: Docker with `output: "standalone"`.
+- Content that is the same for everyone and changes only on deploy (docs, blogs): static export. You lose proxy, Server Actions, cookies-based rendering and the built-in image optimiser.
+
+### How you will use this
+
+- Before launch, check: every data read goes through a DAL that verifies the session and ownership, and proxy is only a convenience redirect.
+- Add a `matcher` to `proxy.ts` that skips `_next/static`, `_next/image` and public files.
+- Allow external image hosts in `images.remotePatterns`; mark the main above-the-fold image as priority.
+- Grep for `NEXT_PUBLIC_` and confirm none of those values is secret; add `import "server-only"` to modules that touch secrets.
+- Running more than one instance: shared cache handler, shared encryption key, and a graceful shutdown of 10 to 30 seconds.
+- Measure Core Web Vitals (LCP, INP, CLS) from real users before and after changes.
 
 ## Core idea
 
@@ -133,10 +195,6 @@ See [[nextjs-data-caching]] for the cache model itself.
 | Error pages | `error.tsx`, `global-error.tsx`, `not-found.tsx` |
 | Health checks | A Route Handler such as `app/api/health/route.ts` |
 | Background work after response | `after()` (best-effort; for guaranteed jobs use a queue) |
-
-## Explained simply
-
-Think of opening a shop. Deployment target is the building you rent: Vercel is a managed mall unit where the landlord handles utilities; Docker is a shipping container you can put in any yard; static export is a stall that can only sell pre-packed goods. Proxy is the doorman who glances at tickets, quick and useful but not who guards the safe. Real security sits at the till and the safe (the data access layer). Images and fonts are your shop sign: make them light and ready before customers arrive. Environment variables are the price labels: public ones are printed on the signs at build time, so changing them means reprinting; secrets stay in the back office.
 
 ## Example
 

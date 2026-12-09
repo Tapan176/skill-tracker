@@ -5,7 +5,7 @@ parent: null
 order: 30
 level: intermediate
 tags: [ai-coding, tools, productivity, agents]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://docs.claude.com/en/docs/claude-code/overview
   - https://docs.github.com/en/copilot
@@ -17,6 +17,68 @@ sources:
 ## TL;DR
 
 AI coding tools fall into six categories that differ in how much autonomy you hand over: inline completion, IDE chat, agentic IDEs, terminal agents, cloud or background agents, and pull request review bots. Most engineers combine two or three. Pick by task size and verifiability, not by brand. Product names, prices and models change monthly; treat every named fact here as "as of December 2026" and re-check before committing a team.
+
+## Explained simply
+
+### The problem, before any jargon
+
+"Which AI coding tool should I use?" sounds like a question about brands, but the brands keep changing: products are renamed, bought, merged into each other and repriced every few months. If you learn the tools as a list of names, your knowledge is out of date by next quarter.
+
+What does not change is the real choice underneath: **how much of the work you hand over**. Some tools only suggest the next line while you type. Others take a whole task, work on it for an hour in a remote machine and hand back finished code for you to check. The more you hand over, the faster big jobs go, but the more carefully you must describe the job up front and inspect what comes back. Once you see the tools as steps on that ladder, any new product is easy to place.
+
+### The picture to keep in your head
+
+Imagine getting help with a home renovation. Each kind of helper maps onto one category of tool.
+
+- **Inline completion** is a friend who finishes your sentences while you talk. You keep typing code; the tool shows a greyed-out guess of the next line or block (called **ghost text**), and you press Tab to accept it. It must answer in under a second, so it uses small, fast models.
+- **IDE chat** is a friend across the table you can ask questions. An **IDE** is your code editor (VS Code, JetBrains). The chat sits in a side panel, sees the file or selection you point at, and answers with code you paste in.
+- An **agentic IDE** is a carpenter working in your room while you watch. An **agent** is an AI model running in a loop: it reads files, takes an action, looks at the result and decides the next step until the goal is met. In an agentic IDE it edits many files and shows you each **diff** (the exact lines added and removed) to accept or reject.
+- A **terminal agent** is a carpenter you give the keys and a checklist. It runs as a command-line program inside your project folder, edits files, runs commands and tests itself, and works without any particular editor. It can also run unattended in scripts or CI (the automated build and test pipeline).
+- A **cloud agent** (or background agent) is a contractor who works offsite. You describe the task; it copies your code into a **sandbox** (an isolated remote machine where it cannot damage anything of yours), works for minutes or hours and returns a **pull request**, a proposed change set for you to review and merge.
+- A **review bot** is a building inspector. It reads every pull request and posts comments about likely problems, but it does not build anything.
+
+Where the analogy breaks: a human contractor carries responsibility for their work. An AI tool does not. Whatever it produces, you are the one accountable when it merges.
+
+### Step by step: one task, three helpers
+
+Task from the backlog: "Add pagination to GET /users and update the tests." (Pagination means returning results in pages, for example 20 users at a time using `limit` and `offset` parameters.)
+
+1. **With inline completion only.** You open the route file and start typing `const limit =`. The tool suggests `Number(req.query.limit) || 20`. You accept, keep writing, and accept more suggestions for the offset and the database query. Then you open the test file and do the same. You drove every step; the tool saved keystrokes. You must read every suggestion, because accepting quickly is exactly how small bugs slip in.
+2. **With a terminal agent.** In the project folder you start the agent (for example `claude` for Claude Code) and type: "Add limit/offset pagination to GET /users. Update tests. Run them." The agent searches the code, proposes a short plan, edits the route and the tests, runs the test suite, sees one failure, fixes it and shows you the final diff. You review that diff as one unit.
+3. **With a cloud agent.** You assign the ticket to the agent from your issue tracker. It sets up the project in a sandbox, makes the change, runs the tests (only if it knows your build and test commands) and opens a pull request. You review it like a stranger's code.
+
+| Helper | Who drives | What you review | Main risk |
+| --- | --- | --- | --- |
+| Inline completion | You | Each small suggestion | Accepting without reading |
+| Terminal agent | Agent, you steer | One diff after tests ran | Broad permissions on your machine |
+| Cloud agent | Agent | A finished pull request | Unverified code if tests cannot run |
+
+The task is the same. What changed is how much you specified up front and how you checked the result.
+
+### Matching the task to the helper
+
+A simple rule covers most cases:
+
+- A small edit in one file: inline completion or IDE chat. Anything heavier is slower.
+- "Explain this code" or "what does this regex match?": IDE chat.
+- A feature touching several files that you want to watch and steer: an agentic IDE or a terminal agent.
+- A clear, checkable, repetitive chore (bump a library in 30 repositories, backfill tests): cloud agents, several in parallel.
+- A first pass over every pull request: a review bot, always followed by a human reviewer.
+
+If the task is vague, none of the agents help much. Use chat to clarify the task first, then hand it over.
+
+### Why brand names come last
+
+Named products are useful examples, as of December 2026: GitHub Copilot spans completion, chat, agent mode, a cloud coding agent and code review; Cursor is an agentic IDE built on VS Code; Claude Code and OpenAI Codex CLI are terminal agents that also run in the cloud; CodeRabbit and Greptile are review bots. But most tools now offer several categories at once, so features converge. The differences that last are how well the tool understands your whole codebase, what permission and sandbox controls it has, how it bills (a flat price per seat or metered by usage), whether your employer allows it, and how easily you can leave. Writing your project instructions in a shared file such as `AGENTS.md`, which many agents read, keeps you portable.
+
+### How you will use this
+
+- When a new tool appears, place it on the ladder first: does it suggest, chat, edit with approval, run commands, or work offsite?
+- Before delegating, ask: is the task well specified, and can its result be checked automatically by tests?
+- Give agents the narrowest permissions that work, and run them on a branch or in a sandbox.
+- Treat every agent's output and every pull request from a cloud agent as untrusted until reviewed.
+- To choose between two tools, run both on the same five real tickets and compare rework, not demos.
+- Re-check any product fact or price before committing a team; this field changes monthly.
 
 ## Core idea
 
@@ -127,10 +189,6 @@ flowchart TD
 ```
 
 Selection criteria that outlast brands: model quality on your languages, how well it sees your repo, permission and sandbox controls, cost shape (flat seat versus metered tokens), team admin and audit features, whether your employer has approved it, and portability (avoid locking prompts and rules into one vendor; `AGENTS.md` is read by many agents).
-
-## Explained simply
-
-Picture hiring help for a house project. Inline completion is a friend finishing your sentences while you talk. IDE chat is a friend you can ask questions across the table. An agentic IDE is a carpenter working in your room while you watch and say yes or no. A terminal agent is a carpenter you give the keys and a checklist, who runs the tests themselves. A cloud agent is a contractor who works offsite and sends you the finished job to inspect. A review bot is an inspector who reads every job before it ships. The more you delegate, the more you must specify the job and inspect the result.
 
 ## Example
 

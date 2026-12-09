@@ -5,7 +5,7 @@ parent: null
 order: 30
 level: intermediate
 tags: [mysql, innodb, locking, replication]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://dev.mysql.com/doc/refman/8.4/en/innodb-storage-engine.html
   - https://dev.mysql.com/doc/refman/8.4/en/innodb-locking.html
@@ -17,6 +17,71 @@ sources:
 ## TL;DR
 
 **MySQL** is a widely deployed open-source relational database whose default storage engine, **InnoDB**, stores each table as a **clustered index** on the primary key, uses **redo log** for durability and **undo log** for rollback and MVCC, and defaults to **REPEATABLE READ** isolation with **next-key locks** to prevent phantoms. Replication ships the **binary log** (binlog) to replicas, tracked by **GTIDs**. Compared with PostgreSQL, MySQL is simpler to operate for OLTP but has fewer data types, features and index types.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A shop's database has to do several things at once, all the time. It must find an order instantly among millions. It must let hundreds of customers read and write simultaneously without seeing each other's half-finished changes. It must never lose a confirmed order, even if the power fails one millisecond after "payment accepted". And it must keep copies on other machines so one broken server does not take the shop down.
+
+**MySQL** is one of the most widely used databases that does this. Under the hood, the part that actually stores your data is a pluggable **storage engine**, and the default (and the one you should use) is **InnoDB**. Most of what makes MySQL behave the way it does, fast lookups by id, its locking surprises, its crash safety, comes from how InnoDB is built.
+
+### The picture to keep in your head
+
+A big printed phone book.
+
+- The entries are sorted by one key, the **primary key** (say the order id), and each entry has the full details printed right there. That book is InnoDB's **clustered index**: the table itself is a sorted tree (a B+tree) of complete rows, stored in 16 KB **pages**. Finding order 42 by id is one walk down the tree.
+- A separate card catalogue sorted by customer is a **secondary index**. Each card holds the customer id plus the primary key of the order, not the order details. So finding orders by customer means: look in the catalogue, get the primary keys, then flip to the book for each one. If the catalogue card already holds every column you asked for, you skip the flip; that is a **covering index**.
+- The pages you are currently using sit on your desk instead of on the shelf: the **buffer pool**, the RAM cache of pages (often 50 to 75 percent of a dedicated server's memory).
+- Before changing anything, you write the change in a notebook, quickly, one line after another. After a power cut you replay the notebook. That is the **redo log**.
+- Before overwriting an entry, you keep the old version in a drawer. Someone who started reading earlier can still see the book as it was, and you can put things back if you change your mind. That is the **undo log**, and letting readers see older versions instead of waiting is **MVCC** (multi-version concurrency control).
+- The shop also keeps a list of every committed change to post to its branch offices: the **binary log** (**binlog**), which **replicas** (copies on other servers) read and replay.
+
+### Step by step: one UPDATE from start to commit
+
+`UPDATE orders SET total = 50 WHERE id = 42;` where the row currently has total 45.
+
+1. InnoDB walks the clustered index to the page holding id 42. If the page is not in the buffer pool, it is read from disk first.
+2. It takes an exclusive lock on that row's index record so no other transaction can change it at the same time.
+3. It writes the old version (total 45) to the undo log, and the row now points to that undo record.
+4. It changes the row in the buffer pool page to total 50. The page is now **dirty** (newer in memory than on disk).
+5. It appends "page X, row 42, total = 50" to the redo log.
+6. On `COMMIT`, the redo log and the binlog are flushed to disk (with the safe defaults, `innodb_flush_log_at_trx_commit=1` and `sync_binlog=1`). Only then does the client hear "OK".
+7. Later, in the background, the dirty page is written to the data file. If the server crashes before that, step 5's redo entry rebuilds it on restart.
+
+Meanwhile, another transaction that began reading before step 4 still sees total 45, by following the row's pointer into the undo log. Nobody waited.
+
+### Step by step: the lock that surprises people
+
+Table `t` has primary key values 10, 20 and 30. MySQL's default isolation level is **REPEATABLE READ**: within a transaction, re-running the same query gives the same answer.
+
+1. Session A: `SELECT * FROM t WHERE id BETWEEN 15 AND 25 FOR UPDATE;` It returns row 20.
+2. To make sure a re-run of that query still returns only row 20, InnoDB must stop anyone inserting 18 or 22. So it locks row 20 **and** the gaps on each side of it. A lock on the space between index entries is a **gap lock**; a row lock plus the gap before it is a **next-key lock**.
+3. Session B: `INSERT INTO t (id) VALUES (18);` blocks, because 18 falls in the locked gap between 10 and 20.
+4. B waits until A commits, or fails with a lock-wait timeout.
+
+Under READ COMMITTED (the default in PostgreSQL), there would be no gap lock and B's insert would succeed. Gap locks are why busy MySQL systems sometimes see unexpected waits and **deadlocks** (two transactions each waiting on a lock the other holds). InnoDB detects a deadlock, rolls one transaction back with error 1213, and your code should retry.
+
+One more rule: locks attach to **index records**. An `UPDATE` whose `WHERE` column has no index scans and locks every row it passes, which is effectively the whole table.
+
+### Why the primary key choice matters so much
+
+Every secondary index card stores the primary key. A compact `BIGINT` id keeps those cards small. A 36-character random UUID string makes every secondary index bigger, and because random values land all over the sorted book, inserts keep splitting pages. Prefer auto-increment or time-ordered ids (such as UUIDv7).
+
+### Replication in plain words
+
+After commit, the change is in the binlog. Each replica copies binlog events into its own **relay log** and applies them. By default this is **asynchronous**: the primary does not wait, so a replica can be a few seconds behind, and a failover can lose the last few transactions. Each transaction gets a **GTID** (global transaction id), so a replica can say "I have applied everything up to here" instead of tracking file names and byte offsets. **Group Replication** adds majority agreement and automatic failover.
+
+As of December 2026, MySQL 8.4 is the long-term-support line and 8.0 reached end of life in April 2026.
+
+### When you will meet this
+
+- `EXPLAIN` showing "Using index" means a covering index saved the extra lookup.
+- Inserts blocking or deadlocking under load: check gap locks and missing indexes on `UPDATE` and `DELETE` conditions.
+- A slowly growing "history list length": a long-running transaction is stopping old undo versions from being cleaned up.
+- "I saved it but the page shows the old value": a read went to a lagging replica.
+- `ALTER TABLE` silently commits your open transaction; MySQL DDL is not transactional, unlike PostgreSQL.
+- Use `utf8mb4`, not the old 3-byte `utf8`, or emoji and some scripts break.
 
 ## Core idea
 
@@ -150,10 +215,6 @@ Replicas also lag and are not backups; use `mysqldump`, `mysqlpump`, Percona Xtr
 | `ON CONFLICT` | `INSERT ... ON DUPLICATE KEY UPDATE` | `INSERT ... ON CONFLICT` |
 
 Neither is universally better. Postgres wins on features, extensions and correctness defaults; MySQL on simple operational model, ecosystem (Vitess, WordPress, many SaaS), and primary-key-clustered read performance.
-
-## Explained simply
-
-Picture a phone book (InnoDB's clustered index) where entries are sorted by one key, the primary key, and the full details are printed right there on the page. Looking someone up by that key is one flip. A secondary index is a separate card catalogue sorted by, say, last name: it holds only the primary key, so you look in the catalogue and then flip to the phone book. The **undo log** is a drawer of old versions of pages so readers who started earlier still see the book as it was. The **redo log** is a notebook of every change you plan to make, written first, so if the power fails you can redo them from the notebook.
 
 ## Example
 

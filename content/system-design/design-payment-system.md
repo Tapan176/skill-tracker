@@ -5,7 +5,7 @@ parent: case-studies
 order: 100
 level: advanced
 tags: [system-design, payments, ledger, case-study]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://docs.stripe.com/api/idempotent_requests
   - https://docs.stripe.com/payments/payment-intents
@@ -17,6 +17,74 @@ sources:
 ## TL;DR
 
 A payment system moves money correctly, once, and provably. The design rests on four ideas: a **payment state machine** driven by events, an **idempotency key** on every mutating call so retries never double-charge, an immutable **double-entry ledger** as the source of truth for balances, and **reconciliation** against the PSP's (payment service provider's) settlement files to catch anything that drifted. Money is never "exactly once" at the network level; it is at-least-once delivery plus idempotent processing.
+
+## Explained simply
+
+### The problem, before any jargon
+
+An online marketplace takes a customer's card, charges 100.00, keeps a 10.00 fee and later pays the remaining 90.00 to the seller. That sounds like one database update. In reality the money is handled by an outside company, the **PSP** (payment service provider, such as Stripe or Adyen), which talks to the card networks for you. Your servers and the PSP talk over a network that can drop a reply at the worst possible moment.
+
+So the hard questions are not about speed. A million orders a day is only about 12 payments a second. They are about correctness:
+
+- The customer's request timed out. Did the charge happen or not? If you simply try again, you might charge them twice.
+- Your server charged the card and then crashed before saving that fact. Now money moved and you have no record.
+- Months later, finance asks why the books are 37.50 off. Can you prove where every cent went?
+
+A payment system is designed so that money moves **once**, and you can **prove** it.
+
+### The picture to keep in your head
+
+A small shop with a till, a notebook and numbered receipts.
+
+- Every purchase gets a numbered ticket before anything is charged. If the customer says "my phone froze, did it go through?", you look up the ticket number and give the same answer again rather than charging again. That ticket number is the **idempotency key**: a unique id per logical operation (one per checkout attempt, not one per network retry), so repeating the request has no extra effect.
+- Each ticket moves through fixed stages: created, processing, authorized, captured, refunded, and so on. You can only move forward along allowed arrows. That is the **payment state machine**.
+- The notebook records every movement of money as at least two lines: "this much left here" and "this much arrived there". The lines of each movement add up to zero, so a mistake shows up immediately. You never erase a line; you correct mistakes with a new line. That is a **double-entry ledger**, and it is the source of truth for balances.
+- At the end of each day you compare your notebook with the PSP's statement of what it actually settled. Any difference gets investigated. That is **reconciliation**.
+
+### Step by step: a checkout where the reply gets lost
+
+The customer pays 100.00 for seller 17's item; the platform fee is 10.00. Money is stored as whole cents (10000), never as floating point numbers, because floats cannot represent amounts like 0.10 exactly.
+
+1. **Card details go straight to the PSP.** The browser sends the card number to the PSP's own form fields and gets back a **token**, a stand-in reference like `pm_...`. Your servers never see the card number, which keeps you out of most of the heavy **PCI DSS** card security rules.
+2. **The app creates key K.** The checkout page generates a random UUID as the idempotency key and sends "pay order 1001, 10000 cents, token, key K" to your payment service.
+3. **Record intent first.** In one database transaction, the service inserts a `payments` row with status `PROCESSING` and key K. A unique constraint on the key means a second insert with K is rejected. The row is committed **before** anyone talks to the PSP, so a crash from here on leaves a trace.
+4. **Call the PSP with the same key K.** The PSP charges the card. Its reply "succeeded" is lost on the way back; your service sees a timeout.
+5. **A timeout is "unknown", not "failed".** The service does not create a new charge. The client retries with the same key K. Your service finds the existing row, sees it is still `PROCESSING`, and asks the PSP about key K. Because the PSP also deduplicates by key, even a repeated charge request with K returns the first result, not a second charge.
+6. **Record the result.** In one transaction: move the payment to `CAPTURED` (only if it is currently in the right earlier state), save the PSP's reference, and post the ledger entries below.
+7. **Tell other services.** In that same transaction, write a row to an **outbox** table. A separate process reads the outbox and publishes "payment captured" to the order service. If the process dies before publishing, the row is still there and is sent later.
+8. **The webhook arrives too.** The PSP also calls your **webhook** (an HTTP endpoint it notifies when things change). You check its signature, notice the payment is already `CAPTURED`, and do nothing. Duplicate and late events are normal and must be harmless.
+
+The ledger entries posted in step 6:
+
+| Account | Debit | Credit |
+| --- | --- | --- |
+| psp_clearing (money the PSP owes us) | 100.00 | |
+| merchant_payable:seller_17 (what we owe the seller) | | 90.00 |
+| platform_revenue | | 10.00 |
+
+Debits total 100.00 and credits total 100.00, so the transaction balances. Later, when the PSP pays out to your bank, another transaction moves 100.00 from `psp_clearing` to `bank`. Paying the seller debits `merchant_payable` and credits `bank`. A refund posts the reverse lines rather than deleting anything.
+
+### Why "exactly once" is built, not given
+
+No network can guarantee a message arrives exactly once. Messages can be lost, so senders retry, so receivers see duplicates. The working recipe is **at-least-once delivery** (keep retrying until confirmed) plus **idempotent processing** (a repeat has no extra effect, thanks to keys, unique constraints and state checks) plus **reconciliation** to catch anything that slipped through. Say this explicitly in an interview.
+
+### Authorize versus capture
+
+For cards, **authorization** means the customer's bank reserves the money and promises to pay. **Capture** means you actually claim it. They can be separate: a hotel or ride app authorizes an estimate and captures the final amount later. Authorizations expire, typically after about 7 days. Shops usually do both in one step.
+
+### Reconciliation in plain words
+
+Each day, download the PSP's settlement report. Match each line to your payment by PSP reference or idempotency key, and compare amount, currency, status and fees. Fix safe mismatches automatically (for example, apply a webhook you missed) and send the rest to a person, posting any correction as new ledger entries. Comparing your ledger, the PSP report and the bank deposit is the final safety net.
+
+### How to spot a broken design
+
+- A new idempotency key generated on each retry, which defeats the purpose.
+- The PSP called before the intent row is saved.
+- A timeout treated as a decline and retried as a fresh charge.
+- A `balance` column updated in place with no entries behind it.
+- Money stored as floats.
+- Webhooks accepted without signature checks, or processed slowly enough that the PSP retries them in storms.
+- No daily reconciliation, so small mismatches pile up unnoticed for months.
 
 ## Core idea
 
@@ -243,10 +311,6 @@ This three-way match (internal ledger, PSP report, bank deposit) is the final sa
 ### Step 15: Security and fraud
 
 TLS everywhere, secrets in a vault (see [[backend/api-security]]), tokenization, encryption at rest, least-privilege access to ledger tables, audit logs. Add fraud scoring (velocity limits, device and geo signals, 3-D Secure triggers) before authorization. Rate-limit checkout endpoints.
-
-## Explained simply
-
-Think of a shop till plus a notebook. Every time money changes hands you write two lines in the notebook: "money left here" and "money arrived there". If the notebook's lines do not add up to zero, you know you made an error. You never erase or overwrite a line; if you made a mistake you write a new correcting line. When a customer says "I tried to pay but my phone froze", you hold a numbered receipt (the idempotency key): trying again with the same receipt number never charges twice, the shop just says "already done, here is your result." At the end of each day you compare your notebook to the bank's statement. Any difference is investigated.
 
 ## Example
 

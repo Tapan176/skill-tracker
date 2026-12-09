@@ -5,7 +5,7 @@ parent: null
 order: 10
 level: beginner
 tags: [javascript, types, fundamentals]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Grammar_and_types
   - https://developer.mozilla.org/en-US/docs/Web/JavaScript/Data_structures
@@ -17,6 +17,87 @@ sources:
 ## TL;DR
 
 JavaScript has **seven primitive types** (string, number, bigint, boolean, undefined, null, symbol) that are immutable and compared by value, and **objects** (including arrays and functions) that are compared by reference. Use `const` by default, `let` when you must reassign, and avoid `var`. The language silently converts types (**coercion**), so prefer `===` over `==`, know the eight **falsy** values, and remember that `typeof null` is `"object"` for historical reasons.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Many languages make you say up front what kind of data a variable holds ("this is a whole number", "this is text") and refuse to run if you mix them up. JavaScript does not. You can put a number in a variable, then text, then a list, and the program still runs. When you combine two different kinds of data, JavaScript quietly converts one of them so the operation can go ahead.
+
+That freedom is why beginners hit bugs like `"5" + 2` giving `"52"` instead of `7`, a shopping cart total of `0.30000000000000004`, or changing one variable and seeing another one change "by itself". None of these are random. They all follow from three ideas: what kinds of values exist, whether a variable holds the value itself or a pointer to it, and the rules JavaScript uses when it converts between kinds.
+
+### The picture to keep in your head
+
+Think of each variable as a labelled sticky note.
+
+- A **value** is a piece of data: `42`, `"hi"`, `true`. A **variable** is the note with a name on it that holds a value. The note itself has no fixed type; whatever is written on it today decides the type. That is what **dynamically typed** means.
+- For simple values, the note carries the value itself, written in ink. These are the **primitives**: `string` (text), `number` (all numbers, whole or decimal), `bigint` (very large whole numbers), `boolean` (`true`/`false`), `undefined` ("nothing assigned yet"), `null` ("deliberately empty") and `symbol` (a unique label). Primitives are **immutable**: you never edit the ink, you write a new note.
+- For everything else (plain objects, arrays, functions, dates) the note carries a house **address**, not the house. These are **objects**. The address is called a **reference**.
+- Photocopy a note with a primitive on it and you get two independent values. Photocopy a note with an address and you get two notes pointing at the same house. Repaint the house through one note and the other note sees the new paint.
+- **Coercion** is JavaScript acting as a helpful translator: when you hand it a number and some text and ask it to combine them, it converts one to match the other instead of complaining.
+
+How you create the note matters too. `const` makes a note you cannot rewrite (but if it holds an address, the house can still be repainted). `let` makes a note you can rewrite. `var` is the older form with looser rules; avoid it in new code.
+
+### Step by step: tracing a short snippet
+
+```js
+const price = "5";        // text, perhaps read from a form field
+const qty = 2;
+console.log(price + qty); // A
+console.log(price * qty); // B
+
+const cart = { total: 0 };
+const sameCart = cart;
+sameCart.total = 10;
+console.log(cart.total);  // C
+
+console.log(0 || "none"); // D
+console.log(0 ?? "none"); // E
+```
+
+1. Line A: `+` sees a string on one side. For `+`, any string operand means "join text". So `2` becomes `"2"`, and the result is `"52"`.
+2. Line B: `*` only means multiplication. Both sides are converted to numbers: `"5"` becomes `5`, and the result is `10`.
+3. `cart` gets a new object. Its note holds an address, say "house #1".
+4. `sameCart = cart` copies the note, so `sameCart` also says "house #1". No second object exists.
+5. `sameCart.total = 10` repaints house #1. Line C prints `10`, because `cart` points to the same house.
+6. Line D: `||` returns the left side if it counts as "something", otherwise the right side. `0` counts as "nothing" (it is **falsy**), so it prints `"none"`.
+7. Line E: `??` only treats `null` and `undefined` as missing. `0` is a real value, so it prints `0`.
+
+Output: `"52"`, `10`, `10`, `"none"`, `0`.
+
+| Line | Rule applied | Result |
+| --- | --- | --- |
+| A | `+` with a string joins text | `"52"` |
+| B | `*` converts both sides to numbers | `10` |
+| C | objects are shared by reference | `10` |
+| D | `0` is falsy, `||` picks the right side | `"none"` |
+| E | `??` only replaces `null`/`undefined` | `0` |
+
+### Two kinds of "equal"
+
+Asking "are these the same?" has two operators. `===` (**strict equality**) never converts: if the types differ, the answer is `false`. `==` (**loose equality**) converts first, using a set of rules that produce surprises such as `0 == ""` being `true` while `"" == "0"` is `false`. Use `===` everywhere. The one common exception is `x == null`, a deliberate shortcut that is true for both `null` and `undefined`.
+
+For objects, `===` asks "same house?", not "do the houses look alike?". So `{ n: 1 } === { n: 1 }` is `false`: two separate objects, two addresses.
+
+### Truthy and falsy in one list
+
+In an `if`, every value is treated as true or false. Exactly eight values count as false (**falsy**): `false`, `0`, `-0`, `0n`, `""`, `null`, `undefined` and `NaN`. Everything else is **truthy**, including `"0"`, `"false"`, an empty array `[]` and an empty object `{}`. Learn this list rather than guessing.
+
+### The number type has limits
+
+There is only one everyday number type, a 64-bit decimal-point (floating-point) number. Most decimal fractions cannot be stored exactly in binary, so `0.1 + 0.2` gives `0.30000000000000004`. Whole numbers are exact only up to 9007199254740991; beyond that, use `bigint`. A failed calculation such as `Number("abc")` gives `NaN` ("not a number"), which is oddly still of type `number` and is not equal even to itself, so test it with `Number.isNaN(x)`.
+
+### Asking a value what it is
+
+`typeof x` returns a word naming the type: `"string"`, `"number"`, `"object"` and so on. Two quirks to remember: `typeof null` is `"object"` (an old bug kept for compatibility), and `typeof []` is also `"object"`. Use `x === null` and `Array.isArray(x)` instead.
+
+### How to spot it
+
+- A sum shows up as joined digits (`"52"`, `"1020"`): one value was a string, often from a form field or URL. Convert with `Number(x)` first.
+- Changing one variable changes another: both point to the same object. Make a copy (spread or `structuredClone`).
+- A valid `0` or empty string is replaced by a default: someone used `||` where `??` was meant.
+- A price looks like `0.30000000000000004`: floating-point. Store money as whole cents.
+- A check like `typeof x === "object"` crashes on `null`: test `null` explicitly first.
 
 ## Core idea
 
@@ -207,12 +288,6 @@ Primitives borrow methods through temporary **wrapper objects**: `"abc".toUpperC
 Backtick strings support interpolation and multiline text: `` `Hello ${name}` ``. **Tagged templates** (`` tag`...` ``) pass the pieces to a function (used by styled-components and SQL libraries to escape values).
 
 Semicolons are optional because of **automatic semicolon insertion (ASI)**, but a line beginning with `(`, `[` or a template literal can be glued to the previous line. Pick a formatter (Prettier) and let it decide.
-
-## Explained simply
-
-Think of a variable as a labelled sticky note. For a primitive (number, string), the note carries the actual value written on it; photocopy the note and you have two independent values. For an object, the note carries an address of a house; photocopy the note and both copies point at the same house. If someone repaints the house, both notes show a repainted house. `===` on objects asks "same house?", not "do the houses look alike?".
-
-Coercion is JavaScript trying to be helpful: you asked it to add a number and a string, so it assumes you meant text. `===` says "no helping: types must match". Falsy values are the ones that count as "nothing" in an `if`: zero, empty, missing.
 
 ## Example
 

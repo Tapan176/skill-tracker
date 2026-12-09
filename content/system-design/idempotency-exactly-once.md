@@ -5,7 +5,7 @@ parent: null
 order: 90
 level: advanced
 tags: [system-design, idempotency, reliability, distributed-systems]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://docs.stripe.com/api/idempotent_requests
   - https://datatracker.ietf.org/doc/draft-ietf-httpapi-idempotency-key-header/
@@ -18,6 +18,80 @@ sources:
 ## TL;DR
 
 In a distributed system a caller that times out cannot know whether the work happened, so it must retry, and retries create duplicates. **Idempotency** means doing an operation twice has the same effect as doing it once. True exactly-once delivery is impossible over an unreliable network, but **at-least-once delivery plus idempotent processing** gives **exactly-once effects**. Retries themselves need exponential backoff, jitter, timeouts and budgets or they cause outages.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Your app asks a payment service to charge a customer 50 dollars. The request goes out, and then the connection drops before any answer comes back. What happened? There are three possibilities: the request never arrived, it arrived and the charge went through but the reply was lost, or it is still being processed. From the app's side these look identical. All you know is "no answer".
+
+If you never try again, some customers are never charged (lost work). If you try again, some customers are charged twice (duplicates). Networks force this choice on every system that talks to another system, and no clever protocol removes it: you cannot guarantee a message is delivered exactly once over an unreliable network.
+
+The way out is to stop trying to prevent duplicates from **arriving** and instead make duplicates **harmless** when they do. That property is called **idempotency**.
+
+### The picture to keep in your head
+
+Think of a lift button and a pizza app.
+
+- You press the lift button for floor 5, nothing lights up, so you press again. The lift still goes to floor 5 once. Pressing twice has the same effect as pressing once: the operation is **idempotent**.
+- A pizza app that places a new order on every tap of "Order" is not idempotent: three anxious taps, three pizzas.
+- The fix for the pizza app is a **ticket number** created when you start the order. Every tap sends the same ticket number. The shop says "ticket 7781 is already paid, here is your receipt again". That ticket number is an **idempotency key**: a unique value the client generates once per logical operation and sends with every attempt, usually in an `Idempotency-Key` header.
+- The shop's list of ticket numbers already handled is a **dedupe table** (deduplication table): the server saves each key with the result, so a repeat returns the saved result instead of redoing the work.
+
+Three delivery promises come up constantly:
+
+- **At-most-once**: send once and never retry. Duplicates are impossible, but work can be lost.
+- **At-least-once**: retry until someone confirms. Nothing is lost, but duplicates happen.
+- **Exactly-once effect**: at-least-once delivery combined with idempotent handling, so the visible result is as if it happened once. This is what payment systems and Kafka mean when they say "exactly-once".
+
+Two related words: a **safe** operation changes nothing at all (an HTTP GET). An idempotent one may change state, but repeating it leaves the same final state (HTTP PUT and DELETE, or "set balance to 100"). "Add 10 to the balance", "send an email" and "charge a card" are not idempotent on their own.
+
+### Step by step: one charge, a lost reply, and a retry
+
+The account starts with a balance of 200. The client creates key `k-123` for "charge 50".
+
+| Step | What happens | Key row in the server's table | Balance |
+| --- | --- | --- | --- |
+| 1 | Client sends charge 50 with key `k-123` | none yet | 200 |
+| 2 | Server inserts the key with status `in_progress` and a hash (fingerprint) of the request body | `k-123, in_progress` | 200 |
+| 3 | In the same database transaction, server deducts 50 and saves the response | `k-123, completed, {"charged": 50}` | 150 |
+| 4 | The reply is lost on the way back; the client times out | unchanged | 150 |
+| 5 | Client retries with the same key `k-123` | unchanged | 150 |
+| 6 | Server's insert hits the existing key, finds `completed`, checks the body hash matches, and returns the saved response | unchanged | 150 |
+
+The customer was charged once and the client finally got its answer. Three details make this safe:
+
+1. **The key and the charge are saved in one transaction.** If they were in separate stores and the server crashed between them, the retry would find no key and charge again.
+2. **The key is inserted atomically.** If two identical retries arrive at the same moment, only one insert succeeds. The other sees `in_progress` and gets `409 Conflict` (or waits), rather than both doing the work.
+3. **A reused key with a different body is rejected.** Same key, different amount means a client bug, not a retry.
+
+Keys are kept for a retention window (Stripe documents at least 24 hours) and then expire.
+
+### Other ways to make an operation idempotent
+
+- **Say the final state, not the change.** "Set seat 12 to user 7" can be repeated safely; "pick a seat for user 7" cannot.
+- **Conditional writes.** `UPDATE ... WHERE version = 7` succeeds for only one of two duplicates.
+- **Upserts.** `INSERT ... ON CONFLICT DO NOTHING` turns a duplicate insert into a no-op.
+- **State machines.** An order may go from CREATED to PAID once; a second "paid" event finds it already PAID and is ignored.
+- **Idempotent message consumers.** Message brokers usually deliver at-least-once, because a consumer can crash after doing the work but before acknowledging. The consumer records each message ID in a `processed_messages` table in the same transaction as its work; a redelivered message hits the unique constraint and is skipped.
+
+### Retrying without causing an outage
+
+Retries are only safe for idempotent (or keyed) operations, and even then they need limits, or a struggling service gets buried under its own clients.
+
+- **Timeout first.** Without a timeout, a call can hang forever and the retry never starts.
+- **Exponential backoff.** Wait longer each time: with a 100 ms base, the waits are capped at 100, 200, 400, 800 ms, up to a maximum such as 5 seconds.
+- **Jitter.** Pick a random wait between 0 and that cap (**full jitter**), so thousands of clients that failed together do not all retry at the same instant (a **thundering herd**).
+- **Retry only retryable errors.** Timeouts, 429 and 503 yes; 400, 401 and 404 never.
+- **Retry at one layer only.** If service A calls B calls C, each with 3 attempts, a dead C receives up to 3 × 3 = 9 calls per original request.
+
+### How to spot it
+
+- An API that accepts an `Idempotency-Key` header, or a table keyed by request or message ID.
+- Code that retries a POST or a payment call: ask whether it sends the same key every time.
+- A consumer that writes its result and its "processed" marker in one transaction.
+- Retry helpers with timeouts, exponential backoff, random jitter and a maximum attempt count.
+- Anyone promising "exactly-once delivery": the accurate phrase is "at-least-once delivery with idempotent processing".
 
 ## Core idea
 
@@ -99,10 +173,6 @@ Retrying is only safe on idempotent operations (or keyed ones). Then control the
 | Exactly-once delivery | Not achievable generally | n/a | Do not promise it |
 | Effectively-once (exactly-once effect) | At-least-once + idempotent handler or transactional commit | One visible effect | Payments, orders, inventory |
 | Transactional exactly-once (within one system) | Kafka transactions, database transactions | Atomic commit or abort | Stream processing inside Kafka |
-
-## Explained simply
-
-You press the lift button, nothing lights up, so you press again. A sane lift ignores the second press because "go to floor 5" is already requested: that is idempotent. A pizza app that places a new order on every tap is not. The fix is giving each order a ticket number when you start it: pressing "pay" ten times with the same ticket number still charges you once, because the cashier says "already paid, here is your receipt again". And if the cashier is busy, you wait one second, then two, then four, with a random extra delay, so a crowd of customers does not all shout at the same instant.
 
 ## Example
 

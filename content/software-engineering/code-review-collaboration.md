@@ -5,7 +5,7 @@ parent: null
 order: 120
 level: beginner
 tags: [collaboration, code-review, documentation, agile]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://google.github.io/eng-practices/review/
   - https://adr.github.io/
@@ -18,6 +18,75 @@ sources:
 ## TL;DR
 
 Professional software is a team sport. The habits that make you easy to work with are: small focused pull requests with clear descriptions, kind and specific code review, writing down decisions (ADRs) and larger plans (design docs or RFCs) before building, giving estimates as ranges with stated assumptions, and knowing how Scrum, Kanban and XP organise the work. Interviewers test these in behavioural rounds, and managers promote people who are good at them.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Writing code alone is one skill. Writing code with ten other people, on the same codebase, for years, is a different one. Without shared habits, things go wrong in predictable ways: a 2,000-line change sits unreviewed for a week because nobody wants to read it; a bug slips in because the only person who understood that module was on holiday; someone rips out a strange-looking design choice without knowing it was there for a good reason; a manager plans a launch around "it'll take two days" and it takes three weeks.
+
+The practices in this topic exist to prevent exactly those failures. They are not bureaucracy for its own sake. They are cheap ways to catch mistakes early, spread knowledge, and keep everyone's expectations realistic. They are also what interviewers probe in behavioural rounds and what managers notice when deciding who gets promoted.
+
+### The picture to keep in your head
+
+Imagine a team writing a book together.
+
+- You do not hand your editor 80 pages and say "check this". You send one chapter at a time. In software, the chapter is a **pull request** (**PR**; GitLab calls it a **merge request**): a proposal to merge your branch of changes into the shared code, with a page for discussion.
+- Each chapter comes with a short cover note saying what it is for and what to look at. That is the **PR description**.
+- The editor reads it and leaves comments. That is **code review**: a teammate reading your change before it merges. Good editors say "this paragraph is unclear because..." instead of "this is bad".
+- Before writing a whole new part of the book, you circulate an outline so people can object while changes are cheap. That outline is a **design doc** or **RFC** (Request for Comments).
+- You keep a log of why you chose the structure you did, so the next author is not baffled. Each entry is an **ADR** (Architecture Decision Record): a short, dated note recording one significant decision, its context and its consequences.
+- When the publisher asks "when will it be done?", you give an **estimate**: a prediction, not a promise, ideally a range with assumptions.
+- The way the team organises the writing (fixed two-week chunks, or a continuous flow of chapters) is its process: **Scrum**, **Kanban** or similar, all part of the **Agile** family that favours small, frequent deliveries over one big release.
+
+### Step by step: one small PR, from push to merge
+
+Priya fixes a bug: refunds crash when an order has no payments.
+
+1. **She keeps it small.** The change is 40 lines in `refund.ts` plus a test. She does not also rename variables across the project or bump a dependency; those would go in separate PRs so the reviewer can focus.
+2. **She self-reviews.** Reading her own diff in the review page, she spots a leftover `console.log` and removes it.
+3. **She writes the description.** What and why: "Refunds threw when `order.payments` was empty. Fixes #482." How: "Return early with a clear error." Testing: "New unit test for the empty case." Risk: "None, no schema change."
+4. **Automation runs first.** The **CI** pipeline (continuous integration: scripts that run on every push) formats the code, runs the linter and the tests. Style arguments never reach a human.
+5. **Sam reviews within a day.** He checks, in rough priority order: design, correctness, security, tests, readability. He leaves:
+   - `issue: if payments has two entries, which one do we refund?` (must be answered)
+   - `nit: rename p to payment` (optional polish)
+6. **Priya answers every thread.** She explains that partial refunds always use the latest payment, adds a test proving it, and applies the rename.
+7. **Sam approves.** The change is not perfect, but it clearly improves the overall health of the code, which is the bar Google's public review guide sets.
+8. **It merges and deploys.** Total elapsed time: one working day.
+
+Compare the alternative: the same fix buried in a 1,800-line feature PR. Sam would skim, miss the edge case, and approve out of fatigue. Review quality drops sharply with size, which is why a common target is a change one person can review in under 30 minutes, often under about 400 changed lines.
+
+### How to review without making enemies
+
+- Comment on the **code, not the person**: "What happens if this list is empty?" beats "You forgot the empty case."
+- Give the reason behind each request, so the author learns something.
+- Label severity with a prefix such as `nit:`, `question:`, `suggestion:`, `issue:` or `praise:` (an idea called Conventional Comments). The author then knows what blocks the merge.
+- Approve with small nits rather than blocking. Block only for correctness, security or real design problems.
+- If a thread goes back and forth twice, talk on a call and write the outcome in the PR.
+
+### Writing things down: ADRs and design docs
+
+An ADR is one page stored in the repo, for example `docs/adr/0007-use-postgres-for-orders.md`, with a status (Proposed, Accepted, Superseded), the context, the decision and its consequences. Once accepted it is never edited; to change course you write a new ADR that replaces it. Its value shows up a year later, when someone asks "why on earth is it like this?"
+
+A design doc is longer and comes before building anything large, hard to reverse, or spanning several teams. Its most useful sections are **non-goals** (what you deliberately will not do) and **alternatives considered** (why the other options lost). Finding a flawed idea in a document costs hours; finding it in production costs weeks.
+
+### Estimating honestly
+
+Break work into pieces of one to three days, estimate each, and give the total as a range. One simple method is the **three-point estimate**: expected = (optimistic + 4 x most likely + pessimistic) / 6. For a task you think takes 3 days at best, 6 most likely and 15 at worst: (3 + 24 + 15) / 6 = 7 days. Then state your assumptions ("provider account already set up") and say early if a date is slipping. People reliably underestimate (the **planning fallacy**), so leave room for review, testing and meetings.
+
+### The process frameworks in one sentence each
+
+- **Scrum**: work in fixed **sprints** of 1 to 4 weeks with a goal, a short daily check-in, a demo and a **retrospective** (what to change next time).
+- **Kanban**: a board of columns with a **WIP limit** (a cap on work in progress) to keep work flowing; no fixed sprints.
+- **XP** (Extreme Programming): engineering habits such as pair programming, test-driven development and continuous integration, often used inside Scrum teams.
+
+### How you will use this
+
+- Opening a PR: keep it to one purpose, self-review, fill in what, why, how tested and risks.
+- Reviewing: aim to respond within a working day, prioritise correctness and security, label nits as nits.
+- Making a hard-to-reverse choice: write an ADR. Starting a multi-week or multi-team project: write a design doc first.
+- Asked "how long?": answer with a range and assumptions, never a single confident number.
+- Behavioural interviews: have one story ready about a review disagreement you resolved and one about an estimate that slipped and how you communicated it.
 
 ## Core idea
 
@@ -156,10 +225,6 @@ An **estimate** is a prediction, not a promise. Software estimates are hard beca
 | **Shape Up** | 6-week cycles with fixed time, variable scope, then a cooldown | Pitches, betting table | Product teams avoiding backlog sprawl |
 
 Key vocabulary: a **user story** ("As a shopper, I want to save my cart so that I can finish later") with **acceptance criteria**; **backlog grooming/refinement**; **definition of done** (shared checklist: code reviewed, tests passing, deployed behind a flag, docs updated); **retrospective** (what went well, what to change); **technical debt** (shortcuts that make future work slower, to be tracked and repaid deliberately).
-
-## Explained simply
-
-Imagine writing an essay in a team. You would not hand someone 80 pages and say "check this". You send a chapter at a time (small PRs), say what each chapter is for (description), and your editor leaves comments like "this paragraph is unclear because..." instead of "this is bad" (kind review). Before writing the whole book you share an outline (design doc) so people can object cheaply, and you keep a log of why you chose the structure you did (ADRs) so the next author is not baffled. Estimating is predicting how long a chapter takes: you say "two to three days if the research is easy, five if not" because you know surprises happen.
 
 ## Example
 

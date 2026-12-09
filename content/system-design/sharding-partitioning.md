@@ -5,7 +5,7 @@ parent: null
 order: 50
 level: intermediate
 tags: [system-design, sharding, partitioning, databases]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://dataintensive.net/
   - https://www.postgresql.org/docs/current/ddl-partitioning.html
@@ -18,6 +18,80 @@ sources:
 ## TL;DR
 
 **Partitioning** splits one large dataset into pieces; **sharding** is partitioning spread across multiple machines, so each node stores and serves only part of the data. This scales writes and storage beyond one machine. The decisions that matter: the **shard key** (what you split by), the **scheme** (range, hash or directory), how to handle **hot keys**, how to **reshard** without downtime, and what you lose: cheap joins, transactions and global secondary indexes across shards.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A single database server has limits: only so much disk, only so much memory, and only so many writes per second it can absorb. The first fixes are cheap: better indexes, a bigger machine, a cache, extra read-only copies. But copies only help with reads. Every write still has to land on one main server, and every byte still has to fit there. When the data or the write traffic outgrows the biggest machine you can buy, there is only one way forward: split the data so that different machines hold **different parts** of it.
+
+That split is the subject of this topic. It buys almost unlimited size and write capacity, but it is hard to undo and it breaks things that used to be free, such as joining two tables or running one transaction over any rows you like.
+
+### The picture to keep in your head
+
+Picture a library that has outgrown its one filing cabinet. You buy several cabinets and must decide which book goes where.
+
+- Each cabinet is a **shard**: one machine (or a small group of machines holding copies of each other) that stores and serves only its part of the data. The act of splitting the data into parts is **partitioning**; each part is a **partition**. When the parts sit on different machines, people call it **sharding**.
+- The rule you file by is based on one attribute of each book, the **shard key** (also **partition key**): the title, the author, a customer id. Every lookup that knows the key goes straight to one cabinet.
+- **Range partitioning** files by contiguous ranges: titles A to F in cabinet 1, G to M in cabinet 2. Browsing "all titles from B to C" is easy because they sit together. But if most new books start with "The", one cabinet is overloaded: a **hot spot**.
+- **Hash partitioning** computes a number from the key (a **hash**, a scrambled but repeatable number) and files by that number. Books spread evenly, but neighbours alphabetically end up in different cabinets, so browsing a range means opening every cabinet. Asking every shard and merging the answers is called **scatter-gather**.
+- **Directory partitioning** keeps a card index that says which cabinet holds each book (or each customer). It is flexible (you can give one huge customer its own cabinet), but the card index is one more thing that must be fast and never lost.
+- Moving books between cabinets when you add a new one is **resharding** (or **rebalancing**).
+
+Where the analogy breaks: real traffic is uneven in ways the filing rule cannot see. Even if every cabinet holds the same number of books, one book (a celebrity account, a viral product) can get more readers than all the others combined. That single overloaded key is a **hot key**.
+
+### Step by step: why "hash mod N" hurts when you add a shard
+
+Take 12 users with ids 1 to 12 and the simplest hash rule: shard = id mod number of shards ("mod" is the remainder after division).
+
+| User id | Shard with 3 shards (id mod 3) | Shard with 4 shards (id mod 4) | Moves? |
+| --- | --- | --- | --- |
+| 1 | 1 | 1 | no |
+| 2 | 2 | 2 | no |
+| 3 | 0 | 3 | yes |
+| 4 | 1 | 0 | yes |
+| 5 | 2 | 1 | yes |
+| 6 | 0 | 2 | yes |
+| 7 | 1 | 3 | yes |
+| 8 | 2 | 0 | yes |
+| 9 | 0 | 1 | yes |
+| 10 | 1 | 2 | yes |
+| 11 | 2 | 3 | yes |
+| 12 | 0 | 0 | no |
+
+1. With 3 shards, each shard holds 4 users. Good spread.
+2. You add a fourth shard. Ideally only about a quarter of users (3 of 12) should move to fill it.
+3. Recompute the rule: **9 of 12 users** now map to a different shard. Almost all data must be copied while the system is live.
+4. The common fix: split the key space into many **fixed logical partitions** first (say 1,024), computed once with `hash(key) mod 1024`, and keep a small map from partition to machine. Adding a machine means moving whole partitions and updating the map; no user's partition number ever changes. Another fix, **consistent hashing**, places keys and machines on a ring so a new machine only takes keys from its neighbours.
+
+### Choosing the shard key
+
+This is the decision you can least afford to get wrong, because changing it means rewriting all the data. A good key:
+
+1. Has many distinct values (user id), not a few (country, true/false).
+2. Spreads both data and traffic evenly.
+3. Matches the most common question, so most requests touch exactly one shard: `tenant_id` for a business app, `conversation_id` for chat, `user_id` for a social app.
+4. Keeps data that is used together on the same shard, so joins and transactions on it stay local.
+5. Never changes for a given row.
+
+Bad choices: a timestamp or auto-increment id with range partitioning (every new write lands on the last shard), `country` (a few giant shards), `is_active` (two shards).
+
+### What you give up
+
+- **Queries without the shard key** must scatter-gather. They get slower as you add shards, because you wait for the slowest one.
+- **Joins** are only cheap when both sides live on the same shard. Teams co-locate related tables by the same key, copy small reference tables to every shard, or copy needed fields into the main row.
+- **Transactions** across shards need extra protocols (such as two-phase commit) or application-level workflows. Best is to pick a key so business transactions fit in one shard.
+- **Lookups by another attribute** (find a user by email when sharded by user id) need a **secondary index**. A **local** index lives with each shard's data (cheap writes, but reads ask every shard). A **global** index is itself sharded by the indexed value (one-shard reads, but writes touch another shard and are often slightly delayed).
+- **Auto-increment ids** collide across shards, so you need globally unique ids.
+
+### When you will meet this
+
+- One database's disk, memory or write rate is near its limit after tuning, caching and read replicas.
+- Choosing a partition key in DynamoDB, Cassandra, MongoDB or Kafka: that is a shard key decision.
+- A dashboard shows one partition far busier than the rest: a hot key or a bad key.
+- A "simple" query suddenly fans out to every node and its latency grows with node count.
+- A design interview asks "how would you scale writes?" or "what if one user has 100 million followers?".
+- Inside one PostgreSQL server, declarative partitioning splits a table by month so old months can be dropped cheaply; same idea, one machine.
 
 ## Core idea
 
@@ -164,10 +238,6 @@ Partitioning within a single node is a related, lighter tool: PostgreSQL declara
 ### Managed and middleware solutions
 
 Rather than building shard routing yourself, consider: **Vitess** (MySQL sharding layer, behind YouTube-scale and others), **Citus** (distributed PostgreSQL), **MongoDB sharded clusters**, **Cassandra/ScyllaDB**, **DynamoDB**, **CockroachDB, TiDB, Spanner and YugabyteDB** (distributed SQL with automatic range sharding; see [[databases/newsql-distributed-sql]]). Application-level sharding (a router library plus many databases) gives control but you own migrations, resharding, cross-shard queries and backups.
-
-## Explained simply
-
-A library with one filing cabinet runs out of room and the librarian is overworked. You buy more cabinets. How do you decide which book goes in which cabinet? By first letter of the title (range): easy to browse A to C, but "The" and "A" starts overload some cabinets. By a number computed from the title (hash): even spread, but browsing alphabetically now means checking every cabinet. By a card index telling you the cabinet for each book (directory): flexible, but you must maintain the index. If every question is "all books by this author" you should have filed by author. That choice, your shard key, is the one you cannot easily redo.
 
 ## Example
 

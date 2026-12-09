@@ -5,7 +5,7 @@ parent: null
 order: 30
 level: intermediate
 tags: [javascript, this, functions, arrow-functions]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/this
   - https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Functions/Arrow_functions
@@ -17,6 +17,93 @@ sources:
 ## TL;DR
 
 In a regular function, **`this`** is not decided by where the function is written but by **how it is called**: as a method (`obj.fn()`), plain (`fn()`), with `new`, or explicitly with `call`/`apply`/`bind`. **Arrow functions** have no `this` of their own; they use the `this` of the enclosing scope. Most `this` bugs come from detaching a method from its object (passing `obj.method` as a callback), and are fixed with an arrow function or `bind`.
+
+## Explained simply
+
+### The problem, before any jargon
+
+You write a method on an object, call it, and it works. Then you pass that same method to `setTimeout` or to a click handler, and suddenly it crashes with "Cannot read properties of undefined", or prints `Hi undefined`. Nothing about the function changed. What changed is the way it was called.
+
+That is the whole secret of `this` in JavaScript. In most languages, a method always knows which object it belongs to. In JavaScript, a regular function does not belong to any object. The value of **`this`** inside it is handed over fresh on every call, and it depends only on **how** the call is written, not on where the function was defined. Once you learn to read the call, `this` stops being mysterious.
+
+### The picture to keep in your head
+
+Think of `this` as a **name tag** that the caller hands to a function at the moment of calling: "for this call, you are working for Ada".
+
+- The place where a function is invoked, and the exact form of that invocation, is the **call-site**. That is where the tag is handed over.
+- `user.greet()`: the object to the left of the dot hands over its own tag. This is **implicit binding**, and `this` is `user`.
+- `greet()` with nothing before it: nobody hands over a tag. This is **default binding**. In **strict mode** (which modules and classes always use) `this` is `undefined`; in old non-strict "sloppy" scripts it falls back to the global object.
+- `greet.call(ada)`: you hand over a tag explicitly. `call` and `apply` both run the function now with the tag you give; `call` takes extra arguments one by one, `apply` takes them as one array. `bind` does not run anything: it returns a new function with the tag permanently stapled on. This is **explicit binding**.
+- `new Greeter()`: JavaScript creates a brand-new empty object and hands that over as the tag. This is **`new` binding**.
+- An **arrow function** (`() => ...`) never accepts a tag. It uses whatever tag was in effect where it was written, like someone who always uses the name tag of the room they were created in. This is called **lexical `this`**.
+
+When several rules could apply, the order of priority is: `new`, then explicit (`call`/`apply`/`bind`), then implicit (`obj.`), then default. Arrows sit outside the list entirely.
+
+### Step by step: losing and fixing `this`
+
+```js
+"use strict";
+const user = {
+  name: "Ada",
+  greet() { return `Hi ${this.name}`; },
+};
+
+console.log(user.greet());          // line A
+const g = user.greet;
+try { g(); } catch (e) { console.log(e.constructor.name); } // line B
+const bound = user.greet.bind(user);
+console.log(bound());               // line C
+console.log(user.greet.call({ name: "Lin" })); // line D
+const later = () => user.greet();
+console.log(later());               // line E
+```
+
+Walk through each call-site:
+
+| Line | Call-site | Rule | `this` | Output |
+| --- | --- | --- | --- | --- |
+| A | `user.greet()` | Implicit | `user` | `Hi Ada` |
+| B | `g()` | Default, strict | `undefined` | `TypeError` (reading `name` of `undefined`) |
+| C | `bound()` | Explicit via `bind` | `user` | `Hi Ada` |
+| D | `user.greet.call({...})` | Explicit via `call` | `{ name: "Lin" }` | `Hi Lin` |
+| E | `later()` runs `user.greet()` | Implicit inside the arrow | `user` | `Hi Ada` |
+
+Key observations:
+
+1. Line B is the classic bug. `const g = user.greet` copies the function only. The object is not part of the copy, so the call-site `g()` has nothing before the dot.
+2. `setTimeout(user.greet, 0)` and `[1].forEach(user.greet)` are the same bug in disguise: the timer or array method later calls the function plainly.
+3. Line D shows that `call` overrides the object in front of the dot for that call only.
+4. Line E is the most common fix in modern code: wrap the call in an arrow so the dot is still there when it finally runs.
+
+### Why arrow functions behave differently
+
+An arrow function has no `this` of its own, so inside a method it sees the method's `this`. That makes arrows ideal for callbacks:
+
+```js
+class Timer {
+  seconds = 0;
+  start() { setInterval(() => { this.seconds++; }, 1000); }
+}
+```
+
+The arrow was written inside `start`, where `this` is the timer, so it keeps using the timer. A regular `function` in the same place would get default binding and fail.
+
+The flip side: never use an arrow as an object method that needs the object. In `const o = { n: 1, f: () => this.n }`, the arrow was written at the top of the module, where `this` is `undefined`, so `o.f()` does not see `o`. Arrows also cannot be used with `new`, have no `arguments` object (use rest parameters such as `...args`), and ignore attempts to change `this` with `call`, `apply` or `bind`.
+
+### The details of bind worth knowing
+
+- Binding is permanent. `fn.bind(a).bind(b)` still uses `a`.
+- `bind` can also pre-fill leading arguments (**partial application**): `intro.bind(p, "Hi")` gives a function where the first argument is always `"Hi"`.
+- Each `bind` call returns a new function. So `removeEventListener("click", obj.m.bind(obj))` removes nothing, because it is a different function from the one you added. Keep the bound reference in a variable.
+- **Method borrowing** uses explicit binding on purpose: `Array.prototype.map.call(arrayLike, fn)` runs an array method on something that only looks like an array.
+
+### How to spot it
+
+- An error like "Cannot read properties of undefined" inside a method that worked when called directly: the method was detached and called plainly.
+- A method passed as `setTimeout(obj.m)`, `arr.map(obj.m)`, `addEventListener("click", this.handle)` or a React `onClick={this.handle}` without `bind` or an arrow.
+- An arrow function used as an object method or prototype method that reads `this`.
+- Old code with `var self = this;` before a nested function: the pre-arrow workaround.
+- In interviews, answer any `this` puzzle with the same routine: is it an arrow? Use the enclosing `this`. Otherwise read the call-site: `new`, then `call`/`apply`/`bind`, then the object before the dot, then default.
 
 ## Core idea
 
@@ -189,12 +276,6 @@ Parameters: **default values** (`(a, b = 2) =>`), **rest parameters** (`(...args
 | DOM event handler (regular function) | The element the listener is on (`event.currentTarget`) |
 | Inside a callback passed to `forEach` etc. | `undefined`/global unless you pass the optional `thisArg` |
 | `setTimeout(fn)` regular function | `window` in browsers (sloppy), a `Timeout` object in Node |
-
-## Explained simply
-
-Think of `this` as the name tag the caller hands to a function when calling it: "for this call, you are working for **Ada**". With `user.greet()` the caller wears the tag "user". If you cut the function loose (`const g = user.greet; g()`), nobody hands it a tag, so it has none.
-
-`call` and `apply` say "run this function now, and here is the name tag". `bind` makes a new copy of the function permanently stapled to one name tag. An arrow function never asks for a name tag; it just reads the tag of whoever created it, like a person using the name tag of the room they were born in.
 
 ## Example
 

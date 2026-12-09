@@ -5,7 +5,7 @@ parent: null
 order: 110
 level: intermediate
 tags: [react, redux, zustand, state-management]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://redux-toolkit.js.org/introduction/getting-started
   - https://redux-toolkit.js.org/rtk-query/overview
@@ -18,6 +18,97 @@ sources:
 ## TL;DR
 
 Start with `useState`, `useReducer`, lifting state up and Context. Reach for a store only when many distant components share frequently changing state or you need devtools, middleware or persistence. Redux Toolkit (RTK 2.x) is the standard structured option, Zustand is a tiny hook-based store, Jotai uses atoms for fine-grained updates. Server data belongs in a cache (RTK Query, TanStack Query), not in a general store.
+
+## Explained simply
+
+### The problem, before any jargon
+
+In React, **state** is data that, when it changes, should update what is on screen. The simplest tool, `useState`, keeps state inside one component. That covers a text box or an open/closed menu. Trouble starts when two components far apart in the page need the same data. A shopping cart is the classic case: the "Add to cart" button lives deep inside a product card, while the cart badge showing "3 items" lives in the header.
+
+The built-in fixes are:
+
+- **Lifting state up**: move the data to the nearest component that contains both, and pass it down as **props** (arguments to child components). Fine for neighbours, painful when the data must pass through ten layers that do not care about it.
+- **Context**: React's way to make a value available to any component below a **provider** without passing it by hand. Good for things that rarely change, such as the theme or the logged-in user.
+
+Context has one weakness: when its value changes, **every** component that reads it re-renders (React calls it again to recompute its output), even if that component only cared about a part that did not change. For a cart or other fast-changing data read by many components, that wastes work. A **state library** (a "store") fixes this, and adds tools like debugging timelines and saving to local storage.
+
+### The picture to keep in your head
+
+Picture a school.
+
+- Each student's **own notebook** is local state (`useState`): nobody else needs it.
+- A **noticeboard in one classroom** is lifted state: everyone in that room sees it, nobody outside does.
+- The **school loudspeaker** is Context: perfect for rare announcements, but every time anyone speaks, every classroom stops and listens, even if the message was not for them.
+- A **school office with labelled pigeonholes** is a **store**: one shared place holding the data, outside any single component. Each class subscribes to its own pigeonhole using a **selector** (a small function that picks the part of the data a component needs, such as `s => s.count`). When something changes, the office only notifies classes whose pigeonhole contents actually changed.
+
+The three popular offices differ in style:
+
+- **Redux Toolkit**: strict paperwork. You change data only by sending an **action** (a message like "item added"), and a **reducer** (a function from old state plus action to new state) applies it. This leaves a full audit trail you can replay in the debugger.
+- **Zustand**: the same office with a simple suggestion box. You call a function that updates the store directly; little ceremony, no provider needed.
+- **Jotai**: every fact gets its own tiny pigeonhole, an **atom**, and some pigeonholes are computed from others (a "total" atom built from "price" and "quantity").
+
+### Step by step: one click on "Add to cart"
+
+Take a page with five components: `Header` shows the cart count, `UserMenu` shows the user's name, `ProductCard` has the button, `CartDrawer` lists the items, and `Footer` shows the current language. Suppose the app first put everything into one Context value: `{ user, language, cartItems }`. The user clicks "Add to cart" once.
+
+**With one big Context:**
+
+1. The click replaces `cartItems`, which creates a new Context value object.
+2. React sees the value changed and re-renders every component that reads this Context: `Header`, `UserMenu`, `ProductCard`, `CartDrawer` and `Footer`.
+3. Only `Header` and `CartDrawer` show anything different. Three of five re-renders were wasted.
+
+**With a Zustand store and selectors:**
+
+```ts
+const useCart = create<{ items: Record<string, number>; add: (id: string) => void }>()(
+  (set) => ({
+    items: {},
+    add: (id) => set((s) => ({ items: { ...s.items, [id]: (s.items[id] ?? 0) + 1 } })),
+  })
+);
+// Header:      const count = useCart((s) => Object.values(s.items).reduce((a, b) => a + b, 0));
+// ProductCard: const add = useCart((s) => s.add);
+```
+
+1. The click calls `add("shoe-7")`. The store's `items` goes from `{}` to `{ "shoe-7": 1 }`.
+2. The store runs each subscriber's selector on the new state and compares with the old result.
+3. `Header`'s selector returned 0 before and returns 1 now: changed, so `Header` re-renders and shows 1.
+4. `ProductCard`'s selector returns the same `add` function as before: unchanged, no re-render.
+5. `CartDrawer` (selecting `items`) re-renders. `UserMenu` and `Footer` do not read the cart store at all, so nothing happens to them.
+
+| Component | One big Context | Store with selectors |
+| --- | --- | --- |
+| Header | re-renders | re-renders |
+| CartDrawer | re-renders | re-renders |
+| ProductCard | re-renders | skipped |
+| UserMenu | re-renders | skipped |
+| Footer | re-renders | skipped |
+
+With five components this hardly matters. With hundreds of list rows reading a value that changes many times a second, it is the difference between smooth and sluggish.
+
+### The catch with selectors
+
+The store decides "changed or not" by comparing the old and new result by reference (is it the same object?). A selector like `s => ({ a: s.a })` builds a brand-new object every time, so it always looks changed and re-renders on every update; in Zustand 5 it can even loop forever. The fixes are `useShallow` in Zustand or `createSelector` (a memoizing helper) in Redux Toolkit.
+
+### Most "global state" is really server data
+
+A large share of what people put in Redux is data fetched from an API: users, orders, products. That data has its own problems (loading flags, caching, refetching when stale), so it belongs in a server-data cache such as **TanStack Query** or **RTK Query**, not a general store. Other kinds have natural homes too: filters and page numbers go in the URL so links are shareable; form fields go in a form library; multi-step flows like checkout fit a state machine (XState). Once those are moved out, what is left is usually small.
+
+### How to decide
+
+- Fetched from a server? Use TanStack Query or RTK Query.
+- Should survive a page reload or be shareable as a link? Put it in the URL.
+- Used by one component, or a parent and child? Use `useState` or lift it up.
+- Shared widely but changes rarely (theme, locale, current user)? Context is fine.
+- Shared widely and changes often? Use Zustand, Jotai or Redux Toolkit. Redux Toolkit suits big teams that want strict conventions and time-travel debugging; Zustand and Jotai suit smaller teams that want less code.
+
+### When you will meet this
+
+- A React DevTools profiler showing many components re-rendering on every keystroke: often one big Context.
+- A codebase with `createSlice`, `configureStore` and `useSelector`: modern Redux Toolkit.
+- A file with `create(...)` from `zustand` and no provider in sight.
+- Code review comments like "this belongs in TanStack Query, not the store" or "select narrowly".
+- Server-rendered apps where one store defined at module level leaks data between users; those need a store per request.
 
 ## Core idea
 
@@ -220,10 +311,6 @@ flowchart TD
   Q4 -->|"no"| CTX["Context"]
   Q4 -->|"yes"| STORE["Zustand, Jotai or Redux Toolkit"]
 ```
-
-## Explained simply
-
-Picture a school. Each student's notebook is local state: nobody else needs it. A class noticeboard is lifted state: everyone in that room sees it. The school's loudspeaker is Context: great for announcements that rarely change, but it wakes every classroom whenever anyone speaks. A store is a school office with labeled pigeonholes (selectors): each class only checks its own pigeonhole, and the office only notifies classes whose pigeonhole changed. Redux is an office with strict paperwork (actions and reducers) that leaves a complete audit trail. Zustand is the same office with a simple suggestion box. Jotai gives every fact its own tiny pigeonhole and lets you combine them.
 
 ## Example
 

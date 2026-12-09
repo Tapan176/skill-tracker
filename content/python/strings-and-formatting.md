@@ -5,7 +5,7 @@ parent: python-basics
 order: 40
 level: beginner
 tags: [python]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://docs.python.org/3/library/stdtypes.html#text-sequence-type-str
   - https://docs.python.org/3/library/string.html#formatspec
@@ -18,6 +18,85 @@ sources:
 ## TL;DR
 
 A Python `str` is an **immutable** sequence of Unicode characters: you can index and slice it, but every "change" creates a new string. String **methods** (`split`, `join`, `strip`, `replace`, `startswith`...) handle most text work. **f-strings** (`f"{name}: {total:.2f}"`) are the modern way to build text from values. Text (`str`) and raw data (`bytes`) are different types; you convert with `.encode()` and `.decode()`, and you should almost always use UTF-8.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Almost every program reads text and writes text: a line from a CSV file, a name typed into a form, a log message, a price shown with two decimals. Text arrives messy (extra spaces, inconsistent capitals, commas in the wrong place) and has to leave tidy (aligned columns, thousands separators, a fixed number of decimals).
+
+Three things confuse beginners. First, "changing" a string never changes it; you always get a new one back, and forgetting to keep that new one is a classic silent bug. Second, building nicely formatted output used to mean awkward string gluing, until **f-strings** arrived. Third, text inside your program and text inside a file or network message are stored differently, and mixing them up produces garbled characters like `cafÃ©`.
+
+### The picture to keep in your head
+
+Think of a label printer.
+
+- A **string** (`str`) is a printed label: a row of characters in a fixed order. You can read any character by its position, counted from 0, which is **indexing** (`s[0]`), or read a stretch of it, which is **slicing** (`s[2:5]`, from position 2 up to but not including 5). Negative positions count from the end: `s[-1]` is the last character.
+- You cannot rub out one letter on a printed label. Strings are **immutable**: `s[0] = "H"` is an error. Every tidy-up operation, such as `strip()` or `upper()`, prints a **new** label and hands it to you. The old label is unchanged. If you do not keep the new one (`s = s.strip()`), the work is thrown away.
+- The printer's built-in buttons are **methods**: `strip` (trim spaces at both ends), `split` (cut one label into a list of pieces at a separator), `join` (glue a list of pieces into one label with a separator), `replace`, `lower`, `startswith`, and so on.
+- An **f-string** is a print template with blanks: `f"Total: {total:.2f}"`. Whatever is inside the braces is worked out when the line runs and printed into the blank. The part after the colon is a **format spec**: printing instructions such as "two decimals" (`.2f`), "add thousands commas" (`,`), or "right-align in 9 spaces" (`>9`).
+
+Where the analogy stops: labels have to be stored and shipped somehow. Inside Python, a `str` is a sequence of **code points**, the numbers that the **Unicode** standard assigns to every character (é is 233). On disk or over the network, text must become **bytes**, raw numbers from 0 to 255. The rule for turning one into the other is an **encoding**, and **UTF-8** is the one almost everyone uses. `.encode("utf-8")` turns a `str` into `bytes`; `.decode("utf-8")` turns `bytes` back into a `str`.
+
+### Step by step: tidying one line of a CSV file
+
+A file line arrives as `" widget , 3 , 9.5\n"`: a leading space, spaces around commas, a newline at the end. We want an aligned receipt line.
+
+```python
+line = " widget , 3 , 9.5\n"
+parts = line.strip().split(",")
+name, qty, price = [p.strip() for p in parts]
+name = name.title()
+total = int(qty) * float(price)
+print(f"{name:<10}|{int(qty):>4}|{total:>9,.2f}|")
+```
+
+| Step | Expression | Result |
+| --- | --- | --- |
+| 1 | `line.strip()` | `'widget , 3 , 9.5'` (outer spaces and newline gone) |
+| 2 | `.split(",")` | `['widget ', ' 3 ', ' 9.5']` (three pieces, still padded) |
+| 3 | `p.strip()` on each piece | `'widget'`, `'3'`, `'9.5'` |
+| 4 | `name.title()` | `'Widget'` (a new string, saved back into `name`) |
+| 5 | `int('3') * float('9.5')` | `28.5` (text must be converted before maths) |
+| 6 | `{name:<10}` | `'Widget    '` (left-aligned in 10 characters) |
+| 7 | `{int(qty):>4}` | `'   3'` (right-aligned in 4) |
+| 8 | `{total:>9,.2f}` | `'    28.50'` (2 decimals, commas if needed, right-aligned in 9) |
+
+Printed output:
+
+```text
+Widget    |   3|    28.50|
+```
+
+Notice step 5. `"3" * 2` would give `"33"` (repeating text), not 6. Values read from files are always strings until you convert them.
+
+### The format spec, piece by piece
+
+The part after the colon follows a fixed order: fill character, alignment, sign, width, grouping, precision, type. You rarely need all of them. The common ones:
+
+- `.2f`: fixed point with 2 decimals. `3.14159` prints as `3.14`.
+- `,`: thousands separator. Combined, `f"{1234567.891:,.2f}"` prints `1,234,567.89`.
+- `.1%`: multiply by 100 and add `%`. `0.256` prints as `25.6%`.
+- `<10`, `>10`, `^10`: left, right or centre in 10 characters.
+- `05d`: pad a whole number with zeros to width 5. `42` prints as `00042`.
+
+Two extras worth knowing: `!r` shows the value with quotes (handy in logs to spot stray spaces), and `f"{x=}"` prints both the name and the value, like `x=42`, for quick debugging.
+
+### Why text and bytes must not be mixed
+
+The string `"café"` is 4 code points. Encoded as UTF-8 it becomes 5 bytes, because é needs 2 bytes: `b'caf\xc3\xa9'`. If someone decodes those bytes with the wrong encoding (Latin-1), each of é's two bytes is read as a separate character and you get `cafÃ©`. That garbling is called **mojibake**.
+
+The safe habit is a sandwich: decode bytes into `str` as soon as they enter your program, work only with `str` inside, and encode back to bytes only when writing out. Always name the encoding when opening files: `open(path, encoding="utf-8")`.
+
+One more Unicode surprise: some characters can be written in two ways that look identical. "é" can be one code point, or "e" followed by a separate accent mark. They compare as unequal until you **normalise** them with `unicodedata.normalize("NFC", s)`.
+
+### How you will use this
+
+- Cleaning input: `strip`, `split`, `lower` or `casefold`, then convert numbers with `int()` or `float()`.
+- Building output: one f-string per line, with format specs for money, percentages and aligned columns.
+- Building long text in a loop: collect pieces in a list and call `"".join(pieces)` once, instead of repeated `+=`.
+- Reading files and web responses: name the encoding, and decode at the edge.
+- Spotting bugs: a method call whose result was not saved; `"3" + "4"` giving `"34"`; characters like `Ã©` in output, which point to a wrong encoding.
 
 ## Core idea
 
@@ -104,14 +183,6 @@ flowchart LR
 ```
 
 Decoding with the wrong encoding produces **mojibake** (garbled text) or a `UnicodeDecodeError`. The rule: **decode bytes to str as early as possible, work with str, encode back to bytes as late as possible**, and name the encoding explicitly (`open(path, encoding="utf-8")`), because the default used to depend on the operating system. (Python 3.15 is planned to make UTF-8 the default for `open()` everywhere; until you are sure of your version, pass it explicitly.)
-
-## Explained simply
-
-A string is a word written on a strip of paper and laminated. You can read any letter, cut out a section (slice) to make a new strip, or glue strips together, but you cannot erase a letter on the original.
-
-f-strings are fill-in-the-blank forms: `f"Dear {name}, you owe {amount:.2f}"` has blanks, and the bit after the colon is a formatting instruction ("two decimal places", "right-align in 10 spaces").
-
-Unicode and bytes: imagine every character in the world has a catalogue number (code point). To ship text, you pack catalogue numbers into a box of bytes using a packing method (encoding). If the receiver unpacks with a different method, the items come out wrong. UTF-8 is the packing method almost everyone agreed on.
 
 ## Example
 

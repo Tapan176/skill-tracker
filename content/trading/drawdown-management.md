@@ -5,7 +5,7 @@ parent: risk-management
 order: 50
 level: intermediate
 tags: [trading, risk-management, drawdown, python]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.investor.gov/introduction-investing/investing-basics/glossary/maximum-drawdown
   - https://en.wikipedia.org/wiki/Drawdown_(economics)
@@ -16,6 +16,79 @@ sources:
 ## TL;DR
 
 A **drawdown** is how far your account is below its previous peak. Every strategy has them; the questions are how deep, how long, and what you do while in one. Plan for drawdowns *before* they happen: know the losing streaks and depths your risk level implies (they are bigger than most people guess), set **circuit breakers** such as a daily loss limit and a rule that cuts your size after a set drawdown, and decide in advance at what depth you stop and review. Cutting size protects capital but slows recovery, so the rules must be written down, not improvised mid-slump.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Every trading strategy, even a profitable one, goes through stretches where the account shrinks for weeks or months. That is not a sign something is broken; it is how a game of probabilities feels from the inside. The danger is what people do during those stretches. They double their size to "win it back", abandon a sound method right before it recovers, or keep trading a method that really has stopped working because they cannot tell the difference.
+
+Drawdown management is deciding, while you are calm, three things: how bad a normal bad patch can get, what you will do at each level of pain, and at what point you stop and ask whether the strategy is broken. Then you follow those written rules instead of deciding in the moment.
+
+### The picture to keep in your head
+
+Think of a mountain hike measured by an altimeter.
+
+- The highest altitude you have reached so far is your **high-water mark** (or **peak**). In trading it is the highest your account balance (**equity**) has ever been.
+- Any time you are below that highest point, you are in a **drawdown**: how far below the peak you are, as a percentage. It is zero when you stand on a new high and negative below it. Formula: equity divided by peak, minus 1.
+- The lowest point of one descent is its **depth** (for example −15%). The time from leaving the peak until you finally climb above it again is the **duration**, also called time **underwater**.
+- A run of consecutive losing trades is a **losing streak**. It is related but not the same thing: a few small wins in between can break a streak while the drawdown keeps getting deeper.
+- Experienced mountaineers set **turnaround rules** at base camp: "if we are not at the ridge by 1 p.m., we go down, no matter how close the summit looks". Traders do the same with **circuit breakers**: pre-set rules that shrink or stop trading when losses reach a set level. A **daily loss limit** ("stop for the day after −2%") is the shortest of these.
+
+The analogy breaks in one useful way: on a mountain, going down 50% of your height means climbing back 50%. In money, a 50% loss needs a 100% gain to get back, because you are growing a smaller base. That asymmetry is why depth matters so much.
+
+### Step by step: nine trades on a ₹10,00,000 account
+
+The trader risks 1% of current equity per trade. A loss costs that 1%; a win earns 1.5 times the risk (a **1.5R** win, where R means "the amount risked").
+
+| Trade | Result | Risk (₹) | Equity after (₹) | Peak (₹) | Drawdown |
+| --- | --- | --- | --- | --- | --- |
+| 1 | Win | 10,000 | 10,15,000 | 10,15,000 | 0.0% |
+| 2 | Loss | 10,150 | 10,04,850 | 10,15,000 | −1.0% |
+| 3 | Loss | 10,048 | 9,94,802 | 10,15,000 | −2.0% |
+| 4 | Loss | 9,948 | 9,84,853 | 10,15,000 | −3.0% |
+| 5 | Loss | 9,849 | 9,75,005 | 10,15,000 | −3.9% |
+| 6 | Loss | 9,750 | 9,65,255 | 10,15,000 | −4.9% |
+| 7 | Loss | 9,653 | 9,55,602 | 10,15,000 | −5.9% |
+| 8 | Win | 9,556 | 9,69,936 | 10,15,000 | −4.4% |
+| 9 | Win | 9,699 | 9,84,485 | 10,15,000 | −3.0% |
+
+To reproduce a row: risk = 1% of the previous equity; subtract it for a loss or add 1.5 times it for a win; the peak only changes when equity makes a new high; drawdown = equity ÷ peak − 1.
+
+What to notice:
+
+1. After trade 1, the peak moves up to ₹10,15,000. Every later drawdown is measured from there, not from the starting ₹10,00,000.
+2. Six losses in a row cost about 5.9%. Each loss is slightly smaller than the last because 1% of a shrinking account is a smaller amount. That built-in shrinking is called **fixed fractional** sizing.
+3. Two wins later the account is still 3% underwater. Drawdowns end slowly.
+
+### Bad patches are bigger than you expect
+
+People badly underestimate how long losing streaks get. For a strategy that loses 55% of its trades, the chance of seeing at least 8 losses in a row somewhere in 200 trades is about 53%, a coin flip. At 1% risk, 8 straight losses cost about 7.7%. Simulations of a modest winning strategy (45% win rate, 1.5R winners) over a year of 250 trades show a typical worst drawdown of about 12.7% at 1% risk, with a 1-in-10 chance of about 20%. Double the risk and the drawdowns roughly double too.
+
+So a backtest's single worst drawdown is just one roll of the dice. Plan for worse when trading live.
+
+### Why cutting size is a trade-off
+
+A **drawdown ladder** says: at −10% from the peak, halve your risk; at −15%, halve it again; at −20%, stop live trading and review. Smaller bets mean each further loss hurts less, which buys time to work out what is going on. The cost is that recovery also slows down: with smaller bets, wins add less. For the example strategy, climbing out of a 10% hole at 1% risk takes about 90 trades on average, and nearly twice as long at 0.5% risk.
+
+Two details make a ladder work. Return to full size at a *better* level than the one that triggered the cut (cut at −10%, restore at −5%), so you do not flip back and forth around one line. And decide the levels before you need them.
+
+### Is it bad luck, or is the edge gone?
+
+Ask these in order:
+
+- Is the current depth within the range your simulations or record say is normal (say, the 90th to 95th percentile)?
+- Are you actually following your rules? Losses from rule-breaking are a discipline problem, not a strategy problem.
+- Has the market itself changed (volatility, regulations, contract sizes)?
+
+If the depth passes the level you wrote down as "this should almost never happen", treat the edge as possibly gone and stop.
+
+### How you will use this
+
+- Compute your high-water mark and current drawdown after every trading day or week.
+- Write a daily loss limit, a weekly limit and a drawdown ladder into your trading plan, with exact numbers.
+- Before going live, simulate your win rate and payoff to see what a bad year looks like, and ask honestly whether you could sit through it.
+- When a slump hits, reach for the written plan, not your feelings about the last three trades.
 
 ## Core idea
 
@@ -145,12 +218,6 @@ The hardest question in a drawdown. Compare live results to what the backtest or
 - Has the market changed (volatility regime, rule changes such as SEBI's 2024 index derivative changes, lot size revisions)?
 
 If depth goes beyond your pre-set "this should almost never happen" level, assume the edge may be gone and stop.
-
-## Explained simply
-
-Think of a long road trip in a car with a fuel gauge. A drawdown is the fuel you have burned since the last fill-up. You know roughly how much a normal stretch of road uses, so a half-empty tank on a long highway is not a crisis. But you also set rules in advance: at one-quarter you slow down to save fuel (cut size), and at the reserve light you pull over and check whether there is a leak (stop and review). If you wait until the tank is empty to decide, you are stuck on the roadside.
-
-The daily loss limit is the rule "if I've had two near-misses today, I park and rest". The road is still there tomorrow.
 
 ## Example
 

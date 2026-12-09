@@ -5,7 +5,7 @@ parent: null
 order: 150
 level: intermediate
 tags: [dsa, dynamic-programming, recursion, interviews]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://en.wikipedia.org/wiki/Dynamic_programming
   - https://docs.python.org/3/library/functools.html#functools.cache
@@ -16,6 +16,83 @@ sources:
 ## TL;DR
 
 **Dynamic programming (DP)** is recursion plus remembering. If a problem breaks into smaller subproblems, the same subproblems appear again and again, and the best answer to the whole is built from best answers to the parts, you solve each subproblem once, store the result, and reuse it. This turns exponential brute force into polynomial time. The hard part is not the code; it is choosing the **state** (what defines a subproblem) and the **transition** (how states combine).
+
+## Explained simply
+
+### The problem, before any jargon
+
+Some problems are easy to describe as "try every option" but explode in cost when you do that. Ask "how many ways can I climb 10 stairs if each move is 1 or 2 steps?" and a program that lists every path does far more work than needed, because it keeps solving the same smaller question over and over. The classic example is Fibonacci: the obvious recursive code for `fib(5)` makes 15 function calls, and for `fib(30)` it makes 2,692,537 calls, even though there are only 31 different values (`fib(0)` to `fib(30)`) to work out.
+
+**Dynamic programming (DP)** is the fix: solve each small question once, write the answer down, and reuse it. That simple habit turns "exponential, will never finish" into "a quick loop".
+
+### The picture to keep in your head
+
+Picture a staircase with a **sticky note** stuck on each step.
+
+- Each step is a **subproblem**: a smaller version of the main question. "How many ways to reach step 7?" is a subproblem of "how many ways to reach step 10?".
+- The thing that identifies a subproblem (here, just the step number) is called the **state**. Writing the state as a sentence is the most important skill: "`ways[i]` is the number of ways to reach step i".
+- The rule that builds one answer from smaller ones is the **transition** (or recurrence). You can only arrive at step 10 from step 9 or step 8, so `ways[10] = ways[9] + ways[8]`.
+- The steps you can answer without any work are the **base cases**: there is exactly 1 way to stand at step 0 (do nothing) and 1 way to reach step 1.
+- The sticky notes are the **memory**. Once a step's note is written you never recompute it.
+
+There are two ways to fill in the notes:
+
+- **Memoisation (top-down)**: start at step 10, ask for step 9 and step 8, and let those ask for theirs. Each time you finish a step, stick the note on it. Before computing a step, check whether a note is already there. In code, this is the plain recursive function plus a cache.
+- **Tabulation (bottom-up)**: start at the bottom and walk upward, writing step 0, then 1, then 2, in order. By the time you reach any step, the notes it needs are already written. In code, this is a loop filling an array.
+
+Finally, **space optimisation**: you notice you only ever look at the last two notes, so you can throw the older ones away and keep just two numbers.
+
+### Step by step: house robber by hand
+
+A row of houses holds `[2, 7, 9, 3, 1]` in cash. You cannot rob two neighbouring houses. What is the most you can take?
+
+1. **State**: `best[i]` is the most money you can get from houses 0 to i.
+2. **Transition**: at house i you have exactly two choices. Skip it and keep `best[i-1]`. Or rob it, which means you skipped house i-1, so you get `best[i-2] + cash[i]`. Take the larger: `best[i] = max(best[i-1], best[i-2] + cash[i])`.
+3. **Base cases**: `best[0] = 2` (only one house). `best[1] = max(2, 7) = 7`.
+4. **Fill the table left to right**:
+
+| i | cash[i] | skip: best[i-1] | rob: best[i-2] + cash[i] | best[i] |
+| --- | --- | --- | --- | --- |
+| 0 | 2 | | | 2 |
+| 1 | 7 | 2 | 7 | 7 |
+| 2 | 9 | 7 | 2 + 9 = 11 | 11 |
+| 3 | 3 | 11 | 7 + 3 = 10 | 11 |
+| 4 | 1 | 11 | 11 + 1 = 12 | 12 |
+
+5. **Answer**: 12, from robbing houses 0, 2 and 4 (2 + 9 + 1).
+
+Each row looked only at the two rows above it, so you could keep just two variables, often named `skip` (best up to i-2) and `take` (best up to i-1). That is space optimisation: the same result in O(1) memory.
+
+Try the stairs the same way: `ways` for steps 0 to 5 is 1, 1, 2, 3, 5, 8, and step 10 gives 89. No path listing needed.
+
+### When DP works and when it does not
+
+Two things must both be true:
+
+- **Overlapping subproblems**: the same smaller question really does come up many times. In merge sort, each half is different and never repeats, so writing notes saves nothing. That is plain divide and conquer.
+- **Optimal substructure**: the best answer to the big question is built from the best answers to smaller ones. The shortest route from A to C through B uses the shortest route from A to B. Some problems lack this: the longest path that never revisits a node cannot be built that way, because the best piece may use nodes the rest needs.
+
+If a problem says "count the number of ways", "minimum or maximum cost", "is it possible", or "longest subsequence", and brute force looks exponential, suspect DP.
+
+### Choosing the state
+
+The question to ask is: "what do I need to know to finish the job from here, no matter how I got here?" For the stairs, only the current step. For house robber, only the index. Some problems need more, such as a remaining budget or a flag like "am I currently holding a stock". The state must be **complete** (enough to decide the future) and **minimal** (every extra variable multiplies the number of notes).
+
+How much work does it take? Count the notes (states) and multiply by the work to fill one (the transition). House robber has n states and each takes a constant amount of work, so O(n). A two-dimensional table of n by m with constant transitions is O(n m).
+
+### Memoisation or tabulation?
+
+- Write memoisation first: it is your brute-force recursion plus a cache, so it is the easiest way to get the recurrence right.
+- Switch to tabulation when recursion gets deep. Python stops at 1000 nested calls by default, so a top-down solution for 100,000 items will crash, while a loop will not.
+- Tabulation also makes it obvious which earlier rows you still need, which is how you shrink memory.
+
+### How to spot it
+
+- The brute-force recursion calls itself with the same arguments more than once.
+- The question asks for a count, a minimum, a maximum, or a yes/no "can it be done".
+- Each choice only depends on a small summary of the past (an index, a remaining amount), not the whole history.
+- A greedy "take the best-looking option now" fails on some small example. Coins 1, 3 and 4 with target 6: greedy takes 4 + 1 + 1 (three coins), but 3 + 3 uses two.
+- Constraints are moderate (n up to a few thousand), too large for exponential work but fine for n squared.
 
 ## Core idea
 
@@ -84,10 +161,6 @@ flowchart TD
 - Prefix style: `dp[i]` = answer for the first i elements. Suffix style: `dp[i]` = answer for elements i..end. Both are valid; pick the one that makes the transition simplest.
 - Add dimensions only when needed: a remaining budget, the last choice made, a flag such as "currently holding stock".
 - Make sure the state is **complete** (enough to determine the future) and **minimal** (no redundant variables, which multiply the state count).
-
-## Explained simply
-
-Imagine climbing a staircase and being asked "how many ways to reach step 10?" You could list every path, which gets huge. But you reach step 10 only from step 9 or step 8. So ways(10) = ways(9) + ways(8). Those two numbers are themselves sums of earlier ones. If you write each answer on a sticky note the first time you work it out, you never recompute: when you need ways(7) again, you read the note. That is memoisation. If instead you start from the bottom and write notes for step 1, then 2, then 3, in order, that is tabulation. Space optimisation notices you only ever look at the last two sticky notes and throws the rest away.
 
 ## Example
 

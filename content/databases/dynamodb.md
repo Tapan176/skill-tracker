@@ -5,7 +5,7 @@ parent: null
 order: 70
 level: advanced
 tags: [dynamodb, aws, nosql, key-value]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Introduction.html
   - https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/bp-general-nosql-design.html
@@ -17,6 +17,87 @@ sources:
 ## TL;DR
 
 **Amazon DynamoDB** is a fully managed AWS database where every item is found by its **primary key** (partition key, optionally plus sort key). It scales horizontally with predictable single-digit-millisecond latency, but it only answers questions you designed keys and indexes for. You plan access patterns up front, choose provisioned or on-demand capacity, and avoid **hot partitions**.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A shopping site with millions of customers needs to fetch "customer 42's profile" or "customer 42's December orders" in a few milliseconds, whether it has a thousand customers or a hundred million, and whether traffic is quiet or it is Black Friday. A traditional SQL database can answer almost any question you think of later, but as it grows you must manage bigger servers, read replicas and eventually splitting data across machines by hand.
+
+**Amazon DynamoDB** is AWS's answer for the case where you know your questions in advance. It is a fully managed database: there are no servers for you to run. It spreads data across many machines automatically and keeps latency in the single-digit milliseconds at any size. The catch is strict: it only answers questions that you built keys and indexes for. You design from the list of **access patterns** (the exact reads and writes your app performs), not from the entities.
+
+### The picture to keep in your head
+
+Think of a huge wall of lockers.
+
+- The whole wall is a **table**. Each thing stored in it is an **item** (a record), made of **attributes** (name and value pairs). An item can be at most **400 KB**.
+- The **partition key** is the locker number. DynamoDB hashes it to choose which physical storage unit, called a **partition**, holds the item, so it can open the right locker instantly.
+- Inside a locker you keep folders sorted by a second label, the **sort key**. Partition key plus sort key together form the **primary key**. All items sharing a partition key are an **item collection**, and because they are sorted you can grab a range quickly ("all folders starting with ORDER#2026-12").
+- You cannot ask the wall "which lockers contain a red item?". For a different question you build a second wall organised by colour that is kept in sync a moment later. That is a **global secondary index (GSI)**: a copy of chosen attributes under a different key. A **local secondary index (LSI)** keeps the same locker number but sorts folders differently, and must be created with the table.
+- If everybody queues at one locker, it gets crowded no matter how many lockers exist. That is a **hot partition**.
+- You pay either for the number of locker visits you reserve each second (**provisioned capacity**) or per visit (**on-demand**).
+
+Where the analogy breaks: a single physical partition holds many locker numbers, and DynamoDB splits busy partitions automatically. What it cannot split is one single locker number that is too busy.
+
+### Step by step: a customer and their orders in one query
+
+Using one table with generic key names `PK` and `SK`, and prefixes that say what each item is:
+
+| PK | SK | Attributes |
+| --- | --- | --- |
+| `CUSTOMER#42` | `PROFILE` | name, email |
+| `CUSTOMER#42` | `ORDER#2026-12-01#9001` | total, status |
+| `CUSTOMER#42` | `ORDER#2026-12-03#9002` | total, status |
+
+1. **Access pattern:** "show customer 42's December 2026 orders".
+2. **Request:** a `Query` with `PK = "CUSTOMER#42" AND begins_with(SK, "ORDER#2026-12")`.
+3. **Locate:** DynamoDB hashes `CUSTOMER#42`, goes straight to its partition, and jumps to the sorted range starting with `ORDER#2026-12`.
+4. **Result:** the two orders, in sort-key order (9001 then 9002). The `PROFILE` item is skipped because its sort key does not match.
+5. **Variation:** `begins_with(SK, "ORDER#")` returns all orders; querying `PK = "CUSTOMER#42"` with no condition returns the profile and all orders in one round trip.
+
+Storing several entity types in one table so that related items share a partition is called **single-table design**. It replaces the join a SQL database would do. It is a technique, not a rule; simple apps often use several tables.
+
+A `Scan`, by contrast, reads the whole table and you pay for everything read, even if a filter then discards most of it. In a request path, a scan is a design smell.
+
+### Step by step: what reads and writes cost
+
+Capacity is measured in units:
+
+- One **read capacity unit (RCU)** = one strongly consistent read per second of an item up to **4 KB**. An eventually consistent read (the default, which may be a moment out of date) costs half. A transactional read costs double.
+- One **write capacity unit (WCU)** = one write per second of an item up to **1 KB**. Transactional writes cost double.
+
+Round the item size up to the next whole unit:
+
+| Operation | Item size | Units per operation |
+| --- | --- | --- |
+| Strong read | 9 KB | ceil(9 ÷ 4) = 3 RCU |
+| Eventually consistent read | 9 KB | 1.5 RCU |
+| Eventually consistent read | 6 KB | ceil(6 ÷ 4) = 2, halved = 1 RCU |
+| Write | 1.5 KB | ceil(1.5 ÷ 1) = 2 WCU |
+| Write | 2.5 KB | 3 WCU |
+
+So 500 eventually consistent reads per second of 6 KB items need 500 RCU, and 100 writes per second of 1.5 KB items need 200 WCU.
+
+One more limit decides real-world performance: a single partition sustains roughly **3,000 RCU and 1,000 WCU** per second. If one key receives 2,000 writes per second, it throttles even if the table has spare capacity. The fixes are a partition key with many distinct values (user id, not status or date), splitting a hot key into shards with a suffix (`SCORE#1` to `SCORE#7`), caching reads, or buffering writes through a queue.
+
+### Safe updates: conditional writes and transactions
+
+Two clients reading the same balance and both writing back can lose an update. DynamoDB prevents this with a **condition expression**: "subtract 50 only if `version = 3` and `balance >= 50`". The first writer succeeds and bumps the version to 4; the second fails with `ConditionalCheckFailedException`, re-reads and retries. This is **optimistic locking**. The same trick with `attribute_not_exists(PK)` enforces uniqueness. When several items must change together ("create order and decrement stock"), `TransactWriteItems` makes up to 100 changes all-or-nothing, at double the capacity cost.
+
+### The extras in one line each
+
+- **TTL**: mark an expiry time and DynamoDB deletes the item in the background (not instantly, so filter expired items if it matters).
+- **Streams**: a 24-hour change log of every insert, update and delete, usually processed by AWS Lambda.
+- **Global tables**: copies in several AWS Regions, each accepting writes.
+
+### How to spot it
+
+- A design that starts with a list of access patterns and then derives `PK`, `SK` and GSIs.
+- Keys with type prefixes such as `CUSTOMER#42` and `ORDER#2026-12-01#9001`.
+- Errors named `ProvisionedThroughputExceededException` (throttling) or `ConditionalCheckFailedException` (a lost optimistic-locking race).
+- Code that uses `Query` with `begins_with` or `BETWEEN` on the sort key.
+- Warning signs: `Scan` in an API handler, a partition key like `status` or a date, or items close to 400 KB (store large blobs in S3 and keep a pointer).
+- Limits and prices change; confirm current quotas in AWS documentation before designing around them.
 
 ## Core idea
 
@@ -139,10 +220,6 @@ flowchart TD
   F -->|"yes"| G["TransactWriteItems"]
   F -->|"no"| H["Conditional writes"]
 ```
-
-## Explained simply
-
-Think of a giant wall of lockers. The partition key is the locker number; the system hashes it to a block of lockers and instantly opens the right one. Inside a locker you keep folders sorted by the sort key, so grabbing "orders from December" is a quick flip. You cannot ask the wall "which lockers contain a red item?"; for that you build a second wall (a GSI) that is organised by colour and kept in sync a moment later. If everyone queues at one locker (a hot key) it gets crowded however many lockers exist. You pay either for the number of locker visits you reserve (provisioned) or per visit (on-demand).
 
 ## Example
 

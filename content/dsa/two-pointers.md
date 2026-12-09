@@ -5,7 +5,7 @@ parent: arrays-and-strings
 order: 10
 level: beginner
 tags: [dsa, two-pointers, arrays, patterns]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://leetcode.com/problems/two-sum-ii-input-array-is-sorted/
   - https://leetcode.com/problems/3sum/
@@ -17,6 +17,94 @@ sources:
 ## TL;DR
 
 The **two pointers** technique keeps two indices into a sequence and moves them according to a rule, so each element is visited a bounded number of times and an O(n^2) pair search becomes O(n). The three main shapes are: **opposite ends** moving inward (sorted pairs, palindromes, container with most water), **same direction** reader and writer (in-place removal, merging) and **fast and slow** (cycle and middle detection). The key is knowing why moving a pointer can never skip the answer.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Many array questions ask about pairs: "find two numbers that add up to 10", "find the two walls that hold the most water". The obvious approach checks every pair: the first element with every other, then the second with every other, and so on. For n elements that is about n times n / 2 checks. With 100,000 elements that is roughly 5 billion checks, far too slow.
+
+The **two pointers** technique gets the same answer in a single pass: keep two positions in the array and move them by a rule, so each element is visited only a few times. What makes it safe is a proof that every element you walk past could never have been part of the answer.
+
+### The picture to keep in your head
+
+Picture a **hallway of doors** with numbers on them, sorted from smallest at one end to largest at the other. Two people stand in the hallway, one at each end. Each person is a **pointer**: an index into the array, usually named `l` (left) and `r` (right).
+
+They want two doors whose numbers add to a target. They read their two numbers and add them:
+
+- **Too small?** The person at the small end steps forward. Their door is so small that even paired with the biggest door still available (the one the right person is holding), it falls short. Pairing it with anything smaller would fall even shorter. So that door can be crossed off for good.
+- **Too big?** By the same logic, the person at the big end steps back and crosses off their door.
+- **Equal?** Found it.
+
+Each step crosses off one door and nobody walks backwards, so the search ends within n - 1 steps. The reasoning "this element can never be in any answer, so it is safe to skip" is called a **pruning argument**. Every two-pointer solution needs one. The argument only works because the hallway is sorted: moving a pointer changes the sum in a direction you can predict. That predictability is called **monotonicity**.
+
+There are three shapes of the technique:
+
+1. **Opposite ends**: start at both ends and move inward (pair sums on sorted data, palindromes, container with most water).
+2. **Same direction, reader and writer**: both start at the left. The **reader** looks at every element; the **writer** marks where the next element worth keeping goes. Everything before the writer is finished. Used for removing items from an array **in place** (without making a copy).
+3. **Fast and slow**: one pointer moves one step at a time, the other two steps. Used on linked lists to find the middle or detect a loop.
+
+### Step by step: two sum on a sorted array
+
+Array `[1, 3, 4, 6, 8, 11]`, target 10. Indices 0 to 5.
+
+| step | l | r | a[l] + a[r] | compare | move |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 0 | 5 | 1 + 11 = 12 | too big | r to 4 (11 crossed off) |
+| 2 | 0 | 4 | 1 + 8 = 9 | too small | l to 1 (1 crossed off) |
+| 3 | 1 | 4 | 3 + 8 = 11 | too big | r to 3 (8 crossed off) |
+| 4 | 1 | 3 | 3 + 6 = 9 | too small | l to 2 (3 crossed off) |
+| 5 | 2 | 3 | 4 + 6 = 10 | equal | answer: indices 2 and 3 |
+
+Five steps instead of the 15 pairs a brute-force search would check. The loop runs `while l < r`, because a pair needs two different elements.
+
+### Step by step: container with most water
+
+Heights `[1, 8, 6, 2, 5, 4, 8, 3, 7]`. Two walls at positions l and r hold water up to the shorter wall, so the area is `min(h[l], h[r]) * (r - l)`.
+
+Start with the widest container (l = 0, r = 8): heights 1 and 7, area 1 x 8 = 8. Moving the taller wall inward shrinks the width while the water level stays capped by the short wall, so every container that keeps the short wall is no better. Cross off the short wall: move l.
+
+| l | r | heights | area | best | move |
+| --- | --- | --- | --- | --- | --- |
+| 0 | 8 | 1, 7 | 8 | 8 | l (1 is shorter) |
+| 1 | 8 | 8, 7 | 7 x 7 = 49 | 49 | r (7 is shorter) |
+| 1 | 7 | 8, 3 | 3 x 6 = 18 | 49 | r |
+| 1 | 6 | 8, 8 | 8 x 5 = 40 | 49 | r (tie, either is fine) |
+| 1 | 5 | 8, 4 | 16 | 49 | r |
+| 1 | 4 | 8, 5 | 15 | 49 | r |
+| 1 | 3 | 8, 2 | 4 | 49 | r |
+| 1 | 2 | 8, 6 | 6 | 49 | stop next |
+
+The answer is 49, found in 8 steps.
+
+### Step by step: move zeroes with reader and writer
+
+Array `[0, 1, 0, 3, 12]`. Goal: push zeros to the end, keep the other numbers in order, no copy. Writer `w` starts at 0. The reader goes through every index; whenever it finds a non-zero, it swaps it into position `w` and moves `w` forward.
+
+- r = 0, value 0: skip. Array unchanged, w = 0.
+- r = 1, value 1: swap positions 0 and 1, giving `[1, 0, 0, 3, 12]`, w = 1.
+- r = 2, value 0: skip.
+- r = 3, value 3: swap positions 1 and 3, giving `[1, 3, 0, 0, 12]`, w = 2.
+- r = 4, value 12: swap positions 2 and 4, giving `[1, 3, 12, 0, 0]`, w = 3.
+
+The writer is never ahead of the reader, so nothing unread is overwritten.
+
+### Extending to three numbers
+
+For "find all triples that sum to 0" (3Sum), sort once, then fix the first number and run the opposite-ends search on everything to its right. That is n searches of n steps each, O(n^2), instead of the O(n^3) of checking every triple. To avoid listing the same triple twice, skip over repeated values.
+
+### Pointers or hashing
+
+Sorting loses original positions. If the question wants original indices on unsorted data, use a hash map instead.
+
+### How to spot it
+
+- The array is sorted, or sorting it would not lose anything you need.
+- You need a pair, triple or split point that satisfies a sum or comparison.
+- You must change an array in place with no extra memory.
+- You compare items from both ends (palindromes, reversing).
+- You merge two sorted lists.
+- You can say, for each move, which way the sum, area or distance changes. If you cannot, look at a sliding window or a hash map instead.
 
 ## Core idea
 
@@ -73,12 +161,6 @@ For 3Sum, sort once, fix the first element `i`, and run opposite-end two pointer
 ### Container with most water
 
 Given heights `h`, the area of a container between indices `l` and `r` is `min(h[l], h[r]) * (r - l)`. Start with the widest container. Moving the taller wall inward can only shrink the width and cannot increase the min (the shorter wall still limits it), so the only move that might help is moving the **shorter** wall. That is the pruning argument: discard the shorter wall, because every container using it with a narrower width is no better.
-
-## Explained simply
-
-Two people search a long hallway of numbered doors for two doors whose numbers add to 100. They start at opposite ends of a hallway ordered from small to large. If the two numbers they hold add to less than 100, the person at the small end must move forward (that door's number is too small to work with any remaining partner). If the sum is too large, the person at the large end steps back. They never retrace steps and meet in the middle after at most one pass.
-
-For in-place cleanup, picture one person reading a list and another writing a clean copy on the same page, always behind or level with the reader so nothing unread is erased.
 
 ## Example
 

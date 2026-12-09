@@ -5,7 +5,7 @@ parent: structs-methods
 order: 20
 level: intermediate
 tags: [golang]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://go.dev/doc/tutorial/generics
   - https://go.dev/ref/spec#Type_parameter_declarations
@@ -20,6 +20,86 @@ sources:
 ## TL;DR
 
 **Generics** (added in Go 1.18) let you write one function or type that works for many types while keeping full compile-time type checking. You declare **type parameters** in square brackets, `func Max[T cmp.Ordered](a, b T) T`, and each one has a **constraint**, an interface that says which types are allowed and therefore which operations you may use. The compiler usually **infers** the type arguments. Use generics for containers and algorithms that are identical across types; use interfaces when the behaviour differs per type.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Go checks types when it compiles. That is great for catching mistakes, but it used to force a choice. Say you want a function that adds up a slice of numbers. You could write `SumInts` for `[]int`, then `SumFloats` for `[]float64`, then another for your own money type, copying the same five lines each time. Or you could write one function that takes `[]any` (a slice of "anything"), but then the compiler can no longer check what goes in, and you must convert values back by hand, with a crash if you guess wrong.
+
+**Generics**, added in Go 1.18, remove that choice. You write the logic once, mark the type as a blank to be filled in, and the compiler still checks every call.
+
+### The picture to keep in your head
+
+Think of a cookie cutter with a label on it.
+
+- The cutter is the **generic function**: one shape, written once.
+- The blank "dough goes here" is the **type parameter**. You declare it in square brackets after the function name: in `func Sum[T Number](xs []T) T`, the name `T` stands for "some type, to be decided".
+- The label on the cutter, "only for dough soft enough to cut", is the **constraint**. In Go a constraint is an **interface** that says which types are allowed. Here `Number` says "only integer or float types". The label works both ways: callers may only bring allowed dough, and the cutter may only do things that work on every allowed dough.
+- Choosing chocolate dough is supplying a **type argument**: `int` in `Sum[int]`.
+- Making the specific chocolate version of the cutter is **instantiation**: the compiler substitutes `int` for `T`.
+- Usually the baker does not need to say "this is chocolate", because the compiler can look at the values you pass. That is **type inference**: `Sum([]int{1, 2, 3})` needs no `[int]`.
+- And you get chocolate stars back, an `int`, not "some cookie, check the flavour yourself". That is the advantage over `any`.
+
+### Step by step: three calls to one function
+
+```go
+type Number interface {
+	~int | ~int64 | ~float64
+}
+
+func Sum[T Number](xs []T) T {
+	var total T // zero value of whatever T is
+	for _, x := range xs {
+		total += x
+	}
+	return total
+}
+
+type Cents int
+```
+
+The constraint uses a **union** (`|`, meaning "any one of these") and a **tilde** (`~int` means "`int`, or any type defined on top of `int`"). The type something is built on is its **underlying type**: `Cents` is declared as `int`, so its underlying type is `int`.
+
+1. `Sum([]int{1, 2, 3})`. The compiler sees a `[]int`, so it infers `T = int`. Is `int` in `Number`? Yes. Inside, `var total T` becomes `var total int`, which starts at 0. The loop gives 0+1 = 1, 1+2 = 3, 3+3 = 6. Returns `6`, typed as `int`.
+2. `Sum([]float64{1.5, 2.25})`. Inferred `T = float64`, allowed. Total goes 0, 1.5, 3.75. Returns `3.75` as a `float64`.
+3. `Sum([]Cents{199, 250})`. Inferred `T = Cents`. `Cents` is not literally `int`, but its underlying type is `int`, and `~int` accepts that. Total goes 0, 199, 449. Returns `449` as `Cents`, not as plain `int`.
+4. Now remove the tildes: `int | int64 | float64`. Call 3 fails to compile, because `Cents` is not exactly one of those three types.
+5. Now change the constraint to `any`. All three calls are allowed in, but the function body fails to compile at `total += x`, because some types (for example a struct) have no `+`. The compiler only lets you use operations that the constraint guarantees.
+
+| Call | Inferred T | Allowed by `~int \| ~int64 \| ~float64`? | Result |
+| --- | --- | --- | --- |
+| `Sum([]int{1,2,3})` | `int` | Yes | `6` (int) |
+| `Sum([]float64{1.5,2.25})` | `float64` | Yes | `3.75` (float64) |
+| `Sum([]Cents{199,250})` | `Cents` | Yes, thanks to `~int` | `449` (Cents) |
+
+### The common constraints in one sentence each
+
+- **`any`**: every type is allowed, so you may only store, pass and return values, not compare or add them.
+- **`comparable`**: types that support `==` and `!=`, which is what you need for map keys and "find this item" functions.
+- **`cmp.Ordered`** (package `cmp`, since Go 1.21): integers, floats and strings, so you may use `<` and `>`; good for `Max` or sorting.
+- **A union like `~int | ~float64`**: exactly the listed type families, and you may use operators all of them share.
+- **A method interface like `fmt.Stringer`**: any type with a `String()` method, which you may call.
+
+Interfaces that contain unions, `~` or `comparable` can only be used as constraints. `var n Number` does not compile.
+
+### Generic types, not just functions
+
+Types can have type parameters too. `type Stack[T any] struct{ items []T }` is a stack of anything, and `Stack[int]` and `Stack[string]` are separate concrete types. Its `Pop` returns a `T` directly, so no conversion is needed. When there is nothing to infer from, such as a constructor with no arguments, you write the type argument yourself: `NewStack[string]()`. Note that you cannot write `return nil` for a generic result, because `nil` is not a valid value for every `T`; declare `var zero T` and return that.
+
+Recent versions added more as of December 2026: generic type aliases in Go 1.24, and in Go 1.27 (August 2026) a method may declare its own type parameters, although such a method cannot satisfy an interface.
+
+### Generics or interfaces?
+
+Use generics when the code is **the same** for every type and only the type changes: containers (stack, set, cache) and algorithms (`Map`, `Filter`, `Max`). Use an ordinary interface when each type **behaves differently**, for example writing to a file versus a network socket. If only one type will ever be used, use neither. The Go team's advice is to write concrete code first and add a type parameter when you catch yourself copying the same code for a second type.
+
+### How to spot it
+
+- You have two or more functions that differ only in a type name: a candidate for one generic function.
+- You see `[]any` plus type assertions like `v.(int)` scattered around: generics can usually make that type-safe.
+- A compile error says an operator is "not defined" for `T`: your constraint is too loose; tighten it.
+- A compile error says your custom type "does not satisfy" a constraint: you probably need `~`.
+- The standard library already has generic helpers (`slices`, `maps`, `cmp`, built-in `min` and `max`); check there before writing your own.
 
 ## Core idea
 
@@ -123,12 +203,6 @@ The Go team's advice: "write code, not types". Start concrete; introduce a type 
 ### How it is compiled (briefly)
 
 Go compiles generics with a hybrid approach called **GC shape stenciling**: types with the same memory "shape" (for example, all pointer types) share one compiled copy, which receives a hidden dictionary describing the actual type. The practical takeaway: generic code is usually as fast as hand-written code, but calling methods through a type parameter can be slightly slower than a direct call. Measure before worrying.
-
-## Explained simply
-
-Imagine a cookie cutter factory. Without generics, you would build one cutter for chocolate dough, another for vanilla dough, another for ginger dough, although they are all the same star shape. With generics, you build **one** star cutter labelled "works with any dough that is soft enough to cut". The label is the **constraint**: it rules out concrete ("too hard to cut") and lets you use the cutter safely on every dough that qualifies.
-
-When a baker grabs the cutter and some chocolate dough, the factory does not need to be told "this is chocolate": it can see the dough (type inference). And the baker gets chocolate stars back, not "some kind of stars, please check what flavour" (which is what `any` would give you).
 
 ## Example
 

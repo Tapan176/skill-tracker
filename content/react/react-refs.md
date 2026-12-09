@@ -5,7 +5,7 @@ parent: react-effects
 order: 10
 level: intermediate
 tags: [react, hooks, refs, dom]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://react.dev/learn/referencing-values-with-refs
   - https://react.dev/learn/manipulating-the-dom-with-refs
@@ -18,6 +18,99 @@ sources:
 ## TL;DR
 
 A **ref** is a box (`{ current: value }`) that React keeps across renders. Changing `ref.current` does **not** trigger a re-render, so refs are for values the UI does not display: timer IDs, previous values, and above all **DOM nodes** you must touch imperatively (focus, scroll, measure, play a video). In React 19, `ref` is just a normal prop on function components, so `forwardRef` is no longer needed.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A React component is a function that React calls again every time the screen needs updating. Each call is a **render**. Ordinary local variables inside that function are created fresh on every call, so they forget everything between renders. To remember something, you normally use **state** (`useState`): React keeps the value for you, and every time you change it React re-renders the component so the screen shows the new value.
+
+But some things need remembering and have nothing to do with what the screen shows:
+
+- the ID of a running timer, so a Stop button can cancel it later;
+- the actual `<input>` element on the page, so you can put the cursor in it;
+- a flag saying "the analytics event was already sent".
+
+Putting these in state works badly: each change causes a pointless re-render, and state values are snapshots that you cannot change in place. Putting them in a plain variable does not work at all, because the next render wipes them. A **ref** is React's answer: a place to keep a value across renders that you can change freely, without causing a re-render.
+
+### The picture to keep in your head
+
+State is a **whiteboard at the front of a meeting room**. Whenever you change it, everyone is told and the room redraws itself (a re-render).
+
+A ref is a **sticky note in your own pocket**. You can scribble on it whenever you like, it survives from one meeting to the next, but nobody is notified when it changes, and the room does not redraw.
+
+- `useRef(initial)` hands you the pocket note. Technically it is a tiny object, `{ current: initial }`, and React gives you the **same object** on every render.
+- `ref.current` is what is written on the note. You read and overwrite it directly: `ref.current = 5`.
+- A **DOM ref** is a pocket note that React fills in for you with a **remote control** for one real element on the page (the **DOM node**, the browser's own object for that element). You get it by writing `<input ref={inputRef} />`. With it you can press buttons the browser offers: `focus()`, `scrollIntoView()`, `play()`, or read its size.
+
+Where the analogy matters most: you may press the remote's buttons, but you should not use it to rebuild the stage (change text or remove children of elements React draws). React does not know about those edits and may overwrite them or crash on the next render.
+
+### Step by step: a click counter two ways
+
+```tsx
+function Demo() {
+  const [shown, setShown] = useState(0);
+  const silent = useRef(0);
+  console.log("render, shown =", shown);
+
+  return (
+    <>
+      <p>Shown: {shown}</p>
+      <button onClick={() => { silent.current += 1; console.log("silent =", silent.current); }}>
+        Count silently
+      </button>
+      <button onClick={() => setShown(silent.current)}>Show it</button>
+    </>
+  );
+}
+```
+
+Trace what happens, starting from the first render:
+
+| Step | Action | `silent.current` | `shown` | Console output | Screen |
+| --- | --- | --- | --- | --- | --- |
+| 1 | First render | 0 | 0 | `render, shown = 0` | Shown: 0 |
+| 2 | Click "Count silently" | 1 | 0 | `silent = 1` | Shown: 0 |
+| 3 | Click "Count silently" | 2 | 0 | `silent = 2` | Shown: 0 |
+| 4 | Click "Count silently" | 3 | 0 | `silent = 3` | Shown: 0 |
+| 5 | Click "Show it" | 3 | 3 | `render, shown = 3` | Shown: 3 |
+
+Steps 2 to 4 change the ref three times and cause zero renders; the screen stays at 0. The value was not lost, though: in step 5, state copies it, React re-renders, and the screen catches up. That is the whole difference between the two tools.
+
+Notice the reads and writes of `silent.current` happen inside click handlers, not in the body that builds the JSX. That is deliberate (see below).
+
+### When a DOM ref gets filled in
+
+React works in two phases. In **render**, it calls your function to find out what the page should look like. In **commit**, it actually creates or updates the real elements. So for `<input ref={inputRef} />`:
+
+1. `useRef<HTMLInputElement>(null)` starts the note at `null`.
+2. During the first render, the input does not exist yet, so `inputRef.current` is still `null`.
+3. During commit, React creates the input and writes it into `inputRef.current`.
+4. By the time event handlers and effects (code React runs after the screen updates) execute, the note holds the element, so `inputRef.current?.focus()` works.
+5. If the input is removed, React sets `inputRef.current` back to `null`.
+
+This is why the rule is: do not read or write `ref.current` while rendering (except to set it up once). Do it in handlers and effects, and always allow for `null`.
+
+### The other moving parts in one sentence each
+
+- **Callback ref**: instead of an object, you pass a function to `ref`; React calls it with the element when it appears, which is handy for lists where you cannot call `useRef` once per item. In React 19 that function can return a cleanup function that runs when the element goes away.
+- **Refs to your own components**: in React 19, `ref` is an ordinary prop, so a `TextInput` component can receive `ref` and pass it to its inner `<input>`; React 18 and earlier needed a wrapper called `forwardRef`.
+- **`useImperativeHandle`**: lets a component hand its parent a small, chosen remote (say only `focus()` and `clear()`) instead of the full DOM element.
+
+### How to choose
+
+- Does the screen show it? Use state.
+- Is it a real element you need to focus, scroll, measure or play? Use a DOM ref.
+- Must it survive re-renders without causing one (timer ID, previous value, third-party chart object)? Use `useRef`.
+- None of the above? A plain variable inside the function is fine.
+
+### When you will meet this
+
+- Autofocusing a search box, or moving focus to a dialog when it opens.
+- Scrolling a chat list to the newest message.
+- Storing `setInterval` IDs in a stopwatch or polling loop so Stop can clear them.
+- Wrapping a non-React library (a map, a chart, a video player) that needs a real element to attach to.
+- A bug where "the value changed but the screen did not update" usually means someone used a ref where state was needed.
 
 ## Core idea
 
@@ -164,10 +257,6 @@ flowchart TD
   E -->|yes| F["useRef"]
   E -->|no| G["Plain local variable"]
 ```
-
-## Explained simply
-
-State is a **whiteboard everyone in the meeting looks at**: whenever you change it, the whole room is told and updates. A ref is a **sticky note in your own pocket**: you can scribble on it whenever you like, but nobody else knows or is notified. Use the pocket for things you need to remember but that do not affect what the room shows, such as the phone number of the pizza place (a timer ID). A DOM ref is a **remote control** for one specific element on the stage: you can press its focus or play button directly, but you should not rebuild the stage with it.
 
 ## Example
 

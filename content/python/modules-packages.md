@@ -5,7 +5,7 @@ parent: null
 order: 50
 level: beginner
 tags: [python]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://docs.python.org/3/tutorial/modules.html
   - https://docs.python.org/3/reference/import.html
@@ -21,6 +21,76 @@ sources:
 ## TL;DR
 
 A **module** is one `.py` file; a **package** is a folder of modules with an `__init__.py`. `import` finds them by searching the folders in `sys.path` and runs each module only once, caching it. Third-party code is installed from PyPI with **pip** into a **virtual environment** (`.venv`), an isolated folder per project so projects don't fight over versions. Modern projects declare their name, Python version and dependencies in **`pyproject.toml`**, and many teams use **uv** (or Poetry) to create the environment, install, lock exact versions and run commands in one tool.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A program that lives in one file is easy to start, but by a few hundred lines it becomes a scroll of unrelated functions, and you cannot reuse a piece without copying it. You also want code written by other people: an HTTP client, a date library. Two questions follow. How does Python find code that lives in another file or was downloaded from the internet? And how do you keep project A, which needs version 2.28 of a library, from breaking project B, which needs 2.32, on the same laptop?
+
+The answers are **modules and packages** (how code is split and found) and **virtual environments with a dependency file** (how each project gets its own, reproducible set of libraries).
+
+### The picture to keep in your head
+
+Think of a library and a set of kitchens.
+
+- A **module** is one recipe card: a single `.py` file. Its name is the file name without `.py`. Everything defined at the top of the file (variables, functions, classes) lives in the module's own **namespace**, so your `sqrt` and `math.sqrt` never collide.
+- A **package** is a binder of recipe cards: a folder of modules with an `__init__.py` file, which acts as the binder's index page and runs when the binder is first opened.
+- **`import`** is asking the librarian for a card. The librarian first checks the tray on the desk of cards already fetched, **`sys.modules`**. If it is not there, they search the aisles in a fixed order, the list of folders in **`sys.path`**: first the folder of the script you ran, then the standard library, then **`site-packages`**, the aisle where downloaded libraries are installed.
+- **PyPI** is the public warehouse of libraries, and **pip** is the delivery service that fetches a library and puts it in `site-packages`.
+- A **virtual environment** (usually a folder called `.venv`) is a private kitchen per project: its own Python link and its own `site-packages`, so each project keeps its own versions.
+- **`pyproject.toml`** is the shopping list on the fridge ("httpx, version 0.27 or newer, below 1"). A **lock file** (`uv.lock`, `poetry.lock`) is the till receipt with the exact version of every item, so anyone restocking the kitchen gets identical goods.
+
+### Step by step: what happens when you run a package
+
+Folder layout:
+
+```text
+shop/
+  __init__.py      # from .pricing import add_vat ; __version__ = "0.1.0"
+  pricing.py       # VAT_RATE = 0.20 ; def add_vat(net) ; print("pricing loaded, __name__ =", __name__)
+  cli.py           # from . import add_vat ; from .pricing import VAT_RATE ; main()
+```
+
+You run `python -m shop.cli 99.5` from the folder that contains `shop/`.
+
+1. `-m` means "run this as a module inside its package". Python puts the current folder at the front of `sys.path` and starts importing `shop`.
+2. `shop` is not in `sys.modules`, so Python finds the `shop/` folder and runs `shop/__init__.py`.
+3. That file says `from .pricing import add_vat`. The dot means "from my own package", so Python imports `shop.pricing`: it runs `pricing.py` top to bottom. The `print` line fires: `pricing loaded, __name__ = shop.pricing`. The module is stored in `sys.modules` under `"shop.pricing"`.
+4. Now `cli.py` runs. Its `__name__` is `"__main__"` because it is the program you asked to run. Its line `from .pricing import VAT_RATE` finds `shop.pricing` already in `sys.modules`, so `pricing.py` does **not** run again and nothing extra is printed.
+5. The guard `if __name__ == "__main__": main()` is true, so `main()` runs and prints `99.5 + 20% VAT = 119.4` (99.5 x 1.2 = 119.4).
+
+| Moment | In `sys.modules` | Printed |
+| --- | --- | --- |
+| After step 2 | `shop` (being set up) | nothing |
+| After step 3 | `shop`, `shop.pricing` | `pricing loaded, __name__ = shop.pricing` |
+| After step 4 | same, reused | nothing new |
+| After step 5 | same | `99.5 + 20% VAT = 119.4` |
+
+Now run `python shop/cli.py 1` instead. Python treats `cli.py` as a loose file, not part of any package, so the leading dot in `from . import add_vat` has nothing to refer to. The result is `ImportError: attempted relative import with no known parent package`. The fix is to run it with `-m`, as above.
+
+### What `if __name__ == "__main__":` is for
+
+Every module has a `__name__`. When imported, it is the module's dotted name, like `"shop.pricing"`. When the file is the program you ran, it is `"__main__"`. So code under the guard runs only when the file is launched directly, not when someone imports it. That lets one file be both a reusable module and a script, and keeps tests from accidentally running your program.
+
+### Step by step: giving a project its own kitchen
+
+1. `python3 -m venv .venv` creates the private folder.
+2. `source .venv/bin/activate` (on Windows `.venv\Scripts\activate`) puts the environment's `python` and `pip` first on your `PATH`.
+3. `python -m pip install "httpx>=0.27,<1"` downloads httpx and the libraries it needs into `.venv` only. Writing `python -m pip` guarantees you use the pip that belongs to this Python.
+4. The dependency goes into `pyproject.toml`, and a lock file records the exact versions. A teammate recreates the same environment from those files.
+5. `.venv` itself is never committed to git: it is large and machine-specific. `pyproject.toml` and the lock file are committed.
+
+Many teams now do all of this with **uv**, a single fast tool: `uv init` starts a project, `uv add httpx` edits `pyproject.toml`, updates `uv.lock` and installs into `.venv`, and `uv run pytest` runs a command inside the environment. Poetry offers the same flow with `poetry add` and `poetry run`.
+
+### How you will use this
+
+- Error `module 'random' has no attribute 'randint'`: you named your own file `random.py`, and it was found first in `sys.path`. Rename it.
+- Error "attempted relative import with no known parent package": run with `python -m package.module`.
+- `ModuleNotFoundError` for a library you "just installed": you installed into a different Python. Activate the venv and use `python -m pip`, or use `uv add`.
+- Error "externally-managed-environment" from pip: your system Python refuses global installs; create a venv.
+- Splitting a growing script: move related functions into modules inside a package, re-export the public ones in `__init__.py`.
+- Starting any new project: one virtual environment, dependencies in `pyproject.toml`, exact versions in a committed lock file.
 
 ## Core idea
 
@@ -123,12 +193,6 @@ flowchart LR
   L -->|uv sync| V[".venv/site-packages"]
   V -->|uv run| R["python with deps"]
 ```
-
-## Explained simply
-
-A module is a **recipe card**; a package is a **recipe binder** with an index page (`__init__.py`) that tells you where the most popular recipes are. `import` is asking the librarian for a binder: the librarian checks the shelf by the desk first (`sys.modules`, already fetched), then searches the library's aisles in a fixed order (`sys.path`).
-
-A virtual environment is giving each project its **own kitchen**. Project A can keep a 2019 oven while project B gets the newest model, and neither cook trips over the other's equipment. `pyproject.toml` is the shopping list stuck to the fridge ("flour, any brand from 2024 on"); the lock file is the till receipt ("FlourCo 1.5 kg, batch 7741"), so anyone restocking the kitchen buys exactly the same items.
 
 ## Example
 

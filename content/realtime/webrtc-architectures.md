@@ -5,7 +5,7 @@ parent: webrtc
 order: 10
 level: advanced
 tags: [realtime, webrtc, sfu, architecture]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.rfc-editor.org/rfc/rfc7667
   - https://docs.livekit.io/
@@ -18,6 +18,73 @@ sources:
 ## TL;DR
 
 Direct WebRTC connections work for two people, but groups need a topology. **Mesh** connects every pair directly: no servers, but upload bandwidth and CPU grow with every participant, so it stops working past about 4 people. An **SFU** (Selective Forwarding Unit) receives each person's stream once and forwards copies to others without decoding, using **simulcast** or **SVC** to send each viewer a suitable quality. An **MCU** (Multipoint Control Unit) decodes and mixes everything into one stream per viewer: cheapest for clients, most expensive for servers. Most modern products use an SFU.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A video call between two people is simple: each browser sends its camera and microphone directly to the other. **WebRTC**, the browser technology for real-time audio and video, was designed for exactly that. The trouble starts with a group. In a call with N people, everyone wants to see and hear the other N - 1. Someone has to get each person's video to everyone else, and video is heavy: encoding it uses a lot of CPU, and home internet connections usually have far less **upload** capacity than download capacity.
+
+There are three basic ways to wire a group call, called **topologies**. They differ in who does the work: the participants' own devices, or servers you pay for. Picking the wrong one either melts people's laptops and connections or burns money on servers.
+
+### The picture to keep in your head
+
+Imagine a dinner party where every guest wants to share their story with everyone else.
+
+- **Mesh**: every guest walks up to each other guest and tells the story separately. No host needed, but with six guests each one repeats the story five times. In WebRTC terms, every participant opens a direct connection (a **peer connection**) to every other participant and uploads N - 1 copies of its video.
+- **SFU (Selective Forwarding Unit)**: a host with a loudspeaker. You tell your story once to the host, who passes it on exactly as you said it to whoever wants to hear it. The host does not rewrite anything, so the job is light. Technically, each participant uploads **one** stream to a server, which forwards the already-encoded packets to subscribers without decoding them.
+- **MCU (Multipoint Control Unit)**: a host who listens to everyone, writes one combined summary and reads that single summary to each guest. Guests barely work, but the host is exhausted and the summary arrives a bit late. Technically, the server **decodes** every incoming stream, mixes them into one video layout and one audio track, **re-encodes**, and sends each participant a single stream.
+
+Two SFU refinements fit the same picture:
+
+- **Simulcast**: you tell your story in three versions at once (full, medium, short), and the host hands each guest the version they can handle. The sender encodes the same video at several resolutions, such as full, half and quarter size, and the SFU picks one per viewer.
+- **SVC (Scalable Video Coding)**: you tell one layered story where later details build on the basics, and the host can cut off the details for some listeners. One stream with layers that the SFU can drop. It is more upload-efficient, but depends on codec and browser support (usually VP9 or AV1).
+
+Where the analogy breaks: the host in an SFU still handles all the traffic, so server **bandwidth** (data through the network card) is high even though its CPU work is light.
+
+### Step by step: counting the load
+
+Assume each video stream is 1.5 Mbps (an illustrative figure) and compare a 6-person call in each topology.
+
+1. **Mesh, per participant.** Upload: N - 1 = 5 streams × 1.5 = **7.5 Mbps**. Download: also 5 streams, 7.5 Mbps. The device also encodes video for 5 connections. Many home uplinks cannot sustain 7.5 Mbps.
+2. **Mesh, whole call.** Connections = N × (N - 1) ÷ 2 = 6 × 5 ÷ 2 = **15**. No servers involved.
+3. **SFU, per participant.** Upload: 1 stream. With simulcast at 1.5, 0.5 and 0.15 Mbps layers, that is about **2.2 Mbps**. Download: up to 5 streams, but the SFU can send small layers for thumbnails and only the active speakers in full.
+4. **SFU, server.** Receives 6 streams and forwards up to 6 × 5 = 30 copies. Little CPU (no decoding), lots of bandwidth.
+5. **MCU, per participant.** Upload 1 stream, download 1 mixed stream: about 1.5 Mbps each way. Ideal for weak devices.
+6. **MCU, server.** Decodes 6 streams, composes layouts, encodes output: heavy CPU or GPU work, and extra delay from buffering.
+
+| Call size N | Mesh upload per person | Mesh connections | SFU upload per person (simulcast) |
+| --- | --- | --- | --- |
+| 2 | 1.5 Mbps | 1 | about 2.2 Mbps |
+| 4 | 4.5 Mbps | 6 | about 2.2 Mbps |
+| 6 | 7.5 Mbps | 15 | about 2.2 Mbps |
+| 10 | 13.5 Mbps | 45 | about 2.2 Mbps |
+
+The mesh column grows with every new person; the SFU column stays flat. That is why mesh stops being practical at around 4 to 6 participants and most products use an SFU.
+
+### What an SFU does besides forwarding
+
+- **Bandwidth estimation**: for each viewer it measures how much data the connection can take and chooses the simulcast layer to match.
+- **Active speaker and last-N**: in large rooms it forwards audio from the loudest speakers and video from only the last N people who spoke.
+- **Selective subscription**: a client can ask for only the tracks and sizes it is displaying.
+
+One consequence to remember: the SFU decrypts each connection's transport encryption, so it **can see the media**. True **end-to-end encryption** needs an extra layer (SFrame with browser insertable streams) and then the server can no longer record or transcode.
+
+### Recording, big audiences and scaling
+
+- **Recording** is usually done by a separate **egress** service: a hidden participant joins the room, subscribes to the tracks and writes a file or pushes a live stream. Keeping it out of the SFU process protects live call quality.
+- **Big audiences**: speakers use WebRTC through the SFU; thousands of viewers watch a broadcast format such as HLS, or a WHEP feed (WHIP and WHEP are standard HTTP-based ways to publish and play WebRTC streams).
+- **Scaling**: one room normally lives on one SFU node. A control plane spreads rooms across nodes by load. For global or very large rooms, SFUs in several regions relay tracks between each other (**cascading**), so each client connects to a nearby node. When scaling down, drain nodes by waiting for rooms to end instead of killing live calls.
+
+Common SFU products, as of December 2026, include LiveKit (open-source, Go), mediasoup (a lower-level Node.js and Rust toolkit), Janus and Jitsi Videobridge, plus hosted services. Features and APIs change, so check current documentation.
+
+### How to choose
+
+- One-to-one call, privacy matters: mesh (direct peer-to-peer), with a TURN relay server as fallback for strict networks.
+- Team meeting of 5 to 50, possibly recorded: SFU with simulcast and separate egress for recording.
+- Webinar with a few speakers and hundreds of viewers: SFU for speakers plus a broadcast stream for the audience.
+- Phone dial-in, legacy room systems or very weak devices: an MCU or a mixing gateway for those participants.
+- Warning signs: a mesh design for more than about 6 people, an SFU deployment where UDP ports are not reachable, or "end-to-end encrypted" claims for a service that also records on the server.
 
 ## Core idea
 
@@ -136,10 +203,6 @@ A single room normally lives on one SFU node, because forwarding needs local acc
 4. **Autoscaling**: scale on bandwidth and CPU, drain nodes by waiting for rooms to end (do not kill live calls), and put new rooms on fresh nodes.
 5. **Ports and networking**: SFUs need UDP ports reachable from the internet (often one UDP port multiplexed, plus TCP/TLS fallback on 443), public IPs or correct NAT announcements, and a TURN fallback. Kubernetes needs host networking or specially exposed UDP ranges.
 6. **Observability**: monitor per-participant RTT, packet loss, jitter, bitrate and quality-limitation reasons from `getStats()` and server metrics (see [[backend/observability]]).
-
-## Explained simply
-
-Mesh is a dinner party where everyone must personally tell their story to each guest separately. With four guests it works; with twenty, you spend the evening repeating yourself. An SFU is a host with a loudspeaker: you tell your story once to the host, who repeats it exactly as you said it to whoever wants to hear it, and can give a short version to guests with poor hearing (simulcast). An MCU is a host who listens to everybody, writes a single summary of the whole conversation, and reads that one summary to each guest. Guests have less to do, but the host is exhausted and the summary arrives a bit later.
 
 ## Example
 

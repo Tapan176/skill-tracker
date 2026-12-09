@@ -5,7 +5,7 @@ parent: dynamic-programming
 order: 10
 level: advanced
 tags: [dsa, dynamic-programming, interviews, patterns]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://en.wikipedia.org/wiki/Knapsack_problem
   - https://en.wikipedia.org/wiki/Longest_increasing_subsequence
@@ -17,6 +17,90 @@ sources:
 ## TL;DR
 
 Most interview DP problems are one of about ten shapes. Learn each shape's **state**, **transition** and **loop order** and a new problem becomes "which family is this?". The families: knapsack (0/1, unbounded, bounded), coin change, subsequence on one sequence (LIS), on two (LCS, edit distance), grid paths, interval DP, state-machine DP, tree DP and bitmask DP.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Many interview questions sound different on the surface: pack a bag, count ways to make change, compare two words, find a path in a grid, decide when to buy a stock. Solved by brute force, they all try every combination of choices, and the number of combinations explodes (for 30 items, over a billion subsets). **Dynamic programming** (DP) fixes this by noticing that the same smaller question gets asked again and again, answering each one once, and storing the answer in a table.
+
+The hard part is deciding *what* each table cell means. Most DP problems belong to about a dozen families, each with a standard answer. Recognise the family and most of the work is done.
+
+### The picture to keep in your head
+
+Think of each family as a board game with fixed rules. To play any of them you need four things:
+
+- The **state**: what a square on the board records. For example "the best value I can carry with capacity c". It is a small set of numbers that fully describes a subproblem.
+- The **transition** (or **recurrence**): the rule for filling a square from squares already filled. For example "either skip this item or take it".
+- The **base case**: squares you know without thinking, like "capacity 0 holds value 0".
+- The **loop order**: which squares to fill first, so everything a square needs is ready when you reach it.
+
+The families in one line each:
+
+- **Knapsack**: a packing game. For each object decide in or out, under a weight budget.
+- **Coin change**: the same game, but every coin can be used as many times as you like.
+- **LCS and edit distance**: alignment games on two strings. Walk two fingers along them and at each step match, skip one, or skip the other.
+- **LIS** (longest increasing subsequence): a stacking game on one sequence.
+- **Grid paths**: each cell is reached from above or from the left.
+- **Interval DP**: "split this range somewhere and combine the halves".
+- **State machine**: "what mode am I in today" (holding a stock, just sold, resting).
+- **Bitmask DP**: "which of my few items have I used", stored as a row of on/off switches in one integer.
+
+### Step by step: 0/1 knapsack by hand
+
+Four items, each usable at most once. Capacity W = 7.
+
+| Item | Weight | Value |
+| --- | --- | --- |
+| A | 1 | 1 |
+| B | 3 | 4 |
+| C | 4 | 5 |
+| D | 5 | 7 |
+
+State: `dp[c]` = best value achievable with capacity c using the items processed so far. Start with all zeros. For each item, for each capacity c from 7 **down** to the item's weight: `dp[c] = max(dp[c], dp[c - weight] + value)` (skip it, or take it on top of the best for the leftover capacity).
+
+| After item | c=0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| start | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| A (1, 1) | 0 | 1 | 1 | 1 | 1 | 1 | 1 | 1 |
+| B (3, 4) | 0 | 1 | 1 | 4 | 5 | 5 | 5 | 5 |
+| C (4, 5) | 0 | 1 | 1 | 4 | 5 | 6 | 6 | 9 |
+| D (5, 7) | 0 | 1 | 1 | 4 | 5 | 7 | 8 | 9 |
+
+Read one cell to check: after item C, `dp[7] = max(5, dp[3] + 5) = max(5, 4 + 5) = 9`, which is B plus C (weights 3 + 4 = 7, values 4 + 5 = 9). The answer is `dp[7] = 9`. With 100 items, this table is still small while the number of subsets is astronomical.
+
+**Why downwards?** When updating `dp[c]` you read `dp[c - weight]`. Going down, that smaller cell still holds the value from *before* this item, so the item is counted at most once. If you loop **up** instead, the smaller cell may already include this item, so it gets used again. Try it with item A alone: going up, `dp[1] = 1`, then `dp[2] = dp[1] + 1 = 2`, meaning A was packed twice. That upward loop is exactly the **unbounded knapsack**, where reuse is allowed. One loop direction is the whole difference between two families.
+
+### Step by step: counting coin combinations
+
+Coins 1, 2 and 5; how many ways to make 5, ignoring order? State `dp[x]` = number of ways to make amount x. Base: `dp[0] = 1` (one way to make nothing: use no coins). For each coin, for x from the coin's value **up** to 5: `dp[x] += dp[x - coin]`.
+
+| After coin | x=0 | 1 | 2 | 3 | 4 | 5 |
+| --- | --- | --- | --- | --- | --- | --- |
+| start | 1 | 0 | 0 | 0 | 0 | 0 |
+| 1 | 1 | 1 | 1 | 1 | 1 | 1 |
+| 2 | 1 | 1 | 2 | 2 | 3 | 3 |
+| 5 | 1 | 1 | 2 | 2 | 3 | 4 |
+
+Answer 4: {5}, {2,2,1}, {2,1,1,1}, {1,1,1,1,1}. Because coins are in the outer loop, each combination is built in one fixed coin order and counted once. Swap the loops (amounts outside, coins inside) and you count ordered sequences instead: 1+2+2 and 2+1+2 become different, and the answer for 5 becomes 9. Interviewers love this question.
+
+### How to find the state when you are stuck
+
+Write the brute-force recursive function first. Look at its parameters: those that change between calls are your state, and those that never change are not. For knapsack that is (which item, remaining capacity). For two strings it is (position in the first, position in the second). For a range problem it is (left end, right end), and you fill short ranges before long ones because a long range is built from shorter pieces.
+
+### Cost in one sentence
+
+The running time is roughly "number of states times work per state". Knapsack is items times capacity, two-string problems are length times length, interval DP is usually n^3, and bitmask DP is about 2^n times n^2, so it only works for roughly 20 items or fewer.
+
+### How to spot the family
+
+- "Choose items under a budget, each at most once": 0/1 knapsack, loop capacity downwards.
+- "Unlimited copies" or "make change": unbounded knapsack or coin change, loop upwards.
+- "Two strings, compare or transform": LCS or edit distance, a 2D table of prefixes.
+- "Longest increasing" or "chain of pairs": LIS, which also has a faster binary-search version.
+- "Merge, burst or cut a range": interval DP, loop by range length.
+- "Buy and sell with cooldown or fee": a state machine with one variable per mode.
+- "n is at most about 20 and order of visiting matters": bitmask DP.
 
 ## Core idea
 
@@ -133,10 +217,6 @@ The classic is the **travelling salesman problem (Held-Karp)**: `dp[mask][i]` = 
 | State machine | day, mode | per-mode update | day ascending | O(n k) |
 | Tree | node | combine children | post-order | O(n) |
 | Bitmask | (mask, last) | add unused item | mask ascending | O(2^n n^2) |
-
-## Explained simply
-
-Think of DP problems as a handful of board games with different rules. Knapsack is a packing game: for each object decide in or out. Coin change is the same game but you have unlimited copies. LCS and edit distance are alignment games on two strings: walk two fingers along the strings and at each step either match, skip one, or skip the other. LIS is a stacking game: keep the best stack for each height, preferring the smallest top. Interval DP is "split the line somewhere and combine". Bitmask DP is "remember which of my few things I have already used, as a row of on/off switches". Once you recognise the game, the rules (recurrence) are nearly forced.
 
 ## Example
 

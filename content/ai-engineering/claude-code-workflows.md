@@ -5,7 +5,7 @@ parent: claude-code
 order: 10
 level: intermediate
 tags: [coding-agents]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://code.claude.com/docs/en/best-practices
   - https://code.claude.com/docs/en/common-workflows
@@ -22,6 +22,68 @@ sources:
 ## TL;DR
 
 Good Claude Code work follows a loop: **explore and plan** before editing (plan mode), **implement against a check** (tests, build, lint), then **review and ship**. You make that loop repeatable with files committed to the repo: `CLAUDE.md` for facts, **skills** for procedures and slash commands, **hooks** for rules that must always run, `.mcp.json` for shared tool access, and `.claude/agents/` for specialised subagents. Worktrees let several sessions run in parallel, and the GitHub Action brings the same agent into issues and pull requests.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Claude Code is an AI coding agent that runs in your terminal: you describe a change, and it reads files, edits them and runs commands. Used casually ("add rate limiting"), it often works, but three things go wrong again and again. It starts editing before it understands how the code is organised, so it builds the right thing in the wrong place. It stops when the work *looks* finished, not when it *is* finished, because nothing told it how to check. And every teammate prompts it differently, so the same task gets done five different ways, and rules like "always format the code" are followed only when someone remembers to ask.
+
+A **workflow** here means two things: a loop you follow for each task (understand, plan, build, check) and a handful of files committed to the repository that make the agent behave the same way for everyone, every time.
+
+### The picture to keep in your head
+
+Think of Claude Code as a skilled cook joining a professional kitchen.
+
+- Before service, the head chef reads the orders and plans the courses before anyone lights a burner. That is **plan mode**: a setting in which Claude reads files and proposes a plan but cannot edit your source code. You toggle it with `Shift+Tab`.
+- On the wall is a short sheet of house facts every cook must know ("we use Redis for caching; tests run with `npm test`"). That is **`CLAUDE.md`**, a file in the repo root that is loaded into every session.
+- A recipe binder sits on the shelf and is opened only for the dish being cooked. Each recipe is a **skill**: a file at `.claude/skills/<name>/SKILL.md` describing a procedure. A skill also gives you a **slash command**: `fix-issue` becomes `/fix-issue`.
+- Some rules do not depend on anyone's memory: the fire alarm is wired in, and every plate passes under the heat lamp. Those are **hooks**: commands Claude Code itself runs at fixed moments, such as right after a file is edited or when Claude tries to finish. A hook can block an action.
+- Suppliers deliver through a standard back door. That is **MCP** (Model Context Protocol), the standard way to connect Claude to outside systems such as an issue tracker or a docs wiki. Shared connections are listed in `.mcp.json`.
+- A sous-chef takes a side job in another corner so the main counter stays clear. That is a **subagent**: a separate Claude instance with its own memory of the conversation (its own **context window**), its own instructions and a limited set of tools. It does the job and hands back only a summary.
+- Two cooks work at separate stations so they never bump elbows. That is a **git worktree**: a second checkout of the repo on its own branch, so two sessions can edit in parallel without collisions.
+- The restaurant also takes orders from a ticket printer, not just the counter. That is the **GitHub Action**: Claude Code running in GitHub when someone writes `@claude` in an issue or pull request.
+
+### Step by step: adding rate limiting to an API
+
+The task: limit every `/api` route to 100 requests per minute per API key, and reply with status 429 and a `Retry-After` header when the limit is exceeded.
+
+1. **Start in plan mode.** Run `claude --permission-mode plan` and describe the task, asking Claude to look at how middleware is wired today and to say which tests it will add.
+2. **Claude explores.** It reads `src/app.ts`, the middleware folder and the existing tests. No file changes, because plan mode forbids them.
+3. **Claude proposes a plan.** For example: (1) add `src/middleware/rateLimit.ts` using the existing Redis client, (2) register it before the router, (3) add tests for the limit, the 429 status and the header, (4) document the limit in the README.
+4. **You correct the plan.** You press `Ctrl+G` to edit it in your editor and add "use an in-memory store in tests". Catching this now costs one line; catching it after implementation costs a rewrite.
+5. **You approve.** Claude switches to an editing mode and writes the middleware and tests.
+6. **Claude runs the check.** The tests report three passes: 100 requests allowed, request 101 gets 429, `Retry-After` is set. If one had failed, Claude would fix and rerun, because you gave it something concrete to check against.
+7. **Review with fresh eyes.** `/code-review` checks the diff in a fresh subagent that never saw Claude's reasoning, so it is not biased by it.
+8. **Commit and open a pull request.**
+
+The key move is step 6. A test, a build, a linter or a screenshot turns "looks done" into "is done".
+
+### Making checks impossible to skip
+
+You can ask for the check in your prompt ("keep going until the auth tests pass"), but the model might still forget. Stricter options:
+
+- `/goal` sets a goal that a separate model checks after each turn.
+- A `Stop` hook runs when Claude tries to finish. If it runs `npx tsc --noEmit` and exits with code 2 while type errors remain, the errors are sent back to Claude and it has to keep working. Exit code 0 means "no objection".
+- A `PostToolUse` hook that runs Prettier after every `Edit` or `Write` means every edited file is formatted, whether or not anyone asked.
+
+The rule of thumb: put facts in `CLAUDE.md`, procedures in skills, and anything that must happen every single time in a hook.
+
+### Working in parallel
+
+A subagent is good for a side investigation or a noisy job (searching a large codebase, reviewing a diff) because the mess stays in its context and you get a short report. A security-reviewer subagent defined in `.claude/agents/security-reviewer.md` can be given read and search tools but not `Edit` or `Write`, so it can look but never change code. Subagents cost extra tokens, so use them for a reason, not by reflex.
+
+For two genuinely separate tasks, start a second session with `claude --worktree feature-auth`. It gets its own checkout on its own branch under `.claude/worktrees/`.
+
+### How you will use this
+
+- A change touching several files or code you do not know: start in plan mode and edit the plan before approving.
+- Any task: tell Claude which command proves it is finished.
+- A rule the team keeps forgetting: turn it into a hook in `.claude/settings.json`.
+- A procedure you repeat (fix an issue, cut a release): write a skill and call it as a slash command.
+- A tool your team shares (tracker, wiki): add it once with `claude mcp add --scope project`, which writes `.mcp.json`.
+- Reviews and issue triage in GitHub: run `/install-github-app` once, then mention `@claude` in a comment.
+- Commit all of it, so every teammate and every CI run gets the same agent behaviour; keep personal tweaks in `CLAUDE.local.md` and `.claude/settings.local.json`.
 
 ## Core idea
 
@@ -104,10 +166,6 @@ sequenceDiagram
   C->>GH: push branch, reply with summary
   Dev->>GH: review and merge PR
 ```
-
-## Explained simply
-
-Think of a professional kitchen. Before service the head chef reads the orders and plans the courses (plan mode). The recipe binder sits on the shelf and gets opened only for the dish being cooked (skills). Some rules are not up to anyone's mood: the fire alarm is wired in, and every plate passes the heat lamp check (hooks). Suppliers deliver through a standard back door (MCP). A sous-chef can take a side job like prepping sauces in another corner so the main counter stays clear (subagents), and two cooks work at separate stations so they never bump elbows (worktrees). Finally, the restaurant takes orders from a ticket printer as well as from the counter (GitHub Action).
 
 ## Example
 

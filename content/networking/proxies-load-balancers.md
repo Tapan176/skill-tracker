@@ -5,7 +5,7 @@ parent: null
 order: 110
 level: intermediate
 tags: [networking, proxy, load-balancing, http]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.rfc-editor.org/rfc/rfc9110#name-connect
   - https://www.rfc-editor.org/rfc/rfc7239
@@ -18,6 +18,72 @@ sources:
 ## TL;DR
 
 A **proxy** is a middleman that forwards traffic on behalf of someone else. A **forward proxy** acts for clients (egress, filtering, anonymity); a **reverse proxy** acts for servers (TLS termination, caching, routing, load balancing). A **load balancer** is a reverse proxy (or packet forwarder) that spreads requests over many backends and removes unhealthy ones, at **L4** (TCP/UDP) or **L7** (HTTP). When a proxy hides the client address you need `X-Forwarded-For`, `Forwarded` or the PROXY protocol to recover it.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Normally a client (your browser, or `curl`) opens a connection straight to a server and talks to it. That simple picture causes problems on both sides:
+
+- **On the server side**, one machine cannot handle millions of users, and if it crashes or is being updated, the site is down. You want many identical servers, but users should still type one address and never notice which machine answered.
+- **On the client side**, a company may want every employee's web traffic to leave through one checkpoint, so it can block malware sites, log access, or let only approved destinations through.
+- **Across networks**, you sometimes need to reach a machine that you cannot reach directly, such as a database on a private network or a laptop behind a home router.
+
+All three are solved by the same trick: put a **middleman** in the path. A **proxy** is a program that accepts a connection from one side and opens a *second* connection to the other side, forwarding traffic between them. Almost everything in this topic is a variation of "two connections instead of one".
+
+### The picture to keep in your head
+
+Think of a **large hotel**.
+
+- A **forward proxy** is your **personal assistant who makes phone calls for you**. You tell the assistant who to call; the person on the other end only sees the assistant's number. It acts for the *client*. Your browser or the `HTTPS_PROXY` environment variable is set up to use it.
+- A **reverse proxy** is the **hotel front desk**. Guests (clients) only ever talk to the front desk and think it *is* the hotel. Behind it, the desk passes each request to housekeeping, the kitchen or maintenance (the **backends**, the real servers). It acts for the *servers*.
+- A **load balancer** is a front desk whose main job is spreading guests across many identical staff members and skipping anyone who is off sick. The staff list is the **pool**; checking who is available is a **health check**.
+- An **L4 load balancer** is a doorman who sends people to the shortest queue **without asking what they want**: it looks only at addresses and ports (layer 4 of the network model, the TCP/UDP level). An **L7 load balancer** **reads the request** (layer 7, the application level, such as HTTP) and sends "restaurant booking" to one desk and "laundry" to another, based on the web address path, host name or headers.
+- Because staff only ever meet the front desk, they cannot see which room a guest called from. So the desk writes it on a note: the `X-Forwarded-For` header, or for non-HTTP traffic the **PROXY protocol**, a small header placed at the very start of the connection.
+- A **tunnel** is a sealed pneumatic tube through the building: traffic of one kind wrapped inside another so it can pass places it otherwise could not.
+
+### Step by step: one HTTPS request through a load balancer
+
+A user at IP address 203.0.113.7 opens `https://example.com`. The site runs NGINX as a reverse proxy and load balancer in front of two app servers, A at 10.0.1.11 and B at 10.0.1.12, using the "least connections" rule.
+
+1. **DNS** gives the browser the load balancer's public address. The browser opens a TCP connection to it. As far as the browser knows, this is the server.
+2. **TLS termination.** The load balancer holds the site's certificate and does the encrypted handshake with the browser. It decrypts the request, so it can now read it: `GET /orders`.
+3. **Pick a backend.** Right now A has 3 open requests and B has 1. Least connections picks B. (Round robin would just take whoever is next in turn, regardless of load.)
+4. **Second connection.** The load balancer sends the request to B over its own connection, often a reused, already-open one, in plain HTTP on the private network.
+5. **Add the notes.** B sees the connection coming from the load balancer's internal address, not from 203.0.113.7. So the load balancer adds headers:
+   - `X-Forwarded-For: 203.0.113.7` (the original client)
+   - `X-Forwarded-Proto: https` (the user's connection was encrypted, even though B received plain HTTP)
+6. **B answers** the load balancer, which encrypts the reply and sends it to the browser.
+7. **Meanwhile, health checks.** Every few seconds the load balancer probes each backend (for example `GET /healthz`). If A fails 3 checks in a row, it is removed from the pool and gets no new requests until it recovers.
+
+The user saw one site. Behind it, two connections, a choice of server, and a pair of headers made that possible.
+
+### Why the forwarded headers are dangerous to trust
+
+Anyone can send their own `X-Forwarded-For: 1.2.3.4` header from their laptop. A proxy *appends* the address it actually saw, so the header becomes a list, and only the entries added by your own proxies are trustworthy. Backends must be told which proxy addresses to trust (NGINX `set_real_ip_from`, Express `trust proxy`). Using the raw header for rate limiting or IP allow-lists lets attackers pick whatever address they like.
+
+### How a forward proxy handles HTTPS
+
+A forward proxy cannot read encrypted traffic. So for HTTPS the client sends a special request, `CONNECT example.com:443`. The proxy opens a TCP connection to that host, replies `200 Connection established`, and from then on simply relays bytes it cannot read. The browser does the encrypted handshake directly with the real site. The proxy learns only the host name and port. Companies that inspect HTTPS do it by installing their own certificate authority on managed laptops so the proxy can decrypt, deliberately and with the company's consent.
+
+### L4 or L7, in one sentence each
+
+L4 is faster and works for any TCP or UDP protocol (databases, game servers), but it balances whole connections, so one long-lived HTTP/2 or gRPC connection pins all its requests to one backend. L7 costs more CPU but can route by path, retry failed requests, do gradual rollouts (canaries) and spread individual requests even inside one connection.
+
+### Tunnels in one sentence each
+
+- **SSH tunnels**: `ssh -L` forwards a local port to a machine behind a bastion host, for example a private database.
+- **VPNs** (WireGuard, IPsec): an encrypted virtual network card that puts your laptop "inside" another network.
+- **Reverse tunnels** (Cloudflare Tunnel, ngrok): your machine opens an *outgoing* connection to a provider, which then sends incoming requests back down it, so you can publish a service without opening any port on your router.
+
+### When you will meet this
+
+- Your app logs show every request coming from the same internal IP: you are behind a proxy and must read the forwarded header from a trusted hop.
+- Sporadic 502 or 504 errors: often a load balancer idle timeout shorter than the backend's keep-alive timeout.
+- Corporate networks where `curl` needs `HTTPS_PROXY` set, and `curl -v` shows a `CONNECT` line.
+- Kubernetes Ingress, AWS ALB or NLB, Envoy and HAProxy configs: all reverse proxies and load balancers.
+- An app generating `http://` links or redirect loops behind HTTPS: it is ignoring `X-Forwarded-Proto`.
+- Exposing a local dev server to a teammate with ngrok or Cloudflare Tunnel.
 
 ## Core idea
 
@@ -146,10 +212,6 @@ A **tunnel** wraps one protocol's traffic inside another so it can cross a netwo
 | **Reverse tunnels (Cloudflare Tunnel, ngrok, Tailscale Funnel)** | An outbound connection from your machine to the provider, which then proxies inbound requests down it | Expose a local or NATed service without opening ports ([[nat-and-firewalls]]) |
 | **GRE / VXLAN / Geneve** | Encapsulation of L2/L3 in IP/UDP | Cloud overlay networks, Kubernetes CNIs |
 | **MASQUE (CONNECT-UDP/IP)** | Proxying UDP/IP over HTTP/3 | Privacy relays, VPN-like |
-
-## Explained simply
-
-A forward proxy is a personal assistant who makes phone calls for you: the person on the other end only sees the assistant's number. A reverse proxy is a hotel receptionist: guests deal only with the front desk, who routes requests to housekeeping, the kitchen or maintenance, and who checks which staff member is free. An L4 load balancer is a doorman who directs people to the shortest queue without asking what they want; an L7 load balancer reads the request and sends "restaurant booking" to one desk and "laundry" to another. The PROXY protocol is the receptionist slipping a note to staff saying "this guest called from room 12".
 
 ## Example
 

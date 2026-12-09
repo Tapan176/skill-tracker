@@ -5,7 +5,7 @@ parent: replication
 order: 20
 level: advanced
 tags: [distributed-systems, consensus, raft, leader-election]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://raft.github.io/raft.pdf
   - https://raft.github.io/
@@ -18,6 +18,64 @@ sources:
 ## TL;DR
 
 **Consensus** is the problem of getting several nodes to agree on a value (or an ordered log of values) even when nodes crash and messages are delayed. **Raft** solves it with one elected **leader** per **term**: the leader appends entries to its log, replicates them to followers, and commits an entry once a **majority** has it. It underlies etcd, Consul and many databases, and is how clusters get safe leader election, locks and linearizable metadata.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Keeping important data on one server is risky: when it dies, everything stops. So you run several copies, usually three or five servers. Now a new problem appears. Exactly one of them should accept writes and decide their order, otherwise two clients can write conflicting values to two different servers. But when the server in charge goes silent, the others cannot tell whether it crashed or the network is just slow. If two servers each decide "I am in charge now", both accept writes and the data splits into two versions that cannot be merged. This is called **split brain**.
+
+**Consensus** is the problem of getting a group of servers to agree on one value, or on one ordered list of changes, even while some of them crash and messages arrive late or not at all. **Raft** is the most widely used way to solve it. Kubernetes stores its whole cluster state in etcd, which runs Raft, and so do Consul, CockroachDB and Kafka's KRaft controllers.
+
+### The picture to keep in your head
+
+Imagine five friends planning by text message, where anyone can lose signal at any moment.
+
+- One friend is the **leader**: the only person allowed to propose plans. The others are **followers**. A friend who is trying to become leader is a **candidate**.
+- The group writes decisions in a numbered notebook, one line per decision. That notebook is the **log**; each line is an **entry** at an **index** (1, 2, 3...).
+- A decision becomes final once more than half of the group has written it down: 3 of 5, or 2 of 3. "More than half" is a **majority**, or **quorum**. Any two majorities always share at least one person, so no two conflicting decisions can both become final. A final entry is **committed**.
+- The leader regularly texts "still here" to everyone. That is a **heartbeat**.
+- Each friend has a personal kitchen timer set to a slightly random length. If it rings with no heartbeat, that friend assumes the leader is gone and calls a new vote. That timer is the **election timeout**.
+- Every vote round gets a new number, the **term**. Term 4 comes after term 3, and each term has at most one leader. Anyone who sees a message with an older term ignores it; anyone who sees a newer term immediately steps back to follower.
+- People only vote for a candidate whose notebook is at least as up to date as their own. This **election restriction** is what stops a forgetful candidate from winning and erasing a final decision.
+
+### Step by step: a leader dies and the cluster recovers
+
+Three servers A, B and C. Majority is 2.
+
+1. **Term 3, leader A.** A client sends `SET x=5`. A writes it at index 7 (term 3), sends it to B and C. B confirms. A plus B is 2 of 3, so index 7 is committed. A replies "success" to the client.
+2. Another client sends `SET x=9`. A writes it at index 8 (term 3) and then crashes before sending it to anyone. The client never gets a success reply.
+3. **Timers.** B's random timeout is 180 ms, C's is 260 ms. No heartbeat arrives, so B's timer rings first.
+4. **Election.** B moves to term 4, votes for itself, and asks C for a vote. C checks: C has not voted in term 4, and B's notebook ends at index 7, term 3, same as C's. Vote granted. B has 2 of 3 votes and becomes leader of term 4. It immediately sends heartbeats, which resets C's timer so C does not start a competing election.
+5. **New write.** A client sends `SET x=7`. B writes it at index 8 (term 4), C stores it, and with 2 of 3 it is committed.
+6. **A comes back** still thinking it leads term 3. Its first message carries term 3, B and C reject it as old, and A sees term 4 and steps down to follower.
+7. **Repairing A's log.** B sends A the new entry along with "the entry before this is index 7, term 3". A's index 7 matches, but A's index 8 is from term 3 while B's is from term 4. A deletes its own index 8 (`x=9`) and copies B's.
+
+| Index | A (before repair) | B (leader, term 4) | C | Committed? |
+| --- | --- | --- | --- | --- |
+| 7 | x=5 (term 3) | x=5 (term 3) | x=5 (term 3) | Yes |
+| 8 | x=9 (term 3) | x=7 (term 4) | x=7 (term 4) | Yes, x=7 |
+
+Nothing promised was lost: `x=5` was committed and survived. `x=9` was thrown away, but it was never committed and its client was never told "success". That distinction is the whole safety guarantee.
+
+### Why the numbers work out
+
+- A cluster of 2f+1 servers survives f failures: 3 servers survive 1, 5 survive 2, 7 survive 3.
+- Even sizes do not help. 4 servers still survive only 1 failure, and a network split of 2 against 2 leaves neither side with a majority, so nothing can be written.
+- Each server must save an entry to disk before confirming it. So every write costs at least one network round trip to a majority plus one disk flush. Spreading one Raft group across continents makes every write slow.
+- A minority cut off by the network cannot commit anything. Raft prefers refusing writes over accepting conflicting ones (in CAP terms, consistency over availability).
+
+### Using it safely from your application
+
+You almost never implement Raft yourself; you use etcd, ZooKeeper or Consul to elect a leader or hold a lock. One trap remains. A process holding a lock can freeze, for example during a long garbage collection pause. Its lock expires, another process takes it, and the frozen one wakes up still believing it holds the lock. The defence is a **fencing token**: a number that grows with every lock grant (say 33, then 34). The storage remembers the highest token it has seen and rejects writes with a smaller one, so the late writer with 33 is turned away.
+
+### How you will use this
+
+- Choosing a cluster size for etcd, Consul, ZooKeeper or a Raft-based database: 3 or 5, never an even number.
+- Seeing "leader changed" or slow writes in etcd logs: check disk flush latency and network delay; timeouts may be too tight.
+- Implementing leader election or locks: use a coordination service plus fencing tokens on every write.
+- Interviews: explain terms, the majority rule, the election restriction and why a committed entry survives any leader change.
+- Comparing systems: Paxos and ZooKeeper's ZAB solve the same problem; Raft is the one designed to be easy to understand.
 
 ## Core idea
 
@@ -170,10 +228,6 @@ sequenceDiagram
 ```
 
 Other split-brain defences: **STONITH** ("shoot the other node in the head", force power off or isolate the old primary), quorum-based decisions so a minority partition stops, and **epoch / term numbers** on every write.
-
-## Explained simply
-
-Five friends must pick one restaurant by text message, and any of them might lose signal. They agree on a rule: one person (the leader) proposes, and the choice is final once at least three of five reply "yes". If the leader goes quiet, whoever notices first calls for a new vote and numbers it (term 4). People only vote once per number and prefer candidates who know the most recent decisions, so nobody can announce a plan that contradicts something already finalised. If an old leader, who was just offline, shows up with term 3, everyone says "that's old news, we are in term 4". The majority rule guarantees any two groups of three share at least one person who knows the latest decision.
 
 ## Example
 

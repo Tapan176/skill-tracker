@@ -5,7 +5,7 @@ parent: null
 order: 170
 level: intermediate
 tags: [react, rendering, ssr, performance, nextjs]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://web.dev/articles/rendering-on-the-web
   - https://react.dev/reference/react-dom/client/hydrateRoot
@@ -18,6 +18,95 @@ sources:
 ## TL;DR
 
 A web page's HTML can be produced in the browser (**CSR**), on the server for every request (**SSR**), once at build time (**SSG**), at build time and refreshed in the background (**ISR**), or streamed in pieces as it becomes ready (**streaming SSR**). Newer models mix these inside a single page (partial prerendering, islands, React Server Components). The choice trades time to first byte, time to a visible meaningful page, interactivity, freshness, server cost and SEO.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A browser can only show a page once it has **HTML**: the text that says "here is a heading, here is a list of products". With React, that HTML is produced by running your components. The big question is simply **who runs them, and when**:
+
+- the visitor's browser, after it downloads your JavaScript,
+- your server, every time someone asks for the page,
+- your build machine, once, before anyone visits,
+- or some mix of these.
+
+Each answer changes how long the visitor stares at a blank screen, how fresh the content is, whether search engines and link previews can read it, and how much server you pay for. There is no single best answer, which is why there are so many acronyms.
+
+### The picture to keep in your head
+
+A pizza shop, where the pizza is the finished HTML page.
+
+- **CSR (client-side rendering)**: the shop hands you a box with dough, toppings and a recipe, and you bake it at home. The shop is cheap to run, but you wait while you assemble and bake. In web terms: the server sends an almost empty page plus a JavaScript bundle, and the browser builds the content.
+- **SSR (server-side rendering)**: the kitchen bakes a fresh pizza for every order. Always hot and made to your order (it can be personalised), but the kitchen is busy and you wait for the oven.
+- **SSG (static site generation)**: every pizza is baked in the morning and kept in a warmer. Instant service, but toppings are whatever was decided that morning (the last **build**).
+- **ISR (incremental static regeneration)**: the warmer, but every hour (or when the owner says so) a fresh pizza quietly replaces the old one. Customers in between still get the slightly older one; that is called **stale-while-revalidate**.
+- **Streaming SSR**: the waiter brings the garlic bread the moment it is ready, while the pizza is still in the oven, instead of holding everything until the slowest item is done.
+- **PPR (partial prerendering)**: the base is pre-baked in the morning and served immediately; your personal toppings are added at the counter.
+
+One step has no pizza equivalent. Server-made HTML looks finished but its buttons do nothing yet. The browser must still download the JavaScript and let React attach click handlers to the existing HTML. That step is **hydration**. Until it finishes, the page looks ready but does not respond.
+
+### The numbers people measure
+
+- **TTFB** (time to first byte): when the first bit of the response arrives.
+- **LCP** (largest contentful paint): when the biggest visible element appears. Google counts 2.5 seconds or less as good.
+- **INP** (interaction to next paint): how quickly the page reacts to a click. 200 ms or less is good.
+
+### Step by step: one product page, four ways
+
+Take illustrative timings: the CDN answers in 50 ms, the database query takes 400 ms, downloading and running the JavaScript bundle takes 600 ms, and an API call from the browser takes 450 ms. Ignore everything else to keep the arithmetic easy.
+
+**CSR**
+
+1. 0 to 50 ms: an empty shell arrives (`<div id="root"></div>`). The screen is blank.
+2. 50 to 650 ms: the bundle downloads and runs. Still blank.
+3. 650 to 1,100 ms: the browser calls the API for the product data.
+4. About 1,100 ms: content appears, already interactive.
+
+**SSR**
+
+1. 0 to 400 ms: the server runs the query. Nothing has been sent yet.
+2. About 450 ms: full HTML with the product arrives (TTFB around 450 ms) and is painted.
+3. 450 to 1,050 ms: the bundle downloads and hydrates. The page is visible but buttons are dead.
+4. About 1,050 ms: interactive.
+
+**SSG**
+
+1. About 50 ms: a ready-made HTML file comes from the CDN and is painted.
+2. 50 to 650 ms: hydration.
+3. About 650 ms: interactive. But the stock count is whatever it was at build time.
+
+**Streaming SSR**
+
+1. About 60 ms: the server sends the header, layout and a "Loading reviews..." placeholder at once.
+2. About 450 ms: the server sends the reviews' HTML plus a tiny script that swaps out the placeholder.
+3. Hydration happens piece by piece, starting with whatever the user clicks.
+
+| Strategy | First paint | Content visible | Interactive |
+| --- | --- | --- | --- |
+| CSR | 1,100 ms | 1,100 ms | 1,100 ms |
+| SSR | 450 ms | 450 ms | 1,050 ms |
+| SSG | 50 ms | 50 ms (maybe stale) | 650 ms |
+| Streaming | 60 ms (shell) | 450 ms (reviews) | in pieces |
+
+Change the numbers and the ranking changes. With a very slow database, SSR's first byte can arrive later than a CSR shell from a CDN, which is why you measure rather than assume.
+
+### Why freshness and cost pull the other way
+
+SSG and ISR are fast because the work was done ahead of time, which also means the page can be out of date and cannot depend on who is asking. SSR is always fresh and can read the visitor's cookies, but the server works on every request, and that costs money and must scale under traffic spikes. ISR and PPR are compromises: mostly pre-made, with bounded staleness or small fresh holes.
+
+### Hydration mismatches
+
+Hydration assumes the browser's first render produces exactly the same HTML as the server did. If a component prints the current time, a random number or the window width during render, the two disagree. React warns and may throw away the server HTML and render again on the client. The fix is to compute such values after the page loads (in `useEffect`) or to pass the server's value down.
+
+### How you will use this
+
+- **"View source" test**: if the raw HTML contains your text, it was server or build rendered; an empty root `div` means CSR.
+- Blog, docs, marketing pages: SSG.
+- Large product catalogue or news site: ISR (in Next.js 16, `"use cache"` with `cacheLife` expresses the same idea).
+- Logged-in dashboard with no SEO needs: CSR or SSR.
+- Personalised page that must be indexed: SSR, ideally streamed, or PPR.
+- One slow section blocking a whole page: wrap it in `<Suspense>` so the rest streams first.
+- Next.js lets you choose per route, so most real apps are **hybrid**.
 
 ## Core idea
 
@@ -149,10 +238,6 @@ flowchart TD
 | Islands | Build or server, mostly static | Best | Best | Depends | Strong | Low | Only islands |
 
 (Qualitative ratings; real numbers depend on your data sources, CDN, bundle size and device mix, so measure.)
-
-## Explained simply
-
-Think of a pizza shop. CSR is handing the customer a box of dough and a recipe: they wait while they assemble it at home. SSR is cooking a fresh pizza for every order: always hot and made to order, but the kitchen is busy. SSG is pre-baking every pizza in the morning and putting them in a warmer: instant service, though toppings are whatever was baked that morning. ISR is a warmer that quietly replaces a pizza with a fresh one every hour. Streaming serves the garlic bread the moment it is ready while the pizza finishes, instead of making the customer wait for both. PPR pre-bakes the base and adds the custom toppings at the counter.
 
 ## Example
 
