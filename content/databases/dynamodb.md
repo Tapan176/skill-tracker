@@ -99,14 +99,12 @@ An index has a **projection**: `KEYS_ONLY`, `INCLUDE` (chosen attributes) or `AL
 Relational thinking puts each entity in its own table. In DynamoDB there are no joins, so related entities that are read together are stored in **one table** and one partition, with generic key names (`PK`, `SK`) and prefixes that encode the entity type. This is **single-table design**: one `Query` on the partition key returns a customer and all their orders in a single round trip.
 
 ```mermaid
-erDiagram
-  TABLE ||--o{ ITEM : holds
-  ITEM {
-    string PK "CUSTOMER#42 or ORDER#9001"
-    string SK "PROFILE or ORDER#9001 or ITEM#1"
-    string GSI1PK "ORDER#9001"
-    string GSI1SK "CUSTOMER#42"
-  }
+flowchart LR
+  T["Table: shop"] --> P1["Partition PK = CUSTOMER 42"]
+  P1 --> I1["SK = PROFILE: name, email"]
+  P1 --> I2["SK = ORDER 9001: total, status"]
+  P1 --> I3["SK = ORDER 9002: total, status"]
+  T --> G["GSI1: PK = ORDER id, SK = CUSTOMER id"]
 ```
 
 | PK | SK | Attributes |

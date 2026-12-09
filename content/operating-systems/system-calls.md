@@ -40,7 +40,7 @@ sequenceDiagram
   participant K as Kernel entry
   participant H as sys_read handler
   App->>Libc: read(fd, buf, n)
-  Libc->>CPU: rax=0 (read), rdi, rsi, rdx; run syscall
+  Libc->>CPU: rax=0 (read), rdi, rsi, rdx, then syscall
   CPU->>K: Switch to ring 0, jump to entry_SYSCALL_64
   K->>K: Save registers, switch to kernel stack
   K->>H: Dispatch via sys_call_table[rax]
