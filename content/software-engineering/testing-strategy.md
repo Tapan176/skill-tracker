@@ -1,0 +1,288 @@
+---
+title: "Testing strategy and TDD"
+summary: "How to decide what to test and at which level: the test pyramid and trophy, unit, integration and end-to-end tests, the TDD loop, test doubles (mocks, stubs, fakes, spies), contract testing and why coverage numbers mislead."
+parent: null
+order: 70
+level: intermediate
+tags: [testing, tdd, quality]
+updated: 2026-12-08
+sources:
+  - https://martinfowler.com/articles/practical-test-pyramid.html
+  - https://martinfowler.com/articles/mocksArentStubs.html
+  - https://martinfowler.com/bliki/TestDouble.html
+  - https://docs.pact.io/
+  - https://kentcdodds.com/blog/the-testing-trophy-and-testing-classifications
+  - https://testing.googleblog.com/2010/12/test-sizes.html
+---
+
+## TL;DR
+
+A **test strategy** decides which behaviour is verified at which level, so you get fast feedback and real confidence for the least maintenance cost. Many fast, focused **unit tests**, a healthy layer of **integration tests**, and a few **end-to-end** tests is the usual shape (pyramid or trophy). **TDD** (red, green, refactor) drives design with tests written first. Use **test doubles** carefully, prefer fakes to deep mocks, use **contract tests** between services, and treat code coverage as a smoke alarm, not a goal.
+
+## Core idea
+
+### Why test at all
+
+Tests give you three things: a safety net for change ([[clean-code-refactoring]]), executable documentation of intended behaviour, and fast feedback that narrows where a bug lives. Each test also has a cost: time to write, time to run, and maintenance when behaviour or structure changes. A strategy is about spending that budget well.
+
+### Kinds of tests by scope
+
+| Type | Scope | Speed | Confidence | Typical tools |
+| --- | --- | --- | --- | --- |
+| **Unit** | One function or class, collaborators faked | Milliseconds | Logic is correct in isolation | Jest, Vitest, pytest, JUnit, Go testing |
+| **Integration** | Several real components (code plus DB, queue, HTTP) | 100 ms to seconds | Components work together | Testcontainers, supertest, pytest with a DB |
+| **Component / service** | One whole service with external dependencies stubbed | Seconds | Service behaviour via its API | WireMock, MSW, in-memory fakes |
+| **Contract** | The shape of requests and responses between two services | Fast | Consumer and provider agree | Pact, Spring Cloud Contract, OpenAPI diff |
+| **End-to-end (E2E)** | The whole system through the UI or public API | Seconds to minutes | User journeys work | Playwright, Cypress, Selenium |
+| **Smoke** | A handful of critical checks on a fresh deploy | Seconds | The deploy is alive | curl scripts, synthetic monitors |
+| **Regression** | Any test that locks in a fixed bug | Varies | The bug stays fixed | Any of the above |
+
+Other categories answer different questions rather than different scopes:
+
+- **Property-based tests** generate many random inputs and check invariants (Hypothesis in Python, fast-check in TypeScript). Excellent for parsers, serialisers, sorting, money maths.
+- **Snapshot tests** compare output to a stored copy. Cheap to write, easy to over-use; review diffs carefully.
+- **Mutation testing** (Stryker, PIT, mutmut) changes your code and checks that tests fail, measuring test quality instead of line coverage.
+- **Performance and load tests** (k6, Locust, JMeter) check latency and throughput.
+- **Security tests** (SAST, DAST, dependency scans), see [[owasp-top-10]].
+- **Acceptance tests / BDD** express behaviour in business language (Gherkin, Cucumber).
+- **Fuzzing** feeds malformed input to find crashes.
+- **Chaos and resilience tests** inject failures (see [[backend/resilience-patterns]]).
+- **Visual regression**, **accessibility** and **exploratory (manual)** testing complement the above.
+
+### The test pyramid and the trophy
+
+Mike Cohn's **test pyramid** says: many unit tests at the base, fewer integration tests in the middle, very few UI/E2E tests at the top, because tests higher up are slower, flakier and more costly to debug. Google's rough guide is about 70% small, 20% medium, 10% large tests.
+
+Kent C. Dodds' **testing trophy** (popular in frontend) argues for a thick middle: static analysis (types, linters) at the base, few unit tests, mostly integration tests that exercise components the way users do, and a few E2E tests. The reasoning is that over-mocked unit tests prove little about real wiring.
+
+Both are heuristics. The principle is the same: push each check to the cheapest level that can still catch the bug. A third shape to avoid is the **ice-cream cone**: mostly manual and E2E tests, few unit tests, slow and fragile.
+
+```mermaid
+flowchart TB
+  E["E2E: few, slow, high realism"]
+  I["Integration and contract: some, medium"]
+  U["Unit: many, fast, precise"]
+  E --> I --> U
+```
+
+### Test doubles: dummy, stub, spy, mock, fake
+
+A **test double** replaces a real collaborator in a test (Gerard Meszaros' terms, popularised by Fowler).
+
+| Double | What it does | Example |
+| --- | --- | --- |
+| **Dummy** | Passed to fill a parameter, never used | `null` or an empty object |
+| **Stub** | Returns canned answers | `clock.now()` always returns noon |
+| **Spy** | A stub that also records how it was called | Records emails "sent" |
+| **Mock** | Pre-programmed with expectations, fails if unmet | "`charge` must be called once with 500" |
+| **Fake** | A working but simplified implementation | In-memory repository, SQLite instead of Postgres |
+
+**State verification** asserts the resulting state or return value (classicist or Detroit style, prefers real objects and fakes). **Behaviour verification** asserts calls on collaborators (mockist or London style). Over-using mocks couples tests to implementation: a refactor that preserves behaviour breaks tests. Rules of thumb: mock only boundaries you own and that are slow or nondeterministic (network, clock, randomness, payment providers), prefer fakes for repositories, and never mock the thing under test or value objects.
+
+### Test-driven development (TDD)
+
+**TDD** is a design workflow built on a short loop:
+
+1. **Red**: write a small failing test describing the next bit of behaviour. Watching it fail proves the test can fail.
+2. **Green**: write the simplest code that passes (even a hard-coded value).
+3. **Refactor**: clean up code and tests while everything stays green.
+
+```mermaid
+stateDiagram-v2
+  [*] --> Red
+  Red --> Green: write minimal code
+  Green --> Refactor: tests pass
+  Refactor --> Red: next behaviour
+  Refactor --> [*]: feature done
+```
+
+Two schools: **Chicago/classicist** (inside-out, real objects, state assertions) and **London/mockist** (outside-in, mocks to discover collaborators). **BDD** frames tests as behaviour specs ("given, when, then"). **ATDD** starts from an acceptance test. TDD's benefits are design pressure toward small, decoupled units and a regression suite as a by-product; its costs are discipline and a learning curve. It suits well-understood logic; for exploratory spikes, write code first and add tests after.
+
+### Contract testing
+
+In a microservice system, E2E tests across services are slow and flaky. **Consumer-driven contract testing** (Pact) lets each consumer record the requests it makes and the responses it needs; the provider replays these against its real code in its own pipeline. A **pact broker** stores contracts and tells you whether it is safe to deploy (`can-i-deploy`). OpenAPI-based schema checks (see [[backend/api-documentation-openapi]]) are a lighter, provider-driven variant. Contracts catch breaking changes (a renamed field) without standing up every service together.
+
+### Coverage myths
+
+**Code coverage** reports which lines or branches ran during tests. It tells you what is definitely *not* tested, not what is well tested. A test with no assertions gives 100% coverage. Chasing a percentage encourages trivial tests. Better signals: mutation score, escaped-defect rate, whether you can refactor with confidence, and risk-based coverage of critical paths (payments, auth). A pragmatic floor (for example, do not let coverage fall on changed lines) is reasonable; a mandated 100% is not.
+
+### Flaky tests and test hygiene
+
+A **flaky test** passes and fails without code changes: causes are shared state, real time, random data, ordering, network, async races (see [[concurrency-concepts]]). Fixes: inject clocks and seeds, isolate data per test, wait on conditions not sleeps, quarantine and fix quickly. Follow **FIRST**: Fast, Isolated, Repeatable, Self-validating, Timely. Structure tests as **Arrange, Act, Assert** (or given-when-then), one behaviour per test, with names that state the behaviour: `rejects_expired_coupon`.
+
+## Explained simply
+
+Imagine building a car. You check each bolt and gear on the bench (unit tests: cheap, many). Then you check that the engine and gearbox fit together (integration tests). Then you take the finished car round the track a few times (E2E: expensive, so only a few runs). If the track test fails, you want the bench tests to have already told you which part is bad. TDD is writing the inspection checklist for a part before you machine it. Mocks are crash-test dummies standing in for real people; fakes are a driving simulator, cheaper than a real road but still behaving like one.
+
+## Example
+
+### Example 1: TDD in Python (pytest)
+
+Requirement: a `Cart` that totals items and applies a coupon.
+
+```python
+# test_cart.py  -- step 1 (red): written before Cart exists
+import pytest
+from cart import Cart
+
+def test_empty_cart_total_is_zero():
+    assert Cart().total() == 0
+
+def test_total_sums_price_times_quantity():
+    cart = Cart()
+    cart.add("book", price=1000, qty=2)   # prices in cents
+    cart.add("pen", price=250, qty=1)
+    assert cart.total() == 2250
+
+def test_percent_coupon_reduces_total():
+    cart = Cart()
+    cart.add("book", price=1000, qty=1)
+    cart.apply_coupon(percent=10)
+    assert cart.total() == 900
+
+def test_coupon_over_100_percent_rejected():
+    with pytest.raises(ValueError):
+        Cart().apply_coupon(percent=101)
+```
+
+```python
+# cart.py -- step 2 (green) then refactored
+class Cart:
+    def __init__(self):
+        self._lines = []
+        self._percent = 0
+
+    def add(self, name, price, qty):
+        self._lines.append((name, price, qty))
+
+    def apply_coupon(self, percent):
+        if not 0 <= percent <= 100:
+            raise ValueError("percent must be 0-100")
+        self._percent = percent
+
+    def total(self):
+        gross = sum(p * q for _, p, q in self._lines)
+        return gross * (100 - self._percent) // 100
+```
+
+```bash
+$ pytest -q
+....                                                                [100%]
+4 passed in 0.02s
+```
+
+Integers in cents avoid floating-point drift (see [[computer-architecture-basics]]).
+
+### Example 2: stub vs fake vs mock in TypeScript (Vitest)
+
+```ts
+import { describe, it, expect, vi } from "vitest";
+
+interface UserRepo { find(id: string): Promise<{ id: string; email: string } | null>; }
+interface Mailer { send(to: string, body: string): Promise<void>; }
+
+export async function sendReceipt(repo: UserRepo, mailer: Mailer, id: string) {
+  const user = await repo.find(id);
+  if (!user) throw new Error("unknown user");
+  await mailer.send(user.email, "Thanks for your order");
+}
+
+// Fake: a working in-memory implementation, reusable across tests
+class FakeRepo implements UserRepo {
+  private rows = new Map([["u1", { id: "u1", email: "a@example.com" }]]);
+  async find(id: string) { return this.rows.get(id) ?? null; }
+}
+
+describe("sendReceipt", () => {
+  it("emails the user (mock verifies the interaction)", async () => {
+    const mailer = { send: vi.fn().mockResolvedValue(undefined) };
+    await sendReceipt(new FakeRepo(), mailer, "u1");
+    expect(mailer.send).toHaveBeenCalledWith("a@example.com", "Thanks for your order");
+  });
+
+  it("fails for an unknown user and sends nothing", async () => {
+    const mailer = { send: vi.fn() };
+    await expect(sendReceipt(new FakeRepo(), mailer, "nope")).rejects.toThrow("unknown user");
+    expect(mailer.send).not.toHaveBeenCalled();
+  });
+});
+```
+
+The repository is a fake (state), the mailer is a mock because sending an email is the observable outcome and it crosses a boundary.
+
+### Example 3: choosing a level (worked scenario)
+
+Feature: "orders over 100 dollars get free shipping".
+
+- Rule logic (`>= 10000` cents, boundary at exactly 100): unit tests, including 9999, 10000, 10001.
+- Repository query that loads the order and persists shipping: integration test against a real Postgres in a container (Testcontainers).
+- HTTP route returns the right JSON and status codes: component test with the DB faked or real.
+- Checkout page shows "Free shipping" after login and payment: one E2E test in Playwright for the happy path only.
+- Mobile app and backend agree on the response schema: a contract test.
+
+## Pitfalls
+
+- **Testing implementation, not behaviour.** Asserting private calls or call order breaks on harmless refactors. Assert outputs and observable effects.
+- **Mock everything.** The test passes while production fails because the real wiring was never exercised. Mix in integration tests.
+- **Slow, flaky E2E suites.** Keep them to critical journeys, run in parallel, avoid fixed sleeps, and treat a flake as a bug.
+- **Coverage as a target.** Developers write assertion-free tests to hit the number. Review changed-line coverage and use mutation testing on critical modules.
+- **Shared mutable test data.** Tests that depend on order or on leftover rows fail randomly. Create and clean data per test.
+- **Testing the framework.** Do not assert that a getter returns what a setter set, or that your ORM can save a row.
+- **Snapshot overuse.** Large snapshots get approved blindly. Keep them small and meaningful.
+- **Skipping the failing step in TDD.** If you never saw red, you do not know the test can fail.
+
+> **Note:** A bug found in production should become a test first. Write the failing regression test at the lowest level that reproduces it, then fix the code.
+
+## Revision questions
+
+<details>
+<summary>Explain the test pyramid and why you should not invert it.</summary>
+
+Many fast unit tests at the bottom, fewer integration tests, very few E2E tests at the top. Higher-level tests are slower, flakier, and harder to diagnose, so an inverted pyramid (ice-cream cone) gives slow feedback and costly maintenance. Push each check down to the cheapest level that can catch the bug. The testing trophy is a variant that emphasises integration tests.
+
+</details>
+
+<details>
+<summary>What is the difference between a mock, a stub and a fake?</summary>
+
+A stub returns canned data. A mock has expectations about how it is called and fails if they are not met (behaviour verification). A fake is a lightweight working implementation such as an in-memory repository. A spy records calls for later assertions. Prefer fakes and state assertions to reduce coupling to implementation.
+
+</details>
+
+<details>
+<summary>Walk me through the TDD loop and its benefits and drawbacks.</summary>
+
+Red: write a failing test. Green: write minimal code to pass. Refactor: clean up with tests green. Benefits: small steps, decoupled design, regression suite, tests proven able to fail. Drawbacks: upfront discipline, poor fit for exploratory spikes or UI layout, and tests written against a bad design must be rewritten.
+
+</details>
+
+<details>
+<summary>Why is 100% code coverage not a guarantee of quality?</summary>
+
+Coverage only shows code executed, not code verified. Tests with no assertions, or that miss edge cases and wrong branches, still hit 100%. It also ignores missing code (a missing validation has no lines to cover). Use mutation testing, review of assertions, and risk-based coverage instead.
+
+</details>
+
+<details>
+<summary>How would you test the interaction between two microservices without running both in CI?</summary>
+
+Consumer-driven contract testing with Pact: the consumer's tests generate a contract of expected requests and responses; the provider verifies it against its real implementation in its own pipeline; a broker tracks verification and `can-i-deploy` gates releases. This catches breaking API changes without a shared environment.
+
+</details>
+
+<details>
+<summary>A test fails once in 20 runs. What do you do?</summary>
+
+Treat it as a real defect. Reproduce by looping it, check for shared state, time, randomness, ordering, and async races; inject clocks and seeds, isolate data, wait on conditions rather than sleeping. Quarantine only briefly with a ticket, because flaky tests train the team to ignore failures.
+
+</details>
+
+## Related
+
+- [[clean-code-refactoring]] for the refactoring step that TDD relies on
+- [[concurrency-concepts]] for the races behind many flaky tests
+- [[software-architecture]] for hexagonal designs that make code easy to test
+- [[owasp-top-10]] for security testing targets
+- [[backend/testing-backend]] for backend-specific test setups
+- [[javascript/typescript-basics]] and [[react/react-testing]] for JS-side testing
+- [[code-review-collaboration]] for reviewing tests
