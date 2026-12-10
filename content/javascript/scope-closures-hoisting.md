@@ -5,7 +5,7 @@ parent: null
 order: 20
 level: intermediate
 tags: [javascript, scope, closures, hoisting]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://developer.mozilla.org/en-US/docs/Web/JavaScript/Closures
   - https://developer.mozilla.org/en-US/docs/Glossary/Hoisting
@@ -17,6 +17,114 @@ sources:
 ## TL;DR
 
 **Scope** decides which variables a piece of code can see; JavaScript uses **lexical scope**, meaning visibility is fixed by where code is written, not where it is called. **Hoisting** means declarations are registered before code runs: `var` starts as `undefined`, `let`/`const` exist but are unusable until declared (the **temporal dead zone**), and function declarations are fully available. A **closure** is a function that keeps access to the variables of the scope where it was created, even after that scope has finished.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Every time your code mentions a name like `count` or `user`, JavaScript has to answer one question: which `count`? A program can have dozens of variables with the same name in different functions. The rules that decide which one a line of code means are what this topic is about.
+
+Three everyday puzzles come from these rules:
+
+- A function keeps "remembering" a variable from a function that already finished running. How?
+- You can call a function on line 1 that is defined on line 50, but reading a `let` variable one line too early crashes. Why the difference?
+- A loop that schedules three timers prints `3 3 3` instead of `0 1 2`.
+
+Once you have the right mental picture, all three stop being surprising.
+
+### The picture to keep in your head
+
+Imagine a building where each function is a room, and each room has a **notice board** listing the variables declared inside it.
+
+- **Scope** is the set of names a piece of code can see. When code reads a name, it checks its own room's board first. If the name is not there, it steps out into the room that surrounds it and checks that board, and so on, out to the building's lobby (the **global scope**). This ordered walk outward is the **scope chain**.
+- Which room surrounds which is fixed by the building plan: where the code is **written**, not who calls it. That is **lexical scope** ("lexical" just means "based on the source text").
+- Curly braces `{ }` in an `if` or `for` make a small cubicle inside a room: a **block scope**. `let` and `const` names are pinned to the cubicle's board. Older `var` names ignore cubicles and go on the whole room's board (**function scope**).
+- If an inner board uses a name that an outer board also uses, the inner one hides the outer one inside that room. That is **shadowing**.
+- Before the room opens for business, a manager walks in and writes every declared name on the board. That pre-registration is **hoisting**. Nothing in your code physically moves. For `var` names, the board says "empty" (`undefined`). For function declarations, the whole function is pinned up already, so it can be called early. For `let` and `const`, the space is reserved but sealed until execution reaches the line that declares them. The sealed period is the **temporal dead zone** (TDZ); reading the name then throws a `ReferenceError`.
+- Now suppose a room hands you a key card (it returns an inner function) and then the room is closed (the outer function returns). The key card still opens that room's notice board. The function plus the board it can still reach is a **closure**. Build a second room from the same blueprint (call the outer function again) and you get a separate board with separate values.
+
+### Step by step: tracing a closure
+
+```js
+let greeting = "hi";
+function makeGreeter(name) {
+  let count = 0;
+  return function () {
+    count++;
+    return greeting + " " + name + " #" + count;
+  };
+}
+const greetAna = makeGreeter("Ana");
+const greetBo = makeGreeter("Bo");
+console.log(greetAna());
+console.log(greetAna());
+console.log(greetBo());
+greeting = "hello";
+console.log(greetAna());
+```
+
+1. `makeGreeter("Ana")` runs. It creates a board with `name = "Ana"` and `count = 0`, returns the inner function, and finishes. The inner function keeps a link to that board. Call this board A.
+2. `makeGreeter("Bo")` runs again and creates a **new** board B with `name = "Bo"`, `count = 0`.
+3. Now trace the calls:
+
+| Call | Board used | `count` after | `greeting` (from lobby) | Prints |
+| --- | --- | --- | --- | --- |
+| `greetAna()` | A | 1 | `"hi"` | `hi Ana #1` |
+| `greetAna()` | A | 2 | `"hi"` | `hi Ana #2` |
+| `greetBo()` | B | 1 | `"hi"` | `hi Bo #1` |
+| (set `greeting = "hello"`) | | | `"hello"` | |
+| `greetAna()` | A | 3 | `"hello"` | `hello Ana #3` |
+
+4. Notice two things. Ana's and Bo's counts are independent, because each call to `makeGreeter` built its own board. And the last line shows `hello`, not `hi`: the inner function does not store a copy of `greeting`, it looks up the live variable each time.
+
+That second point is the one sentence to remember: **closures capture variables, not values.**
+
+### The loop that prints 3 3 3
+
+```js
+for (var i = 0; i < 3; i++) {
+  setTimeout(() => console.log(i), 0);
+}
+```
+
+`setTimeout` runs its function later, after the loop has completely finished. With `var`, there is only one `i` on the whole function's board. All three timer functions close over that same `i`, and by the time they run it has reached 3. Output: `3 3 3`.
+
+Change `var` to `let` and the output becomes `0 1 2`. A `let` in a `for` loop's header gets a fresh cubicle (a new binding) for every pass, so each timer function closes over its own `i`.
+
+### Hoisting in one small example
+
+```js
+console.log(a);      // undefined: a is registered but not yet assigned
+var a = 5;
+
+console.log(f());    // "ok": function declarations are hoisted with their body
+function f() { return "ok"; }
+
+console.log(b);      // ReferenceError: b is in the temporal dead zone
+let b = 1;
+```
+
+The TDZ exists on purpose. With `var`, a typo or ordering mistake silently gave you `undefined` and a confusing bug much later. With `let` and `const`, you get an immediate, clear error at the line that is wrong.
+
+### What closures are used for
+
+Because a closure keeps a private board alive, it is a natural way to give a function its own memory:
+
+- **Private state**: a counter or bank balance that only the returned functions can change.
+- **Factories**: `multiplyBy(2)` returns a function that remembers `2`.
+- **Caches** (memoization): keep a `Map` of earlier results between calls.
+- **Once, debounce and throttle** helpers: keep a flag or a timer id between calls.
+- **Event handlers** that remember which item they belong to.
+
+One cost: whatever a long-lived closure can reach stays in memory. An event listener that is never removed keeps its board, and anything large on it, alive.
+
+### How to spot it
+
+- A function defined inside another function and returned, stored, or passed as a callback: that is a closure, and it will see later changes to the outer variables.
+- Output like `3 3 3` from a loop with callbacks: look for `var` in the loop header.
+- `ReferenceError: Cannot access 'x' before initialization`: you read a `let`, `const` or `class` inside its temporal dead zone.
+- A value that is `undefined` even though it is assigned further down: a `var` was hoisted without its value.
+- In React, a callback showing an old state value: a "stale closure" holding variables from an earlier render.
 
 ## Core idea
 
@@ -244,14 +352,6 @@ Today ES modules give file-level privacy for free (see [[js-modules-tooling]]); 
 | Debounce | Delay until quiet | A timer id |
 | Module (IIFE) | Namespace plus private state | Private variables and helpers |
 | Event handler | Remember context | Loop variable, props, state |
-
-## Explained simply
-
-Imagine each function as a room with a notice board listing its own variables. If the room's board does not have a name, you step out into the surrounding room and check its board, and so on until the building's lobby (global). Which rooms surround which is decided when the building is drawn (lexical), not by who walks in.
-
-Now imagine a room hands you a key card (a returned function) and then the room is "closed". The card still opens a door into that room's private notice board. That card plus the room it opens is a closure. Make a second room from the same blueprint (call the factory again) and you get a separate board with separate values.
-
-Hoisting is the building manager pre-registering every name on the boards before opening for business. For `var` names the board shows "empty" (`undefined`); for `let`/`const` the board is reserved but sealed until you reach the line that fills it in.
 
 ## Example
 

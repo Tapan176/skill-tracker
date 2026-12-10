@@ -5,7 +5,7 @@ parent: null
 order: 30
 level: intermediate
 tags: [python]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://docs.python.org/3/tutorial/classes.html
   - https://docs.python.org/3/library/functions.html#property
@@ -18,6 +18,91 @@ sources:
 ## TL;DR
 
 A **class** is a blueprint that bundles data (**attributes**) with behaviour (**methods**); an **instance** is one object built from that blueprint. `__init__` sets up each new instance, and `self` is the instance a method is working on. **Inheritance** lets a class reuse and specialise another class (an "is-a" relationship), while **composition** builds a class out of other objects ("has-a"), and is usually the more flexible choice. **Properties** let you add validation or computed values behind plain attribute syntax.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Imagine a small banking script. Each account is a dictionary, `{"owner": "ada", "balance": 250}`, and there are ten loose functions that take that dictionary and change it: `deposit(acct, amount)`, `withdraw(acct, amount)`, and so on. It works until someone writes `acct["balance"] = -500` directly, skipping the check in `withdraw`, or a typo creates `acct["balnce"]`. Nothing ties the data to the rules that keep it valid. When you later add savings accounts with interest, you copy half the functions and change a few lines, and now the same bug must be fixed in two places.
+
+**Object-oriented programming (OOP)** is a way to bundle the data and the rules together into one thing, an **object**, and to build new kinds of objects from existing ones without copying code. Python lets you use it when it helps; plain functions and modules are still perfectly normal Python.
+
+### The picture to keep in your head
+
+Picture a bakery with cookie cutters.
+
+- The cutter is a **class**: a blueprint that says what every object of this kind has and can do.
+- Each cookie is an **instance**: one object made from the class. `rex = Dog("Rex", 3)` cuts one cookie.
+- The icing on one cookie is its **instance attributes**: data belonging to that object only, such as `rex.name`. They are usually set in `__init__`, the setup function Python runs for each new instance.
+- Paint on the cutter itself shows on every cookie. That is a **class attribute**, shared by all instances, such as `Dog.species`. A cookie can get its own icing over the paint: assigning `rex.species = "wolf"` creates an instance attribute that **shadows** (hides) the class one for `rex` only.
+- What the cookie can do are its **methods**: functions defined inside the class.
+- Inside a method, `self` means "this particular cookie". When you write `rex.bark()`, Python quietly calls `Dog.bark(rex)`, so `self` is `rex`.
+- A new cutter based on an old one, "Grandma's star, but with a lemon edge", is **inheritance**. The new class is a **subclass** (child) of a **base class** (parent). It gets every parent method and can **override** (replace) some. Calling `super().__init__(...)` means "first do what the parent's setup does".
+- A car does not come from an engine cutter; it *contains* an engine. Holding other objects as attributes and handing work to them is **composition**. You can swap the engine without redesigning the car.
+- A receptionist in front of a door is a **property**: from outside you seem to just walk in (`t.celsius = 30`), but the receptionist checks your badge (validation) first.
+
+Where the analogy breaks: a cookie never changes once baked. Python objects change all the time, and class attributes can even be changed after instances exist.
+
+### Step by step: building two books
+
+```python
+class Book:
+    count = 0
+    def __init__(self, title, year):
+        self.title = title
+        self.year = year
+        Book.count += 1
+    def age(self, today_year=2026):
+        return today_year - self.year
+
+b1 = Book("Fluent Python", 2022)
+b2 = Book("SICP", 1985)
+print(b1.age(), b2.count, b1.__dict__)
+```
+
+1. Python runs the `class` block. It creates the class `Book` with one class attribute, `count = 0`, and two functions.
+2. `Book("Fluent Python", 2022)` creates a new empty object, then calls `__init__(new_object, "Fluent Python", 2022)`. Inside, `self` is that new object.
+3. `self.title = ...` and `self.year = ...` store two instance attributes on that object. `Book.count += 1` changes the class attribute: 0 becomes 1. The object is named `b1`.
+4. The same happens for `b2`. `Book.count` becomes 2.
+5. `b1.age()` becomes `Book.age(b1)`, so `self.year` is 2022, and it returns 2026 − 2022 = 4.
+6. `b2.count`: Python looks on `b2` first and finds no `count`, then looks on the class and finds 2.
+7. `b1.__dict__` shows only what is stored on the instance itself: `{'title': 'Fluent Python', 'year': 2022}`. `count` is not there because it lives on the class.
+
+Output: `4 2 {'title': 'Fluent Python', 'year': 2022}`.
+
+| After | `Book.count` | `b1` stores | `b2` stores |
+| --- | --- | --- | --- |
+| step 1 | 0 | (does not exist) | (does not exist) |
+| step 3 | 1 | title, year | (does not exist) |
+| step 4 | 2 | title, year | title, year |
+
+The rule from steps 6 and 7 is the core of Python objects: **read** an attribute by checking the instance, then its class, then the parent classes. **Assigning** through `self.x = ...` always writes to the instance.
+
+### The three kinds of methods
+
+- An **instance method** (no decorator) receives the object as `self`. Most methods are this kind.
+- A **class method** (`@classmethod`) receives the class as `cls`. It is mostly used for alternative constructors such as `Book.from_string("SICP, 1985")`; using `cls(...)` instead of `Book(...)` makes it build the right type for subclasses too.
+- A **static method** (`@staticmethod`) receives neither. It is a helper that lives in the class for tidiness.
+
+### Inheritance, the MRO, and when to compose instead
+
+A class can have more than one parent. Python then needs a fixed order in which to search classes for a method: the **method resolution order (MRO)**. You can print it: for `Square(Rectangle)` where `Rectangle(Shape)`, it is `Square, Rectangle, Shape, object`. `super()` means "the next class in that list", not simply "my parent".
+
+Use inheritance when the child truly *is* a kind of the parent and could be used anywhere the parent is expected (a savings account is an account). Otherwise prefer composition. An `Account` that holds a `notifier` object can send email in production and record messages in a list during tests, just by being handed a different notifier. Deep inheritance trees are fragile: a change in a base class ripples into every child.
+
+### Privacy by convention, and properties
+
+Python has no enforced `private`. A leading underscore (`_balance`) means "internal, please do not touch from outside". Start with plain public attributes; if you later need a check, turn the attribute into a property. Callers keep writing `acct.balance = 50`, but now a setter runs and can raise an error for a negative value. That is why Python code rarely has `get_balance()` and `set_balance()` methods.
+
+An **abstract base class** (inherit from `abc.ABC`, mark methods with `@abstractmethod`) is a cutter that cannot cut: Python refuses to create instances of it, or of any subclass that has not filled in every abstract method. It is how you define "every notifier must have a `send` method".
+
+### When you will use this
+
+- Data plus rules that must stay valid together (an account balance that may not go negative): a class with methods and properties.
+- Several variants of the same thing that share most behaviour (shapes with an `area`): inheritance, and the same method call working on each type (**polymorphism**).
+- A part you might swap, fake in tests, or configure (a database client, a notifier): composition.
+- A list or dict as a class attribute: almost always a bug, because every instance shares the same one. Create it in `__init__`.
+- Forgetting `super().__init__(...)` in a subclass: the parent's attributes never get set, and you get an `AttributeError` later.
 
 ## Core idea
 
@@ -155,18 +240,6 @@ This is why Python code rarely has `get_x()`/`set_x()` methods. Properties are b
 ### Abstract base classes
 
 An **abstract base class** (ABC) defines an interface that subclasses must implement. Inherit from `abc.ABC` and mark methods with `@abstractmethod`; Python then refuses to instantiate any subclass that has not implemented them all. For looser "anything with these methods" interfaces, `typing.Protocol` checks structure instead of inheritance (see [[data-model-dunder]] and [[dataclasses-typing]]).
-
-## Explained simply
-
-A class is a cookie cutter; instances are the cookies. Every cookie has the same shape (methods), but each can have its own icing (instance attributes). Something painted on the cutter itself (a class attribute) shows up on every cookie unless a cookie gets its own icing over it.
-
-`self` is "this particular cookie". When you say `rex.bark()`, Python quietly hands `rex` to the method so it knows which dog is barking.
-
-Inheritance is a family recipe: the child recipe says "make Grandma's cake, but add lemon". `super()` is "do what Grandma's recipe says first".
-
-Composition is building with parts: a car does not inherit from an engine, it contains one. You can swap the engine without redesigning the car.
-
-A property is a receptionist in front of a door. From outside it looks like you just walk in (`t.celsius = 30`), but the receptionist checks your badge (validation) before letting you through.
 
 ## Example
 

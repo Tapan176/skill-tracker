@@ -18,6 +18,107 @@ sources:
 
 A **binary tree** is a hierarchy where each node has at most two children (left and right). You visit its nodes with **depth-first search** (DFS: preorder, inorder, postorder) or **breadth-first search** (BFS: level order). Almost every tree problem is solved by recursion that handles `None` as the base case, asks the children for an answer, and combines them at the current node. Traversals cost O(n) time; space is O(h) for DFS where h is the tree height, and O(w) for BFS where w is the maximum width.
 
+## Explained simply
+
+### The problem, before any jargon
+
+A lot of real data is not a flat list but a hierarchy: folders inside folders, an HTML page's elements nested inside each other, a company's managers and reports, the steps of an arithmetic expression. A list lets you walk from the first item to the last. A hierarchy has no single "next" item: from any point you could go down one branch or another. So you need a clear plan for visiting every item exactly once, and a reliable way to compute things like "how deep is this?" or "which manager is above both of these people?".
+
+Trees are the name for this shape, and **traversals** are the standard plans for walking them. Most tree interview questions, and a lot of real code (file scanners, HTML renderers, compilers), are one of a few traversal patterns with a small twist.
+
+### The picture to keep in your head
+
+Think of a family tree drawn upside down, with the oldest ancestor at the top.
+
+- Each person is a **node**. The person at the very top is the **root**. People with no children are **leaves**.
+- In a **binary tree** each person has at most two children, a **left** child and a **right** child. The line from parent to child is an **edge**.
+- A person plus all their descendants is a **subtree**. Every child is the root of its own smaller family tree, which is why recursion fits trees so naturally.
+- How many generations below the top someone is: their **depth** (the root has depth 0). The longest chain of generations from someone down to a leaf: their **height**. The tree's height decides how much work and memory most algorithms need.
+
+Now imagine a genealogist visiting everyone. There are two broad styles:
+
+- **Depth-first search (DFS)**: follow one family line all the way down before coming back up to try the sibling line.
+- **Breadth-first search (BFS)**, also called **level order**: greet all of generation 0, then generation 1, then generation 2, like a family photo taken row by row.
+
+DFS comes in three flavours, which differ only in **when you write down the current person's name** relative to visiting their two children:
+
+- **Preorder**: name first, then left family, then right family.
+- **Inorder**: left family, then name, then right family.
+- **Postorder**: left family, then right family, then name last.
+
+### Step by step: one small tree, four orders
+
+Use this tree. Node 1 is the root, 2 and 3 are its children, and 4 and 5 are children of 2.
+
+```text
+        1
+       / \
+      2   3
+     / \
+    4   5
+```
+
+**Preorder (name, left, right).**
+
+1. At 1: write **1**, then go left to 2.
+2. At 2: write **2**, then go left to 4.
+3. At 4: write **4**. It has no children, so go back up to 2.
+4. 2's left side is done, so go right to 5: write **5**. Back up to 2, which is finished; back up to 1.
+5. 1's left side is done, go right to 3: write **3**.
+
+Result: `1 2 4 5 3`.
+
+**Inorder (left, name, right).** Start at 1, but before writing 1 you must finish its left side. At 2, first finish its left side: 4 has no left child, so write **4**. Back at 2, write **2**. Then 2's right: write **5**. Back at 1, its left is done, write **1**. Then the right side: write **3**. Result: `4 2 5 1 3`.
+
+**Postorder (left, right, name).** Every node waits for both children. 4 has none: **4**. 5 has none: **5**. Now 2's children are done: **2**. 3 has none: **3**. Finally **1**. Result: `4 5 2 3 1`.
+
+**Level order (BFS).** Keep a waiting line (a **queue**: first in, first out).
+
+| Step | Take from front | Write | Add its children | Queue after |
+| --- | --- | --- | --- | --- |
+| 0 | | | root | [1] |
+| 1 | 1 | 1 | 2, 3 | [2, 3] |
+| 2 | 2 | 2 | 4, 5 | [3, 4, 5] |
+| 3 | 3 | 3 | none | [4, 5] |
+| 4 | 4 | 4 | none | [5] |
+| 5 | 5 | 5 | none | [] |
+
+Result: `1 2 3 4 5`.
+
+**Height, computed postorder.** Counting nodes on the longest path (so an empty spot counts 0 and a leaf counts 1): height(4) = 1, height(5) = 1, so height(2) = 1 + max(1, 1) = 2. height(3) = 1. height(1) = 1 + max(2, 1) = **3**. Notice that each node needed its children's answers first: that is why "compute something about a subtree" problems are postorder.
+
+### The one recursive shape behind most tree problems
+
+Nearly every tree solution looks like this:
+
+```python
+def solve(node):
+    if node is None:          # empty spot: the base case
+        return BASE
+    left = solve(node.left)   # ask the left subtree
+    right = solve(node.right) # ask the right subtree
+    return combine(node, left, right)
+```
+
+You only decide three things: what the function returns for a subtree, what an empty spot returns, and how to combine the two child answers at the current node. Height is `BASE = 0` and `combine = 1 + max(left, right)`. Counting nodes is `1 + left + right`. Some problems also pass information downward (the current depth, a running sum), and some keep a separate "best so far" variable while returning something else upward. The **diameter** (longest path between any two nodes) works that way: each node returns its height, while also checking whether "left height + right height" beats the best path seen so far.
+
+The **lowest common ancestor** of two nodes (the deepest node with both below it) uses the same shape: if one target turns up on the left and the other on the right, the current node is where their paths split.
+
+### Why the order and the memory matter
+
+- **Inorder on a binary search tree** (a tree where everything left of a node is smaller and everything right is larger) visits values in sorted order.
+- **Preorder** records a parent before its children, so it is how you copy or save a tree.
+- **Postorder** finishes children before the parent, so it is how you delete a tree or total up sizes, like a disk-usage tool adding up folder sizes.
+- Every traversal visits each of the n nodes once, so it takes **O(n)** time (work grows in step with the number of nodes). Recursive DFS keeps one pending call per level, so its memory grows with the height h. BFS holds a whole generation in the queue at once, so its memory grows with the widest level. A badly lopsided tree can be as tall as it has nodes, and very deep recursion can crash Python, which is when you switch to a loop with your own **stack** (last in, first out).
+
+### How to spot it
+
+- "Return the values level by level", "right side view", "minimum depth": BFS with a queue.
+- "Max depth", "is it balanced", "subtree sum", "diameter": postorder recursion returning a number upward.
+- "Path sum from root", "validate a BST with min and max limits": pass information downward as extra arguments.
+- "Sorted order from a BST", "kth smallest": inorder.
+- Recursion errors on a huge input: rewrite DFS with an explicit stack.
+
 ## Core idea
 
 ### Terminology
@@ -162,16 +263,6 @@ Beyond the shape names above, trees come in several families, each tuned to a jo
 | Spanning tree | tree that connects all nodes of a graph ([[graphs-basics]]) | networks, MST | n/a |
 
 Example: a trie for `["car", "cat", "dog"]` shares the prefix `ca`, so checking whether any word starts with `ca` follows two edges regardless of how many words are stored. Use a plain binary tree for hierarchical data, a BST for ordered keys, a trie for prefixes, a segment or Fenwick tree for range queries with updates, and a B+ tree when data lives on disk.
-
-## Explained simply
-
-A tree is a company org chart. The CEO is the root; people without reports are leaves; "height" is how many management layers sit below you.
-
-DFS is like exploring the org chart by following one chain of command to the bottom, then returning to the nearest manager with unexplored reports. Preorder says hello to the manager before the team; postorder collects the team's reports before reporting up (like summing salaries: each manager adds their team totals plus their own); inorder (for a left/right split) visits the left team, then the manager, then the right team.
-
-BFS is a roll call by rank: CEO first, then all VPs, then all directors, level by level.
-
-For LCA, think "who is the lowest boss both Alice and Bob report up to?". If Alice is in the left division and Bob in the right, the boss at the split is the answer.
 
 ## Example
 

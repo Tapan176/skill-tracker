@@ -5,7 +5,7 @@ parent: goroutines-and-channels
 order: 10
 level: intermediate
 tags: [golang]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://pkg.go.dev/sync
   - https://pkg.go.dev/sync/atomic
@@ -17,6 +17,73 @@ sources:
 ## TL;DR
 
 When several goroutines touch the same variable and at least one writes, you have a **data race** and the result is undefined. The `sync` package fixes that: a `Mutex` lets one goroutine in at a time, an `RWMutex` allows many readers or one writer, a `WaitGroup` waits for a group of goroutines to finish, and `Once` runs initialisation exactly once. For single counters and flags, `sync/atomic` is faster. Always test with `go test -race`.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A Go program can run many functions at the same time. Each one runs in a **goroutine**, a lightweight thread managed by the Go runtime. That is great for speed, but it creates a problem the moment two goroutines share a variable. If goroutine A is changing a counter while goroutine B is also changing it, their steps can interleave, and the final value can be wrong without any error or crash.
+
+The situation has a name: a **data race**. It happens when two goroutines touch the same memory at the same time, at least one of them writes, and nothing forces them to take turns. Go's rules say a program with a data race has no guaranteed behaviour at all. The `sync` package exists to force goroutines to take turns, or to wait for each other, so shared data stays correct.
+
+### The picture to keep in your head
+
+Picture a small office with one shared notebook where staff record how many coffees were made.
+
+- The notebook is the **shared state**: a variable, map or struct that several goroutines use.
+- The moment when someone has the notebook open and is reading or writing it is the **critical section**: the piece of code that must never run in two goroutines at once.
+- Hanging next to the notebook is a single key. You must take the key before opening the notebook and hang it back when done. That key is a **mutex** (short for mutual exclusion). In Go it is `sync.Mutex`, with `Lock()` to take the key and `Unlock()` to hang it back. If the key is gone, `Lock()` makes you wait.
+- Some days most people only want to read the notebook. A different rule lets any number of readers look at once, but a writer must have the room to themselves. That is an **RWMutex** (`RLock` for readers, `Lock` for the writer).
+- The manager keeps a tally sheet: "5 people went to fetch supplies". Each person ticks a box when they return, and the manager waits until every box is ticked. That is a **WaitGroup**: `Add(n)` sets how many to wait for, `Done()` ticks one box, `Wait()` blocks until all are ticked.
+- The first person in each morning switches on the coffee machine; everyone after just uses it. That is **`sync.Once`**: a function that runs exactly once no matter how many goroutines ask.
+- On the wall is a mechanical clicker. Pressing it is one indivisible action, so nobody needs the key to use it. That is an **atomic** counter from `sync/atomic`.
+
+### Step by step: how an increment gets lost
+
+The line `count++` looks like one action, but the CPU does three: read the value, add 1, write it back. Start with `count = 5` and two goroutines, G1 and G2, each running `count++` with no lock.
+
+| Step | G1 | G2 | count in memory |
+| --- | --- | --- | --- |
+| 1 | reads 5 | | 5 |
+| 2 | | reads 5 | 5 |
+| 3 | adds 1, has 6 | | 5 |
+| 4 | | adds 1, has 6 | 5 |
+| 5 | writes 6 | | 6 |
+| 6 | | writes 6 | 6 |
+
+Two increments ran, but the count only went up by one. Now add a mutex around `count++`:
+
+1. G1 calls `mu.Lock()`. The key is free, so G1 takes it.
+2. G2 calls `mu.Lock()`. The key is taken, so G2 waits.
+3. G1 reads 5, adds 1, writes 6, then calls `mu.Unlock()`.
+4. G2 now gets the key, reads 6, writes 7, unlocks.
+
+Final value: 7, which is correct. The topic's first example does this 1000 times and prints `count: 1000`; remove the lock and the result is often below 1000.
+
+### Why WaitGroup needs Add before go
+
+`main` usually starts goroutines and then must wait for them before printing results. If you call `wg.Add(1)` inside the new goroutine, `main` might reach `wg.Wait()` before that goroutine has even started. At that moment the counter is still 0, so `Wait()` returns immediately and `main` carries on too early. Calling `Add(1)` before the `go` statement means the tally sheet already shows the person as "out" before they leave. Since Go 1.25 the shortcut `wg.Go(f)` does the `Add`, the `go` and the `Done` for you.
+
+### Atomic or mutex?
+
+An atomic operation is a single hardware instruction that reads, changes and writes a value in one indivisible step, so two goroutines cannot interleave inside it. The typed versions, such as `atomic.Int64` with `Add` and `Load`, are perfect for one counter or one on/off flag, and are faster than a lock. They stop being enough when several values must change together: if you update a total and a count separately with atomics, another goroutine can see the new total with the old count. In that case use a mutex so both changes happen inside one critical section.
+
+### A few rules that prevent most bugs
+
+- Keep the mutex next to the fields it protects, and never copy a struct that contains one (use pointer receivers like `func (c *Counter)`), otherwise each copy has its own key and nothing is protected.
+- Write `defer mu.Unlock()` right after `mu.Lock()`, so an early return or panic still hangs the key back.
+- Do not do slow work (network calls, channel sends) while holding a lock; everyone else is stuck waiting.
+- If you ever need two locks, always take them in the same order everywhere, or two goroutines can each hold one and wait forever for the other (a **deadlock**).
+- Go mutexes are not reentrant: locking the same mutex twice in one goroutine deadlocks.
+
+### How you will use this
+
+- A map or struct updated from several goroutines: add a `sync.Mutex` field named `mu`.
+- A cache read constantly and updated rarely: `sync.RWMutex`.
+- Starting N goroutines and waiting for all of them: `sync.WaitGroup` (or `errgroup` when they return errors).
+- Loading config or opening a database connection on first use: `sync.Once` or `sync.OnceValue`.
+- Request counters and feature flags: `atomic.Int64`, `atomic.Bool`.
+- Always run `go test -race ./...`: the race detector reports the two conflicting accesses even when the output happens to look right.
 
 ## Core idea
 
@@ -158,18 +225,6 @@ sequenceDiagram
   M-->>G2: acquired
   G2->>M: Unlock
 ```
-
-## Explained simply
-
-Imagine a shared notebook in an office where people record the coffee count. If two people grab it at the same moment, each reads "5", writes "6", and one cup goes missing. A **mutex** is a single key on a hook: you take the key, update the notebook, hang the key back. Anyone else wanting to write waits for the key.
-
-An **RWMutex** is a reading room rule: any number of people may read at the same time, but when someone needs to write, everyone else leaves until they are done.
-
-A **WaitGroup** is the manager's tally sheet: "five people went out for lunch". Each one ticks a box when back, and the manager waits until all five are ticked before starting the meeting.
-
-**Once** is the first person in the morning switching on the coffee machine; everyone after just uses it.
-
-An **atomic counter** is a mechanical clicker: pressing it is one indivisible action, so you never need a key for it.
 
 ## Example
 

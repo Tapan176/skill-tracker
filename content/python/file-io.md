@@ -5,7 +5,7 @@ parent: null
 order: 60
 level: beginner
 tags: [python]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://docs.python.org/3/tutorial/inputoutput.html#reading-and-writing-files
   - https://docs.python.org/3/library/pathlib.html
@@ -20,6 +20,98 @@ sources:
 ## TL;DR
 
 Use `pathlib.Path` to build and inspect file paths, and open files with `with open(path, mode, encoding="utf-8") as f:` so they are always closed. **Text mode** gives you `str` and needs an **encoding** (say `utf-8` explicitly); **binary mode** (`"rb"`, `"wb"`) gives you raw `bytes`. Iterate over a file object to stream it line by line instead of loading it all. For structured data use the standard `csv` module (open with `newline=""`) and `json` (`json.load`/`json.dump`). When a file must never be left half-written, write to a temporary file and `os.replace` it into place.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Variables live in memory, and memory is wiped when your program ends. If you want to keep a shopping list, a settings file or a sales report until tomorrow, you have to put it on disk as a **file**. That sounds simple, but a few things go wrong over and over for beginners:
+
+- The text comes back as garbage like `cafÃ©` instead of `café`, or the program crashes with a `UnicodeDecodeError`.
+- Opening a file "to write" silently wipes what was in it.
+- A program crashes halfway through saving, and the file is left half-empty.
+- A 5 GB log file is read all at once and the computer runs out of memory.
+- Code that finds `data.csv` on your laptop cannot find it when run from somewhere else.
+
+Each of these has a simple, standard fix in Python. This page is about those fixes.
+
+### The picture to keep in your head
+
+Think of a file as a long strip of numbered boxes on a shelf. Each box holds one whole number from 0 to 255. That is all a file really is: a sequence of **bytes**. The disk has no idea whether those numbers mean letters, pixels or music.
+
+- **Binary mode** (`"rb"`, `"wb"`) hands you the boxes exactly as they are, as a Python `bytes` value. You use it for images, PDFs, zip files.
+- **Text mode** (the default) puts a **translator** between you and the boxes. You give it letters (a `str`), it writes numbers; it reads numbers and gives you letters back. Turning letters into bytes is called **encoding**, the reverse is **decoding**.
+- The translator needs a dictionary that says which numbers mean which letters. That dictionary is the **encoding name**. **UTF-8** is the modern standard: it covers every character in every language, using 1 byte for plain English letters and 2 to 4 bytes for others. If one program writes with the UTF-8 dictionary and another reads with a different one, you get nonsense.
+- The **path** is the shelf address of the strip, like `notes/today.txt`. A **relative path** is looked up starting from the **current working directory** (the folder you launched Python from), not from where your script file sits.
+- Opening a file is like borrowing a library book. `with open(...) as f:` is a borrowing slip with automatic return: when the indented block ends, the file is **closed** even if your code crashed inside it. Closing matters because Python collects small writes in a memory **buffer** and only pushes them to disk in bigger chunks; closing pushes the last chunk.
+
+### Step by step: writing and reading a tiny file
+
+Run this in an empty folder:
+
+```python
+from pathlib import Path
+
+p = Path("shop.txt")
+p.write_text("café\ntea\n", encoding="utf-8")
+print(list(p.read_bytes()), p.stat().st_size)
+```
+
+1. `Path("shop.txt")` creates a path object. Nothing touches the disk yet.
+2. `write_text` opens the file in write mode, encodes the string with UTF-8, writes, and closes. The string has 9 characters (`c a f é \n t e a \n`).
+3. The disk now holds 10 bytes: `[99, 97, 102, 195, 169, 10, 116, 101, 97, 10]`. Letters `c`, `a`, `f` are one byte each (99, 97, 102). The `é` became **two** bytes, 195 and 169. Each line break `\n` is byte 10.
+4. Append a line:
+
+   ```python
+   with p.open("a", encoding="utf-8") as f:
+       f.write("cake\n")      # returns 5, the number of characters written
+   ```
+
+   Mode `"a"` means **append**: writes go to the end and the old content survives. The file grows from 10 to 15 bytes. Had you used `"w"`, the file would have been emptied the moment it opened, before you wrote anything.
+5. Read it back one line at a time:
+
+   ```python
+   with p.open(encoding="utf-8") as f:
+       for line in f:
+           print(repr(line))
+   ```
+
+   This prints `'café\n'`, `'tea\n'`, `'cake\n'`. Each line keeps its `\n`; use `line.rstrip("\n")` to drop it. Only one line is in memory at a time, which is why this loop also works for huge files.
+6. Now read the same bytes with the wrong dictionary: `p.read_bytes().decode("cp1252")` (an older Windows encoding). Bytes 195 and 169 are read as two separate characters, and `café` comes out as `cafÃ©`. With `encoding="ascii"` it fails outright, because ASCII only knows numbers 0 to 127.
+
+| Step | Mode | File size after | Lesson |
+| --- | --- | --- | --- |
+| write_text | write (`"w"`) | 10 bytes | `é` takes 2 bytes in UTF-8 |
+| append | `"a"` | 15 bytes | `"a"` keeps old content |
+| read loop | `"r"` | 15 bytes | lines stream one by one |
+| wrong decode | n/a | 15 bytes | wrong encoding gives `cafÃ©` |
+
+### Why you should always say `encoding="utf-8"`
+
+If you leave out `encoding=`, Python picks a default that depends on the machine's settings. On Linux and macOS that is usually UTF-8; on many Windows setups it has historically been `cp1252`. So the same script reads a file correctly on your laptop and produces garbage on a colleague's PC. Python 3.15 makes UTF-8 the default (PEP 686), but writing it explicitly keeps your code correct on every version.
+
+### Modes in one sentence each
+
+- `"r"`: read; fails with `FileNotFoundError` if the file is missing.
+- `"w"`: write; **empties an existing file immediately**, or creates a new one.
+- `"a"`: append; adds to the end, creating the file if needed.
+- `"x"`: create only; fails with `FileExistsError` if the file is already there, so you can never overwrite by accident.
+- Add `"b"` to any of these for bytes instead of text.
+
+### Tables, data and safe saving
+
+Two formats come up constantly. **CSV** is a plain-text table, one row per line, values separated by commas. Never split lines on commas yourself, because a value like `"widget, large"` contains a comma inside quotes. The `csv` module handles that, and wants the file opened with `newline=""` so it can manage line endings itself. Every value it gives you is a string, so convert numbers with `float()` or `int()`. **JSON** stores nested dictionaries and lists as text; `json.dump` writes a Python object to a file and `json.load` reads it back.
+
+For files other programs depend on, use an **atomic write**: write everything to a temporary file in the same folder, then swap it into place with `os.replace`. The swap happens in one step, so anyone reading the file sees either the full old version or the full new one, never a half-written mix.
+
+### How you will use this
+
+- Every time you open a text file: `with open(path, mode, encoding="utf-8") as f:`.
+- Building paths: `Path("data") / "sales.csv"`, and `Path(__file__).parent / "data"` for files that ship next to your script.
+- Big files: `for line in f:` instead of `f.read()`.
+- Seeing `Ã©` or similar in output: a file was decoded with the wrong encoding.
+- Reading spreadsheets exported as CSV: `csv.DictReader` with `newline=""`, and `utf-8-sig` if Excel added an invisible marker at the start.
+- Saving a config or report that something else reads: temp file plus `os.replace`.
 
 ## Core idea
 
@@ -115,12 +207,6 @@ sequenceDiagram
   P->>R: os.replace(tmp, target)
   Note over R: readers never see a half file
 ```
-
-## Explained simply
-
-A file on disk is a long strip of numbered boxes, each holding a number from 0 to 255. Binary mode hands you the boxes as they are. Text mode puts a **translator** between you and the boxes: you speak in letters, it writes numbers. The encoding is the translator's dictionary. If one program writes with the UTF-8 dictionary and another reads with the ASCII dictionary, the second translator meets "é" (two boxes: 195, 169) and either gives up (`UnicodeDecodeError`) or produces nonsense like "Ã©".
-
-`with open(...)` is borrowing a library book with an automatic return: when you leave the reading room, the book goes back on the shelf, even if you ran out because of a fire alarm. An atomic write is like preparing a new noticeboard poster in the back office and swapping it in one move, so passers-by never see a half-pinned poster.
 
 ## Example
 

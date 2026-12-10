@@ -5,7 +5,7 @@ parent: agents
 order: 20
 level: advanced
 tags: [agents]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://academy.claude.com/courses/introduction-to-subagents
   - https://academy.claude.com/courses/claude-code-101
@@ -18,6 +18,67 @@ sources:
 ## TL;DR
 
 A **subagent** is a separate agent that a main agent (the **orchestrator**) starts to handle one sub-task. It gets its own fresh **context window**, its own instructions and usually a restricted tool set; it does the messy work (reading 40 files, running searches) and returns only a short summary. This keeps the main agent's context clean and focused, lets independent work run in parallel, and allows cheaper models for simple jobs. The price is more total tokens, coordination overhead, and lost detail at each hand-off, so use subagents for big, separable, read-heavy tasks, not for everything.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A language model has a limited working memory called its **context window**: everything it can "see" at once, including your instructions, its own earlier steps, and every file or search result it has read. An **agent** is a model running in a loop: it decides on an action (read a file, run a search, call an API), sees the result, and decides the next action. Every one of those results stays in the context window.
+
+On a big task, such as "find every place we call the payments API and judge how risky an upgrade is", a single agent might read 40 files and run dozens of searches. Its context fills with hundreds of lines it no longer needs. Three things go wrong. Each new step costs more, because the whole history is sent to the model again. Quality drops, because the important facts are buried in noise. And eventually the window is full, so older material has to be squeezed or thrown away.
+
+**Subagents** are the fix: instead of doing all the messy work in one context, the main agent hands pieces of the job to helper agents, each with its own clean context, and only gets their short reports back.
+
+### The picture to keep in your head
+
+Picture a detective working a large case.
+
+- The detective is the **orchestrator** (also called the lead or main agent). It plans the work, decides what to delegate, and combines the results.
+- The detective's desk is the orchestrator's context window. If every receipt and phone record lands on it, the important clue gets lost.
+- The detective sends assistants out. Each assistant is a **subagent**: a separate agent with its own fresh context window, its own instructions and usually a limited set of tools.
+- Each assistant gets a written **brief**: the goal, the scope, any constraints, and the exact format of the report. The assistant knows nothing else about the case, so the brief must be complete.
+- Each assistant works in their own office with their own pile of papers. When they finish, the pile is thrown away and only a one-page report returns to the detective. Keeping the mess out of the main desk is called **context isolation**.
+- Sending three assistants out at once and then collecting their reports is **fan-out** and **fan-in**.
+- If an important detail never made it into an assistant's report, the detective never sees it. That is **hand-off loss**.
+
+Where the analogy breaks: assistants cost money even when the case is easy. Every subagent has its own system prompt, tool definitions and exploration, so the total number of **tokens** (the chunks of text a model reads and writes, which is how usage is billed) goes up, not down.
+
+### Step by step: running tests through a subagent in Claude Code
+
+Suppose you have defined a `test-runner` subagent in `.claude/agents/test-runner.md`, allowed only the tools `Read, Grep, Glob, Bash`, told it never to edit files, and set `model: haiku` so it runs on a cheaper model. You ask the main session: "Use the test-runner subagent to check the payments module."
+
+1. **The orchestrator writes the brief.** It sends the subagent a task such as "run the payments tests, explain each failure, report in the Result / Failures / Obstacles format".
+2. **The subagent starts empty.** Its context holds only its own system prompt (from the Markdown file) and the brief. It does not see your earlier conversation.
+3. **The subagent explores.** It finds the test command, runs it, and gets hundreds of lines of output. It opens `payments/test_refund.py` and `payments/test_fx.py` and reads the relevant source. All of this lands in the subagent's context only.
+4. **The subagent writes its report** in the requested shape: "FAIL: 41 passed, 2 failed", then one line per failure with file, line number and likely cause (a rounding bug from using a float instead of a decimal type, and a missing EUR rate in a test fixture), then "Obstacles: none".
+5. **The subagent's context is discarded.** Only those few lines travel back.
+6. **The main session's context grows by just the brief and the report.** It can now decide what to fix, with a clean desk.
+
+| | Main session context | Subagent context |
+| --- | --- | --- |
+| Before | your conversation | (does not exist) |
+| During | unchanged, waiting | brief + test output + source files |
+| After | + brief + 6-line report | thrown away |
+
+### When subagents help and when they hurt
+
+They help with **read-heavy exploration** (searching a codebase, scanning logs), **independent parallel work** (review five modules at once, so total waiting time drops), **specialisation** (a reviewer with a strict checklist and read-only tools), **cost tiering** (cheap models for simple workers, a stronger model for the orchestrator), and **least privilege** (a worker that only reads gets no write or shell tools).
+
+They hurt when sub-tasks are tightly coupled and need each other's details, when the task is tiny (starting a subagent to read one short file costs more than reading it directly), when two subagents would edit the same files at once, and when the orchestrator needs to see raw evidence to make its next decision. Anthropic reported that in its own multi-agent research system, multi-agent runs used roughly 15 times the tokens of a chat interaction (a 2025 figure for that system, not a general rule), which paid off only because the tasks were broad and valuable.
+
+### What makes a good brief
+
+- The goal, the scope, and concrete inputs (paths, IDs, constraints).
+- A fixed output shape (findings, evidence with file and line, confidence), so several reports can be merged.
+- An "Obstacles" section, so the worker reports what blocked it instead of guessing.
+- A limited tool list and a step or token budget.
+
+### How you will use this
+
+- In Claude Code: define custom subagents as Markdown files in `.claude/agents/` (project) or `~/.claude/agents/` (personal); Claude picks one based on its `description`, or you name it.
+- On the Messages API: give the orchestrator a `delegate` tool whose code runs a separate agent loop with its own `messages` list and returns only the final text.
+- For research or reviews across many independent areas: fan out several workers in parallel, then merge.
+- Always log tokens per agent and compare against a single-agent version on the same evaluation before keeping a multi-agent design.
 
 ## Core idea
 
@@ -117,17 +178,6 @@ Multi-agent systems spend many more tokens than a single agent: every subagent h
 - **Claude Agent SDK**: the same harness as a library; you can define subagents programmatically for your own agents.
 - **Messages API**: you build it yourself: a `delegate` tool whose implementation runs a separate agent loop with its own `messages` list (example 2 below).
 - **Claude Managed Agents** (beta): an agent can be configured with a roster of other agents and multi-agent workflows run by Anthropic's platform.
-
-## Explained simply
-
-Imagine a detective solving a big case.
-
-- Working alone, the detective's desk is soon buried under every receipt, phone record and witness statement. Finding the important clue gets harder every hour.
-- Instead, the detective sends three assistants out: one to check phone records, one to interview neighbours, one to go through bank statements. Each gets a written brief: "Find any calls to the victim on 3 May; report numbers, times and anything odd, on one page; tell me if records are missing."
-- Each assistant works in their own office with their own pile of paper (their own context). They come back with one page each.
-- The detective's desk stays clear, the three jobs happen at the same time, and the cheaper junior assistant can handle the simple records search.
-
-The catch: the assistants are paid too (more tokens), and if the clue was in a detail an assistant didn't think worth writing down, the detective never sees it (hand-off loss).
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: indexing-structures
 order: 10
 level: advanced
 tags: [dbms, lsm-tree, storage-engine, compaction]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://research.google.com/archive/bigtable-osdi06.pdf
   - https://github.com/facebook/rocksdb/wiki/Leveled-Compaction
@@ -18,6 +18,69 @@ sources:
 ## TL;DR
 
 A **log-structured merge tree (LSM tree)** turns random writes into sequential ones: writes go to a write-ahead log and an in-memory sorted **memtable**, which is flushed as immutable sorted files (**SSTables**) and merged in the background by **compaction**. Writes are very fast and disk-friendly; reads must check several files, which is mitigated with bloom filters and indexes. You pay for it in background I/O (write amplification) and some extra space. LSM engines power RocksDB, LevelDB, Cassandra, HBase, ScyllaDB, and many others.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A database must keep its data on disk, sorted by key, so that it can find things quickly. The classic way to do that, the **B+ tree** used by PostgreSQL and MySQL's InnoDB, keeps every key in its exact sorted place and edits that place when a value changes. Each write means finding the right spot on disk and rewriting the page that holds it. That is a **random write**: the disk head (or the SSD controller) jumps around, and every small change rewrites a whole page.
+
+Some workloads write far more than they read: sensor readings, logs, metrics, chat messages, event streams. For them, constantly rewriting pages in place becomes the bottleneck. The **log-structured merge tree (LSM tree)** takes the opposite approach: never edit a file on disk. Collect writes in memory, write them out in big sorted batches as new files, and merge those files later in the background. Writes become fast **sequential** appends. The price is that reads may need to check several files, and the background merging costs extra disk work. RocksDB, LevelDB, Cassandra, HBase and ScyllaDB all work this way.
+
+### The picture to keep in your head
+
+Picture someone keeping records with a whiteboard and a stack of notebooks.
+
+- New entries go on a small **whiteboard** on the desk, kept in sorted order. That is the **memtable**: a sorted structure in memory (often a **skip list**, a sorted linked list with shortcuts).
+- At the same moment, each entry is scribbled at the end of a running notepad, in case the lights go out and the whiteboard is wiped. That is the **write-ahead log (WAL)**: an append-only file used to rebuild the memtable after a crash.
+- When the whiteboard is full, its contents are copied neatly into a new sorted **notebook**, which is never written in again. That is a **flush**, and the notebook is an **SSTable** (sorted string table): an immutable file of key-value pairs sorted by key. Then the whiteboard is wiped and the old notepad can be thrown away.
+- Nobody crosses anything out in an old notebook. To change a value you write the new value later; the newest entry wins. To delete, you write a "deleted" marker, called a **tombstone**.
+- On each notebook's cover is a cheat sheet that can say "definitely not in here" (but sometimes wrongly says "maybe"). That is a **bloom filter**: a small bit array that answers "might this key be in this file?" with no false "no" answers. At about 10 bits per key, it wrongly says "maybe" for roughly 1 percent of absent keys.
+- A helper regularly merges several notebooks into one bigger sorted notebook, keeping only the newest value per key and dropping deleted entries. That is **compaction**.
+- To look something up, you check the whiteboard first, then notebooks from newest to oldest, and stop at the first hit.
+
+### Step by step: eight writes, two flushes, one compaction
+
+The memtable holds 4 entries before it flushes.
+
+1. Write `a=1, b=2, c=3, d=4`. Each goes to the WAL and the memtable. The memtable is now full.
+2. **Flush**: write SSTable 1 = `[a=1, b=2, c=3, d=4]`, sorted. Empty the memtable and the WAL.
+3. Write `a=10` (an update), delete `b` (a tombstone), `e=5`, `c=30`. Memtable full again.
+4. **Flush**: SSTable 2 = `[a=10, b=deleted, c=30, e=5]`.
+5. **Read `a`**: the memtable is empty. Check SSTable 2 (newest) first: `a=10`. Done, SSTable 1's old `a=1` is never looked at.
+6. **Read `b`**: SSTable 2 has a tombstone, so the answer is "not found", even though SSTable 1 still holds `b=2`.
+7. **Read `d`**: SSTable 2's bloom filter says "definitely not here", so that file is skipped without touching disk. SSTable 1 has `d=4`.
+8. **Compaction**: merge the two files, newest wins: `a=10, c=30, d=4, e=5`. `b` is dropped completely because its tombstone now covers every older copy.
+
+| Moment | Files on disk | Entries stored | Live keys |
+| --- | --- | --- | --- |
+| after step 2 | SST1 | 4 | 4 |
+| after step 4 | SST1, SST2 | 8 | 4 (a, c, d, e) |
+| after step 8 | merged SST | 4 | 4 |
+
+Before compaction, the disk held 8 entries for 4 live keys, and reads could touch two files. After it, one file and no waste. Compaction is what keeps an LSM tree from slowly drowning in old versions.
+
+### The three costs you trade
+
+- **Write amplification**: bytes actually written to disk divided by bytes the application wrote. Every flush and every compaction rewrites data, so one write may be physically written many times. In step 8, entries `a`, `c`, `d` and `e` were written a second time.
+- **Read amplification**: how many files or disk reads a single lookup needs. Step 7 would have needed two file checks without the bloom filter.
+- **Space amplification**: bytes on disk divided by live data. After step 4 it was 8 entries for 4 live keys, so 2x.
+
+Improving any two of these tends to worsen the third, and the **compaction strategy** picks the balance.
+
+### The main compaction strategies in one sentence each
+
+- **Size-tiered**: wait until several files of similar size exist (say 4), then merge them into one bigger file. Cheap on writes, but reads may check many overlapping files and disk usage can temporarily double. Cassandra's default.
+- **Leveled**: arrange files in levels, each about 10 times larger than the one above, with no overlapping key ranges inside a level, so a read checks at most one file per level. Reads and space are efficient, but data is rewritten at every level, so write amplification of 10 to 30 is common. LevelDB's and RocksDB's default.
+- **Time-window** and **FIFO**: for time-series data with an expiry, group files by time and simply delete whole old files when they expire.
+
+### When you will meet this
+
+- A database that ingests huge write volumes (Cassandra, ScyllaDB, HBase) or an embedded key-value store (RocksDB inside TiDB, CockroachDB's Pebble).
+- Read latency spikes or "write stalls" under heavy load: compaction has fallen behind and files are piling up.
+- Deleted data that seems to linger, or slow scans over many deletions: tombstones not yet compacted away.
+- SSD wear or disk I/O far higher than your write rate: write amplification from leveled compaction.
+- Choosing a storage engine: B+ tree for predictable reads and mature transactions, LSM for write-heavy workloads.
 
 ## Core idea
 
@@ -157,10 +220,6 @@ LSM engines are also embedded inside relational systems: MyRocks (MySQL with Roc
 - **Snapshots and iterators** pin SSTables and prevent deletion, so long-lived iterators can inflate space.
 - **Crash recovery**: replay the WAL to rebuild the memtable. A **MANIFEST** file records the set of live SSTables per level and is itself a log of version edits.
 
-## Explained simply
-
-Imagine keeping a diary instead of an index card box. B+ tree storage is a card box sorted by name: to add or change a card you must find its exact slot, which means fiddling with the box constantly. An LSM tree is a stack of sorted notebooks. New entries go in a small whiteboard on your desk (the memtable) and in a quick scribbled log in case the lights go out (the WAL). When the whiteboard is full, you copy it neatly into a new sorted notebook (an SSTable) and never write in that notebook again. Over time you have many notebooks, so a helper (compaction) periodically merges them into bigger sorted ones and throws away crossed-out lines. To look up a name you check the whiteboard, then the newest notebook, then older ones; a little cheat-sheet on each notebook cover (bloom filter) says "definitely not in here", saving most of the digging.
-
 ## Example
 
 ### 1. Tiny LSM in Python (memtable, SSTable flush, merge read)
@@ -205,6 +264,8 @@ class TinyLSM:
         return None if v == self.TOMBSTONE else v
 
     def compact(self):
+        if self.mem:
+            self._flush()                   # include the memtable, or its updates and deletes would be missed
         merged = {}
         for run in self.sstables:           # oldest to newest so newest wins
             merged.update(run)

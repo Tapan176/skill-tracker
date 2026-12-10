@@ -5,7 +5,7 @@ parent: deep-learning
 order: 60
 level: advanced
 tags: [data-science, deep-learning, generative-ai, pytorch]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://arxiv.org/abs/1312.6114
   - https://arxiv.org/abs/1406.2661
@@ -18,6 +18,68 @@ sources:
 ## TL;DR
 
 A **generative model** learns the distribution of the training data well enough to **sample new, realistic examples** from it: images, text, audio, molecules. The main families are **autoencoders and VAEs** (compress to a latent code and decode), **GANs** (a generator and a discriminator compete) and **diffusion models** (learn to remove noise step by step). Judging quality is hard; the standard image metric is **FID**, and it should be paired with human review. The same power creates real risks: deepfakes, copyright disputes, bias and misuse.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Most machine learning you meet first is about **judging**: is this email spam, is this photo a cat, what will this house sell for? A model like that learns where the line between "cat" and "dog" lies, and nothing more. It could not draw a cat if you asked it to. That kind of model is called **discriminative**.
+
+Some jobs need the opposite: **making** new things that look like the real ones. A new face that belongs to nobody, extra training images when real ones are scarce or private, a picture from a text prompt, a sharper version of a blurry photo. To do that, a model must learn what the data as a whole looks like: which combinations of pixels are typical and which never happen. A model that learns this, so that it can produce fresh examples on demand (called **sampling**), is a **generative model**. Large language models are generative too, for text. This topic covers the three families that dominate images, audio and video: **autoencoders (and VAEs)**, **GANs** and **diffusion models**.
+
+### The picture to keep in your head
+
+Imagine an art workshop learning to produce convincing new paintings. Each family is a different training method.
+
+**The describe-and-repaint student (autoencoder).** A student looks at a painting, writes a very short description of it, then repaints it from the description alone. The part that writes the description is the **encoder**; the short description is the **latent code** (a small list of numbers), and the space of all possible descriptions is the **latent space**; the part that repaints is the **decoder**. Training scores how far the repainting is from the original (the **reconstruction error**). Because the description is short (the **bottleneck**), the student must learn what really matters. The weakness: give the student a random made-up description and the result is nonsense, because they only ever practised with their own.
+
+**The student with a house style (VAE).** A **variational autoencoder** adds a rule: every description must use one shared, simple vocabulary centred on "average", so all descriptions crowd into one smooth region. Technically, the encoder outputs a small range (a mean and a spread) instead of one exact code, and an extra loss term, the **KL divergence** (a measure of how different two distributions are), pulls every range toward a standard bell curve. Now any random description in that style decodes into something sensible. The cost: results tend to be slightly **blurry**.
+
+**The forger and the detective (GAN).** In a **generative adversarial network**, a forger (the **generator**) turns random noise into a painting, and a detective (the **discriminator**) is shown real and forged paintings and guesses which is which. Each one trains against the other. When the forger is excellent, the detective is reduced to a coin flip, 50/50. GANs paint sharp pictures in one quick pass, but training is touchy: if one side gets too strong, the other stops learning, and the forger may find a few paintings that always pass and produce nothing else (**mode collapse**).
+
+**The restorer (diffusion).** A restorer studies paintings that are slowly buried under static, step by step, until nothing is left but random noise (the **forward process**). At each step they learn to guess exactly what noise was just added. To create something new, you hand them pure static and let them remove a little noise at a time (the **reverse process**) until a painting appears. Training is a calm, simple exercise (guess the noise, measure the error), so it is far more stable than the forger game. The cost is speed: making one image takes many cleaning steps.
+
+### Step by step: burying one pixel in noise
+
+Follow a single pixel with brightness 0.8 through the forward process used by the classic DDPM diffusion model: 1,000 steps, with a fixed recipe (the **noise schedule**) for how much noise each step adds. There is a shortcut formula to jump straight to any step t:
+
+new value = (signal weight × original) + (noise weight × random noise)
+
+For illustration, use the same random noise draw, -0.5, at every step.
+
+| Step t | Signal weight | Noise weight | Pixel value |
+| --- | --- | --- | --- |
+| 1 | 1.000 | 0.010 | 0.795 |
+| 100 | 0.947 | 0.321 | 0.597 |
+| 500 | 0.280 | 0.960 | -0.256 |
+| 1000 | 0.006 | 1.000 | -0.495 |
+
+1. At step 1 the pixel is barely touched (0.8 becomes 0.795).
+2. By step 100 noise is visible, but most of the original survives.
+3. By step 500 noise dominates: only 28% of the signal weight is left.
+4. At step 1,000 just 0.6% of the original remains. The value is essentially the noise itself (-0.495 versus -0.5).
+
+That last row is why generation can start from pure random static: the end of the forward process is indistinguishable from it. Training shows the network a noisy pixel (say -0.256 at step 500) plus the step number and asks it to predict the noise (-0.5). Generation runs the other way: start from noise, subtract predicted noise a bit at a time. The original method needed about 1,000 network calls per image; faster samplers bring that to roughly 20 to 50.
+
+### What makes modern image generators work
+
+Systems such as Stable Diffusion add three ideas to the restorer:
+
+- **Latent diffusion**: instead of cleaning full-size images, clean the compact latent codes of a pretrained VAE, then decode once at the end. Much cheaper.
+- **Text conditioning**: the prompt is turned into numbers, and the denoising network consults them at every step, so the picture matches the description.
+- **Guidance**: a **guidance scale** setting pushes the output harder toward the prompt. Higher values follow the prompt more closely but give less variety.
+
+### How do you know if it is any good?
+
+There is no single right answer to compare against, so accuracy does not apply. The standard image score is **FID** (Fréchet Inception Distance). It feeds real and generated images through a pretrained image network, summarises each set's features by their average and spread, and measures how far apart the two summaries are. **Lower is better**, and 0 means statistically identical. It punishes both poor quality and lack of variety, so mode collapse shows up. It needs many samples (tens of thousands is standard) and only compares fairly when computed with the same tool and reference set. Human review is still the most reliable check.
+
+### When you will meet this
+
+- Text-to-image, video and voice tools: almost all are diffusion-based today, often with a transformer as the denoiser.
+- **Synthetic data**: generating extra or privacy-safe training examples. Feed generated data back into training repeatedly and quality degrades (**model collapse**).
+- **Anomaly detection** with autoencoders: unusual inputs reconstruct badly.
+- Denoising, super-resolution and filling in missing parts of images (**inpainting**).
+- Risk discussions: deepfakes, copyright and consent for training data, models memorising training examples, and amplified bias. Watermarking and content credentials (C2PA) help but do not solve these.
 
 ## Core idea
 
@@ -169,16 +231,6 @@ Other tools: **precision and recall for generators** (fidelity versus coverage),
 - **Misleading synthetic data**: a generator trained on biased data creates more biased data, and training on generated output repeatedly can degrade quality (**model collapse**).
 
 Mitigations include dataset curation, consent and opt-out mechanisms, content filters, human review, and provenance tools such as watermarking and **C2PA** content credentials. They reduce harm but do not eliminate it.
-
-## Explained simply
-
-Think of learning to produce counterfeit paintings.
-
-An **autoencoder** is a student who must describe a painting in one sentence and then repaint it from that sentence alone. The sentence is the latent code. If the student only practises on their own sentences, a made-up sentence gives nonsense. A **VAE** adds a rule: sentences must all follow the same common style and vocabulary. Now a random sentence in that style gives a sensible, if slightly fuzzy, painting.
-
-A **GAN** is a forger and an art detective in one room: the forger paints, the detective says "fake" or "real", and both improve. If the forger finds one painting that always passes and repeats it, that is mode collapse.
-
-A **diffusion model** is a restorer. You watch a clean painting slowly dissolve into static and learn, at every stage, what the previous stage looked like. To create a new painting you start from static and let the restorer clean it up, one small step at a time, guided by your description.
 
 ## Example
 

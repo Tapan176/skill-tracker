@@ -19,6 +19,66 @@ sources:
 
 **NAT (Network Address Translation)** rewrites IP addresses and ports in packets as they cross a boundary, mainly so many private hosts can share one public IP. **SNAT** rewrites the source on the way out; **DNAT** rewrites the destination on the way in (port forwarding, load balancers). NAT keeps a **state table**, which is why inbound connections to a host behind NAT fail unless you forward a port or use traversal tricks. **Stateful firewalls** track connections and allow replies automatically; **security groups** are the cloud version. **VPNs** like WireGuard tunnel packets inside encrypted packets to join private networks.
 
+## Explained simply
+
+### The problem, before any jargon
+
+Every device on the internet is reached by an **IP address**, and the older version, IPv4, has only about 4.3 billion of them. That is fewer than the phones, laptops, TVs and servers in the world. So most homes and offices do not give each device its own internet address. Instead the devices get **private addresses** (ranges such as 192.168.x.x or 10.x.x.x that are reused in millions of networks and never travel across the internet), and the whole network shares one **public IP address** at its edge.
+
+That raises three practical questions this topic answers. How does a reply from a website find the right laptop when everything shares one address? How do you decide which traffic is allowed in at all? And how do you connect two private networks safely over the public internet? The answers are **NAT**, **firewalls** and **VPNs**.
+
+### The picture to keep in your head
+
+Think of a company with one public phone number at the front desk and hundreds of staff with internal extensions.
+
+- The main number is the **public IP**. The internal extensions are **private IPs**.
+- Every call also has a line number, so the desk can run many calls at once. In networking that is a **port**: a number from 0 to 65535 that identifies one conversation on an address. A web server listens on port 443; your laptop picks a random high port such as 51000 for its side.
+- The receptionist is the **NAT** device (usually your router). **Network Address Translation** means rewriting the addresses on calls as they pass the desk. When Alice dials out, the receptionist notes "extension 51000 is talking to the pizza shop on outside line 40001", and places the call from the main number. That notebook is the **NAT table** (also called the **conntrack table**, short for connection tracking).
+- Rewriting the *caller* on the way out is **source NAT (SNAT)**. When many staff share one number and are told apart by line number, it is **PAT** (Port Address Translation), the thing almost every home router does.
+- A standing instruction such as "calls arriving on line 8080 always go to Bob's desk" is **port forwarding**, a kind of **destination NAT (DNAT)**: rewriting the *destination* on the way in.
+- The receptionist also follows a guest list: let in anyone *replying* to a call the company started, turn away unexpected callers unless a rule allows them. That is a **stateful firewall**: a filter that remembers conversations and automatically allows their replies.
+- A **VPN** (Virtual Private Network) is a sealed, armoured pipe between two offices. Ordinary calls travel inside it, encrypted, so outsiders see only the pipe.
+
+### Step by step: following packets through a home router
+
+The router's public address is 203.0.113.5. Two laptops sit behind it, at 192.168.1.20 and 192.168.1.21, and both open a secure web page on the server 198.51.100.10, port 443.
+
+1. **Laptop A sends** a packet from `192.168.1.20:51000` to `198.51.100.10:443`.
+2. **The router rewrites the source** to its own public address and picks a free outside port: `203.0.113.5:40001`. It writes the mapping in its table.
+3. **Laptop B happens to choose the same port**, 51000. The router cannot reuse 40001, so it maps B to `203.0.113.5:40002`.
+4. **The server replies** to `203.0.113.5:40001`. It has never seen a private address.
+5. **The router looks up 40001**, finds laptop A, rewrites the destination back to `192.168.1.20:51000`, and delivers it. Replies to 40002 go to laptop B the same way.
+6. **A stranger at 198.51.100.99 sends a packet** to `203.0.113.5:40001`. That doesn't match the conversation recorded for 40001 (wrong sender), so a typical home router's "replies only" rule drops it. (A rare permissive kind of NAT, called full cone, would let it through.) Anything sent to a port with no entry at all is also dropped. This is why outsiders cannot simply reach a machine behind NAT.
+7. **You add a port forward**: outside port 8080 goes to `192.168.1.30:80`, a small web server at home. Now a packet to `203.0.113.5:8080` is rewritten to `192.168.1.30:80` and let in.
+
+| Inside address | Outside address | Talking to |
+| --- | --- | --- |
+| 192.168.1.20:51000 | 203.0.113.5:40001 | 198.51.100.10:443 |
+| 192.168.1.21:51000 | 203.0.113.5:40002 | 198.51.100.10:443 |
+| 192.168.1.30:80 | 203.0.113.5:8080 | anyone (port forward) |
+
+Entries made by outgoing traffic are not permanent. Each one is deleted after an **idle timeout** (minutes for UDP, often hours for an established TCP connection, depending on the device).
+
+### Why this breaks some apps
+
+Video calls, multiplayer games and file sharing often want two devices to talk *directly*. If both are behind NAT, each router drops the other's first packet, as in step 6. Apps work around this with **NAT traversal**: a public **STUN** server tells each device what its outside address looks like, both devices then send to each other at the same moment so each router creates a matching entry (**hole punching**), and if that fails a **TURN** relay server forwards the traffic. **ICE** is the procedure that tries these options in order; WebRTC uses it. A further twist is **carrier-grade NAT (CGNAT)**: your internet provider puts another NAT in front of yours, so your router's "public" address is itself private and port forwarding cannot work.
+
+### Firewalls, beyond the home router
+
+A **firewall** is a set of allow and block rules. A **stateless** filter judges every packet on its own, so you must write rules for both directions. A **stateful** one remembers connections, so allowing "outbound to port 443" automatically allows the replies. Good practice is **default deny**: block everything, then open only what is needed. In the cloud, a **security group** is a stateful firewall attached to each virtual machine. Note that NAT hiding your addresses is a side effect, not security; the firewall rules are the security.
+
+### What a VPN adds
+
+A VPN wraps each packet inside another, encrypted packet addressed to the other end of the tunnel. The far end unwraps it and delivers it on its private network, so a laptop at a café behaves as if it were in the office. **WireGuard** is a small modern VPN where each side has a key pair, and each peer's **AllowedIPs** setting lists which addresses travel through that tunnel. The wrapping adds bytes to every packet, which can cause large packets to fail if sizes are not adjusted.
+
+### When you will meet this
+
+- Your home server works on the local network but not from outside: you need a port forward, or you are behind CGNAT.
+- A cloud server cannot be reached: check the security group allows the port and source.
+- Many outbound connections fail from containers behind one NAT gateway: the gateway may be running out of ports.
+- Peer-to-peer calls fall back to a relay or fail on some networks: NAT traversal could not punch through.
+- Remote access to office systems or linking two sites: a VPN such as WireGuard or IPsec.
+
 ## Core idea
 
 ### Why NAT exists
@@ -143,12 +203,6 @@ For UDP and peer-to-peer apps, the **NAT behaviour** (RFC 4787, older "cone" nam
 **NAT traversal** techniques: **UDP hole punching** (both peers send to each other's mapped address at the same time), **STUN** (discover your public address and NAT type), **TURN** (relay traffic when direct fails), and **ICE** (try direct, then STUN-derived, then relay candidates; used by WebRTC). Also relevant: **hairpin NAT** (inside host reaching an inside server via its public IP), **UPnP/NAT-PMP** (a host asks the router to open a port) and **ALGs** (the router rewrites addresses embedded in FTP or SIP payloads).
 
 VPNs also come in topologies: **remote access** (one user to a network), **site-to-site** (network to network), **hub-and-spoke** vs **full mesh** (as in Tailscale), and **full tunnel** (all traffic through the VPN) vs **split tunnel** (only corporate prefixes). Firewalls can be **host-based** (iptables, Windows Firewall), **network** appliances at a perimeter, **cloud-native** (security groups), or **next-generation** with application awareness, intrusion prevention and TLS inspection.
-
-## Explained simply
-
-A company has one phone number at the front desk (the **public IP**) and hundreds of staff with internal extensions (private IPs). When Alice calls out, the receptionist notes "extension 51000 called pizza-shop on line 40001" in a notebook (the NAT table) and uses the main number. When the pizza shop calls back on line 40001, the receptionist checks the notebook and transfers the call to extension 51000. If a stranger calls the main number asking for "someone", the receptionist has no notebook entry and hangs up - this is why outside people cannot reach inside machines. **Port forwarding** is a standing note: "calls on line 8080 always go to Bob's desk".
-
-A **stateful firewall** is the same receptionist plus a guest list: she lets in anyone replying to a call that the company started, and turns away unexpected calls unless a rule says otherwise. A **VPN** is a sealed, armoured pipe between two offices: ordinary mail goes inside it, so outsiders only see sealed pipes.
 
 ## Example
 

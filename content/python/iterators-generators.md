@@ -5,7 +5,7 @@ parent: functions-and-scope
 order: 20
 level: intermediate
 tags: [python]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://docs.python.org/3/glossary.html#term-iterator
   - https://docs.python.org/3/library/stdtypes.html#iterator-types
@@ -19,6 +19,94 @@ sources:
 ## TL;DR
 
 An **iterable** is anything you can loop over (lists, strings, dicts, files); an **iterator** is the object that actually hands out the items one at a time via `next()` and remembers its position. A `for` loop calls `iter()` on the iterable, then `next()` repeatedly until `StopIteration`. A **generator** is the easiest way to write an iterator: a function with `yield` that pauses and resumes, producing values **lazily** (only when asked). Lazy pipelines of generators and `itertools` process huge or infinite data with tiny memory.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Suppose you need the total of a number computed from every line of a 10 GB log file. The obvious approach, read all lines into a list and then loop over the list, needs 10 GB of memory before you add the first number. Or you need "the first square number above 200": building a list of squares first means guessing how long the list must be.
+
+Both problems have the same fix: produce items **one at a time, only when asked**, instead of building everything up front. Python's `for` loop is already built around this idea, which is why it works the same on lists, strings, dicts and open files. Iterators are the mechanism underneath, and generators are the easy way to write your own.
+
+### The picture to keep in your head
+
+Think of a book and a bookmark.
+
+- An **iterable** is the book: something that *can* be read from start to end. Lists, strings, tuples, dicts, sets, ranges and open files are all iterables. You can read the same book many times.
+- An **iterator** is a bookmark in that book. It knows only one thing: where it is. Each time you ask it for the next item, it hands one over and moves forward. When it passes the last page, it is used up. To read again you need a fresh bookmark. You can have several bookmarks in one book, each at a different page.
+- The built-in **`iter(book)`** gives you a new bookmark. The built-in **`next(bookmark)`** hands you the next item. When nothing is left, `next()` signals the end by raising **`StopIteration`** (a special exception that means "finished", not "something went wrong").
+- A **generator** is a storyteller who tells a story one sentence at a time. You say "next", they say one sentence and pause, remembering exactly where they were. They never write the whole story down, so they can tell an endless one. But a sentence once told is gone. A generator is just an iterator you write as a function, using the keyword **`yield`**.
+- Computing items only when asked is called **lazy** evaluation. Building everything at once, as a list does, is **eager**.
+
+### What a `for` loop really does
+
+```python
+for x in [10, 20, 30]:
+    print(x)
+```
+
+Python turns this into: get a bookmark with `iter(...)`, call `next()` on it, run the body with the result, repeat, and stop quietly when `StopIteration` appears. Every tool that walks through items (`list()`, `sum()`, `sorted()`, `in`, unpacking like `a, b = pair`) uses those same two steps.
+
+### Step by step: tracing a generator
+
+```python
+def evens_up_to(limit):
+    print("  [start]")
+    n = 0
+    while n <= limit:
+        print(f"  [about to yield {n}]")
+        yield n
+        n += 2
+    print("  [done]")
+
+gen = evens_up_to(4)
+print("created")
+print(next(gen))
+print(next(gen))
+for x in gen:
+    print(x)
+print(list(gen))
+```
+
+1. `gen = evens_up_to(4)` runs **none** of the function body. Because the function contains `yield`, calling it just returns a **generator object**, paused before the first line. So the first output is `created`, not `[start]`.
+2. The first `next(gen)` starts the body: it prints `[start]`, sets `n = 0`, prints `[about to yield 0]`, reaches `yield 0`, hands 0 out, and **freezes**. The local variable `n` and the position in the loop are saved.
+3. The second `next(gen)` resumes right after the `yield`: `n += 2` makes `n` 2, the loop check passes, it prints `[about to yield 2]` and yields 2.
+4. The `for` loop keeps calling `next()` on the same generator. It resumes, `n` becomes 4, it yields 4, and the loop prints 4.
+5. The `for` loop asks again. `n` becomes 6, the `while` condition fails, `[done]` prints, and the function ends. Ending the function raises `StopIteration`, which the `for` loop treats as "finished".
+6. `list(gen)` gives `[]`. The generator is used up, and asking it again gives nothing, with no error.
+
+| Call | Resumes at | `n` when paused | Value handed out |
+| --- | --- | --- | --- |
+| `next` #1 | top of body | 0 | 0 |
+| `next` #2 | after `yield` | 2 | 2 |
+| `for` loop | after `yield` | 4 | 4 |
+| `for` loop | after `yield` | (finished) | `StopIteration` |
+| `list(gen)` | (finished) | | `[]` |
+
+Two lessons from this trace: generator code runs only when someone asks for a value, and a generator can be walked through exactly once.
+
+### Generator expressions and pipelines
+
+A **generator expression** looks like a list comprehension in round brackets: `(x * x for x in nums)`. It is lazy, while `[x * x for x in nums]` builds the whole list. Inside a function call you can drop the extra brackets: `sum(x * x for x in nums)`. On a million numbers, the list version holds a million results in memory; the generator holds one at a time.
+
+Because each generator pulls items from the one before it, you can chain small generators into a **pipeline**: one stage reads lines, the next drops blank lines, the next parses them, the next keeps only errors. Nothing runs until the last step (a `for` loop or `sum`) starts asking. Then a single line travels through every stage before the next line is read, so memory stays tiny however big the file is.
+
+### Laziness has a price
+
+- **Single use.** Looping over a generator a second time silently gives nothing. If you need the items twice, store them in a list.
+- **No length or indexing.** `len(gen)` and `gen[0]` fail. Use `next(gen)` for the first item or `itertools.islice` for a slice.
+- **Late surprises.** Because the body only runs on the first `next()`, an error in it shows up later than you might expect.
+- **Infinite is fine, until it isn't.** An endless generator is safe if you only take what you need, but `list()` on it never finishes.
+
+The `itertools` module is a toolbox of ready-made lazy pieces: `count()` counts forever, `islice()` takes the first n items of anything, `chain()` joins iterables, `batched()` (Python 3.12+) groups items into fixed-size tuples, and `pairwise()` gives neighbouring pairs.
+
+### How you will use this
+
+- Reading big files line by line: `for line in open(path)` is already lazy; write generator stages to filter and parse.
+- Feeding totals and checks: `sum(...)`, `any(...)`, `max(...)` with a generator expression instead of a list.
+- Finding the first match: `next(x for x in items if condition)` stops as soon as it finds one.
+- Writing a custom sequence (pages from an API, nodes in a tree): a generator function with `yield`, and `yield from` to hand over to a nested generator.
+- Debugging "my second loop does nothing": you are reusing a used-up iterator.
 
 ## Core idea
 
@@ -129,14 +217,6 @@ Because each generator pulls items from the one before it, you can chain small g
 | `tee(it, n)` | Split one iterator into `n` independent ones |
 
 Built-ins `zip`, `map`, `filter`, `enumerate`, `reversed` are also lazy iterators.
-
-## Explained simply
-
-An iterable is a book. An iterator is a bookmark in that book. You can have several bookmarks in the same book at different pages, and each knows only where *it* is. When a bookmark reaches the last page, it is done; to read again you take a fresh bookmark (call `iter()` again).
-
-A generator is a storyteller who tells a story one sentence at a time. You say "next", they say one sentence and pause, remembering exactly where they were. They do not write the whole story down first, so they can tell an endless story without running out of paper. But once a sentence is told, it is gone; if you want to hear it again, you need to have written it down yourself.
-
-A pipeline is an assembly line where each worker takes one item from the previous worker, does their job, and passes it on. The line only moves when the last worker asks for the next item.
 
 ## Example
 

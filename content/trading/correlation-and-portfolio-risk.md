@@ -5,7 +5,7 @@ parent: risk-management
 order: 60
 level: advanced
 tags: [trading, risk-management, correlation, portfolio, var, python]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://en.wikipedia.org/wiki/Value_at_risk
   - https://corporatefinanceinstitute.com/resources/knowledge/risk-management/value-at-risk-var/
@@ -17,6 +17,60 @@ sources:
 ## TL;DR
 
 Risk per trade (see [[risk-management]] and [[position-sizing]]) controls one position. **Portfolio risk** asks what happens to all your positions *together*. If your trades are driven by the same factor (the market, a sector, a currency, an interest-rate view), they win and lose together, so five 1% trades can behave like one 5% trade. Measure this with **correlation** and **beta**, add up your **portfolio heat** by theme and by beta-adjusted exposure, and treat tools like **VaR** as a rough "normal bad day" estimate, not a worst case. Correlations tend to rise exactly when markets fall, so diversification is weakest when you need it most.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Most traders learn to limit risk one trade at a time: "never lose more than 1% of my account on a single position". That rule is good, but it hides a trap. Suppose you hold three bank stocks and a Bank Nifty futures contract, each sized to lose at most 1% if its stop-loss is hit. It feels like four separate, small bets. In reality, all four rise and fall mainly on one thing: how the market feels about Indian banks. On a bad central bank policy day, all four stops can be hit together, and the "1% risk" turns into close to 4% in one afternoon.
+
+**Portfolio risk** is the study of what your positions do together. The question is not "how many positions do I have?" but "how many truly independent bets do I have?". This topic gives you the tools to answer that and to cap the total.
+
+### The picture to keep in your head
+
+Imagine you own a chain of ice-cream stalls.
+
+- Five stalls on five streets of the same beach town look like five businesses, but one rainy week closes all of them. They all depend on the same weather. In trading, that shared driver (the overall market, a sector, a currency, interest rates) is a **common factor**, and risk that comes from it is **systematic risk**. Adding more stalls on the same beach does not reduce it.
+- Risk unique to one stall (a broken freezer, a rude employee) is **idiosyncratic risk**. That kind really does shrink as you own more unrelated stalls.
+- **Correlation** (written ρ, "rho") is the number that says how much two stalls depend on the same weather. It runs from −1 to +1: +1 means they always move together, 0 means no linear relation, −1 means one rises when the other falls (an umbrella stall next to an ice-cream stall). It is computed on daily **returns** (percentage changes), not on prices.
+- **Beta** (β) says how strongly one stall reacts to the weather compared with the average. A stall right on the sand might lose 1.3% of sales for every 1% the town's sales drop: β = 1.3. A stall in a covered mall might lose only 0.5%.
+- **Portfolio heat** is "if every stall had its worst allowed week at the same time, how much would I lose in total?". In trading: the sum of (entry price minus stop price) times quantity, across all open positions, as a percentage of your account.
+- **Value at Risk (VaR)** is "on a normal bad week, how much do I lose?". A 1-day 95% VaR of ₹20,000 means that on about 1 day in 20 you should expect to lose more than ₹20,000. It was estimated from past weather, so it does not know about the cyclone that comes once a decade.
+
+### Step by step: checking a book before adding a trade
+
+Account: ₹10,00,000. Rules: at most 1% risk per trade, 2% per theme, 5% total heat. All numbers are hypothetical teaching values.
+
+1. **Write down each position's risk.** Bank A: entry 1,600, stop 1,560, 250 shares, so 40 × 250 = ₹10,000 (1.0%). Bank B: entry 820, stop 800, 400 shares, so 20 × 400 = ₹8,000 (0.8%). One Bank Nifty futures lot with a stop worth ₹9,000 (0.9%). IT stock C: entry 1,500, stop 1,455, 150 shares, so 45 × 150 = ₹6,750 (0.675%).
+2. **Check each trade alone.** Every one is at or under 1%. A per-trade rule alone would say "all fine".
+3. **Add up total heat.** 10,000 + 8,000 + 9,000 + 6,750 = ₹33,750, which is 3.4% of equity. Under the 5% cap.
+4. **Group by theme.** Bank A, Bank B and the Bank Nifty future are all "Indian banks": 10,000 + 8,000 + 9,000 = ₹27,000, which is 2.7%. Over the 2% cap.
+5. **Decide.** Trim one of the bank positions, or skip the next banking idea, even though no single trade broke a rule.
+
+Now a second check on a different, US account of $100,000: $40,000 in a chip stock (β 1.6), $30,000 in a software stock (β 1.2), $30,000 in a utility (β 0.5).
+
+6. **Beta-adjust.** 40,000 × 1.6 + 30,000 × 1.2 + 30,000 × 0.5 = 64,000 + 36,000 + 15,000 = $115,000. This **beta-adjusted exposure** is the book's size in "index-equivalent" dollars.
+7. **Translate to a scenario.** If the S&P 500 falls 5%, the expected loss from the market alone is about 0.05 × 115,000 = $5,750, before any stock-specific news.
+
+### Why high correlation means almost no diversification
+
+For two positions of equal size and equal volatility (how much their returns swing), the combined swing is the single-position swing times √((1 + ρ) / 2). At ρ = 0.8, typical for two banks, that is √0.9 ≈ 0.95: you cut risk by only about 5%. At ρ = 0 it is √0.5 ≈ 0.71, a 29% cut. So two highly correlated stocks are, for risk purposes, close to one double-sized position.
+
+### Why correlations betray you in a crash
+
+Correlations are not fixed. Research on international stock markets (Longin and Solnik, 2001) found they rise in strongly falling markets but not in strongly rising ones. In a sell-off, margin calls and forced selling hit almost everything at once, so positions that looked unrelated during a calm year fall together. That is why traders stress-test with high assumed correlations (0.8 to 0.9 between stock positions) and keep total exposure modest, rather than trusting a correlation measured in quiet times.
+
+### What VaR does and does not tell you
+
+VaR gives a threshold, not a worst case. A 95% VaR is exceeded on roughly 13 trading days a year by definition, and it says nothing about how large those losses are. **Expected shortfall** (the average loss on the days worse than VaR) answers that better. VaR built from a calm period understates risk going into a storm, and a stop-loss does not protect you on a day the price gaps straight past it.
+
+### How you will use this
+
+- Tag every position with a theme (sector, factor, idea) and cap risk per theme, not only per trade.
+- Sum your open stop risk daily; that number is your heat.
+- Multiply position values by beta to see your real market exposure, and how much index futures would hedge it.
+- Compute correlations on returns with `DataFrame.corr()`, over both a short and a long window, and respect the worse one.
+- Treat VaR as "a normal bad day", look at expected shortfall and past crash days, and size down when correlations climb.
 
 ## Core idea
 
@@ -104,12 +158,6 @@ Correlations are not constants. Research on international equity markets (Longin
 - Stress-test with **crisis correlations** (assume 0.8–0.9 between equity positions) rather than the calm-period estimate.
 - Use a short lookback (e.g. 60 days) *and* a long one (e.g. 2–3 years including a crash) and respect the worse of the two.
 - True offsets are rare. Gold, cash, government bonds and long volatility have sometimes helped in equity crashes, but not reliably every time.
-
-## Explained simply
-
-Imagine you run a small chain of ice-cream stalls. You open five stalls in five different streets of the same beach town. On paper you have five businesses. But one rainy week closes all five at once, because they all depend on the same thing: sunny weather at that beach. If you instead owned three ice-cream stalls and two umbrella stalls, the rainy week would hurt the first three and help the other two.
-
-Correlation is the "do they all depend on the same weather?" number. Beta is "how strongly does each stall react to the weather?" (a stall right on the beach reacts more than one in the town centre). Portfolio heat is "if every stall had its worst week at once, how much would I lose in total?". VaR is "on a typical bad week, how much do I lose?", but it was estimated from last summer, and it does not know about the cyclone that comes once every ten years.
 
 ## Example
 

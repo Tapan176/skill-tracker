@@ -5,7 +5,7 @@ parent: null
 order: 90
 level: intermediate
 tags: [dbms, indexing, b-tree, hash-index]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.postgresql.org/docs/current/indexes-types.html
   - https://dev.mysql.com/doc/refman/8.4/en/innodb-index-types.html
@@ -17,6 +17,83 @@ sources:
 ## TL;DR
 
 An **index** is a separate, sorted (or hashed) structure that maps column values to row locations so the database can find rows without scanning the whole table. The workhorse is the **B+ tree**: a shallow, wide, balanced tree where all entries live in linked leaf pages, giving O(log N) point lookups and efficient range scans. Hash, bitmap, GIN, GiST, BRIN and other types exist for narrower jobs. Every index speeds up some reads and slows down every write, so you index for your actual queries, not for everything.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A database table is stored on disk as a pile of fixed-size blocks called **pages** (8 KB each in PostgreSQL, 16 KB in MySQL's InnoDB). If rows sit in those pages in no particular order (a **heap**), then the only way to answer "give me order 42" is to read every page and check every row. That is a **full table scan**, and on a big table it means thousands of page reads for one row.
+
+An **index** fixes this. It is a separate structure that keeps one or more columns' values in searchable order, each with the location of its row. The catch: every time you insert, delete or change a row, every index on that table must be updated too. So an index makes some reads much cheaper and every write a little more expensive.
+
+### The picture to keep in your head
+
+Think of a big library with a card catalogue.
+
+- The shelves of books are the **table**.
+- The catalogue is the **index**. It is sorted by the **search key** (the column you index, such as author surname), and each card holds the key plus a shelf location. In a database that location is called a **RID** (record id: page number plus slot) or, in InnoDB, the row's primary key.
+- The catalogue is too big to scan card by card, so it has drawer labels ("A to F", "G to M") and, inside each drawer, divider tabs. That multi-level guide is a **B+ tree**. The labels and tabs are **internal nodes**: they only tell you which way to go. The cards themselves are in the **leaf nodes**, and the drawers are arranged so you can slide from the end of one drawer straight into the next (the leaves are **linked**).
+- How many tabs fit in one drawer is the **fan-out**. With hundreds of tabs per level, even an enormous catalogue needs only three or four levels.
+- If the library instead shelved the books themselves alphabetically by author, the shelves would be their own catalogue. That is a **clustered index**: the rows live in the index's leaves, in key order. A table can have only one, because books can only stand in one order. Every other catalogue is **non-clustered** (also called secondary).
+
+Where the analogy breaks: a printed catalogue never changes, while a B+ tree reorganises itself as rows arrive (see below).
+
+### Step by step: finding a row and a range
+
+Take a small B+ tree with a root page holding separators `50 | 90`, three internal pages, and leaves like these:
+
+| Page | Contents |
+| --- | --- |
+| Root | 50, 90 |
+| Internal I1 (keys below 50) | 20, 35 |
+| Leaf L1 | 5, 10, 18 |
+| Leaf L2 | 20, 25, 30 |
+| Leaf L3 | 35, 40, 48 |
+| Leaf L4 | 50, 55, 58 |
+
+**Point lookup: find key 40.**
+
+1. Read the root. 40 is less than 50, so follow the first child, I1. (1 page read)
+2. Read I1. 40 is at least 35, so follow the third child, L3. (2 page reads)
+3. Read L3 and search it: 40 is there, with its row location. (3 page reads)
+
+Three page reads, the same for any key, because all leaves sit at the same depth.
+
+**Range scan: keys between 30 and 55.**
+
+1. Search for the lower bound 30 exactly as above: root, I1 (30 is between 20 and 35, so the second child), L2. Collect 30.
+2. Follow the leaf's "next" pointer to L3. Collect 35, 40, 48.
+3. Follow "next" to L4. Collect 50, 55. The next key, 58, is above 55, so stop.
+
+Result: 30, 35, 40, 48, 50, 55. The tree was only climbed once; the rest was a sideways walk along the leaf chain. That sideways walk is why B+ trees are so good at ranges and `ORDER BY`.
+
+**Why it stays shallow.** With an 8 KB page and about 16 bytes per separator entry, one internal page holds roughly 500 children. Three levels reach about 50 million keys, so a lookup in a 50-million-row table touches about 3 pages, and the top two are usually already cached in memory. A plain binary search tree over the same data would need about 26 levels, each potentially a separate disk read.
+
+### How the tree grows when you insert
+
+When a new key arrives, the database finds the leaf where it belongs. If the leaf has room, the key goes in, in sorted order. If the leaf is full, it **splits** into two half-full leaves and a copy of the first key of the new right-hand leaf is added to the parent as a new separator. If the parent is now full, it splits as well. Only when the root splits does the tree get one level taller, which is exactly why all leaves always stay at the same depth.
+
+This explains a practical rule: keys that always increase (auto-increment ids, timestamps) are added at the right-hand edge and split cheaply, while random keys (such as UUIDv4) land all over the tree, causing many splits and half-empty pages.
+
+### Other shapes of index, one sentence each
+
+- **Composite index** on `(a, b, c)`: sorted by `a`, then by `b` within equal `a`, like a phone book sorted by surname then first name. It helps searches that start from the left (`a`, or `a` and `b`) but not a search on `b` alone, just as a phone book cannot list every "John".
+- **Covering index**: contains every column a query needs, so the database never has to visit the table at all.
+- **Partial index**: only indexes rows matching a condition, such as orders with `status = 'pending'`, so it stays tiny.
+- **Hash index**: runs the key through a hash function and jumps straight to a bucket, like a coat check ticket. Very fast for "equals", useless for "between", because hashing destroys order.
+- **Bitmap index**: for each distinct value, a row of bits (one per table row) saying yes or no. Combining conditions becomes a bitwise AND of two rows of bits. Great for low-variety columns in read-heavy analytics, poor under many concurrent writes.
+
+### When an index does not help
+
+An index is skipped (correctly) when a condition matches a large share of the table (roughly more than 5 to 20% of rows), when the table is only a page or two, or when the query wraps the column in a function (`date(created_at) = ...`) or starts a pattern with a wildcard (`LIKE '%abc'`). On write-heavy tables, every extra index adds work to every insert.
+
+### How you will use this
+
+- Read a query plan (`EXPLAIN`): `Seq Scan` means a full read, `Index Scan` or `Index Only Scan` means the index was used.
+- When a query filters on one column and sorts by another, think "equality column first, range or sort column last" for a composite index.
+- Pick time-ordered ids (sequential, or UUIDv7) for primary keys on clustered tables.
+- Before adding an index, ask which exact queries it serves and how much write traffic the table gets.
+- Reach for hash only for pure equality lookups, and bitmap only in analytics systems.
 
 ## Core idea
 
@@ -188,10 +265,6 @@ For GIN, GiST and BRIN details in PostgreSQL see [[databases/postgres-indexes-an
 - **Small tables**: a table that fits in a page or two is faster to scan.
 - **Wrong shape**: a leading wildcard (`LIKE '%abc'`), a function on the column (`WHERE date(created_at) = ...`), an implicit type cast, or `OR` across different columns can all stop an index being used.
 - **Stale statistics**: the planner picks plans from statistics; see [[query-processing]].
-
-## Explained simply
-
-Think of a thick textbook. Without an index you read every page to find "photosynthesis". The index at the back is sorted alphabetically with page numbers: that is a **non-clustered** index (the book's pages are in chapter order, the index is separate). If the book itself were a dictionary with words in alphabetical order, the book would be its own index: that is **clustered**. A B+ tree is a multi-level version: a tab for the letter, a sub-tab for the first two letters, then the page. A **composite** index is like sorting first by surname then first name: great for finding "Smith, John" or all Smiths, useless for finding every John. A **hash** index is a coat check: give the ticket number, get the coat instantly, but you cannot ask for "all coats between tickets 40 and 60". A **bitmap** index is a checklist per colour: one row of boxes for "red", one for "blue"; to find red AND large, overlay two sheets.
 
 ## Example
 

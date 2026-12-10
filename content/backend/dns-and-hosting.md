@@ -5,7 +5,7 @@ parent: how-the-web-works
 order: 20
 level: beginner
 tags: [backend, dns, hosting, networking]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.cloudflare.com/learning/dns/what-is-dns/
   - https://developer.mozilla.org/en-US/docs/Glossary/DNS
@@ -17,6 +17,72 @@ sources:
 ## TL;DR
 
 **DNS** (Domain Name System) is the internet's phone book: it turns a name like `api.example.com` into an IP address by asking a chain of servers, and it caches every answer for a time set by the **TTL**. You control a domain by creating **records** (A, AAAA, CNAME, MX, TXT, NS) at your DNS provider. Once the name points somewhere, your code runs on a **host**: a VPS you manage, a PaaS that manages it for you, serverless functions, or containers, usually fronted by a **CDN**.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Computers on the internet find each other by **IP address**, a number such as `203.0.113.10` (IPv4) or `2001:db8::10` (IPv6). People cannot remember numbers like that, and the numbers change whenever a service moves to a new server. So we use names like `api.example.com`. Something has to turn the name into the current address before your browser can connect, and it has to do it in milliseconds, for billions of names, without one central computer that everyone depends on.
+
+That something is **DNS**, the Domain Name System: a worldwide, distributed phone book. Once a name points at an address, the second question is what actually sits at that address and answers requests. That is **hosting**: the server, platform or service that runs your code.
+
+### The picture to keep in your head
+
+Imagine you want to phone a friend but only know her name.
+
+- You ask a directory enquiries service. That service is the **recursive resolver**: a server, run by your internet provider or a public service such as Cloudflare's `1.1.1.1` or Google's `8.8.8.8`, that does the searching for you and remembers answers.
+- Your phone itself keeps a tiny list of recent numbers. That is the **stub resolver**, the small DNS client built into your operating system and browser.
+- Directory enquiries does not know every number. It starts at the top: a national index that only knows which regional directory handles each surname. That is a **root server**. Names are read right to left, so for `api.example.com.` the root (the final dot) comes first, then `com`.
+- The regional directory for `.com` is the **TLD server** (top-level domain). It does not know the number either, but it knows which office keeps the records for `example.com`. Each "ask over there instead" answer is a **referral**.
+- That office is the **authoritative nameserver**: the server that holds the real entries for the domain, usually run by your DNS provider. It gives the final answer.
+- Each entry in the office's book is a **record**. An **A** record maps a name to an IPv4 address, **AAAA** to an IPv6 address, **CNAME** says "this name is an alias, look up that other name instead", **MX** says where email goes, **TXT** holds free text (often used to prove you own the domain), **NS** says which nameservers are responsible.
+- Every answer comes with a "good for N seconds" note: the **TTL** (time to live). Until it runs out, anyone who cached the answer reuses it without asking again.
+
+### Step by step: the first and second lookup of api.example.com
+
+Assume the authoritative record is `api.example.com. 300 IN A 203.0.113.10` (TTL 300 seconds) and every cache starts empty.
+
+1. The browser checks its own cache, then the operating system's cache. Nothing. It asks the recursive resolver.
+2. The resolver checks its cache. Nothing (a **cache miss**). It asks a root server: "api.example.com?" The root replies: "I do not know; ask the `.com` servers", with their addresses.
+3. The resolver asks a `.com` TLD server. Reply: "ask `ns1.dnsprovider.net`", which is the domain's **NS record**.
+4. The resolver asks `ns1.dnsprovider.net`. Reply: `203.0.113.10`, TTL 300.
+5. The resolver stores that answer for 300 seconds and returns it. The browser now opens a connection to `203.0.113.10`. DNS is done; HTTP takes over.
+6. Two minutes later, someone else using the same resolver asks for the same name. The resolver still has it, with about 180 seconds left, and answers instantly. Steps 2 to 4 are skipped.
+7. After 300 seconds the cached entry expires and the next lookup repeats steps 2 to 4 (though the resolver usually still remembers the `.com` and `example.com` referrals, which have much longer TTLs).
+
+| Lookup | Who answers | Servers contacted by the resolver | TTL returned |
+| --- | --- | --- | --- |
+| First (t = 0 s) | authoritative, via resolver | root, `.com`, authoritative | 300 |
+| Second (t = 120 s) | resolver cache | none | about 180 |
+| Third (t = 310 s) | authoritative again | authoritative only (referrals cached) | 300 |
+
+You can watch this yourself: `dig +trace api.example.com` walks the chain, and two plain `dig` queries 10 seconds apart show the TTL counting down.
+
+### Why changes are not instant
+
+When you edit a record, nothing is pushed to the world. Old answers simply stay in caches until their TTL runs out. That delay is what people call **propagation**. The standard trick before moving a server: lower the TTL to 60 to 300 seconds a day ahead, wait for the old TTL to pass, change the record, then raise the TTL again. Also check where your records actually live: the registry lists your domain's nameservers, and only records at that provider count.
+
+Two rules that catch beginners: a CNAME cannot share a name with other records, so you usually cannot put one at the bare domain (`example.com`) and must use an A record or your provider's ALIAS feature instead; and for MX records the lowest priority number is tried first.
+
+### Who sells you the name
+
+You rent a domain yearly from a **registrar** (a retailer such as Namecheap or Cloudflare Registrar), which tells the **registry** (the operator of the TLD, such as Verisign for `.com`) which nameservers are responsible. Your **DNS host** runs those nameservers; it may be the registrar or a different company. Turn on auto-renew and registrar lock so nobody else can grab the name.
+
+### Hosting options in one sentence each
+
+- **VPS** (virtual private server): you rent a virtual machine and handle the operating system, security patches and deploys yourself. Full control, most work.
+- **PaaS** (platform as a service, such as Render or Fly.io): you push code; the platform runs it, handles TLS and scaling. Less control, much less work.
+- **Serverless functions** (such as AWS Lambda): you upload a function that runs per request and scales to zero; the first request after idling waits for a **cold start**.
+- **Managed containers** (such as Cloud Run): you ship a container image; the provider runs and scales it.
+- **CDN** (content delivery network): a worldwide fleet of edge servers that keep copies of your content near users and fetch from your **origin** server only on a cache miss.
+
+### How you will use this
+
+- Pointing a new domain at your app: add an A/AAAA record for the bare domain and CNAMEs for subdomains like `www` or `api`.
+- Setting up email or verifying a domain for a service: add the MX and TXT records the provider gives you.
+- Something is "unreachable": run `dig` against your resolver and against the authoritative server; if they disagree, you are looking at caching, not code.
+- Planning a migration: lower the TTL first.
+- Choosing hosting: weigh how much operations work you can take on, how spiky traffic is, and whether you need long-running connections.
 
 ## Core idea
 
@@ -134,12 +200,6 @@ flowchart LR
   O --> E
   D["DNS"] -.->|"CNAME to CDN"| E
 ```
-
-## Explained simply
-
-Imagine you want to phone a friend, but you only know her name. You call directory enquiries (your recursive resolver). They do not know her number, but they know which regional directory covers her surname (the root points to the TLD). That directory does not have the number but tells you which office holds her street's records (the NS records). That office, the authoritative server, finally gives you the number. Your directory service writes it down and tells you "this number is good for the next five minutes" (TTL), so the next caller gets it instantly.
-
-Hosting is then the question of who answers the phone. A VPS is renting an empty flat and furnishing it yourself. A PaaS is a serviced apartment: bring your bags. Serverless is a hotel room you only pay for by the hour. A CDN is a chain of local branch offices that hand out copies of your brochures so people do not have to travel to head office.
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: null
 order: 70
 level: advanced
 tags: [react, performance, memo, react-compiler, profiling]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://react.dev/learn/react-compiler
   - https://react.dev/reference/react/memo
@@ -18,6 +18,79 @@ sources:
 ## TL;DR
 
 React is usually fast enough. When it is not, the cause is nearly always **too much work per render** (an expensive calculation, thousands of DOM nodes) or **too many unnecessary re-renders** (state kept too high in the tree). Measure with the React DevTools Profiler first, then apply, in order: move state down, split components, `memo` / `useMemo` / `useCallback` where measured, virtualise long lists, split code with `lazy`, and use transitions for heavy updates. In 2026 the **React Compiler** (1.0 since October 2025) adds most memoisation automatically, so hand-written memoisation becomes the exception.
+
+## Explained simply
+
+### The problem, before any jargon
+
+React apps usually feel fast with no special effort. When one does not, the symptom is easy to notice and hard to explain: typing into a search box lags behind your fingers, a long list stutters as you scroll, or the first page takes seconds to appear. The temptation is to sprinkle "optimisation" code everywhere. That often adds complexity without fixing anything, because the slow part is rarely where you guess.
+
+Almost every React slowdown has one of three causes: React redoes far more work than the change required, one piece of work is genuinely heavy, or the browser has to download and start too much JavaScript. The skill is to measure which one you have, then apply the cheapest fix for it.
+
+### The picture to keep in your head
+
+Picture a restaurant kitchen where the head chef follows one simple rule.
+
+- Each dish on the pass is a **component**: a function that takes inputs and returns what should appear on screen. Cooking a dish is a **render**: React calls the component function to get its output.
+- A table's current order is **state**: data a component owns that can change. **Props** are the instructions a dish receives from the dish that contains it (its **parent**).
+- The chef's rule: when a table changes its order, re-cook that table's dish *and every dish plated inside it*, just in case. That is a **re-render**, and it cascades down to all **child** components by default, even ones whose instructions did not change.
+- After cooking, the chef compares each new plate with the old one and only swaps out what actually differs. That comparison means a re-render does not automatically touch the page (the **DOM**), but the cooking itself still costs time.
+- A cook who keeps a finished plate warm and hands it out again if the instructions are identical is doing **memoisation**: caching a result and reusing it while the inputs are unchanged.
+- Before changing anything in the kitchen, you time it with a stopwatch. In React that stopwatch is the **Profiler** in React DevTools, which shows which components rendered and how long each took.
+
+### Step by step: a laggy search box
+
+An app has a search box in the header and a dashboard with charts that takes about 40 ms to render. The search text is stored in the top-level `App` component:
+
+```tsx
+function App() {
+  const [query, setQuery] = useState("");
+  return (
+    <>
+      <SearchBox value={query} onChange={setQuery} />
+      <Dashboard />
+    </>
+  );
+}
+```
+
+You type "react" (5 keystrokes).
+
+1. **Measure.** Record in the Profiler while typing. Each keystroke shows `App`, `SearchBox` and `Dashboard` rendering. `Dashboard` takes 40 ms every time, so typing 5 letters costs about 5 × 40 = 200 ms of wasted work, and each keystroke waits 40 ms before the screen can update.
+2. **Ask why Dashboard rendered.** It does not use `query`. It re-rendered only because its parent, `App`, re-rendered when `query` changed.
+3. **Fix the structure (free).** Move `query` into `SearchBox`, the only component that needs it. This is **state colocation**: keeping state in the lowest component that uses it. Now a keystroke re-renders only `SearchBox`. Dashboard renders: 0 per keystroke.
+4. **If the state must stay high** (say `App` also needs `query` for something else), wrap the dashboard: `const Dashboard = memo(DashboardImpl)`. `memo` tells React to skip the component when its props are the same as last time. Dashboard has no props, so it is skipped.
+5. **The trap.** Later someone writes `<Dashboard onRefresh={() => reload()} />`. Each render of `App` creates a brand-new arrow function, and in JavaScript two separately created functions are never equal, so `memo` sees "new props" and re-renders anyway. Back to 40 ms per keystroke. `useCallback(() => reload(), [])` keeps the same function between renders and restores the skip. `useMemo` does the same for objects and arrays.
+
+| Version | Components rendered per keystroke | Dashboard time per keystroke |
+| --- | --- | --- |
+| State in App | App, SearchBox, Dashboard | 40 ms |
+| State in SearchBox | SearchBox | 0 ms |
+| State in App, `memo(Dashboard)` | App, SearchBox | 0 ms |
+| Same, plus inline arrow prop | App, SearchBox, Dashboard | 40 ms |
+| Same, with `useCallback` | App, SearchBox | 0 ms |
+
+The lesson in the table: structure first, then memoisation, and memoisation only works when props keep the same identity.
+
+### The React Compiler does step 5 for you
+
+Writing `memo`, `useMemo` and `useCallback` by hand is fiddly and easy to get wrong. The **React Compiler** is a build-time tool that reads your components and inserts this caching automatically. It reached version 1.0 in October 2025, and as of December 2026 it is the usual way new projects handle memoisation. It requires components to follow the **Rules of React** (for example, never mutating props or state directly) and quietly skips code it cannot prove safe. Structure fixes like state colocation still matter, because the compiler cannot move your state for you.
+
+### The other two causes in plain words
+
+- **Too much on screen.** A list of 10,000 rows creates 10,000 sets of page elements, though only about 20 fit in the window. **Virtualisation** renders just the visible rows plus a few spare ones and swaps them as you scroll.
+- **Too much to download.** If the first page ships the code for every screen, users wait for code they may never use. **Code splitting** with `React.lazy` and `<Suspense>` loads a piece (a chart library, a settings page) only when it is first needed.
+- **One update is genuinely heavy.** Filtering 20,000 items on every keystroke takes real time no matter how clean the code is. Marking it non-urgent with `useTransition` or `useDeferredValue` lets React keep the input responsive and finish the heavy update in the background.
+
+Responsiveness is measured in the real world by **INP** (Interaction to Next Paint): how long after a click or key press the screen visibly updates. Google counts 200 ms or less (at the 75th percentile of visits) as good.
+
+### How to spot it
+
+- Typing or clicking lags: record in the Profiler and look for large components rendering when they did not need to.
+- Turn on "Highlight updates when components render" in DevTools: if half the page flashes on every keystroke, state is kept too high.
+- A `memo` component still re-renders: look for inline objects, arrays or arrow functions in its props.
+- Scrolling a long table stutters: count DOM rows; if there are thousands, virtualise.
+- The first load is slow but interactions are fine: analyse the bundle and split heavy routes or widgets.
 
 ## Core idea
 
@@ -179,10 +252,6 @@ If an update is inherently heavy (filtering 20,000 items), mark it non-urgent so
 | `lazy` + Suspense | Large initial bundle | Loading states | Routes, heavy rarely used widgets |
 | Transitions | Janky input during heavy updates | Stale UI briefly | Expensive filters, tab switches |
 | Web Worker | Heavy CPU work | Message passing | Parsing, crunching, image processing |
-
-## Explained simply
-
-Imagine a restaurant kitchen. Each time a customer at table 5 changes their order, a naive head chef re-cooks every table's dinner "just in case". Fixes, in order: (1) tell only the cook at table 5 (state colocation); (2) have cooks keep dishes warm and serve the same plate if the order has not changed (memoisation); (3) do not cook 10,000 plates when the dining room only has 20 seats, cook the ones people can see (virtualisation); (4) do not start roasting the Sunday dinner at 9 am if no one is coming until Sunday (code splitting); (5) let the chef pause a slow banquet dish to serve a drink right away (transitions). The React Compiler is a kitchen assistant that automatically keeps unchanged dishes warm. And before changing anything, you time the kitchen with a stopwatch (the Profiler), because the slow part is rarely the one you expected.
 
 ## Example
 

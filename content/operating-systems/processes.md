@@ -5,7 +5,7 @@ parent: null
 order: 20
 level: beginner
 tags: [os, processes, linux, unix]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://man7.org/linux/man-pages/man2/fork.2.html
   - https://man7.org/linux/man-pages/man2/execve.2.html
@@ -18,6 +18,66 @@ sources:
 ## TL;DR
 
 A **program** is a file on disk; a **process** is that program in execution, with its own private **address space**, open files, and an identity (**PID**). The kernel tracks each process in a **process control block (PCB)** and moves it between states (ready, running, waiting). On Unix you create processes with `fork()` (clone the caller) and `exec()` (replace the program image), and parents collect exit codes with `wait()`. Mishandling that last step creates **zombies**.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Your computer runs dozens of programs at once: a browser, a terminal, a music player, background services. They all share one set of CPUs and one block of RAM. Without some control, a bug in the music player could overwrite the browser's memory, and nothing would decide whose turn it is to use the CPU. The operating system's answer is the **process**: a running program wrapped in its own private box. Each box gets its own memory that nobody else can touch, its own list of open files, and a number that identifies it. The operating system **kernel** (the core part of the OS that controls the hardware) keeps track of every box, switches the CPU between them, and cleans up when one finishes.
+
+The key distinction: a **program** is a file on disk, just bytes of machine code. A **process** is that program actually running. Start the same program twice and you get two processes with separate memory.
+
+### The picture to keep in your head
+
+Think of a busy restaurant kitchen.
+
+- The cookbook is full of **programs** (recipes). They do nothing on their own.
+- A cook following one recipe is a **process**. Each cook has their own counter space (the **address space**, the private memory the process sees), their own ingredients and tools laid out (open **file descriptors**: numbered handles for files, pipes and network connections, with 0, 1 and 2 meaning keyboard input, normal output and error output), and a bookmark showing which step they are on (the **program counter**).
+- Every cook wears a badge number, the **PID** (process ID), and remembers who hired them, the **PPID** (parent's PID).
+- The kitchen manager is the **kernel**. For each cook the manager keeps an index card with the badge number, the bookmark, the state of the cook's hands and where their counter is. That card is the **process control block (PCB)**; Linux calls it `task_struct`.
+- There is one stove (a CPU). When the manager moves a cook off the stove so another can use it, the manager writes the first cook's exact position on their card and later restores it. That swap is a **context switch**.
+- A cook is always in one **state**: **running** (at the stove), **ready** (could cook, waiting for the stove), **waiting** (blocked, for example until the oven preheats, which in a computer means until a disk or network read completes), or **terminated** (finished).
+
+How new cooks arrive is unusual on Unix. An existing cook **forks**: they are photocopied, notes and all, so now there are two identical cooks (the original is the **parent**, the copy is the **child**). Then the copy can **exec**: throw away the recipe and start a different one, keeping the same badge number. When the child finishes, it leaves a short report (the **exit status**, a number from 0 to 255 where 0 means success) and the parent must collect it with **wait**.
+
+### Step by step: what the shell does for `ls > out.txt`
+
+Say your shell is PID 4000 and you type `ls > out.txt`.
+
+1. The shell calls `fork()`. The kernel creates a child, PID 4001, PPID 4000. Its memory is not copied up front: both share the same pages and a page is duplicated only if one of them writes to it (**copy-on-write**), which keeps `fork` cheap.
+2. `fork()` returns twice: in the parent it returns 4001 (the child's PID), in the child it returns 0. That is how each copy knows which one it is.
+3. The parent calls `wait()` and goes to the waiting state.
+4. The child, still running shell code, opens `out.txt` and makes it file descriptor 1, so anything it prints goes to the file. This rearranging between fork and exec is exactly why Unix splits them into two calls.
+5. The child calls `execve("/bin/ls", ...)`. Its code, heap and stack are replaced by `ls`. The PID is still 4001, and file descriptor 1 still points at `out.txt`.
+6. `ls` writes the directory listing to descriptor 1 (the file) and calls `exit(0)`.
+7. Process 4001 is now dead but its PCB entry remains, holding the status 0. In this brief moment it is a **zombie** (shown as `Z` in `ps`).
+8. The kernel wakes the shell. `wait()` returns status 0, the kernel frees 4001's last entry, and the shell prints the next prompt.
+
+| Moment | PID 4000 (shell) | PID 4001 |
+| --- | --- | --- |
+| After step 1 | running | ready (copy of the shell) |
+| After step 3 | waiting | running shell code |
+| After step 5 | waiting | running `ls` |
+| After step 6 | waiting | zombie, status 0 |
+| After step 8 | running | gone |
+
+### Zombies and orphans
+
+If a parent never calls `wait()`, its finished children stay as zombies. A zombie uses no CPU or memory beyond its PCB entry, but a long-running server that forgets to reap can fill the table of available PIDs. You cannot kill a zombie (it is already dead); the fix is to make the parent reap it, or to stop the parent so PID 1 takes over. **PID 1** (`systemd` or `init`) is the first process and the root of the process tree.
+
+The reverse case is an **orphan**: the parent exits first while the child still runs. The kernel re-parents the orphan to PID 1, which will reap it later. Orphans are normal; many background services start this way.
+
+### Signals: tapping a cook on the shoulder
+
+A **signal** is a small notification sent to a process, by the kernel, by another process, or by your terminal. Each has a default action. Ctrl-C sends `SIGINT`. `kill` sends `SIGTERM` by default, a polite "please shut down" that a program can catch to finish its work. `SIGKILL` (number 9) cannot be caught or ignored; the kernel ends the process immediately with no cleanup. Good practice is `SIGTERM` first and `SIGKILL` only after a grace period, which is what systemd and Kubernetes do (Kubernetes waits 30 seconds by default).
+
+### How you will use this
+
+- `ps -o pid,ppid,stat,cmd` and `pstree -p` show PIDs, parents and states; a `Z` in the STAT column means a zombie whose parent is not reaping.
+- `/proc/<pid>/status`, `/proc/<pid>/fd` and `/proc/<pid>/maps` on Linux show a process's state, open files and memory regions.
+- When writing code that starts child processes (`subprocess`, `fork`, `exec`), always collect their exit status.
+- Handle `SIGTERM` in services so deployments shut them down cleanly.
+- When a container's PID 1 ignores Ctrl-C or leaks zombies, add an init shim such as Docker's `--init`.
 
 ## Core idea
 
@@ -176,12 +236,6 @@ Good shutdown practice: handle `SIGTERM` by finishing in-flight work and exiting
 | Memory | None | Own address space | Shares the process's address space |
 | Creation cost | n/a | Heavier | Lighter |
 | Crash isolation | n/a | Strong | One thread can crash the whole process |
-
-## Explained simply
-
-A program is a recipe in a cookbook. A process is a cook actually following the recipe in a kitchen: they have their own counter space (memory), ingredients (open files), and a bookmark in the recipe (program counter). Two cooks can follow the same recipe without interfering because each has their own counter. The restaurant manager (the kernel) keeps an index card per cook (the PCB) recording where they are in the recipe, so if the cook is told to pause while the oven preheats (waiting) and another cook takes the stove (context switch), the first can resume exactly where they stopped.
-
-`fork` is photocopying the cook and their notes. `exec` is handing the copy a different recipe. `wait` is the head chef staying by the door until the new cook finishes, to hear how it went. If the head chef forgets (never calls `wait`), the finished cook stays frozen in the doorway as a zombie holding their report, until someone collects it.
 
 ## Example
 

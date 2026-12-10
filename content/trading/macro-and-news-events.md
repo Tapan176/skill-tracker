@@ -5,7 +5,7 @@ parent: fundamental-analysis
 order: 30
 level: intermediate
 tags: [trading, fundamental-analysis, macro, news, central-banks]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
   - https://www.bls.gov/schedule/news_release/cpi.htm
@@ -17,6 +17,62 @@ sources:
 ## TL;DR
 
 **Macro** is the economy-wide picture: interest rates, inflation, growth and employment. Central banks such as the **RBI** and the **Fed** set short-term interest rates to keep inflation near target, and rates affect every asset's value. Markets move on scheduled releases (rate decisions, **CPI**, **GDP**, jobs data, company results) when the number **differs from what was expected (consensus)**. Traders use an **economic calendar** to know when these events are, and either avoid the volatility, reduce size, or trade it deliberately. The biggest danger is **gap risk**: price jumping past your stop.
+
+## Explained simply
+
+### The problem, before any jargon
+
+You can do careful work on a stock's chart and a company's accounts, and still watch your position jump 4% overnight because of a number published in another country. Some forces act on every share, bond and currency at once: the cost of borrowing money, how fast prices are rising, whether the economy is growing, whether people have jobs. Together these are **macro**, short for macroeconomics: the economy-wide picture.
+
+Macro news arrives on a schedule, at known dates and times, and most of the time it moves markets only a little. But on some days it moves them hard and fast, sometimes while your market is closed. If you do not know the schedule, you find out about it from your profit and loss. This topic explains which numbers matter, why markets react to some and not others, and how to plan around them.
+
+### The picture to keep in your head
+
+Think of the economy as a large office building, and the **central bank** as the person who controls its thermostat. In India that is the **RBI** (Reserve Bank of India); in the US it is the **Fed** (Federal Reserve).
+
+- The thermostat dial is the **policy interest rate**: the short-term rate the central bank sets (the **repo rate** in India, the **federal funds rate** in the US). It feeds through to the rates banks charge on loans and pay on deposits.
+- If the building is overheating, meaning prices are rising too fast (**inflation**), the central bank turns the heating down by **raising rates**. Borrowing gets dearer, people and companies spend less, profits grow more slowly, and shares priced for a warm future get cheaper. If the building is too cold (weak growth), it **cuts rates**.
+- The thermometers are the **data releases**: **CPI** (Consumer Price Index, a measure of how much a typical basket of goods costs), **GDP** (gross domestic product, the total output of the economy) and **jobs reports** (how many people were hired, the unemployment rate). Traders crowd around each reading because it hints at what the thermostat person will do next.
+- How the thermostat person *talks* matters as much as what they do. Leaning towards higher rates is called **hawkish**; leaning towards lower rates is **dovish**. Hints about future moves are **forward guidance**.
+- Before each reading, economists publish forecasts, and their average is the **consensus**. The market has already acted on the consensus. What moves prices is the **surprise**: actual minus consensus. If everyone expected 30 degrees and it is 30, nobody moves.
+- Leaving the building overnight is the danger. If a pipe bursts at 2 a.m., by morning the damage is done no matter which alarm you set. In trading this is **gap risk**: the price opens far from where it closed, jumping past your **stop-loss** (the price at which you planned to exit).
+
+### Step by step: holding a stock through US inflation data
+
+This is a hypothetical example. You trade Indian shares with a ₹3,00,000 account and risk at most 2% (₹6,000) per trade. You bought 200 shares at ₹1,000 with a stop at ₹970, so your planned risk is 200 × ₹30 = ₹6,000.
+
+1. **Sunday: check the economic calendar.** An **economic calendar** lists upcoming releases with time, previous value and consensus. You see US CPI on Wednesday at 8:30 a.m. US Eastern time, consensus 3.1% year-on-year.
+2. **Convert the time.** In US winter, 8:30 a.m. Eastern is 7:00 p.m. IST (6:00 p.m. in US summer). The NSE closes at 3:30 p.m., so the number lands while your market is shut. Your stop cannot act until the next morning.
+3. **Wednesday evening: CPI prints 3.4%.** That is a 0.3 percentage point hawkish surprise. Traders now expect the Fed to keep rates higher for longer. US bond yields rise, US shares fall, and the dollar strengthens against the rupee.
+4. **Overnight.** **GIFT Nifty**, an Indian index futures contract that trades during much of the Indian night, falls, signalling a weak open.
+5. **Thursday 9:15 a.m.** Your stock opens at ₹940, below your ₹970 stop. The stop becomes a sell order and fills near ₹940. Loss: 200 × ₹60 = **₹12,000**, double what you planned.
+6. **What a smaller position would have done.** If on Sunday you had assumed a possible open at ₹940 and sized for that, the allowed size is ₹6,000 ÷ ₹60 = **100 shares**. The same gap then costs ₹6,000, inside your budget.
+
+| Choice before the event | Shares | Loss if it opens at ₹940 |
+| --- | --- | --- |
+| Hold full size | 200 | ₹12,000 |
+| Reduce size for gap risk | 100 | ₹6,000 |
+| Close before the release | 0 | ₹0 (but you miss any upside) |
+
+Now flip it: if CPI had printed 3.1%, exactly the consensus, the likely reaction would have been small, because that number was already priced in.
+
+### Why rates move every asset
+
+Rates matter twice. First, through earnings: dearer loans slow spending and investment, so company profits grow more slowly. Second, through valuation: when safe bonds pay more, investors demand more from shares, so a rupee of profit expected years from now is worth less today. That is why fast-growing companies, whose profits lie further in the future, often fall most on hawkish surprises. Rates also move currencies, and currency moves change how much foreign money flows into Indian shares, so US decisions matter in India too.
+
+A useful quick measure is the **real interest rate**: the policy rate minus inflation. With a policy rate of 6% and inflation of 4%, the real rate is about 2%.
+
+### The main targets in one line each
+
+As set out in this topic, the RBI targets 4% CPI inflation with a 2% to 6% tolerance band and usually meets about six times a year. The Fed targets 2% inflation (on its preferred PCE measure) alongside maximum employment and has eight scheduled meetings a year. Readings far from target make rate moves more likely.
+
+### How you will use this
+
+- Check the calendar every week for central bank decisions, CPI, GDP, US jobs data and results dates for stocks you hold.
+- Convert release times to your time zone and note whether they fall while your market is closed.
+- For each open position, decide in advance: hold, reduce, hedge or close before the event. Size so that a gap past your stop still fits your risk budget.
+- Compare the actual number with the consensus, not with "good" or "bad", and read the details (core versus headline, revisions, the press conference) before reacting.
+- If you trade the reaction, wait for the first spike and wide spreads to settle rather than jumping in during the first minute.
 
 ## Core idea
 
@@ -96,16 +152,6 @@ An **economic calendar** lists upcoming releases with date, time, previous value
 | **Hedge** | Options or an offsetting position | Costs premium; options get pricier before events |
 | **Trade the reaction** | Wait 15 to 60 minutes for the first spike to settle, then trade the trend that forms | Spreads are wide and whipsaws common right after the release |
 | **Trade the event** | Take a directional or volatility position beforehand | Essentially a bet on an unknown number; options sellers and buyers both face **IV crush** after the event ([[options-greeks]]) |
-
-## Explained simply
-
-Think of the central bank as the person controlling the thermostat in a large building (the economy).
-
-- If the building is overheating (inflation is high), they turn the heating down by **raising interest rates**. Everyone slows down a bit: people borrow and spend less, companies earn a little less, and shares that were priced for a warm future get cheaper.
-- If the building is too cold (weak growth), they **cut rates** to warm it up.
-- **CPI**, **GDP** and **jobs reports** are the thermometer readings. Traders crowd around each reading because it hints at what the thermostat person will do next.
-- The market does not react to "it's hot"; it reacts to "it's hotter than everyone expected." If everyone already guessed 30 degrees and it's 30, nobody moves.
-- **Gap risk** is like leaving the building overnight: if a pipe bursts at 2 a.m., by the time you arrive in the morning the damage is done, no matter what alarm (stop) you set.
 
 ## Example
 

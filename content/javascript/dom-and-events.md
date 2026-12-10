@@ -5,7 +5,7 @@ parent: null
 order: 80
 level: beginner
 tags: [javascript, dom, browser, events]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://developer.mozilla.org/en-US/docs/Web/API/Document_Object_Model/Introduction
   - https://developer.mozilla.org/en-US/docs/Learn_web_development/Core/Scripting/Event_bubbling
@@ -18,6 +18,83 @@ sources:
 ## TL;DR
 
 The **DOM** (Document Object Model) is the live tree of objects the browser builds from your HTML; JavaScript reads and changes the page by reading and changing that tree. User actions and browser activity produce **events** that travel down and back up the tree (capturing, then bubbling), which lets one listener on a parent handle many children (**event delegation**). Forms and `fetch` are how pages collect input and talk to servers.
+
+## Explained simply
+
+### The problem, before any jargon
+
+An HTML file is just text. It describes a page once, when it loads. But real pages change while you use them: a to-do item appears when you click "Add", an error shows under a form field, a menu opens. Something has to connect your JavaScript code to what is on screen, and something has to tell your code that the user just clicked, typed or scrolled.
+
+The browser solves the first problem by turning the HTML into a structure of objects your code can read and change, called the **DOM** (Document Object Model). It solves the second with **events**: little announcements that something happened. The tricky part, and the source of most beginner confusion, is that events do not just land on the thing you clicked. They travel through the page. Once you understand that journey, a lot of "why did my handler run twice?" and "why does my new button not work?" questions answer themselves.
+
+### The picture to keep in your head
+
+Think of the page as an apartment building.
+
+- The whole building is `document`. Inside it are floors (`<body>`), inside floors are apartments (`<ul>`), inside apartments are rooms (`<li>`), and inside rooms there can be furniture (a `<button>`). Each of these is a **node**; the ones made from tags are **elements**. Because everything sits inside something else, the structure is a **tree**: every element has one **parent** and can have **children**.
+- Your JavaScript is the building manager with a master plan. Changing the plan (adding a room, repainting a door) changes the building on screen immediately. You find things with **selectors**, the same patterns CSS uses: `document.querySelector("#todos")` finds the element with id `todos`.
+- When someone presses a button in a room, a notice is sent. It starts at the building entrance and walks **down** through each level to that room (the **capturing phase**), is delivered at the room itself (the **target phase**), then walks back **up** level by level to the entrance (the **bubbling phase**).
+- Anyone on the route can be listening. A **listener** (or **handler**) is a function you attach with `addEventListener("click", fn)`. By default listeners hear the notice on its way up.
+- Instead of hiring a doorman for every room, one manager can sit in the lobby of an apartment and handle every notice that bubbles up from any of its rooms, including rooms built later. That is **event delegation**.
+- Some rooms have a built-in automatic reaction: a link door opens onto another page, a form door submits. Calling `event.preventDefault()` cancels that automatic reaction. Calling `event.stopPropagation()` stops the notice travelling any further. These are separate things.
+
+Where the analogy breaks: a few event types do not bubble back up (`focus`, `blur`, `mouseenter`), so the lobby manager never hears them. Each has a bubbling cousin (`focusin`, `focusout`, `mouseover`) you use instead.
+
+### Step by step: one click, three listeners
+
+```html
+<ul id="todos">
+  <li>Buy milk <button class="del"><span>x</span></button></li>
+</ul>
+```
+
+```js
+const list = document.querySelector("#todos");
+document.body.addEventListener("click", () => console.log("body capture"), { capture: true });
+document.body.addEventListener("click", () => console.log("body bubble"));
+list.addEventListener("click", (event) => {
+  console.log("list sees target:", event.target.tagName);
+  const btn = event.target.closest(".del");
+  if (btn) btn.closest("li").remove();
+});
+```
+
+The user clicks the letter `x`, which is inside a `<span>` inside the button.
+
+1. The browser creates a click **event object**. Its `target` (where it started) is the `<span>`.
+2. **Capturing**, walking down from the top: `window`, `document`, `html`, `body`. The body listener registered with `{ capture: true }` runs and prints `body capture`.
+3. It continues down through `ul` and `li` and `button`. No capture listeners there.
+4. **Target**: the `<span>`. Nothing listens on it.
+5. **Bubbling**, walking up: `button`, `li`, then `ul`. The list's listener runs. `event.target` is still the `<span>`, so it prints `list sees target: SPAN`. Inside that listener, `event.currentTarget` (the element the running listener is attached to) is the `ul`.
+6. `event.target.closest(".del")` walks up from the span to the nearest ancestor matching `.del` and finds the button. The listener removes the whole `<li>`.
+7. Bubbling continues to `body`, whose normal listener prints `body bubble`.
+
+| Order | Phase | Element | Printed |
+| --- | --- | --- | --- |
+| 1 | capture | body | `body capture` |
+| 2 | bubble | ul | `list sees target: SPAN` |
+| 3 | bubble | body | `body bubble` |
+
+Two lessons from this trace. First, `event.target` is often a child of what you care about, which is why `closest()` matters. Second, the list's single listener would work for a hundred items, including ones added after the page loaded, because every click bubbles up through the `ul`.
+
+### Changing the page safely
+
+To add something, create it and attach it: `document.createElement("li")`, then `list.append(li)`. To set text, use `el.textContent = text`: the browser shows it as plain characters. `el.innerHTML = text` instead parses the text as HTML, which is dangerous with anything a user typed, because they could inject a script (an attack called **XSS**, cross-site scripting). Toggle CSS classes with `el.classList.toggle("open")` rather than writing styles by hand.
+
+### Forms and talking to the server
+
+A form fires a `submit` event on the `<form>` when the user presses Enter or a submit button. Call `preventDefault()` to stop the browser loading a new page, then gather the values with `new FormData(form)`. The browser can also check simple rules for you (`required`, `type="email"`), but the server must check again.
+
+To send data, use `fetch(url, options)`. It returns a **Promise**, a placeholder for a result that arrives later. Two surprises: the response headers arrive first and reading the body (`await res.json()`) is a second step, and a `404` or `500` is not treated as an error. Only a network failure is. Always check `res.ok`.
+
+### How to spot it
+
+- A handler runs for clicks on elements you did not attach it to: bubbling, the event came up from a child.
+- New items added by JavaScript do not respond to clicks: listeners were attached per item before they existed. Use delegation.
+- `event.target` is an icon or `<span>` instead of the button: use `event.target.closest(...)`.
+- A form reloads the page instead of running your code: missing `preventDefault()` in the `submit` handler.
+- `fetch` "succeeds" but the data is an error page: missing `res.ok` check.
+- A delegated `focus` or `mouseenter` handler never fires: those events do not bubble.
 
 ## Core idea
 
@@ -177,14 +254,6 @@ Critical behaviours:
 - **Cancellation** and timeouts: `AbortController`, or `AbortSignal.timeout(5000)`.
 - Cross-origin requests are subject to **CORS**; the browser blocks reading the response unless the server allows it. See [[backend/web-security-cors-csp]].
 - Streaming: `response.body` is a `ReadableStream`; useful for large downloads and server-sent text.
-
-## Explained simply
-
-Imagine the page as a family tree drawn in the browser's memory. Each person (element) has a parent and possibly children. JavaScript can walk the tree, rename people, add newborns or remove people, and the screen redraws to match.
-
-Events are like a doorbell inside a big apartment building. Pressing the bell on door 3B (the target) first sends a notice from the building entrance down through each floor (capture), the neighbor in 3B hears it, and then the notice rises back up floor by floor (bubble). A building manager (delegation) can sit in the lobby and handle every bell in the building instead of hiring a person per door, and new apartments are covered automatically.
-
-`fetch` is like sending a letter: you get a receipt (the response headers) fast, but the content of the letter (the body) arrives as a second step, and "address not found" (404) is still a delivered reply, not a failed delivery.
 
 ## Example
 

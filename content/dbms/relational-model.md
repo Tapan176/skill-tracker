@@ -5,7 +5,7 @@ parent: null
 order: 20
 level: beginner
 tags: [dbms, relational-model, relational-algebra]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.seas.upenn.edu/~zives/03f/cis550/codd.pdf
   - https://www.postgresql.org/docs/current/tutorial-concepts.html
@@ -16,6 +16,88 @@ sources:
 ## TL;DR
 
 The **relational model** (E. F. Codd, 1970) represents all data as **relations**: sets of **tuples** (rows) over named **attributes** (columns), each drawn from a **domain** (type). **Relational algebra** is a small set of operators (select, project, union, difference, Cartesian product, rename, plus derived join, intersection, division) that take relations and return relations. SQL is a practical, declarative language built on this algebra, and optimizers rewrite queries into algebra trees internally.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Before 1970, most databases stored records as linked structures: a customer record pointed to its first order, which pointed to the next order, and so on. To answer a question, a programmer wrote code that walked those pointers in a particular order. If the question changed ("now show orders by product instead of by customer"), the code changed, and if the storage layout changed, every program broke.
+
+E. F. Codd proposed a different idea, the **relational model**: store everything as simple flat tables, and answer questions with a small set of operations that take tables in and give tables out. You say *what* you want; the system works out *how* to get it. Every SQL database you will use (PostgreSQL, MySQL, SQLite, SQL Server, Oracle) is built on this idea, and the operations, called **relational algebra**, are exactly what the database turns your SQL into before running it.
+
+### The picture to keep in your head
+
+Think of a set of spreadsheet tabs, each with one header row.
+
+- One tab is a **relation**; in SQL it is a **table**.
+- Each data row is a **tuple**. Each column is an **attribute**, with a name.
+- The allowed values for a column (whole numbers, text up to 50 characters, grades A to F) form its **domain**, roughly the column's data type plus rules.
+- The tab's definition (its name and columns, such as `Student(sid, name, dept, gpa)`) is the **relation schema**. The rows it contains right now are the **relation instance**.
+- The number of columns is the **degree**; the number of rows is the **cardinality**.
+
+Then you get a handful of tools. Each tool takes one or two tabs and produces a brand-new tab, never changing the originals:
+
+- **Selection** (σ, "sigma"): keep only the rows that pass a test, like a filter. In SQL that is the `WHERE` clause.
+- **Projection** (π, "pi"): keep only some columns, like hiding the others. In SQL that is the column list after `SELECT`. Watch the names: SQL's `SELECT` keyword does *projection*, not selection.
+- **Cartesian product** (×): pair every row of one tab with every row of another.
+- **Join** (⋈): stitch two tabs together where values match, such as the same `sid`. It is a product followed by a selection.
+- **Union** (∪) and **difference** (−): combine two lists, or remove one list's rows from another. Both tabs must have matching columns (**union-compatible**).
+- **Rename** (ρ, "rho"): give a tab or column a new name, like SQL's `AS`.
+- **Division** (÷): answer "who did *all* of these?".
+
+Because every output is again a tab, tools chain together like pipes. That property is called **closure**.
+
+Where the analogy breaks: a spreadsheet has row order and can repeat a row. A formal relation is a **set**: no duplicates and no order. Real SQL tables are **bags** (sets that allow duplicates), which is why SQL has `DISTINCT` and why rows come back in no promised order without `ORDER BY`.
+
+### Step by step: who is enrolled in Databases?
+
+Three small tables:
+
+- Student: (1, Asha, CS, 3.9), (2, Ben, CS, 3.2), (3, Chen, EE, 3.7)
+- Course: (10, Databases, CS, 4), (11, Algorithms, CS, 4), (12, Circuits, EE, 3)
+- Enrolled (sid, cid, grade): (1, 10, A), (1, 11, A), (2, 10, B), (3, 12, A)
+
+Question: names of students enrolled in a course titled Databases. In algebra: `π_name( σ_{title='Databases'}( Student ⋈ Enrolled ⋈ Course ) )`. Work inside out.
+
+1. **Student ⋈ Enrolled** on `sid`: each enrolment gets its student's details. 4 rows: (Asha, 10), (Asha, 11), (Ben, 10), (Chen, 12).
+2. **⋈ Course** on `cid`: attach course titles. Still 4 rows: (Asha, Databases), (Asha, Algorithms), (Ben, Databases), (Chen, Circuits).
+3. **σ title = 'Databases'**: keep matching rows. 2 rows: (Asha, Databases), (Ben, Databases).
+4. **π name**: keep only the name column. Result: {Asha, Ben}.
+
+| Step | Operation | Rows out |
+| --- | --- | --- |
+| 1 | join Student and Enrolled | 4 |
+| 2 | join Course | 4 |
+| 3 | select title = Databases | 2 |
+| 4 | project name | 2 |
+
+A database **optimizer** would notice it can filter Course *first* (step 3 before step 2), so the join only carries the one Databases course instead of all three. That rewrite, called **pushing the selection down**, gives the same answer with less work, and it is possible precisely because the query is an algebra expression the system can rearrange.
+
+### Step by step: division, "who took every CS course?"
+
+1. The CS courses are {10, 11}.
+2. For each student, list their courses: Asha {10, 11}, Ben {10}, Chen {12}.
+3. Keep students whose set contains all of {10, 11}: only Asha (sid 1).
+
+SQL has no division keyword, so you write it with counting (`GROUP BY` and `HAVING COUNT(...) =` the number of CS courses) or with a double "there is no CS course this student has not taken" (`NOT EXISTS` inside `NOT EXISTS`).
+
+### Recipe versus description
+
+Relational algebra is a **recipe**: do this, then this. **Relational calculus** describes the result in logic instead: "all students s such that s is in Student and s's gpa is above 3.5". **Codd's theorem** says the two can express exactly the same queries (for "safe" calculus, which excludes infinite answers like "every tuple not in Student"). SQL reads mostly like a description, and the database translates it into an algebra tree to execute.
+
+### Rules that follow from the model
+
+- Values are **atomic**: one value per cell, not a list. This is the basis of first normal form.
+- **NULL** marks a missing or unknown value. The pure model does not have it; SQL adds it, with three-valued logic (true, false, unknown).
+- Rows are identified by their values (keys), never by position.
+
+### When you will meet this
+
+- Reading a query plan: scans, filters, joins and projections are these operators with physical names.
+- Interviews and exams: σ versus `SELECT`, set versus bag, and "write division in SQL" are classic questions.
+- Debugging inflated counts: a join multiplied rows because SQL keeps duplicates.
+- Choosing `UNION` (removes duplicates, slower) versus `UNION ALL` (keeps them, faster).
+- Any time results "came out in a different order": tables have no order unless you ask with `ORDER BY`.
 
 ## Core idea
 
@@ -161,18 +243,6 @@ flowchart LR
 ```
 
 SQL clause order of **evaluation** is `FROM` (products and joins), `WHERE` (σ), `GROUP BY`, `HAVING`, `SELECT` (π and expressions), `DISTINCT`, `ORDER BY`, `LIMIT`. This is explored in [[sql-fundamentals]].
-
-## Explained simply
-
-Imagine each table as a spreadsheet tab with a header row. The relational model says: the **only** structure you need is these flat tabs, and the **only** way to get answers is to run operations that produce new flat tabs.
-
-- **Select** is "filter rows": keep only the rows where dept is CS.
-- **Project** is "hide columns": show only the name column.
-- **Join** is "stitch two tabs together where an id matches": attach each enrolment to the student record with the same `sid`.
-- **Union** and **difference** are like combining or subtracting two lists of names.
-- **Division** answers "who did *all* of these things?", for example students who took all the required courses.
-
-Because every operation returns another tab, you can chain them like pipes in a shell. Relational calculus is the same idea phrased as a description ("I want the names of students such that...") instead of a recipe.
 
 ## Example
 

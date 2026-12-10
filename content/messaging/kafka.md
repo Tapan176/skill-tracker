@@ -5,7 +5,7 @@ parent: null
 order: 50
 level: intermediate
 tags: [kafka, streaming, log, messaging]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://kafka.apache.org/documentation/#design
   - https://kafka.apache.org/documentation/#replication
@@ -18,6 +18,73 @@ sources:
 ## TL;DR
 
 **Apache Kafka** is a distributed **commit log**: producers append records to **topics**, each topic is split into ordered **partitions**, and every record gets a permanent **offset** (its position). Consumers do not delete records; they just track how far they have read, so many independent readers can replay the same data. Partitions are replicated across **brokers** (servers) with a leader and in-sync followers (the **ISR**), and since Kafka 4.0 cluster metadata is managed by **KRaft** (Raft-based controllers) with no ZooKeeper.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Picture an online shop. Every time someone places an order, several systems care: billing must charge the card, the warehouse must pack the box, analytics wants to count sales, and a fraud checker wants a look. The naive approach is for the order service to call each of them directly. That breaks quickly: if the warehouse is down, does the order fail? When a new team wants the data, the order service has to change. And if analytics had a bug last week, there is no way to "re-send" last week's orders.
+
+A traditional message queue helps a bit: the order service drops a message in a queue and moves on. But in a classic queue a message is deleted once one consumer has handled it, so sharing it with four teams or replaying history is awkward.
+
+**Apache Kafka** takes a different approach. It is a giant, durable **log**: an append-only list of events that it keeps for days (or forever), whether anyone has read them or not. Writers add to the end. Readers simply remember how far they got. Because nothing is deleted on read, any number of teams can read the same events independently, and anyone can rewind to re-read the past.
+
+### The picture to keep in your head
+
+Imagine a records office with a row of notebooks and a strict clerk.
+
+- A **record** (message) is one line written in a notebook: an optional **key** (say, a customer ID), a **value** (the event itself, as bytes), a timestamp and optional **headers** (small labels).
+- The clerk only ever writes on the next empty line and never erases. Every line has a line number, the **offset**. Offsets only grow.
+- One subject, such as "orders", gets its own shelf of notebooks. The shelf is a **topic**; each notebook on it is a **partition**. One notebook would be a bottleneck, so a topic is split into several, which can be written and read in parallel. Order is perfect inside one notebook and **not promised across notebooks**.
+- To decide which notebook a line goes into, the clerk hashes the key and takes the remainder by the number of notebooks. Same key, same notebook, so all of customer 42's events stay in order.
+- Readers are **consumers**. Each one keeps a bookmark (its own offset) and reads forward at its own pace. A team that wants to share the work forms a **consumer group**: the notebooks are divided among the group's members, each notebook to exactly one member. Another team forms its own group and gets every line again, independently.
+- The office building is a **broker** (one Kafka server). Several brokers together are a **cluster**.
+- To survive a fire, each notebook is photocopied into other buildings. These copies are **replicas**, and how many there are is the **replication factor** (RF, usually 3). One copy is the **leader**, where all writing happens; the others are **followers** that keep copying from it. The copies that are fully caught up form the **ISR** (in-sync replicas).
+
+### Step by step: three orders, two teams, one crash
+
+Topic `orders` has 3 partitions and RF 3, spread over brokers 1, 2 and 3. Partition 1's leader is broker 2. The topic is set to `min.insync.replicas=2`, and the producer uses `acks=all` (meaning "only confirm once every in-sync copy has it").
+
+1. The producer sends `user42: created`. Hashing the key `user42` picks partition 1, so the record goes to broker 2 and is written at **offset 0**.
+2. Brokers 3 and 1 (followers) fetch it. Now all three ISR members have offset 0. The leader moves its **high watermark**, the "safely copied" line, past it, and confirms to the producer. Only now can consumers see the record.
+3. `user42: paid` follows. Same key, same partition, so it becomes **partition 1, offset 1**, after "created", never before.
+4. `user7: created` hashes to partition 0 and becomes **partition 0, offset 0**. Offset 0 appears twice, which is fine: offsets are only meaningful within one partition.
+5. The **billing** group has two consumers. One gets partitions 0 and 1, the other partition 2. They charge cards and save their positions ("partition 1: next is offset 2").
+6. The **analytics** group, a single consumer, reads all three partitions and gets the same three records. The brokers did no extra copying for the second team; it is just another bookmark.
+7. Broker 2 crashes. Partition 1's ISR shrinks from {2, 3, 1} to {3, 1}. A **controller** picks broker 3, which has both records, as the new leader. No acknowledged record is lost.
+8. Analytics finds a bug in last week's numbers. It moves its bookmark back and re-reads. Billing is unaffected.
+
+| Partition | Offset | Key | Value |
+| --- | --- | --- | --- |
+| 0 | 0 | user7 | created |
+| 1 | 0 | user42 | created |
+| 1 | 1 | user42 | paid |
+
+If a second broker died too, the ISR would drop to one copy, below `min.insync.replicas=2`, and Kafka would **refuse new writes** to that partition rather than accept data stored in only one place. That is the standard durable recipe: RF 3, minimum ISR 2, `acks=all`.
+
+### Who runs the office: KRaft
+
+Somebody has to track which brokers are alive, which topics exist and who leads each partition. That is the job of the **controllers**. Older Kafka relied on a separate system, ZooKeeper, for this. Modern Kafka uses **KRaft**: a small group of controller nodes (typically 3) that agree on changes using the Raft consensus method and store them in an internal log. Kafka 4.0 (March 2025) removed ZooKeeper completely, and as of December 2026 the current line is 4.2.
+
+### When old lines get thrown away
+
+Kafka does not delete on read; each topic has a cleanup policy:
+
+- **delete** (the default): records older than the retention time (7 days by default) or beyond a size limit are dropped in whole chunks. Good for event streams.
+- **compact**: Kafka keeps at least the latest record for each key and removes older ones in the background. Good for "current state" topics such as user profiles. Sending a key with an empty (null) value, a **tombstone**, eventually removes that key.
+
+### Why partitions need some thought
+
+Partitions are the unit of parallelism: a consumer group can have at most one busy member per partition, so 6 partitions means at most 6 parallel readers. But adding partitions later changes which partition each key hashes to, breaking per-key ordering across the change, so pick a count with headroom from the start. A single very busy key (one huge customer) creates one overloaded "hot" partition no matter how many you have.
+
+### When you will meet this
+
+- Event-driven systems where many services react to the same events (orders, payments, clicks).
+- Streaming data pipelines and change data capture, feeding warehouses and search indexes.
+- `kafka-topics.sh --describe` output showing `Leader`, `Replicas` and `Isr` per partition.
+- Bugs where "events arrived out of order": usually related events had different keys and landed in different partitions.
+- Consumer lag dashboards: the gap between the newest offset and a group's committed offset.
+- Not a great fit for per-message retries, priorities or delays; classic brokers, or Kafka's newer **share groups** (production-ready in 4.2), cover that.
 
 ## Core idea
 
@@ -141,14 +208,6 @@ Because the brief of this roadmap is to know every variant, here are the categor
 - Throughput scales with partitions, but each partition costs open file handles, memory and failover time. Rule of thumb: size partitions from target throughput divided by per-partition throughput (measure it, a single partition often sustains tens of MB/s), then consumer count as the upper bound for parallelism.
 - Disk: `daily bytes in x retention days x replication factor`, plus headroom of 30 to 40 percent.
 - Kafka relies on the OS page cache; give brokers RAM beyond the JVM heap (a 6 to 8 GB heap is common) and fast network.
-
-## Explained simply
-
-Picture a very long notebook where a clerk only ever writes on the next empty line and never erases a line. Every line has a line number (the offset). Anyone can walk up, put a bookmark at a line, and read forward from there. The clerk does not care how many readers there are or how fast they read. Each reader keeps their own bookmark.
-
-One notebook would get too crowded, so you split it into several notebooks (partitions). Within one notebook, order is perfect. Across notebooks, nobody promises an order. To keep all of customer 42's lines in the same notebook, you decide the notebook by the customer ID (the key).
-
-To survive a fire, you keep three photocopies of each notebook in different buildings (replicas). One copy is the master where the clerk writes (leader); the others copy from it. A line only counts as "officially written" once enough copies have it. If the master building burns down, one of the up-to-date copies becomes the master.
 
 ## Example
 

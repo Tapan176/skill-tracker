@@ -5,7 +5,7 @@ parent: null
 order: 110
 level: advanced
 tags: [deep-learning]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://www.deeplearningbook.org/
   - https://docs.pytorch.org/tutorials/beginner/basics/intro.html
@@ -17,6 +17,69 @@ sources:
 ## TL;DR
 
 **Deep learning** is machine learning with **neural networks** that have many layers. Instead of you designing features by hand, the network learns its own features from raw data (pixels, text, audio), layer by layer, by minimising a loss with gradient descent. It dominates on **unstructured data** such as images, language and speech, and powers modern AI like large language models. On ordinary tables of numbers, classic methods like gradient boosting often still win. This page is the map; the child pages cover the pieces.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Some tasks are easy for people and almost impossible to write rules for. Try writing an `if` statement that decides whether a photo contains a cat: you would need rules for ears, fur, lighting, angles, partly hidden cats, cartoon cats. Classic machine learning helps, but it still expects a person to describe each example with hand-picked measurements (called **features**), such as "ear pointiness" or "fur colour". If the person picks the wrong measurements, the model never sees what matters.
+
+**Deep learning** removes that step. You give the model raw input (the pixels themselves, the words of a sentence, the samples of an audio clip) and the correct answers, and it works out for itself which patterns matter. That is why it powers image recognition, speech recognition, translation and large language models.
+
+### The picture to keep in your head
+
+Picture an assembly line of inspectors looking at photos.
+
+- The first inspectors only notice tiny things: edges, spots of colour. The next ones combine those into textures and shapes: fur, an eye, a curve. Later ones combine those into parts: a face, a paw. The last one says "cat" or "not cat". Each row of inspectors is a **layer**, and a model with many layers is **deep**. Nobody tells the inspectors what to look for; they learn it.
+- Each inspector works the same simple way: take the numbers passed from the previous row, multiply each by an importance setting, add them up, add a small offset, then apply a simple "only pass it on if it is strong enough" rule. The importance settings are **weights**, the offset is a **bias**, and the rule is an **activation function**. One such unit is a **neuron**, and the whole line is a **neural network**.
+- At the end, a judge compares the network's answer with the correct one and gives a single number for how wrong it was: the **loss**.
+- Then a feedback memo travels back down the line telling every inspector which way to turn each importance setting to make the loss a little smaller. Working out those directions is **backpropagation**; the direction-and-size for each weight is its **gradient**. Actually turning the settings is done by the **optimiser**, and how far it turns them each time is the **learning rate**. This process of repeatedly nudging weights downhill on the loss is **gradient descent**.
+- One run through all the training examples is an **epoch**. Real networks run many epochs over thousands or millions of examples.
+
+The analogy breaks in scale: a real network has thousands to billions of weights, and every one is adjusted at once on every step.
+
+### Step by step: one weight learning by hand
+
+Shrink the network to a single weight `w`, with prediction = `w × x`. One training example: input `x = 3`, correct answer `y = 6`, so the ideal weight is 2. Start with `w = 0.5` and a learning rate of 0.02.
+
+The loss is the squared error, `(prediction − y)²`. Its gradient with respect to `w` is `2 × (prediction − y) × x`. The update is `new w = w − learning rate × gradient`.
+
+| Step | w | Prediction | Error | Loss | Gradient | New w |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 0.5 | 1.5 | −4.5 | 20.25 | −27.0 | 1.04 |
+| 2 | 1.04 | 3.12 | −2.88 | 8.29 | −17.28 | 1.3856 |
+| 3 | 1.3856 | 4.157 | −1.843 | 3.40 | −11.06 | 1.6068 |
+| 4 | 1.6068 | 4.820 | −1.180 | 1.39 | −7.08 | 1.7483 |
+| 5 | 1.7483 | 5.245 | −0.755 | 0.57 | −4.53 | 1.8389 |
+
+Walk through step 1: the prediction 0.5 × 3 = 1.5 is 4.5 too low. The gradient is 2 × (−4.5) × 3 = −27; negative means "increase `w` to reduce the loss". The update is 0.5 − 0.02 × (−27) = 1.04. Each step shrinks the error to 0.64 of its previous size, so `w` creeps towards 2.
+
+Two lessons from five rows. First, a learning rate that is too large overshoots: with 0.2 instead of 0.02, the first update would jump `w` from 0.5 to 5.9, far past 2, and training would bounce around or blow up. Second, a deep network does exactly this, just for millions of weights at once, using many examples per step (a **batch**) and a smarter optimiser such as **AdamW**.
+
+### Why it took off around 2012
+
+Neural networks are old (the first, the perceptron, is from the 1950s). They only became dominant when three things arrived together: huge labelled datasets from the internet (ImageNet has about 1.2 million training images in 1,000 categories), **GPUs** (graphics chips that do thousands of multiplications in parallel, exactly what layers need), and training tricks that made deep stacks of layers learn reliably. A network called AlexNet won the 2012 ImageNet competition by a wide margin, and the field changed course.
+
+### The main families in one sentence each
+
+- **MLP** (multi-layer perceptron): every input connects to every neuron; fine for small inputs.
+- **CNN** (convolutional network): looks at small patches and reuses the same pattern detector everywhere, which suits images.
+- **RNN / LSTM**: reads a sequence one step at a time; largely replaced by transformers.
+- **Transformer** (2017): lets every word or patch look at every other one through **attention**; the basis of modern language models and much else.
+
+### Don't start from scratch, and don't always start deep
+
+Training a big network from nothing is expensive. **Transfer learning** takes a model already trained on a huge dataset (a **pretrained** model) and adjusts it slightly on your data (**fine-tuning**). For most projects the first question is which pretrained model to start from.
+
+And for ordinary tables of numbers (customer records, sales data), classic methods such as gradient boosting often match or beat deep learning with far less data and compute.
+
+### How you will use this
+
+- Images, audio, video or free text: reach for deep learning, starting from a pretrained model.
+- A spreadsheet-like dataset of a few thousand rows: try a classic model first as a baseline.
+- Training loss falls but loss on held-out data (the **validation set**) rises: the model is memorising (**overfitting**); add data, augmentation, dropout or stop earlier.
+- Loss jumps around or becomes `nan`: lower the learning rate first.
+- Before a long run, check the model can drive the loss to nearly zero on one small batch; if it cannot, there is a bug.
 
 ## Core idea
 
@@ -107,14 +170,6 @@ Training a big network from scratch is expensive. **Transfer learning** reuses a
 ### When to use deep learning
 
 Use it when the input is images, audio, video or free text; when a strong pretrained model exists for your domain; or when you have a lot of data and the pattern is complex. Prefer classic ML when you have a modest **tabular** dataset, need fast iteration on a CPU, or need easy explanations for regulators. A strong habit: always train a simple baseline first (logistic regression, gradient boosting, or a pretrained model with a linear head) so you know whether the deep model is actually earning its cost.
-
-## Explained simply
-
-Classic machine learning is like teaching someone to identify birds by first handing them a checklist you wrote: beak length, wing colour, size. The model only weighs your checklist items. If your checklist misses something important, the model never sees it.
-
-Deep learning hands over thousands of raw bird photos and lets the learner invent their own checklist. The first layer of "inspectors" notices edges and colours, the next notices feathers and beaks, the next whole bird shapes. Each layer builds on the one before, which is what "deep" refers to.
-
-The cost is that this learner needs far more examples, a lot of computing power (GPUs, the equivalent of hiring thousands of fast clerks working in parallel), and their checklist is hard to read. Transfer learning is hiring someone who has already looked at millions of photos of everything, and only teaching them the last step: your particular birds.
 
 ## Example
 

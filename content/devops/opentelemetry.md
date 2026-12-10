@@ -5,7 +5,7 @@ parent: monitoring-alerting
 order: 30
 level: intermediate
 tags: [devops, observability, opentelemetry, tracing]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://opentelemetry.io/docs/concepts/
   - https://opentelemetry.io/docs/concepts/signals/traces/
@@ -18,6 +18,75 @@ sources:
 ## TL;DR
 
 **OpenTelemetry** (**OTel**) is a CNCF open standard and set of tools for producing **telemetry**, meaning traces, metrics and logs, from your applications in one consistent format called **OTLP**. A **trace** follows one request across many services as a tree of **spans**, linked by **context propagation** headers. You can instrument by adding the **SDK** to your code or by attaching **auto-instrumentation**, and you send the data to a **Collector** that processes it and exports it to Jaeger, Tempo, Prometheus or any commercial vendor, so you are never locked in to one.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A customer complains that checkout took almost half a second. In a system built from several services, that one click might pass through a frontend, an orders service, a payments service, a database and an outside card company. Each service writes its own logs, on its own machine, with no shared thread connecting them. Finding which hop was slow means opening five log files, guessing which lines belong to this customer's request, and lining up the clocks by hand.
+
+The second problem is about tools. For years every monitoring company shipped its own agent and its own library. Your code ended up full of one vendor's calls, and switching vendors meant rewriting all of it.
+
+**OpenTelemetry** (often shortened to **OTel**) solves both. It is an open standard, plus free libraries and tools, for making your applications describe what they are doing in one common format, and for sending that description to whichever storage and dashboard tool you like. It records data; it does not store or display it.
+
+### The picture to keep in your head
+
+Think of a parcel travelling across the country through several depots.
+
+- At the first depot, someone sticks a **tracking number** on the parcel. In OTel that is the **trace ID**, and the whole journey of one request is a **trace**.
+- Every depot scans the parcel and writes down "arrived 10:02, left 10:40". Each of those timed records is a **span**: one operation with a start time and a duration. Each span has its own **span ID** and notes which span handed the work over, its **parent span ID**. Parent links turn the spans into a tree.
+- A clerk can add notes such as "fragile, order 812". Those key-value notes are **attributes**. OTel defines standard names for common ones (for example `http.response.status_code`), called **semantic conventions**, so every tool understands them.
+- The label must travel *with* the parcel to the next depot. Passing the trace ID along inside each request is **context propagation**. If one depot peels off the label, the journey splits into two unrelated histories.
+- The scanners at each depot are the **SDK** (software development kit), the library inside your application that creates and sends spans. In modern depots the scanner is built into the conveyor belt: **auto-instrumentation** adds spans for web requests, database calls and so on without you writing code. In others, a clerk scans by hand: **manual instrumentation**, where you write spans for your own business steps.
+- All scans go to a **sorting room**, the **Collector**: a separate program that receives the data, tidies it, and forwards copies to whichever head office wants them. That might be a free tool such as **Jaeger** or **Grafana Tempo**, or a paid vendor. Changing head office means changing the sorting room's address list, not retraining every depot.
+- The common envelope format everything uses is **OTLP** (the OpenTelemetry Protocol).
+
+Traces are one of three kinds of data OTel handles, called **signals**. **Metrics** are numbers over time (requests per second, error count, latency distribution). **Logs** are individual timestamped records. OTel's added value for logs is stamping each line with the current trace ID, so you can jump from a slow span straight to its log lines.
+
+### Step by step: one checkout request
+
+A browser asks the frontend for `GET /checkout`.
+
+1. **Frontend receives the request.** No trace exists yet, so the SDK creates a new 32-hex-character trace ID, `4bf92f3577b34da6a3ce929d0e0e4736`, and starts span A, "GET /checkout".
+2. **Frontend calls the orders service.** Before sending, the SDK *injects* the context into a request header, using the standard **W3C Trace Context** format:
+
+```text
+traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
+```
+
+The parts are: version `00`, the trace ID, the ID of the calling span (`00f067aa0ba902b7`), and flags (`01` means "this trace is being recorded").
+
+3. **Orders receives it.** Its SDK *extracts* the header and starts span B, "POST /orders", with the same trace ID and the frontend's span as its parent.
+4. **Orders queries the database** (span C, 25 ms) and **calls payments** (span D, "POST /charge"), again passing the header along.
+5. **Payments calls the card company** (span E, 290 ms).
+6. **Every span finishes and is sent** to the Collector, which forwards them to the trace backend.
+7. **The backend rebuilds the tree** from parent IDs:
+
+| Span | Service | Duration | Parent |
+| --- | --- | --- | --- |
+| A: GET /checkout | frontend | 420 ms | none |
+| B: POST /orders | orders | 380 ms | A |
+| C: SELECT stock | postgres | 25 ms | B |
+| D: POST /charge | payments | 310 ms | B |
+| E: call card gateway | payments | 290 ms | D |
+
+Read down the tree: of 420 ms, 380 ms is in orders, 310 ms of that is in payments, and 290 ms of *that* is waiting for the card gateway. The bottleneck takes seconds to find, and no single service's logs could have shown it.
+
+### Why the Collector sits in the middle
+
+Applications could send data straight to a backend, but a Collector in between lets you switch backends without redeploying apps, keep vendor API keys out of application code, add details such as the Kubernetes pod name, drop noisy data, and batch and retry when a backend is slow. It is configured as **pipelines**: **receivers** take data in, **processors** change it in flight, and **exporters** send it out.
+
+### Why you cannot keep every trace
+
+A busy service can produce millions of traces a day. **Sampling** decides which to keep. **Head sampling** decides at the start (for example, keep 10% of traces); it is cheap but cannot know which requests will fail. **Tail sampling** decides after the trace finishes, so it can keep every error and every slow trace plus a sample of the rest, at the cost of extra work in the Collector. Metrics are not sampled, so error rates should come from metrics, not from counted traces.
+
+### How you will use this
+
+- Start with auto-instrumentation to get web, database and HTTP-client spans in minutes, then add a few manual spans with business attributes such as an order ID.
+- Always set `service.name`, or every service shows up as "unknown".
+- When a trace is broken into pieces, look for the service, proxy or queue that does not pass the `traceparent` header along.
+- Run a Collector between apps and backends, and point exporters at Jaeger, Tempo or a vendor as needed.
+- Include trace IDs in logs so you can move from a slow span to its exact log lines.
 
 ## Core idea
 
@@ -151,12 +220,6 @@ OTel gives you data, not storage. Common destinations:
 - **Grafana Tempo**: cost-effective trace backend using object storage, pairs with Grafana for viewing and linking to logs and metrics.
 - **Prometheus** (via OTLP receiver or remote write), **Grafana Mimir** for metrics; **Loki** for logs.
 - **Commercial vendors**: Datadog, New Relic, Honeycomb, Dynatrace, Grafana Cloud, Elastic, Splunk, AWS X-Ray and others all ingest OTLP. Switching is changing an exporter endpoint in the Collector.
-
-## Explained simply
-
-Imagine sending a parcel across the country through three depots. You stick a **tracking label** on it at the first depot (the trace ID). Every depot scans the label and records "arrived 10:02, left 10:40" (a span), noting the label number and the depot that handed it over (parent span ID). That label travelling with the parcel is **context propagation**; if one depot ignores labels, the parcel's history splits in two.
-
-The scanners at each depot are the **SDK**. Some depots are modern and the scanners are built into the conveyor belt (**auto-instrumentation**); in others, a clerk scans by hand and adds a note such as "fragile, order 812" (**manual instrumentation** with attributes). All scans go to a **sorting room**, the Collector, which tidies them, removes duplicates, and mails copies to whichever head office wants them: the free tracking website (Jaeger or Tempo) or a paid logistics company (a vendor). If you change the head office, no depot needs retraining; only the sorting room's address list changes.
 
 ## Example
 

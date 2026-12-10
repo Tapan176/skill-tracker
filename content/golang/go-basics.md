@@ -5,7 +5,7 @@ parent: null
 order: 10
 level: beginner
 tags: [golang]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://go.dev/doc/install
   - https://go.dev/doc/tutorial/getting-started
@@ -19,6 +19,82 @@ sources:
 ## TL;DR
 
 Go is a small, statically typed, compiled language from Google that builds a single native binary. Code lives in **packages** (one folder each), packages are grouped into a **module** (described by `go.mod`), and one `go` command does everything: `go run` to try code, `go build` to produce a binary, `go test` to test, `gofmt`/`go vet` to keep code tidy and correct, and `go mod tidy` to manage dependencies. Every program starts in `func main()` inside `package main`.
+
+## Explained simply
+
+### The problem, before any jargon
+
+To run a program you write, a computer needs more than the source code. Something has to turn your text into instructions the machine understands, find the other code you rely on, and check that everything fits together. In many languages these jobs are spread over several tools: an interpreter, a package manager, a formatter, a test runner, a build tool, each with its own configuration.
+
+Go was designed at Google (open source since 2009) to make this boring part simple. One command, `go`, compiles, runs, tests, formats and fetches dependencies. The result of a build is a single file, a **native binary**: machine code your operating system runs directly, with nothing else to install on the target computer. Before writing much Go, you need three ideas that decide how that command finds your code: **packages**, **modules** and **import paths**. Most beginner errors ("cannot find package", "undefined") come from mixing them up.
+
+### The picture to keep in your head
+
+Think of a Go project as a bookshelf.
+
+- A **package** is one book. It is a folder of `.go` files compiled together, and every file in the folder starts with the same `package <name>` line, the title on the spine.
+- A **module** is the whole bookshelf: a group of packages versioned and released together. It is the folder that contains a file called `go.mod`.
+- The **module path** is the shelf's address label, written in `go.mod` (for example `module example.com/hello`). In real projects it is usually the repository URL.
+- An **import path** is how one book refers to another: shelf address plus the book's folder, such as `example.com/hello/greet`.
+- `go.mod` also lists other people's shelves you borrowed from (**dependencies**, with versions). Next to it, `go.sum` holds a fingerprint (**checksum**) of each borrowed book, so a build fails if someone swapped the contents.
+- Words starting with a **capital letter** are in the table of contents: other packages can use them. This is called **exported**. Lowercase words are margin notes, private to that package (**unexported**). Go has no `public` or `private` keywords; capitalisation is the whole rule.
+- One book is special: the book in `package main` with a function `func main()`. That is where reading starts, the **entry point**. A `main` package builds into a program; every other package is a **library** others import.
+- The `go` command is the librarian: it reads a book aloud (`go run`), prints a bound copy to hand out (`go build`), checks for typos (`go vet`) and reformats pages to the house style (`gofmt`).
+
+### Step by step: from an empty folder to a tested program
+
+1. **Create the shelf.** In a new folder `hello`, run `go mod init example.com/hello`. This writes `go.mod` with one line naming the module (plus the Go version line).
+2. **Write the starting book.** Create `main.go`:
+
+   ```go
+   package main
+
+   import "fmt"
+
+   func main() {
+   	fmt.Println("Hello, Go!")
+   }
+   ```
+
+   `fmt` is a package from the **standard library**, the code that ships with Go, so it needs no download.
+3. **Run it.** `go run .` compiles the package in this folder to a temporary file and runs it. Output: `Hello, Go!`. The `.` means "the package in the current folder", so every file in the folder is included.
+4. **Build a real binary.** `go build` writes an executable named `hello` (`hello.exe` on Windows). `./hello` prints the same line, and you can copy that file to another machine with the same operating system and it just runs.
+5. **Add a second book.** Create the folder `greet` with `greet.go` starting `package greet` and a function `Hello(name string) string`. Because `Hello` is capitalised, `main` can call it after `import "example.com/hello/greet"`. A helper called `titleCase` inside it stays private. Calling `greet.Hello("tapan")` prints `Hello, Tapan!`.
+6. **Borrow from another shelf.** `go get github.com/google/uuid@latest` adds a `require` line to `go.mod` and checksums to `go.sum`.
+7. **Test and tidy.** Put a test in `greet/greet_test.go` (files ending `_test.go` are only compiled for tests), then run `go test ./...` (`./...` means "this folder and everything below it"). Finish with `go mod tidy`, which adds missing dependencies and removes unused ones.
+
+| After step | Files on disk | What the `go` command now knows |
+| --- | --- | --- |
+| 1 | `go.mod` | module name `example.com/hello` |
+| 2-4 | + `main.go`, `hello` binary | an executable package |
+| 5 | + `greet/greet.go` | a library at `example.com/hello/greet` |
+| 6 | + `go.sum` | one external dependency, with checksums |
+| 7 | + `greet/greet_test.go` | tests to run |
+
+### Why the compiler feels strict
+
+Go is **statically typed**: every variable has a type checked before the program runs, so `"5" + 3` is rejected at build time rather than failing later. It is also strict about clutter: an **unused import** or an **unused local variable** is a compile error, not a warning. This annoys beginners for a week and then keeps code clean. Editors running `gopls` (the Go language server) add and remove imports on save.
+
+Formatting is not up for debate either: `gofmt` rewrites every file into the one official style (with tabs). Let your editor run it on save.
+
+### The rest of the toolbox in one sentence each
+
+- `go vet ./...` reports code that compiles but is probably wrong, such as a `Printf` format that does not match its arguments.
+- `go install` builds a program and puts it in your Go bin folder so you can run it from anywhere.
+- `go doc fmt.Println` shows documentation in the terminal.
+- `GOOS` and `GOARCH` environment variables pick the target operating system and CPU, so `GOOS=linux GOARCH=amd64 go build` on a Mac produces a Linux server binary.
+- Memory is freed automatically by a **garbage collector**, and **goroutines** (lightweight concurrent tasks) are built into the language; both get their own topics.
+
+Go ships a new version every six months (February and August); as of December 2026 the current release is Go 1.27, and old code keeps compiling thanks to Go's compatibility promise.
+
+### How to spot problems early
+
+- "undefined: someFunc" when the function is in a sibling file: you ran `go run main.go` instead of `go run .`.
+- "package greet is not in std": you imported `"greet"` instead of the module path plus folder.
+- "undefined: greet.titleCase": the name is lowercase, so it is private to its package.
+- "declared and not used": delete the variable, or use it.
+- Build fails with a checksum mismatch: a dependency changed; do not hand-edit `go.sum`, run `go mod tidy` and investigate.
+- Remember one sentence: module = the `go.mod` folder, package = any folder of `.go` files, import path = module path + folder.
 
 ## Core idea
 
@@ -124,17 +200,6 @@ The compiler is strict in two ways beginners notice immediately: an **unused imp
 ### Cross-compiling
 
 Because Go builds native binaries, you choose the target with two environment variables: **GOOS** (operating system) and **GOARCH** (CPU architecture). From a Mac you can build a Linux server binary with `GOOS=linux GOARCH=amd64 go build`. No extra toolchain is needed for pure-Go code.
-
-## Explained simply
-
-Think of a Go project like a bookshelf.
-
-- A **package** is one book. All its pages (`.go` files) are bound together, and the title on the spine is the package name.
-- A **module** is the whole bookshelf, labelled with an address (the module path) so others can find it. `go.mod` is the label plus a list of other bookshelves (dependencies) you borrowed books from.
-- Capitalised words in a book are the ones written in the table of contents: other books can refer to them. Lowercase words are notes in the margins, only for that book.
-- The `go` command is a librarian who can read a book aloud (`go run`), print a bound copy you can give away (`go build`), check it for typos (`go vet`), and reformat every page to the house style (`gofmt`).
-
-And `package main` with `func main()` is the book that says "start reading here".
 
 ## Example
 

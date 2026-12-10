@@ -5,7 +5,7 @@ parent: linux-essentials
 order: 10
 level: beginner
 tags: [devops]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://www.gnu.org/software/bash/manual/bash.html
   - https://www.shellcheck.net/wiki/
@@ -16,6 +16,87 @@ sources:
 ## TL;DR
 
 A **Bash script** is a text file of shell commands that runs top to bottom, so you can automate what you would otherwise type by hand: backups, deploys, health checks, CI steps. The core pieces are variables, `if`/`case`, loops, functions and exit codes. Scripts that run unattended must be defensive: quote every variable, start with `set -euo pipefail`, clean up with `trap`, and lint with **ShellCheck**.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Much of operations work is typing the same commands again and again: make a backup, check whether a service is up, copy a build somewhere, clean old logs. Typing them by hand is slow and error-prone, and it cannot happen at 3 a.m. while you sleep. A **Bash script** is simply those commands saved in a text file, so a computer can run them for you, top to bottom, the same way every time.
+
+The catch is that a script runs **unattended**. Nobody is watching to notice that a step failed, that a file name had a space in it, or that a setting was never filled in. Bash's default behaviour in those cases is to carry on quietly, which is how scripts end up deleting the wrong folder or "succeeding" with a half-finished job. Writing good Bash is mostly about learning those defaults and switching them off.
+
+### The picture to keep in your head
+
+A script is a recipe card handed to a very literal kitchen assistant.
+
+- The assistant is the **shell**, the program that reads commands and runs them. Bash is one shell. The first line of the card, the **shebang** (`#!/usr/bin/env bash`), says which assistant should read it.
+- **Variables** are labelled bowls. `flour=200` puts 200 into the bowl named `flour` (no spaces around `=`). Writing `$flour` means "whatever is in that bowl". Swapping in the contents is called **expansion**.
+- **Quoting** is how the assistant reads your handwriting. If the bowl `sugar` holds "brown sugar" and you write `$sugar` without quotes, the assistant sees two items, `brown` and `sugar` (this is **word splitting**). Writing `"$sugar"` keeps it as one item. Single quotes (`'$sugar'`) mean "take these exact characters, do not look in any bowl".
+- Every step ends with a thumbs-up or thumbs-down: the **exit code**. `0` means success; anything else is a failure. `if` just looks at that thumb.
+- By default the assistant is dangerously cheerful. If the oven fails to turn on, it keeps going and serves raw dough. Three switches fix this, together called **strict mode**: `set -e` (stop at the first failed step), `set -u` (complain about a bowl that was never filled instead of treating it as empty), and `set -o pipefail` (notice a failure anywhere on an assembly line of commands, not just at the end).
+- A **trap** is the instruction "whatever happens, clean the counter before you leave". It runs when the script exits, success or failure.
+
+### Step by step: a tiny file checker
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+file="${1:-notes.txt}"
+echo "Checking $file"
+if [[ -f "$file" ]]; then
+  lines=$(wc -l < "$file")
+  echo "$file has $lines lines"
+else
+  echo "missing: $file" >&2
+  exit 1
+fi
+```
+
+Save it as `check.sh`, run `chmod +x check.sh` (give it permission to run), and create a 3-line file called `my notes.txt` (note the space).
+
+**Run 1:** `./check.sh "my notes.txt"`
+
+1. The quotes on the command line make `my notes.txt` a single **argument**. Inside the script, the first argument is `$1`.
+2. `${1:-notes.txt}` means "use `$1`, or `notes.txt` if none was given". So `file` holds `my notes.txt`.
+3. `echo` prints `Checking my notes.txt`.
+4. `[[ -f "$file" ]]` tests "is this a regular file?". It is, so the exit code is 0 and `if` takes the first branch.
+5. `$(wc -l < "$file")` runs a command and captures its output (**command substitution**): `3`.
+6. Output: `my notes.txt has 3 lines`. The script ends with exit code 0.
+
+**Run 2:** `./check.sh` with no argument
+
+1. `$1` is unset, so `file` becomes `notes.txt`. Thanks to the `:-` default, `set -u` does not complain.
+2. The test fails, so the `else` branch prints `missing: notes.txt` to **stderr** (`>&2`, the error output stream, kept separate from normal output).
+3. `exit 1` reports failure. A cron job or CI system sees the non-zero code and can alert.
+
+**What if you forget the quotes?** Change the test to `[[ -f $file ]]` and it still works, because `[[ ]]` is special. But write `ls $file` and Bash splits the value into `my` and `notes.txt`, then looks for two files that do not exist. Write `wc -l < $file` and Bash stops with `ambiguous redirect`. The quotes are the whole fix.
+
+| Run | `$1` | `file` | Branch | Output | Exit code |
+| --- | --- | --- | --- | --- | --- |
+| 1 | `my notes.txt` | `my notes.txt` | if | `... has 3 lines` | 0 |
+| 2 | (unset) | `notes.txt` | else | `missing: notes.txt` | 1 |
+
+### Loops, functions and pipes in plain words
+
+A `for` loop repeats steps for each item: `for f in *.log; do ...; done` runs once per log file (`*.log` is a **glob**, a filename pattern). A `while read -r line` loop processes a file line by line. A **function** is a named mini-recipe you call like a command; inside it, its own arguments are `$1`, `$2`. It hands back text by printing it, which the caller captures with `$(...)`. Use `local` for its variables so they do not leak out.
+
+A **pipe** `a | b` feeds the output of `a` into `b`. Without `pipefail`, only the last command's result counts, so `curl URL | tar xz` looks successful even when the download failed.
+
+### Why the safety habits matter
+
+- `set -e` has blind spots: it ignores failures inside `if` conditions and in commands joined with `&&` or `||`. Check critical steps explicitly.
+- `"${dir:?}"` aborts if `dir` is empty, so `rm -rf "${dir:?}"/*` can never turn into `rm -rf /*`.
+- `mktemp` makes a unique temporary file or folder; pair it with `trap 'rm -rf "$tmp"' EXIT`.
+- **ShellCheck** is a free tool that reads your script and flags these mistakes (unquoted variables, Bash-only syntax in a `#!/bin/sh` script) before you run it.
+
+### How you will use this
+
+- Backups, deploy steps, health checks and cron jobs: start every script with `set -euo pipefail`.
+- Any variable holding a path or user input: wrap it in double quotes.
+- A CI step "passes" but nothing happened: look for a pipe without `pipefail`.
+- A script works on your laptop but fails in an Alpine or Debian container: it uses Bash syntax under `#!/bin/sh`.
+- Before committing a script: run `shellcheck script.sh`.
+- When the script needs JSON parsing or real data structures: switch to Python or Go.
 
 ## Core idea
 
@@ -130,14 +211,6 @@ flowchart TD
 ### Linting with ShellCheck
 
 **ShellCheck** is a static analyser for shell scripts. It catches unquoted variables, useless `cat`, `cd` without error handling, Bash-isms in `sh` scripts and dozens of other bugs. Run `shellcheck script.sh` locally and in CI. Each warning has a code like `SC2086` with an explanation page on the ShellCheck wiki.
-
-## Explained simply
-
-A Bash script is a recipe card you hand to a very literal kitchen assistant. The assistant reads each line, does exactly that, and moves on. Variables are labelled bowls: `flour=200` puts 200 into the bowl named flour, and `$flour` means "whatever is in that bowl".
-
-Quoting is about how the assistant reads your handwriting. If a bowl contains "brown sugar" and you write `$sugar` without quotes, the assistant sees two separate items, "brown" and "sugar". Writing `"$sugar"` keeps it as one item.
-
-By default this assistant is dangerously cheerful: if a step fails ("the oven did not turn on"), it keeps going and serves raw dough. `set -e` tells it to stop at the first failure, `set -u` tells it to complain about an empty bowl it was never given, and `pipefail` makes it notice failures in the middle of an assembly line. A `trap` is the instruction "whatever happens, clean the counter before you leave".
 
 ## Example
 

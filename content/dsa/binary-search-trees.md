@@ -5,7 +5,7 @@ parent: trees-and-traversals
 order: 10
 level: intermediate
 tags: [dsa, bst, avl, red-black-tree, b-tree]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://mitpress.mit.edu/9780262046305/introduction-to-algorithms/
   - https://leetcode.com/problems/validate-binary-search-tree/
@@ -18,6 +18,106 @@ sources:
 ## TL;DR
 
 A **binary search tree (BST)** keeps, for every node, all keys in its left subtree smaller and all keys in its right subtree larger. Search, insert and delete walk one root-to-leaf path, so they cost O(h) where h is the height: O(log n) if the tree is balanced, but O(n) if inserts arrive sorted and the tree becomes a linked list. **Self-balancing** trees (AVL, red-black) keep h at O(log n) with rotations. **B-trees** are the wide, disk-friendly cousin used by database indexes.
+
+## Explained simply
+
+### The problem, before any jargon
+
+You need to keep a collection of numbers (or names, or timestamps) that changes all the time, and you need to answer questions like "is 42 in here?", "what is the smallest value above 100?" or "list everything between 10 and 20, in order".
+
+- An unsorted list is quick to add to, but finding anything means checking every item.
+- A sorted list lets you use binary search (open the middle, discard half, repeat), but every insert has to shift items over to make room.
+- A hash table (a Python `dict`) finds exact keys instantly, but has no idea about order, so "next larger" or "everything between 10 and 20" is hopeless.
+
+A **binary search tree (BST)** gives you binary-search-style lookups *and* cheap inserts *and* order, as long as it keeps a good shape. Keeping that shape is the second half of the story.
+
+### The picture to keep in your head
+
+Think of the "higher or lower" guessing game. I think of a number; you guess; I say "lower" or "higher". A good player halves the possibilities each time.
+
+A BST stores that game as a structure:
+
+- Each **node** holds one **key** and up to two links: a **left child** and a **right child**. The node at the top is the **root**; nodes with no children are **leaves**.
+- Each node asks one question: "is your key smaller than mine?" Smaller goes **left**, larger goes **right**.
+- The rule that makes this work is the **BST invariant**: for every node, *every* key anywhere in its left **subtree** (the child and everything below it) is smaller, and *every* key in its right subtree is larger. Not just the direct children: the whole side.
+- The **height** is the number of links on the longest path from root to a leaf. Every operation walks a single path, so its cost is proportional to the height. If the tree is bushy and even (**balanced**), the height is about log2 of the number of keys: about 20 for a million keys.
+
+Where the picture breaks: the game only halves the options if the tree is evenly shaped. A tree's shape depends on the order keys were inserted, and a bad order produces a lopsided tree where each question rules out only one key.
+
+### Step by step: building, searching and deleting
+
+Insert the keys 8, 3, 10, 1, 6, 14 into an empty tree, in that order.
+
+1. **8**: tree is empty, so 8 becomes the root.
+2. **3**: smaller than 8, go left. Empty spot, so 3 becomes 8's left child.
+3. **10**: larger than 8, go right. 10 becomes 8's right child.
+4. **1**: smaller than 8 (left), smaller than 3 (left). 1 becomes 3's left child.
+5. **6**: smaller than 8 (left), larger than 3 (right). 6 becomes 3's right child.
+6. **14**: larger than 8 (right), larger than 10 (right). 14 becomes 10's right child.
+
+```text
+        8
+      /   \
+     3     10
+    / \      \
+   1   6      14
+```
+
+**Search for 6**: compare with 8 (smaller, go left), compare with 3 (larger, go right), compare with 6 (found). Three comparisons for six keys. Search for 7 follows the same path and falls off below 6: not present.
+
+**Read it in order**: visit the left subtree, then the node, then the right subtree, at every level. This is called an **inorder traversal**, and it gives 1, 3, 6, 8, 10, 14: sorted, for free.
+
+**Delete 3**. Node 3 has two children, so you cannot simply unhook it. There are three cases in general:
+
+- a **leaf**: just remove it;
+- **one child**: let the child take its place;
+- **two children** (our case): find the **inorder successor**, the smallest key in its right subtree. That is 6. Copy 6 into 3's spot, then delete the original 6, which has no children, so it is the easy leaf case.
+
+```text
+        8
+      /   \
+     6     10
+    /        \
+   1          14
+```
+
+Check the invariant: everything left of 8 (6 and 1) is smaller, everything right (10, 14) is larger, and 1 is left of 6. Still a valid BST, and inorder gives 1, 6, 8, 10, 14.
+
+### Why shape is everything
+
+Now insert 1, 2, 3, 4, 5 into an empty tree, in sorted order. Each new key is larger than everything so far, so it always goes right:
+
+```text
+1
+ \
+  2
+   \
+    3
+     \
+      4
+       \
+        5
+```
+
+This "tree" is really a linked list. Its height is 4 (n − 1), and searching for 5 checks every node. With a million keys inserted in sorted order, a search could take a million steps instead of about 20. Sorted input is common in real life (IDs, timestamps), so you cannot just hope for a lucky order.
+
+**Self-balancing** trees fix this automatically. After each insert or delete they check whether one side has become too tall and, if so, perform a **rotation**: a small rearrangement of a few links that lifts a child above its parent while keeping the left-smaller, right-larger order intact. In the chain above, a left rotation at the root 1 would lift 2 to the top, with 1 as its left child and 3 (and the rest of the chain) on its right.
+
+- An **AVL tree** keeps, at every node, the heights of the two sides within 1 of each other. Very tight balance, fastest lookups.
+- A **red-black tree** colours nodes red or black and follows a few colour rules that keep the longest path at most twice the shortest. Slightly taller, but cheaper to update, which is why Java's `TreeMap` and C++'s `std::map` typically use one.
+
+Both keep the height around log n, so operations stay fast no matter what order keys arrive in.
+
+### The wide cousin: B-trees
+
+On disk, the expensive part is not comparing keys but reading a **page** (a block of a few kilobytes). A **B-tree** packs hundreds of sorted keys into each node so one page read chooses among hundreds of branches instead of two. Like a library catalogue drawer with dividers for "A to Ca", "Cb to Dy" and so on, you reach the right card in three or four steps, even for billions of rows. That is why database indexes are B-trees.
+
+### When you will meet this
+
+- Interview questions: validate a BST, find the k-th smallest key, delete a node, find the lowest common ancestor.
+- Ordered maps and sets in standard libraries (`TreeMap`, `std::map`) whenever you need sorted iteration, ranges, or "next larger" lookups.
+- Database indexes and range queries like `WHERE price BETWEEN 10 AND 20`.
+- Performance surprises when a hand-written tree receives sorted input and slows to a crawl.
 
 ## Core idea
 
@@ -130,14 +230,6 @@ A **B+ tree** stores all records (or row pointers) only in leaf nodes, which are
 | B-tree / B+ tree | O(log_m n) page reads | Yes, efficient | databases, filesystems |
 
 Python has no built-in balanced tree; use `bisect` on a sorted list for small data or the third-party `sortedcontainers`. JavaScript has none; arrays and `Map` (insertion ordered, not sorted) are the norm.
-
-## Explained simply
-
-A BST is the "higher or lower" guessing game turned into a data structure. Each node asks a question: "is your key smaller than mine?" Go left for yes, right for no. Because everything smaller is on one side, every question halves the options, as long as the tree is evenly shaped.
-
-If you hand the tree already-sorted data, it grows only to the right, like a lopsided shelf where every book sits to the right of the previous one: finding the last book means checking all of them. Balanced trees are shelves that are rearranged automatically (rotations) whenever one side gets too heavy.
-
-A B-tree is a library catalogue drawer: instead of choosing between two options at each step, each card divider lets you choose among hundreds of ranges ("A to Ca", "Cb to Dy" ...), so you reach the right card in three or four lookups.
 
 ## Example
 

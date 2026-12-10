@@ -5,7 +5,7 @@ parent: greedy-algorithms
 order: 10
 level: intermediate
 tags: [dsa, intervals, sorting, sweep-line]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://leetcode.com/problems/merge-intervals/
   - https://leetcode.com/problems/insert-interval/
@@ -17,6 +17,69 @@ sources:
 ## TL;DR
 
 An **interval** is a range `[start, end]`. Almost every interval problem becomes easy after you **sort**: by start to merge or scan left to right, by end for greedy selection. Learn the overlap test (`a.start <= b.end and b.start <= a.end`), then pick one of four tools: sort and sweep (merge, insert), greedy by end (remove the fewest), a min-heap (meeting rooms), or a sweep line over start and end events (maximum overlap).
+
+## Explained simply
+
+### The problem, before any jargon
+
+Many real questions are about stretches of time or space rather than single numbers. "Which meetings clash?" "How many meeting rooms do we need?" "When is everyone on the team free?" "Did the delivery van ever carry more than its capacity?" "Which booked hotel nights overlap?" Each item has a start and an end, and the questions are about how those stretches touch, overlap or leave gaps.
+
+The naive way is to compare every item with every other item. With 10,000 meetings that is about 50 million pairs, and it is easy to miss cases such as one meeting sitting entirely inside another. The good news: almost every one of these problems becomes a single, simple left-to-right pass once the items are **sorted** the right way. Learning which way to sort, and one overlap test, covers most of the topic.
+
+### The picture to keep in your head
+
+Picture a day planner with each meeting drawn as a coloured bar on a timeline.
+
+- Each bar is an **interval**, written `[start, end]`.
+- Some problems count the end moment as part of the interval (a **closed** interval: both ends included). Others treat the end as the moment it becomes free (a **half-open** interval `[start, end)`). This decides whether a meeting ending at 10 and one starting at 10 clash. Always check which one the problem means.
+- Two bars **overlap** when each starts no later than the other ends: `a.start <= b.end and b.start <= a.end` for closed intervals (use `<` for half-open ones).
+- **Merging** two overlapping bars gives one bar from the earlier start to the later end. The **intersection** is the shared part, from the later start to the earlier end.
+- Sorting the bars by start puts them in the order your eye reads the planner, left to right.
+- Running a pen along the timeline, noting each moment a bar starts or ends, is a **sweep line**. The starts and ends are **events**.
+- A pile of "when does each busy room free up?" notes, where you always look at the earliest one first, is a **min-heap** of end times (a structure that always hands you its smallest item quickly).
+
+### Step by step: merging overlapping meetings
+
+Input: `[1,3], [2,6], [8,10], [15,18], [17,20]`. Already sorted by start (otherwise sort first). Rule: if the next interval starts at or before the end of the last merged block, stretch that block's end to the **larger** of the two ends; otherwise start a new block.
+
+| Next interval | Last block | Overlaps? | Output after |
+| --- | --- | --- | --- |
+| [1,3] | none | no | [1,3] |
+| [2,6] | [1,3] | 2 <= 3, yes | [1,6] |
+| [8,10] | [1,6] | 8 <= 6, no | [1,6], [8,10] |
+| [15,18] | [8,10] | 15 <= 10, no | [1,6], [8,10], [15,18] |
+| [17,20] | [15,18] | 17 <= 18, yes | [1,6], [8,10], [15,20] |
+
+Result: `[1,6], [8,10], [15,20]`. Why "the larger end" matters: if the input had `[1,10]` followed by `[2,3]`, simply copying the new end would shrink the block to `[1,3]`. Taking `max(10, 3)` keeps it at `[1,10]`.
+
+Cost: sorting takes O(n log n) time (grows slightly faster than the number of intervals), and the pass itself is O(n), one look per interval.
+
+### Step by step: how many rooms?
+
+Meetings `[0,30], [5,10], [15,20]`, half-open. Sort by start, keep a min-heap of end times of rooms in use.
+
+1. `[0,30]`: no rooms yet. Open one. Heap: {30}.
+2. `[5,10]`: earliest free time is 30, later than 5. Open another. Heap: {10, 30}.
+3. `[15,20]`: earliest free time is 10, which is at or before 15, so that room is free. Reuse it: replace 10 with 20. Heap: {20, 30}.
+4. Heap size is 2, so 2 rooms.
+
+The sweep-line version gives the same answer: turn each meeting into `+1` at its start and `-1` at its end, sort the events by time, and keep a running total. Events: 0 (+1, total 1), 5 (+1, total 2), 10 (−1, total 1), 15 (+1, total 2), 20 (−1, total 1), 30 (−1, total 0). The largest total, 2, is the answer. When an end and a start share a time, process the `-1` first so touching meetings do not count as overlapping.
+
+### The four sorting choices
+
+- **Sort by start, then scan**: merging, inserting into a list, checking for any clash, finding gaps (everyone's free time is the gaps between the merged busy blocks).
+- **Sort by end, then be greedy**: keep the most non-clashing intervals, or remove the fewest. Always keep the interval that ends soonest, because it frees the timeline earliest; drop anything that clashes with it. The number removed is the total minus the number kept.
+- **Heap of end times or sweep of events**: "how many at the same time?" questions, such as rooms, maximum overlap or capacity.
+- **Difference array**: when positions are small whole numbers (say 0 to 1,000), add the amount at the start position and subtract it just after the end, then take running totals. Every position's load appears in one pass, without sorting.
+
+### How to spot it
+
+- The input is a list of pairs called start/end, from/to, or open/close.
+- The question asks about clashes, merging, gaps, free time, coverage or "at the same time".
+- "Fewest to remove" or "most you can keep": sort by end, greedy.
+- "Minimum rooms, servers, platforms or cars": heap or sweep line.
+- Passengers, bookings or loads added over ranges of small positions: difference array.
+- Before coding, write one example where an end equals a start and decide whether it is a clash. That single decision fixes most off-by-one bugs.
 
 ## Core idea
 
@@ -105,14 +168,6 @@ When coordinates are small and bounded (for example, 0..10^5), use a **differenc
 | Remove Covered Intervals | Sort by start asc, end desc; track max end | O(n log n) |
 | Minimum Interval to Include Each Query | Sort both; heap of (length, end) | O((n + q) log n) |
 | Data Stream as Disjoint Intervals | Sorted map of merged intervals | O(log n) per add |
-
-## Explained simply
-
-Imagine a day planner. Each meeting is a coloured bar on a timeline. To merge overlapping bars into one long bar, first put them in order of when they start. Then walk along: if the next bar starts before the current long bar ends, stretch the long bar (to whichever end is later); otherwise start a new long bar.
-
-To count how many rooms you need, imagine a pen going left to right across the timeline. Every time a meeting starts it picks up a room; every time one ends it puts one back. The most rooms ever held at once is the answer. Sorting just makes sure the pen sees events in time order.
-
-To remove the fewest meetings so none clash, think like a greedy host: always keep the meeting that ends soonest, since it frees the room soonest, and drop any meeting that clashes with the one you just kept.
 
 ## Example
 

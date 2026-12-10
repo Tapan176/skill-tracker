@@ -5,7 +5,7 @@ parent: rest-api-design
 order: 10
 level: intermediate
 tags: [api]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://graphql.org/learn/
   - https://spec.graphql.org/
@@ -20,6 +20,86 @@ sources:
 ## TL;DR
 
 **GraphQL** is a query language plus runtime: the server publishes one typed **schema**, and clients send a query naming exactly the fields they want, usually to a single `POST /graphql` endpoint. It shines for front ends that need flexible, nested data from many sources. **gRPC** is a remote procedure call framework: you define services and messages in a `.proto` file, generate client and server code, and calls travel as compact binary **Protocol Buffers** over HTTP/2. It shines for fast internal service-to-service traffic and streaming. REST remains the simplest default for public, cacheable APIs.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Most web APIs follow the REST style: many URLs, each returning a fixed bundle of JSON. That works well, but two annoyances keep coming up when a phone app builds a screen.
+
+- The app asks for a user and gets 40 fields back when it shows only the name. That waste is **over-fetching**.
+- The app needs a user, then their orders, then the product for each order. That is three or more separate requests, one after another. On a mobile network each round trip can cost 100 ms or more. Needing several trips for one screen is **under-fetching**.
+
+Inside a company, a different problem appears. Dozens of back-end services call each other thousands of times a second. Sending wordy JSON text that each side must parse is slow, and the only "contract" between teams is often a wiki page that drifts out of date.
+
+**GraphQL** was built for the first two problems. **gRPC** was built for the third. Neither replaces REST everywhere; they are tools for specific jobs.
+
+### The picture to keep in your head
+
+Imagine three ways to order food.
+
+- **REST** is fixed counters: the sandwich counter hands you the full sandwich plate, the drinks counter the full drinks tray. Simple, predictable, and plates can be prepared in advance (that is **caching**). But you walk to several counters and get things you did not want.
+- **GraphQL** is a waiter with a detailed menu. The menu is the **schema**: a typed list of everything you can ask for, such as "a User has a name, an email and a list of orders". You hand over one written order, the **query**, naming exactly the items you want. The waiter visits each kitchen station for you; each station is a **resolver**, a small server function that fetches the value of one field. You get back one tray arranged exactly like your order.
+- **gRPC** is the intercom between kitchen stations. Everyone uses a fixed code sheet, the `.proto` file, written in **Protocol Buffers** (protobuf). "3, 7, 2" means "grill, burger, two". Messages are short binary codes instead of sentences, so they are fast to send and read. Calling another station feels like calling a local function; this style is a **remote procedure call** (RPC). A customer walking in off the street cannot use the intercom without a translator.
+
+### Step by step: one screen, three ways
+
+The screen shows "Asha: 2 x Mug". The data: user 42 is Asha, she has order 1, quantity 2, for product 7, a Mug priced 12.5. Assume each network round trip costs 100 ms.
+
+**With REST:**
+
+1. `GET /users/42` returns Asha's full record, including email and many fields the screen ignores (over-fetching). 100 ms.
+2. `GET /users/42/orders` returns order 1 with `productId: 7`. Only now does the app know which product to ask for. 100 ms.
+3. `GET /products/7` returns the product, including the price the screen does not show. 100 ms.
+
+Three sequential trips, about 300 ms, plus unused data.
+
+**With GraphQL:**
+
+1. The app sends one request, usually `POST /graphql`, with this query:
+
+```graphql
+query UserOrders($id: ID!) {
+  user(id: $id) { name orders { quantity product { name } } }
+}
+```
+
+   `$id` is a **variable**, passed separately with the value `"42"`.
+2. The server first **validates** the query against the schema. Asking for a field that does not exist (say `age`) is rejected before any code runs.
+3. The engine calls resolvers: `Query.user` loads Asha, `User.orders` loads her orders, `Order.product` loads product 7.
+4. It returns JSON shaped exactly like the query: `{"data": {"user": {"name": "Asha", "orders": [{"quantity": 2, "product": {"name": "Mug"}}]}}}`. No email, no price.
+
+One trip, about 100 ms. The server still did three lookups, but they happened inside the data centre, not over the phone's slow link.
+
+**With gRPC (between two back-end services):**
+
+1. Both teams share `orders.proto`, which defines `message Order { int64 id = 1; string product = 2; int32 quantity = 3; }` and a **service** with a method `GetOrder`.
+2. A tool generates code from that file: a client **stub** with a `GetOrder()` method, and a server base class to fill in.
+3. The calling service writes `stub.GetOrder(GetOrderRequest(id=1), timeout=2)`. No URL, no JSON.
+4. On the wire, the order travels as compact binary over HTTP/2, labelled by **field numbers** (1, 2, 3), not names. That is why it is small, and why you must never change or reuse a field number once it is live: old code would read the bytes as the wrong field.
+5. The reply arrives as a typed `Order` object: `product` is "Mug", `quantity` is 2. If order 99 does not exist, the server returns the gRPC status `NOT_FOUND` rather than an HTTP 404.
+
+### What GraphQL costs you
+
+- **The N+1 problem.** If a query lists 50 orders and each order's product resolver runs its own database query, that is 1 query for the orders plus 50 for products. A tool called **DataLoader** collects all the product IDs requested at the same moment and fetches them in one query.
+- **Expensive queries.** Clients choose what to ask for, so someone can ask for friends of friends of friends, ten levels deep. Servers need depth limits, cost limits and timeouts.
+- **Caching is harder.** Most requests are `POST` to one URL, which ordinary web caches and CDNs do not store.
+- **Errors look different.** A response can be HTTP 200 with an `errors` list inside, so clients must check for it.
+
+### What gRPC costs you
+
+- **Browsers cannot call it directly.** They need **gRPC-Web** or the **Connect** protocol through a proxy, or a REST gateway in front.
+- **Every call needs a deadline.** gRPC carries a timeout with each call; without one, a stuck service can tie up callers forever.
+- **The `.proto` file must be shared and versioned** across teams, since both sides compile against it.
+
+In exchange you get streaming built in: besides one-request-one-response (**unary**), a server can stream many replies (order status: paid, packed, shipped), a client can stream many requests, or both can stream at once.
+
+### How you will use this
+
+- A public API for partners, simple create-read-update-delete, or responses that benefit from CDN caching: stay with REST.
+- A mobile or web front end that needs varied, nested data from many back ends: GraphQL, with DataLoader and query limits from day one.
+- High-volume calls between internal services, teams in several languages, or live streams of events: gRPC, with deadlines on every call.
+- Many companies use all three: gRPC inside, a GraphQL or REST layer for their own apps, and REST for the public.
 
 ## Core idea
 
@@ -122,14 +202,6 @@ Browsers cannot speak native gRPC directly because they do not expose HTTP/2 tra
 | Best at | Public APIs, simple CRUD, cache-heavy | Product front ends with varied data needs | Internal microservices, low latency, polyglot teams |
 
 A common architecture uses all three: gRPC between internal services, a GraphQL or REST layer (sometimes called a **BFF**, Backend For Frontend) for apps, and REST for public partners.
-
-## Explained simply
-
-Imagine three ways to order food.
-
-- **REST** is a set menu at fixed counters: the sandwich counter gives you the full sandwich plate, the drinks counter the full drinks tray. Simple and predictable, and the plates can be prepared in advance (cached), but you may walk to several counters and get things you did not want.
-- **GraphQL** is a waiter with a detailed menu (the schema). You write one order: "sandwich, no salad; small drink; just the dessert's name". The waiter visits the kitchens for you (resolvers) and brings back one tray arranged exactly like your order. The kitchen must watch out for people ordering "everything, nested ten levels deep".
-- **gRPC** is the kitchen's internal intercom between stations. Everyone uses a fixed code sheet (the `.proto` file): "3, 7, 2" means "grill, burger, two". It is very fast and precise, but a customer walking in off the street cannot use the intercom; they need a translator (gRPC-Web or a gateway).
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: risk-management
 order: 80
 level: advanced
 tags: [trading, risk-management, hedging, futures, options, currency]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.cmegroup.com/education/courses/introduction-to-equity-index-products/hedging-and-risk-management-for-equity-index-futures.html
   - https://www.cmegroup.com/education/whitepapers/hedging-with-e-mini-sp-500-future.html
@@ -17,6 +17,69 @@ sources:
 ## TL;DR
 
 A **hedge** is a position you take to *reduce* a risk you already have, not to make a new bet. The main tools: shorting **index futures** in proportion to your portfolio's beta (cheap, but removes upside too), buying **protective puts** (keeps upside, costs a premium), **collars** (put paid for by selling a call, caps upside), **pairs hedges** (long one stock, short a related one) and **currency hedges** for foreign holdings. Every hedge has a cost (premium, carry, lost upside, fees, taxes) and every real hedge is imperfect because the hedge instrument never moves exactly like what you own (**basis risk**). Hedge a specific, named risk for a specific period; a permanently hedged book earns roughly cash returns minus costs.
+
+## Explained simply
+
+### The problem, before any jargon
+
+You own ₹30 lakh of Indian shares. You like these companies and plan to hold them for years. But the next two weeks look dangerous: company results are due, and the whole market could drop. You do not want to sell, because selling costs fees and tax, and you might miss the rebound. You also do not want to watch ₹3 lakh vanish if the market falls 10%.
+
+A **hedge** solves this. It is a second position chosen so that when your main holding loses, the hedge gains, and the two roughly cancel. The key word is *reduce*: a hedge shrinks a risk you **already have**. It is not a new bet. The same trade can be either: selling index futures is a hedge if you own a stock portfolio, and a pure bet on a fall if you own nothing. The test is simple: take away your original holding, and is the "hedge" now a naked bet?
+
+Hedging is never free. You pay in cash, in lost upside, or both, and the protection is never perfect.
+
+### The picture to keep in your head
+
+A hedge is insurance, and each hedging tool is a different kind of policy.
+
+- A **protective put** is **fire insurance on your house**. A **put option** gives you the right to sell at a fixed price (the **strike**) before a date. You pay a fee up front (the **premium**). If prices crash, the put pays out below the strike. If nothing happens, the premium is gone, just like a year of insurance with no fire. You keep all the gains if prices rise.
+- A **beta hedge with futures** is **agreeing today to sell your house at a fixed price in three months**. A **futures contract** locks in a price for a later date. If you **short** (sell) index futures, you gain when the index falls. But if prices boom, you still sell at the fixed price: the upside is gone for the hedged part. There is no premium; you post a deposit (**margin**).
+- A **collar** is a **cheaper policy where the insurer pays your premium in exchange for any profit above a certain price**. You buy a put and also sell a **call** (someone else's right to buy from you at a higher strike). The money from the call pays for the put, but your gains stop at the call strike.
+- **Basis risk** is **insuring your house with a policy priced on the average house in your city**. If only your street floods, the city average barely moves and the policy pays little. In markets, it means the hedge instrument never moves exactly like what you own.
+
+One more term: **beta** (β) measures how strongly your portfolio moves with the index. A beta of 1.2 means "when the index moves 1%, my portfolio tends to move 1.2%". That tells you how big the hedge must be.
+
+### Step by step: hedging ₹30 lakh with Nifty futures
+
+All numbers are hypothetical. Your portfolio is worth ₹30,00,000 with estimated beta 1.2. Nifty futures trade at 25,000, and one contract (a **lot**) covers 65 units of the index.
+
+1. **Size of one contract.** 25,000 × 65 = **₹16,25,000** of index exposure per lot.
+2. **Your real market exposure.** Because of beta, ₹30 lakh behaves like 30,00,000 × 1.2 = **₹36,00,000** of index.
+3. **Lots needed.** 36,00,000 ÷ 16,25,000 = **2.22**. You can only trade whole lots, so you sell **2**. That covers about 90% of the exposure. This rounding is your first taste of imperfection.
+4. **The market falls 8%.** If beta holds, your shares fall 1.2 × 8% = 9.6%: −0.096 × 30,00,000 = **−₹2,88,000**. The 2 short lots gain 2 × 16,25,000 × 8% = **+₹2,60,000**. Net: **−₹28,000** instead of −₹2,88,000.
+5. **Or the market rises 5%.** Shares gain **+₹1,80,000**, futures lose **−₹1,62,500**. Net: **+₹17,500**. You gave away most of the rally. That is the price of this kind of hedge.
+
+| Nifty move | Stocks | Short futures (2 lots) | Net |
+| --- | --- | --- | --- |
+| −8% | −₹2,88,000 | +₹2,60,000 | −₹28,000 |
+| −3% | −₹1,08,000 | +₹97,500 | −₹10,500 |
+| 0% | 0 | 0 | 0 |
+| +5% | +₹1,80,000 | −₹1,62,500 | +₹17,500 |
+
+**The put alternative.** Instead, buy 2 lots of a Nifty 24,000 put at a premium of ₹250. Cost: 250 × 65 × 2 = **₹32,500**, about 1.1% of the portfolio, for one expiry. If the index falls well below 24,000, the puts gain about ₹130 per index point and offset most further losses. If the market rises, you keep the gain minus ₹32,500. Repeat this every month and the premiums add up to a large yearly drag.
+
+### Why every real hedge leaks
+
+- **Beta is an estimate.** Your "1.2" might behave like 0.9 or 1.5 this month, so the hedge over- or under-protects.
+- **Stock-specific news is not covered.** If one of your companies drops 20% on bad results while the index is flat, an index hedge pays nothing.
+- **Lot sizes force rounding**, as in step 3.
+- **Futures settle daily.** Gains and losses on futures are paid in cash every day (**mark to market**). In a rally you pay cash daily while your share gains stay on paper. Keep spare cash.
+- **Options lose value as time passes** if the fall does not come, and they are most expensive right after a crash, when everyone wants insurance.
+
+### Other hedges in one sentence each
+
+- **Pairs hedge**: buy the stock you like and short a related one or its sector, so you only carry the risk of it doing better or worse than its peers.
+- **Cross hedge**: hedge with something related but different, like a mid-cap portfolio hedged with Nifty 50 futures; cheaper to arrange, more basis risk.
+- **Currency hedge**: an India-based investor holding US shares loses when the rupee strengthens, and can sell USD/INR futures to offset it (subject to RBI rules).
+- **Just sell some**: often the simplest and cleanest hedge of all.
+
+### How you will use this
+
+- Before any hedge, name the exact risk (market fall, one stock, currency) and the time window (results season, an election, a lock-in period).
+- Size index hedges with portfolio value × beta ÷ (futures price × lot size), and recompute when the portfolio changes.
+- Pick the tool by what you will give up: futures give up upside, puts cost premium, collars cap gains.
+- Check costs, including in India STT on futures and sold options (raised on 1 April 2026), brokerage and rollover.
+- If you are hedging permanently, ask whether you should simply hold less.
 
 ## Core idea
 
@@ -84,15 +147,6 @@ There is no free hedge. Costs come in four forms:
 2. **Carry**: a fully beta-hedged equity portfolio earns roughly the risk-free rate plus (or minus) your stock-picking skill, minus costs. You give up the equity risk premium for the hedged period.
 3. **Lost upside**: futures and collars give away gains.
 4. **Basis and tracking error**: the hedge may under- or over-perform the risk it covers.
-
-## Explained simply
-
-A hedge is insurance, and different hedges are different insurance policies.
-
-- A **protective put** is like buying fire insurance on your house: you pay a premium every year; if nothing burns, the premium is gone; if it burns, you are covered above the deductible (the gap between today's price and the strike).
-- A **beta hedge with futures** is like agreeing today to sell your house at a fixed price in three months. If prices crash you are protected, but if prices boom you still sell at the fixed price.
-- A **collar** is a cheaper policy where the insurer pays your premium in exchange for taking any profit above a certain price.
-- **Basis risk** is like insuring your house with a policy priced on the *average* house in your city. If your street floods and the city average doesn't move, the policy pays nothing.
 
 ## Example
 

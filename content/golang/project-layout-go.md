@@ -5,7 +5,7 @@ parent: null
 order: 80
 level: intermediate
 tags: [golang]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://go.dev/doc/modules/layout
   - https://go.dev/ref/mod
@@ -20,6 +20,70 @@ sources:
 ## TL;DR
 
 A **package** is a directory of `.go` files compiled together; a **module** is a tree of packages with a `go.mod` file at its root that names the module and pins its dependencies. Capitalised names are exported, everything else is private to the package, and anything under an `internal/` directory can only be imported by code near it. Executables live in `cmd/<name>/`. Dependencies are added with `go get`, cleaned with `go mod tidy`, and verified by `go.sum`. Major versions 2 and up change the import path (`/v2`). Start flat and add structure only when you need it.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A program that fits in one file needs no organisation. Real programs do not stay that small. You split code into pieces, you reuse code written by other people, you build more than one program from the same code (a web server and a background worker), and you want some pieces to be private so you can change them without breaking anyone. Every language needs answers to four questions: how do I group code, how does one piece find another, how do I say what is private, and how do I pin exactly which version of someone else's code I use?
+
+Go answers all four with a small set of rules that the compiler and the `go` command enforce. Most "cannot find package", "not allowed" and "import cycle" errors come from not knowing these rules, so it pays to learn them before your project grows.
+
+### The picture to keep in your head
+
+Think of a module as a **published book**.
+
+- The book's chapters are **packages**. A package is one directory of `.go` files compiled together. Each file starts with `package name`, and by convention the name matches the directory (files in `internal/store/` say `package store`).
+- The pages of a chapter are the `.go` files inside the directory.
+- The book has a title and catalogue number on the cover. That is the **module path**, written on the first line of a file called **`go.mod`** at the root of the project (for example `module example.com/shop`). It is usually the repository URL. The whole tree under that root is the **module**: a set of packages versioned and released together.
+- To cite a chapter, you use the catalogue number plus the chapter's folder. That is the **import path**: `example.com/shop/internal/price`.
+- Words written in capitals are in the book's index: anyone may look them up. In Go, a name starting with an uppercase letter (`price.WithVAT`) is **exported**, visible to other packages. A lowercase name (`price.round`) is **unexported**, usable only inside its own package. There are no `public` or `private` keywords.
+- The bibliography lists other books you quote and the exact edition of each. These are the **`require`** lines in `go.mod`, each a **dependency** with a version. A fingerprint of each edition goes in **`go.sum`**, so a swapped copy is detected.
+- The author's private notebook is bound into the back of the book. Chapters of this book may refer to it, but other authors may not quote it. That is a directory named **`internal/`**: the compiler only lets code rooted at the parent of `internal` import it.
+- When a book changes so much that old citations stop making sense, it is published as "Volume 2" with a new catalogue number. In Go, major version 2 and up adds `/v2` (or `/v3`...) to the module path, so old and new users keep working. This is **semantic import versioning**.
+
+Where the analogy breaks: chapters in a book can refer back and forth freely. Go packages cannot: if `a` imports `b`, then `b` may not import `a`, directly or through others. That is an **import cycle** and it is a compile error.
+
+### Step by step: growing a small shop project
+
+1. **One file.** `go mod init example.com/shop` writes `go.mod`. Add `main.go` with `package main` and `func main()`. `go run .` works. This is the right layout for a tiny tool; do not add folders yet.
+2. **Pull out a package.** Money logic is getting long, so move it to `internal/price/price.go` with `package price`. It defines `type Cents int64`, an exported `WithVAT` and an unexported helper `round`.
+3. **Import it.** In `main.go`, write `import "example.com/shop/internal/price"`. The `go` command reads the module path from `go.mod`, sees the import starts with it, and looks in the folder `internal/price`. Now `price.WithVAT(1999, 20)` is allowed. `price.round(...)` is not: lowercase, so unexported.
+4. **Check the arithmetic.** 1999 cents at 20 percent VAT: 1999 × 20 = 39,980; dividing by 100 with rounding gives 400 (399.8 rounds up); 1999 + 400 = 2399, printed as `23.99`.
+5. **Add a second program.** A background worker needs its own `main`. Move the first one to `cmd/shop/main.go` and add `cmd/worker/main.go`. Each directory under **`cmd/`** is one executable; build one with `go build ./cmd/shop`. Both can import `internal/price`.
+6. **Someone else tries to import it.** A different module, `example.com/other`, adds `import "example.com/shop/internal/price"`. The build fails with "use of internal package ... not allowed". You can now rename or rewrite `price` without breaking strangers.
+7. **Borrow code.** `go get github.com/google/uuid@v1.6.0` adds a `require` line to `go.mod` and hashes to `go.sum`. Later, `go mod tidy` adds anything your imports need and removes anything they no longer use.
+
+| After step | Layout | Who may import `price` |
+| --- | --- | --- |
+| 1 | `go.mod`, `main.go` | (no package yet) |
+| 2-4 | + `internal/price/` | code under `example.com/shop` |
+| 5 | `cmd/shop/`, `cmd/worker/`, `internal/price/` | both programs |
+| 6 | unchanged | not `example.com/other` |
+| 7 | + `go.sum` | unchanged |
+
+### How Go picks a dependency version
+
+Versions follow **semantic versioning**: `vMAJOR.MINOR.PATCH`, where a MAJOR bump means breaking changes. Suppose your code needs library X at v1.2.0 or newer, and another dependency needs X at v1.4.0 or newer, while v1.7.0 is the latest release. Go uses **Minimal Version Selection**: it picks the highest of the *minimums* anyone asked for, v1.4.0, not the newest. Because the answer only depends on what is written in `go.mod` files, the same build happens on every machine without a separate lock file.
+
+Downloads go through a **module proxy** (`proxy.golang.org` by default) and are checked against a public **checksum database**. For private company repositories you set `GOPRIVATE` so they are fetched directly instead.
+
+### Naming and organising packages
+
+- Short, lowercase, one-word names that say what the package provides: `store`, `auth`, `order`.
+- Avoid `util`, `common` and `helpers`; they become junk drawers.
+- Callers write `store.New()`, so `store.NewStore()` repeats itself ("stutters").
+- Organise by what code does in your domain (`order`, `billing`), not by technical layer (`models`, `controllers`), which tends to create import cycles.
+- `pkg/` and the popular "golang-standards/project-layout" repository are not official Go conventions. Treat them as one opinion.
+
+### When you will meet this
+
+- A new repository: start with `go.mod` and `main.go`, then grow one step at a time as above.
+- "cannot find package": the import path does not equal module path plus folder.
+- "use of internal package not allowed": you are importing another module's private code.
+- "import cycle not allowed": move shared types into a third package, or define a small interface where it is used.
+- Upgrading a library to v2: change the import path to `.../v2`, not just the version number.
+- Pull requests that touch dependencies: `go.mod` and `go.sum` should change together, after `go mod tidy`.
 
 ## Core idea
 
@@ -134,16 +198,6 @@ flowchart TD
 4. **Library + server**: public packages at the root (or a clear subdirectory), everything else in `internal/`.
 
 Organise packages by **what they do in your domain** (`order`, `billing`) rather than by technical layer (`models`, `controllers`), which tends to cause import cycles and huge packages.
-
-## Explained simply
-
-Think of a module as a **book**, packages as its **chapters**, and files as the **pages** of each chapter. The book has a title and an ISBN on the cover (the module path in `go.mod`) and a bibliography listing the exact editions of other books it quotes (the `require` lines), with a fingerprint of each edition so nobody can swap in a fake copy (`go.sum`).
-
-Inside a chapter, words in capitals are in the index for anyone to look up (exported); lowercase notes in the margin are just for that chapter (unexported).
-
-The `internal/` folder is the author's private notebook bound into the book: other chapters of *this* book can refer to it, but other authors are not allowed to quote it.
-
-When a book changes so much that old quotes no longer make sense, it gets a new title, "Volume 2" (`/v2`), so existing readers keep the edition they rely on.
 
 ## Example
 

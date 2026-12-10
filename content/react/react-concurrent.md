@@ -5,7 +5,7 @@ parent: null
 order: 80
 level: advanced
 tags: [react, suspense, concurrent, transitions, error-boundary]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://react.dev/reference/react/Suspense
   - https://react.dev/reference/react/useTransition
@@ -18,6 +18,75 @@ sources:
 ## TL;DR
 
 **Concurrent rendering** means React can start rendering an update, pause it, handle something more urgent (like typing), and resume or throw the work away. You opt in by labelling updates as non-urgent with `startTransition` / `useTransition` or `useDeferredValue`. **Suspense** lets a component declare "I am not ready yet" so React shows a fallback instead, and it also drives code splitting, data loading, and **streaming** server rendering. **Error boundaries** catch rendering errors so one broken component does not blank the page. These ideas are enabled by `createRoot` (React 18+) and are the foundation of React 19 features.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A browser tab runs your JavaScript on one thread, and that same thread also handles typing, clicks and drawing the screen. When React **renders** (calls your components to work out what the screen should look like), the thread is busy. Before React 18, once a render started it ran to the end. If the render was heavy, say a list of 5,000 rows being filtered on every keystroke, each key press had to wait for the previous list render to finish, and typing felt sticky.
+
+Two more everyday problems sit next to this one. Parts of a page are often not ready yet: a chunk of code is still downloading, or data is still on its way. You want a placeholder for just that part, not a blank page. And sometimes a component crashes while rendering. You want that one part to show an error message, not the whole app to disappear.
+
+React's answer is a set of tools that work together: **concurrent rendering** (renders that can be paused and thrown away), **transitions** (a label for "this update can wait"), **Suspense** (placeholders for parts that are not ready) and **error boundaries** (walls that contain crashes).
+
+### The picture to keep in your head
+
+Picture a restaurant kitchen with one chef, because JavaScript has one thread.
+
+- A slow stew is a big re-render. A customer shouting "add salt!" is a keystroke. The old kitchen finished the stew before even hearing the customer.
+- The **concurrent** kitchen stirs the stew in short bursts and listens between bursts. Salt requests (**urgent updates**: typing, clicking, pressing) are handled first. The stew (**transition**, a low-priority update such as filtering a big list or switching tabs) resumes afterwards. If the customer changes the recipe halfway, the half-made stew is thrown out and the new one started. React calls the priority of each update its **lane**.
+- The chef never cooks two things at the same instant. Concurrency here means smart scheduling of one worker, not multiple threads.
+- A waiter tells a table "the soup needs 5 minutes, here is bread". The soup is a component that **suspends** (says "I cannot render yet, I am waiting for code or data"). The bread is the **fallback**. The area served by that waiter is a **Suspense boundary**, a `<Suspense fallback={...}>` wrapper. The rest of the restaurant keeps being served.
+- Bringing dishes to the table as they are ready, rather than all at once, is **streaming**: the server sends the page's HTML in pieces as each part is ready.
+- A fire door around the dessert station is an **error boundary**: if that station burns (a component throws while rendering), the door holds, and a sign says "Dessert unavailable, try again" instead of the whole restaurant closing.
+
+### Step by step: typing "12" into a filter over 5,000 items
+
+The component keeps `query` (what is in the input) and `deferred = useDeferredValue(query)`, a copy that is allowed to lag. The input uses `query`; the slow list, wrapped in `memo` (skip re-rendering if props are unchanged), uses `deferred`. The list shows rows `Item 0` to `Item 4999` that contain the query.
+
+1. **Start.** `query = ""`, `deferred = ""`, all 5,000 rows on screen.
+2. **You press "1".** React does an urgent render with `query = "1"` but keeps `deferred = ""`. The list's prop did not change, so `memo` skips it. The input shows "1" right away. The list is dimmed because `query !== deferred`.
+3. **Background render starts** with `deferred = "1"`. The list begins building its 2,084 matching rows, in small slices, checking for urgent work between slices.
+4. **You press "2" before it finishes.** That keystroke is urgent, so React pauses the background work and renders the input with `query = "12"`. The half-built "1" list is now stale and is discarded. It never reaches the screen.
+5. **New background render** with `deferred = "12"`: 199 matching rows. Nothing interrupts it this time.
+6. **Commit.** React applies the finished result to the page (**commits** it). `query` and `deferred` both equal "12", so the dimming goes away.
+
+| Moment | `query` | `deferred` | Input shows | List shows |
+| --- | --- | --- | --- | --- |
+| 1 | "" | "" | "" | 5,000 rows |
+| 2 | "1" | "" | "1" | 5,000 rows, dimmed |
+| 4 | "12" | "" | "12" | 5,000 rows, dimmed |
+| 6 | "12" | "12" | "12" | 199 rows |
+
+The total work did not shrink; the order changed. Typing always went first.
+
+### Transitions and Suspense together
+
+`useTransition` gives you `[isPending, startTransition]`. Updates you make inside `startTransition(() => setTab("stats"))` become low priority. The important rule: **a transition never replaces content that is already visible with a fallback.** If the Stats tab suspends while loading, React keeps showing the old Posts tab (you can dim it using `isPending`) and swaps only when Stats is ready. Without the transition, the click would immediately blank Posts and show the skeleton.
+
+Choose between the two hooks by who owns the state: if you call the setter yourself, use `useTransition`; if you only receive a value (a prop, a library's state), use `useDeferredValue`. Never wrap a text input's own setter in a transition; the input then lags or drops characters.
+
+### What can suspend, and what cannot
+
+- `React.lazy` components suspend while their code downloads.
+- `use(promise)` (React 19) suspends until the promise settles. The promise must be created outside the component that reads it, or a new one is created every render and it waits forever.
+- Suspense-aware data libraries and frameworks (TanStack Query's suspense hooks, Next.js App Router) suspend for you.
+- A plain `fetch` inside `useEffect` does **not** suspend. Suspense never sees it.
+
+On the server, Suspense boundaries let React stream HTML: the page outline arrives first with fallbacks, and each slow region arrives later. In the browser, **hydration** (attaching event handlers to server-made HTML) also happens boundary by boundary, and a region the user clicks gets hydrated first.
+
+### What error boundaries catch
+
+Errors thrown while rendering descendants, including a rejected promise read through `use`. Not errors in event handlers, timers or other async code (use `try/catch` there). Put the error boundary outside and the Suspense boundary inside, so both "loading" and "failed" have a place to show.
+
+### How to spot where you need this
+
+- Typing or clicking lags while a big list or chart re-renders: `useDeferredValue` plus `memo`, or a transition.
+- Switching tabs or pages flashes a spinner over content that was fine: wrap the switch in `startTransition`.
+- One slow widget delays the whole page: give it its own Suspense boundary.
+- A single bad component blanks the whole app: add error boundaries around routes and independent widgets.
+- A component suspends forever: check whether the promise is recreated on every render.
+- All of this needs `createRoot` (React 18 and later); the old `ReactDOM.render` was removed in React 19.
 
 ## Core idea
 
@@ -159,10 +228,6 @@ React 19 reports errors through root options: `onCaughtError` (caught by a bound
 | `Activity` | Hide with state preserved | Pre-render and keep state | Tabs, back-navigation, prefetch screens |
 | Error boundary | Contain render errors | Fallback and retry UI | Around routes and independent widgets |
 | `flushSync` | Opt out: force synchronous update | Immediate DOM update | Rare: scroll position math right after state change |
-
-## Explained simply
-
-Picture a chef cooking a slow stew (a big list render) while a customer shouts "add salt!" (a keystroke). The old kitchen finished the stew before even hearing the customer. The concurrent kitchen stirs the stew in short bursts, listens between bursts, handles the salt first, then goes back to the stew, and if the customer changes the recipe halfway, throws away the half-made stew and starts the new one. `useTransition` is the label "this stew can wait". **Suspense** is the waiter saying "the soup will be 5 minutes, here is bread" (the fallback) while the rest of the table gets served. **Streaming** is bringing dishes out as they are ready instead of holding everything until the last one is done. An **error boundary** is a fire door: if the dessert station burns, the door stops the fire from closing the whole restaurant and puts up a sign: "Dessert unavailable, try again".
 
 ## Example
 

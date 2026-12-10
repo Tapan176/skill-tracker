@@ -5,7 +5,7 @@ parent: functions-and-scope
 order: 10
 level: intermediate
 tags: [python]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://docs.python.org/3/glossary.html#term-decorator
   - https://docs.python.org/3/reference/compound_stmts.html#function-definitions
@@ -17,6 +17,105 @@ sources:
 ## TL;DR
 
 A **decorator** is a callable that takes a function and returns a replacement function, usually a **wrapper** that runs extra code before and after calling the original. `@timer` above `def f` is just shorthand for `f = timer(f)`. Always apply `functools.wraps` inside your wrapper so the result keeps the original's name and docstring. A decorator that takes its own arguments (`@retry(times=3)`) is a function that *returns* a decorator, so it has three layers.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Say you have twenty functions in a program and you want each of them to print a line when it is called, or measure how long it takes, or refuse to run unless the user is an admin. The obvious way is to paste the same three lines at the top and bottom of all twenty functions. That works until you need to change those lines: now you edit twenty places, and you will miss one. Worse, the real job of each function is buried under copy-pasted bookkeeping.
+
+What you want is to write the extra behaviour **once** and then say "apply that to this function" with a single line. That is what a **decorator** gives you. It is not special magic: it is a normal Python function that takes your function in and hands back a new one that does the extra work and still calls yours.
+
+### The picture to keep in your head
+
+Think of gift wrapping at a shop counter.
+
+- The **present** is your original function. Nothing inside it changes.
+- The **wrapping** is a new function, called the **wrapper**. When someone "opens" the gift (calls the function), they meet the wrapping first. The wrapping can do something before (read a card: log the arguments), open the box (call the original), and do something after (note the result, stop a stopwatch). It can also refuse to open the box at all (a permission check).
+- The **shop assistant** is the **decorator**: the function that takes the present and returns it wrapped. The assistant does this **once**, when you put the present on the counter. In Python terms that moment is **definition time**, when the `def` line runs (usually when the file is imported). From then on everyone receives the wrapped version.
+- The **label** on the present (its name and description) would be hidden by the wrapping paper. `functools.wraps` is the assistant copying that label onto the outside, so the wrapped gift still says "add" and keeps its docstring instead of saying "wrapper".
+
+The `@` line is how you hand the present to the assistant. Writing `@shout` above `def add` means exactly: define `add`, then run `add = shout(add)`. The name `add` now points to the wrapped version.
+
+Three Python facts make this possible. Functions are ordinary objects, so you can pass one into another function and return one. An inner function remembers the variables of the function that created it (a **closure**), so the wrapper remembers which original it should call. And `*args, **kwargs` lets the wrapper accept any arguments and pass them through unchanged, so one wrapper fits any function.
+
+### Step by step: tracing one decorator
+
+```python
+import functools
+
+def shout(func):
+    print("decorating", func.__name__)
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):
+        print("before", args)
+        result = func(*args, **kwargs)
+        print("after", result)
+        return result
+    return wrapper
+
+@shout
+def add(a, b):
+    return a + b
+
+print("defined")
+print(add(2, 3))
+print(add.__name__)
+```
+
+Follow it line by line:
+
+1. Python defines `shout`. Nothing prints; a `def` only creates the function.
+2. Python reaches `@shout def add`. It first creates the plain `add`, then calls `shout(add)`. Inside, `func` is the original `add`, so it prints `decorating add`.
+3. Still inside `shout`, it builds `wrapper` (which remembers `func` through the closure), copies `add`'s name onto it with `functools.wraps`, and returns it. The name `add` now refers to `wrapper`.
+4. `print("defined")` prints `defined`. Notice the decorator already ran before this line: it runs at definition time, not at call time.
+5. `add(2, 3)` actually calls `wrapper(2, 3)`. Inside, `args` is `(2, 3)` and `kwargs` is empty. It prints `before (2, 3)`.
+6. The wrapper calls the original `func(2, 3)`, which returns `5`. It prints `after 5`.
+7. The wrapper **returns** `5`, so `print(add(2, 3))` prints `5`.
+8. `add.__name__` prints `add`, thanks to `functools.wraps`. Without it you would see `wrapper`.
+
+| Moment | What runs | Output |
+| --- | --- | --- |
+| Definition of `add` | `shout(add)` once | `decorating add` |
+| Normal code | `print("defined")` | `defined` |
+| Call `add(2, 3)` | wrapper, then original, then wrapper | `before (2, 3)`, `after 5`, `5` |
+| Inspect name | `add.__name__` | `add` |
+
+If step 7 forgot `return result`, every call to `add` would quietly return `None`. That is the most common decorator bug.
+
+### Why some decorators have an extra layer
+
+Sometimes the decorator needs settings, as in `@retry(times=3)`. Read it literally: Python first **calls** `retry(times=3)`, and whatever that returns is used as the decorator. So `retry` is a **decorator factory**: a function that builds and returns a decorator. That gives three nested functions, each with one job:
+
+- the factory receives the settings (`times=3`) when the `@` line runs;
+- the decorator it returns receives your function, immediately after;
+- the wrapper receives the call's arguments, on every call.
+
+In shop terms: you first ask for "a wrapping service set up with red paper", and that service then wraps the gift. Writing `@retry` without the parentheses skips the first step and passes your function in as `times`, which breaks in confusing ways.
+
+### Stacking more than one
+
+You can put several `@` lines on one function:
+
+```python
+@a
+@b
+def f(): ...
+```
+
+This means `f = a(b(f))`. The one **closest to `def` wraps first**, and the outermost wrapping is met first when someone calls `f`. Order changes behaviour: if a permission check sits outside a cache, forbidden users are refused before the cache is touched; swap them and you might cache or return results that should have been blocked.
+
+### Decorators you will meet without writing them
+
+Many decorators in the standard library and frameworks follow the same shape. `@functools.lru_cache` remembers results for arguments it has already seen (**memoisation**). `@property` turns a method into something you read like an attribute. `@dataclasses.dataclass` decorates a class and writes `__init__` and `__repr__` for you. In web frameworks, `@app.get("/users")` records your function as the handler for a URL, then hands it back unchanged. That last kind is a **registration decorator**: it does not wrap at all, it just takes note of the function.
+
+### How to spot it
+
+- An `@name` or `@name(...)` line directly above a `def` or `class`: rewrite it in your head as `f = name(f)` or `f = name(...)(f)`.
+- A function whose body defines an inner `wrapper(*args, **kwargs)` and ends with `return wrapper`: that is a hand-written decorator.
+- A function's `__name__` shows up as `wrapper` in a traceback or `help()`: someone forgot `functools.wraps`.
+- A decorated function suddenly returns `None`: check that the wrapper returns the original's result.
+- Something prints or runs when a module is merely imported: look for work done in the decorator body instead of inside the wrapper.
 
 ## Core idea
 
@@ -126,16 +225,6 @@ Any **callable** can be a decorator. A class with `__call__` works (the instance
 | `@dataclasses.dataclass` | Generates `__init__`, `__repr__`, `__eq__` for a class |
 
 In frameworks you see the same pattern: `@app.get("/users")` in FastAPI or Flask registers a route, `@pytest.fixture` registers a fixture. Registration decorators often return the function **unchanged** after recording it somewhere.
-
-## Explained simply
-
-Think of a decorator as gift wrapping. The present (your function) stays the same inside. The wrapping can add a card that is read before the box is opened (log the call), a timer that starts when someone begins unwrapping and stops when they finish (measure duration), or a security check that refuses to let certain people open it at all (authorisation).
-
-`@wrap` is the shop assistant who wraps the gift as soon as you put it on the counter (definition time). From then on, everyone receives the wrapped version.
-
-A decorator with arguments, like `@wrap(colour="red")`, is first asking the shop "give me a wrapping service set up for red paper", and then that service wraps the gift. Two steps, hence the extra layer.
-
-`functools.wraps` copies the label from the present onto the outside of the wrapping, so people can still read whose gift it is.
 
 ## Example
 

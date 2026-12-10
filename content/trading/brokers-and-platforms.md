@@ -5,7 +5,7 @@ parent: null
 order: 30
 level: beginner
 tags: [trading, execution, brokers, platforms]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://investor.sebi.gov.in/Investor-charter.html
   - https://www.nsdl.com/investor/investor-charter
@@ -18,6 +18,77 @@ sources:
 ## TL;DR
 
 A **broker** is the regulated firm that sends your orders to the exchange and holds your money and securities. Choose one first for **safety** (regulated, segregated client assets, good track record), then for **costs** and **tools**. In India you need a **trading account** with a SEBI-registered broker and a **demat account** with a depository participant (NSDL or CDSL). In the US you open a **cash** or **margin** brokerage account with a SEC-registered, FINRA-member broker-dealer. Charting platforms such as TradingView, data feeds and APIs are separate layers on top. Paper-trade before you risk real money.
+
+## Explained simply
+
+### The problem, before any jargon
+
+You want to buy some shares. You cannot just walk into a stock exchange and buy them yourself: only licensed member firms may place orders there. So you need a middleman. That middleman will also hold your money and your shares, charge you fees on every trade, and give you the app you watch prices on.
+
+This raises practical questions a beginner rarely asks until it is too late. Is this middleman actually licensed, or a slick offshore app? If the firm goes bust, are my shares still mine? What does a trade really cost once taxes and hidden fees are added? Is the chart I am looking at live or 15 minutes old? This topic answers those questions, in the order that matters: safety first, then costs, then tools.
+
+### The picture to keep in your head
+
+Think of the exchange as a wholesale market that only licensed agents may enter.
+
+- The **broker** is your licensed agent. It takes your orders, checks you have the money, and trades on your behalf. It must be registered with the country's market **regulator**: **SEBI** in India, the **SEC** and **FINRA** in the United States. Registration is what gives you rights and a complaints process.
+- The **exchange** (NSE, BSE, NYSE, Nasdaq) is the market hall where buyers and sellers are matched.
+- After a deal, a **clearing corporation** stands between buyer and seller and guarantees that cash and shares actually change hands. That handover is **settlement**. In both India and the US, shares settle **T+1**: one business day after the trade date.
+- Your shares are not kept in the agent's shop. They sit in **your own locker** in a central vault, the **depository** (NSDL or CDSL in India, DTC in the US). In India this locker is your **demat account**, and the money side lives in a separate **trading account**. In the US one **brokerage account** covers both, either a **cash account** (you buy only with money you have) or a **margin account** (the broker lends you money).
+- Your **charting platform** (the broker's app, or a tool like TradingView) is a pair of binoculars: it helps you see the market. A **data feed** is the live price ticker behind those binoculars. Free tickers are often **delayed**, commonly by 15 minutes.
+- **Paper trading** is a flight simulator: fake money, real controls.
+
+Why the locker matters: because your shares sit in the depository under your name, a broker failing does not automatically mean your shares are gone. In the US, the **SIPC** scheme also protects up to $500,000 per customer (of which up to $250,000 in cash) if a member broker fails. It never covers losses from prices falling.
+
+### Step by step: what one small trade really costs
+
+You buy 100 shares at ₹500 and later sell them at ₹505, as a **delivery** trade (you hold the shares overnight in your demat account), at a broker that charges ₹0 brokerage for delivery. Rates below are the illustrative 2026 figures this topic uses; always check current ones.
+
+1. **Gross profit**: (505 − 500) × 100 = **₹500**.
+2. **Turnover** (the total value traded, which many charges are based on): buy value ₹50,000 + sell value ₹50,500 = **₹1,00,500**.
+3. **STT** (securities transaction tax, a government tax): 0.1% of turnover for delivery = **₹100.50**. This is the big one.
+4. **Exchange transaction charge**: about 0.00297% of turnover = **₹2.98**.
+5. **SEBI fee**: ₹10 per crore (1 crore = 1,00,00,000) of turnover = **₹0.10**.
+6. **Stamp duty**: 0.015% of the buy value only = **₹7.50**.
+7. **GST**: 18% on brokerage plus exchange and SEBI fees, so 18% × (0 + 2.98 + 0.10) = **₹0.55**.
+8. **Total costs**: **₹111.64**. **Net profit**: about **₹388.36**.
+
+| Item | Amount |
+| --- | --- |
+| Gross profit | ₹500.00 |
+| STT | ₹100.50 |
+| Exchange + SEBI + stamp + GST | ₹11.14 |
+| Net profit | ₹388.36 |
+
+Costs ate 22% of the profit on a "zero brokerage" trade. The same move as an **intraday** trade (bought and sold the same day) at ₹20 per order costs about ₹65 in total, because intraday STT is much lower. At a full-service broker charging ₹150 per order, costs rise to about ₹466 and almost nothing is left.
+
+In the US, many brokers charge $0 commission, but you still pay the **spread**: the gap between the price buyers bid and sellers ask. Buying and selling 100 shares with a $0.02 spread costs about $2 even at "zero commission". Some zero-commission brokers earn through **payment for order flow** (market makers pay the broker to handle customer orders), so execution quality matters.
+
+### How to choose a broker
+
+Work through this in order and stop at the first "no":
+
+1. **Is it registered?** Check the regulator's own website (SEBI's register in India, FINRA BrokerCheck in the US), never the app's claims.
+2. **Are client assets kept separate** from the firm's own money, and is its record clean?
+3. **Does it offer what you will trade?** Stocks, futures and options, US shares.
+4. **What will your typical trade cost?** Model a round trip at your own size, as above.
+5. **Are the tools reliable?** Order types, alerts, a stable app on busy days, and an official **API** (a way for your own code to place orders) if you plan to automate.
+
+**Discount brokers** charge low flat fees and offer few extras. **Full-service brokers** charge more and add research and advice. Research does not make trading profitable; costs reliably make it less profitable.
+
+### Rules that catch beginners
+
+- In a US cash account, selling shares bought with money from a sale that has not yet settled can trigger a **good faith violation**; repeated ones restrict the account.
+- US day-trading rules changed in 2026: FINRA's new intraday margin standards replace the old $25,000 "pattern day trader" minimum (effective 4 June 2026, with firms allowed to phase in until 20 October 2027). Check how your broker applies them.
+- Indian brokers label orders by **product type** (names like CNC for delivery, MIS for intraday) which decides margin and whether positions are closed automatically at day end.
+
+### How you will use this
+
+- Before opening any account: verify registration on the regulator's site.
+- Before trading often: run the cost calculation for your usual trade size and multiply by trades per year.
+- When reading a chart: know whether the feed is live or delayed.
+- When learning: paper trade first, but expect real results to be worse (real fills, real nerves).
+- When a platform offers huge leverage on forex or CFDs: treat it as unregulated until proven otherwise. In India the RBI publishes an Alert List of unauthorised forex platforms.
 
 ## Core idea
 
@@ -79,16 +150,6 @@ US cash-account detail: buying with unsettled sale proceeds and then selling bef
 - **Data feeds**: **real-time** data usually costs money or is bundled by the broker; free data is often **delayed** (commonly 15 minutes) or end-of-day. Free libraries such as `yfinance` scrape public pages; fine for learning, not for live trading ([[market-data-with-python]]).
 - **APIs**: brokers such as Zerodha (Kite Connect), Interactive Brokers and Alpaca offer APIs. In India, SEBI's February 2025 circular created a framework for retail algo trading through broker APIs (registered algos, order tagging, limits); check its current status before automating ([[broker-apis-and-live-trading]]).
 - **Paper trading**: simulated trading with fake money (TradingView, Interactive Brokers and Alpaca offer it). It tests your process and platform skills but not your psychology, and simulated fills are usually kinder than real ones.
-
-## Explained simply
-
-Think of the stock exchange as a wholesale market you are not allowed to enter yourself.
-
-- The **broker** is the licensed agent who walks in and trades on your behalf. You want one with a valid licence, a clean record and honest fees.
-- The **demat account** is your locker in a bank vault (the depository). The agent buys the goods, but they are stored in **your** locker, not the agent's shop. That separation is why a broker failing does not automatically mean your shares are gone.
-- The **charting platform** is your binoculars: it helps you see the market but does not trade for you unless you connect it to the agent.
-- The **data feed** is the live news ticker. A delayed ticker is fine for homework, dangerous for fast decisions.
-- **Paper trading** is a flight simulator: excellent for learning the controls, but your heart rate is different when the plane is real.
 
 ## Example
 

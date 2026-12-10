@@ -5,7 +5,7 @@ parent: null
 order: 80
 level: intermediate
 tags: [mcp]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://modelcontextprotocol.io/docs/learn/architecture
   - https://modelcontextprotocol.io/specification/2026-07-28/changelog
@@ -19,6 +19,68 @@ sources:
 ## TL;DR
 
 MCP (Model Context Protocol) is an open standard for plugging tools and data into AI applications, the way USB lets any device plug into any computer. You write one **MCP server** that exposes **tools** (actions), **resources** (data) and **prompts** (templates); any MCP-aware app (Claude Code, Claude Desktop, VS Code, Cursor and others) can then use it without custom glue code. The current spec revision is **2026-07-28**, which made the protocol stateless.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A language model on its own can only read and write text. To be useful at work it needs to reach things: read your files, query a database, open a ticket in the issue tracker, search Slack. The model can ask for an action (this ability is **tool use**: the model replies "please call `create_issue` with these arguments" and the application runs it), but somebody still has to write the code that connects each application to each service.
+
+Without a standard, every AI application writes its own connector for every service. With 5 AI apps and 20 services, that is 5 × 20 = 100 separate integrations, each with its own quirks, all needing maintenance. **MCP (Model Context Protocol)** is an open standard that turns this into 5 + 20 = 25 pieces: each service ships one **MCP server**, each app knows how to talk to any MCP server, and they all speak the same language. People often compare it to USB: any device, any computer, one plug shape.
+
+### The picture to keep in your head
+
+Imagine a hotel concierge desk.
+
+- **The concierge** is the **host**: the AI application the user actually talks to, such as Claude Code, Claude Desktop or VS Code. It owns the model and the conversation. The model is the concierge's brain, deciding what to do.
+- **Behind the desk is a row of phones**, one per partner business. Each phone is a **client**: a small component inside the host holding one connection to one server. One server, one phone.
+- **Each partner business** (a restaurant, a taxi firm) is an **MCP server**: a program that offers capabilities. It never speaks to the guest or to the model directly; it only answers the phone.
+- **Each partner's brochure** lists what it offers, in three kinds. MCP calls these kinds **primitives**, and the important difference is **who decides to use each one**:
+  - **Tools** are actions, like "reserve a table". The **model** decides to call them. They can change things (create an issue, run a query).
+  - **Resources** are read-only information, like "tonight's menu". The **application** decides to load them into the conversation (a file's contents, a database schema).
+  - **Prompts** are ready-made request forms, like "anniversary dinner". The **user** picks them by name, often as a slash command such as `/summarize`.
+- **The agreed phone etiquette** is the protocol itself. Every message is a small JSON object in a format called **JSON-RPC 2.0**: a request has an `id`, a `method` name and `params`; the reply has the same `id` and a `result` (or an `error`).
+- **The phone line** is the **transport**. **stdio** is like an internal extension: the host starts the server as a child program on your machine and talks through its standard input and output. **Streamable HTTP** is an outside line: the server lives at a web address (usually ending `/mcp`), can be shared by many users, and can sit behind proper login.
+
+### Step by step: "use the demo server to add 19 and 23"
+
+Say you have registered a small server called `demo` with Claude Code. It offers one tool, `add(a, b)`.
+
+1. **Discover.** The client asks the server `server/discover`. The server replies with the protocol versions it supports and its **capabilities** (the feature families it offers, here `tools`).
+2. **List.** The client calls `tools/list`. The server returns each tool's name, a description (taken from the function's docstring, "Add two numbers.") and an **input schema** saying `a` and `b` must be integers.
+3. **Describe to the model.** The host adds those tool descriptions to what the model sees. Nothing has been executed yet.
+4. **The model chooses.** You type the request. The model reads the descriptions and replies, in effect, "call `add` with a = 19, b = 23".
+5. **Call.** The client sends a `tools/call` request:
+
+```json
+{"jsonrpc": "2.0", "id": 7, "method": "tools/call",
+ "params": {"name": "add", "arguments": {"a": 19, "b": 23}}}
+```
+
+6. **Run.** The server runs its own `add` function and replies with the same `id: 7`. The result has two parts: `content`, text the model reads (`"42"`), and structured content, JSON the application can use (`{"result": 42}`; the Python SDK exposes it as `structured_content`).
+7. **Answer.** The host puts the result into the model's context, and the model tells you the answer is 42.
+
+The model never touched the server. It only chose a tool by its description; the host and client did the plumbing. That is why clear tool names and descriptions matter so much.
+
+### What changed in the 2026-07-28 revision
+
+Earlier versions of the spec opened every connection with an `initialize` handshake and then kept a **session**: the server had to remember who it was talking to. The current revision, **2026-07-28**, is **stateless**. Every request carries its protocol version and the client's capabilities inside a `_meta` field, so each call stands alone, like a phone call where the caller always says who they are. The payoff: any copy of a server can answer any request, so a busy remote server can run many copies behind a load balancer. The new required `server/discover` method replaces the handshake. When a server needs more information mid-task, it returns an "input required" result and the client retries with the answer.
+
+The spec also lets a server ask the host for things. **Elicitation** (asking the user a question, such as "which region?") is current. **Sampling** (borrowing the host's model) and **roots** (asking which folders to work in) are **deprecated** as of 2026-07-28: they still work, but new code should not rely on them.
+
+### Why the separation is useful
+
+- **Write once, use everywhere**: one server works in Claude Code, Claude Desktop, VS Code, Cursor and other hosts.
+- **Credentials stay with the server**: the GitHub token lives in the GitHub server, not in the model's prompt.
+- **Consent stays with the host**: the host decides what needs the user's approval before a tool runs.
+
+### How you will use this
+
+- Adding a server to Claude Code with `claude mcp add`, then checking it with `/mcp`.
+- Writing a small server with the official Python SDK (`MCPServer` in version 2.x) and poking at it in the **MCP Inspector**.
+- Choosing a primitive: an action the model should be able to take is a tool; data to load is a resource; a reusable template for the user is a prompt.
+- Debugging a stdio server that keeps disconnecting: something is printing to standard output, which is the protocol channel. Log to standard error instead.
+- Reading third-party servers before installing them: a local server runs with your permissions, so treat it like any other dependency.
 
 ## Core idea
 
@@ -114,14 +176,6 @@ sequenceDiagram
 - **Reuse**: a server you write once works in many hosts.
 - **Separation**: the server holds credentials and business rules; the host holds the model and user consent.
 - **Ecosystem**: hundreds of servers already exist for common services, and remote servers can be added to Claude Code with one command.
-
-## Explained simply
-
-Picture a hotel concierge (the host). Guests talk only to the concierge. Behind the desk is a row of telephones, one per partner business (the clients), each with a direct line to a restaurant, a taxi company or a museum (the servers).
-
-When a guest asks "Book me a table", the concierge (the model inside the host) knows from each partner's brochure what they can do. The restaurant's brochure lists actions like "reserve table" (tools), information like "tonight's menu" (resources) and ready-made request forms like "anniversary dinner" (prompts). The concierge picks up the right phone, makes the request in a standard format every partner understands, and relays the answer.
-
-MCP is that standard format and that brochure. A new restaurant just has to answer the phone in the agreed way, and every hotel using the system can work with it. In the newest version the phone calls are "stateless": each call states who is calling and what they can handle, so the restaurant does not need to remember earlier calls.
 
 ## Example
 

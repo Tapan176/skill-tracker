@@ -5,7 +5,7 @@ parent: unsupervised-learning
 order: 30
 level: intermediate
 tags: [data-science, ml, unsupervised, anomaly-detection]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://scikit-learn.org/stable/modules/outlier_detection.html
   - https://scikit-learn.org/stable/modules/generated/sklearn.ensemble.IsolationForest.html
@@ -16,6 +16,73 @@ sources:
 ## TL;DR
 
 **Anomaly detection** finds observations that look very different from the rest of the data: a fraudulent payment, a failing sensor, a hacked account. You rarely have labels, so you model what "normal" looks like and flag whatever fits it badly. Simple rules (z-score, IQR) work for one column; **Isolation Forest**, **Local Outlier Factor**, **One-Class SVM** and **autoencoders** handle many columns. Because labels are scarce, evaluation is half the work.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A bank processes millions of card payments a day. A few are fraud. A factory has thousands of sensors; once in a while one starts failing. A website has millions of logins; a handful are attackers. In all of these, the interesting rows are rare, and nobody has a neat list saying "these are the bad ones". If you waited for labels, the fraud would already be spent.
+
+So instead of learning "what does fraud look like?", you learn "what does **normal** look like?" and raise a flag for anything that fits normal badly. That is **anomaly detection**. The hard parts are deciding what "fits badly" means in numbers, and convincing yourself the flags are useful when you have no answer key to check against.
+
+### The picture to keep in your head
+
+Picture a school canteen where 300 kids eat lunch every day. After a week, the dinner lady knows what a normal lunch looks like: a sandwich, fruit, a drink. One day a kid brings a whole roast chicken. She notices.
+
+- An **outlier** is any lunch far from the usual. That is a statistical fact.
+- An **anomaly** is an unusual lunch that matters because something different is going on (fraud, a fault, an attack). The roast chicken could be a birthday treat (legitimate), a mistake, or something to report. The algorithm only spots "unusual"; a person or a business rule decides what it means.
+- Some lunches are odd only in **context**: a big lunch is normal at the older kids' table but odd at the Year 1 table. A 3 a.m. login is odd for an office worker. These are **contextual anomalies**.
+
+Different detectors are different ways the dinner lady can look:
+
+- **Z-score** and **IQR**: check one thing at a time, such as "is this lunch much heavier than usual?".
+- **Isolation Forest**: play a game of random yes/no questions. The roast chicken is singled out after two questions; one sandwich among hundreds of sandwiches takes many.
+- **Local Outlier Factor (LOF)**: compare each lunch with its neighbours at the same table, so a big lunch is fine among the older kids.
+- **One-Class SVM**: draw a fence around the area of "normal lunches"; anything outside the fence is flagged.
+- **Autoencoder**: an apprentice who has only ever seen normal lunches tries to redraw each lunch from a short note. Normal lunches come out right. The roast chicken comes out as a sandwich, and the big mismatch gives it away.
+
+### Step by step: three rules on ten payments
+
+A customer's last ten card payments, in euros: 28, 30, 31, 29, 32, 30, 27, 33, 30, **400**. The 400 is clearly odd. Let us see which simple rule agrees.
+
+**Rule 1: the z-score.** The **mean** (average) is 670 / 10 = **67**. The **standard deviation** (typical distance from the mean) comes out at about **111**. The z-score of a value is how many standard deviations it sits from the mean: for 400 that is (400 − 67) / 111 ≈ **2.9997**. The usual rule flags `|z| > 3`. So the z-score **misses** it. The 400 dragged the mean up from 30 to 67 and blew the standard deviation up to 111, hiding itself. This is called **masking**. (With only 10 values, no single point can ever reach z = 3.)
+
+**Rule 2: the modified z-score.** Swap the mean for the **median** (the middle value when sorted) and the standard deviation for the **MAD** (median absolute deviation).
+
+1. Sorted values: 27, 28, 29, 30, 30, 30, 31, 32, 33, 400. The median is the average of the 5th and 6th: **30**.
+2. Distance of each value from 30: 2, 0, 1, 1, 2, 0, 3, 3, 0, 370.
+3. Sorted distances: 0, 0, 0, 1, 1, 2, 2, 3, 3, 370. Their median is (1 + 2) / 2 = **1.5**. That is the MAD.
+4. Modified z for 400: 0.6745 × (400 − 30) / 1.5 ≈ **166**. Far above the usual cut-off of 3.5. Flagged.
+
+The 400 barely moved the median or the MAD, so it could not hide.
+
+**Rule 3: the IQR rule.** The **quartiles** split the sorted data into quarters: Q1 = 29.25 and Q3 = 31.75 (using NumPy's default method). The **interquartile range** is IQR = Q3 − Q1 = **2.5**, the spread of the middle half. The fences are Q1 − 1.5 × 2.5 = **25.5** and Q3 + 1.5 × 2.5 = **35.5**. Anything outside is flagged: only the 400.
+
+| Rule | Centre | Spread | Score for 400 | Cut-off | Flagged? |
+| --- | --- | --- | --- | --- | --- |
+| Z-score | mean 67 | std 111 | 3.00 | 3 | No (masked) |
+| Modified z | median 30 | MAD 1.5 | 166 | 3.5 | Yes |
+| IQR | Q1 29.25, Q3 31.75 | IQR 2.5 | outside 25.5 to 35.5 | fences | Yes |
+
+### Why you need more than one-column rules
+
+These rules look at one column at a time. Real fraud is often ordinary in every column but strange in **combination**: a normal amount, at a normal shop, but in a country the customer has never visited, five minutes after a payment at home. That needs **multivariate** methods, which look at all columns together. Isolation Forest is the usual first choice because it is fast and needs no scaling. LOF and One-Class SVM measure distances, so you must first put columns on comparable scales (**scaling**), or a column measured in thousands will drown out one measured in single digits. Autoencoders learn how columns normally relate to each other, so they catch rows that break those relationships.
+
+### Two ways to train
+
+If you have a clean set of only normal data, you train on it and flag new rows that differ. That is **novelty detection**. If your data is unlabelled and already contains some anomalies, you look for the odd ones within it. That is **outlier detection**. If you do have plenty of labelled fraud, it is just a classification problem with rare positives, and ordinary classifiers work.
+
+### Checking a detector with no answer key
+
+Without labels you cannot simply compute accuracy (and accuracy is useless anyway: flagging nothing is 99.9% accurate when 0.1% is fraud). Instead, plant fake anomalies in normal data and count how many get caught, rerun with different random seeds to see if the ranking is stable, compare two different detectors, and have an expert review the top 20 flags to estimate how many are truly interesting (**precision at k**).
+
+### When you will meet this
+
+- Fraud screens on payments, insurance claims and expense reports.
+- Monitoring servers, sensors and machines for early signs of failure.
+- Security: unusual logins, data downloads or network traffic.
+- Data cleaning: catching typos like an extra zero before they wreck an average.
+- Any time someone says "flag the weird ones" but cannot tell you in advance what weird looks like.
 
 ## Core idea
 
@@ -97,12 +164,6 @@ If you have no labels you cannot compute precision or recall, so you build indir
 4. **Review a sample by hand.** Look at the top 20 flagged rows with a domain expert. This gives an estimated **precision at k** (how many of the top k are truly interesting).
 5. **Use a small labelled set purely for evaluation.** Even 20 confirmed anomalies let you compute **average precision** or ROC AUC on the detector's scores. Prefer precision-recall curves, since anomalies are rare (see [[model-evaluation]]).
 6. **Weigh business cost.** Compare a false alarm (analyst time) against a missed anomaly (fraud loss) and set the threshold accordingly.
-
-## Explained simply
-
-Imagine a school canteen where 300 kids eat lunch. After a week you know what a normal lunch looks like: a sandwich, some fruit, a drink. Anomaly detection is the dinner lady noticing the kid with a whole roast chicken.
-
-**Z-score** and **IQR** check one thing at a time: "is this lunch much heavier than usual?". **Isolation Forest** plays twenty questions: the roast chicken is singled out after two, while a plain sandwich needs many questions to tell it from the other sandwiches. **LOF** says the older kids always eat more, so a big lunch is fine in the sports hall but odd at the Year 1 table. **One-Class SVM** draws a fence around the "normal lunches" area. The **autoencoder** is an apprentice who sketches a typical lunch from a short note; the roast chicken comes out as a sandwich, and the big mismatch gives it away.
 
 ## Example
 

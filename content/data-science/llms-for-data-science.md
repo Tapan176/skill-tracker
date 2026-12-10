@@ -5,7 +5,7 @@ parent: deep-learning
 order: 50
 level: advanced
 tags: [llm]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/overview
   - https://platform.claude.com/docs/en/build-with-claude/structured-outputs
@@ -18,6 +18,74 @@ sources:
 ## TL;DR
 
 A **large language model (LLM)** is a huge decoder-only transformer trained to predict the next token, then tuned to follow instructions. For data scientists it is a general-purpose tool for working with text: labelling and extracting fields from messy data with a **prompt**, turning text into **embeddings** for search and clustering, answering questions over your own documents with **retrieval-augmented generation (RAG)**, and writing code. Because LLM output is probabilistic and can be confidently wrong, you treat it like any other model: get **structured output**, and **evaluate** it against labelled examples before trusting it.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A lot of real data is text: support tickets, survey answers, product reviews, emails, contract clauses. Classic data-science tools struggle with it. To sort 10,000 tickets into categories the traditional way, you first need people to label thousands of them by hand, then train a classifier, and when the categories change you start again. To find documents about "refunds", keyword search misses the ones that say "money back".
+
+**Large language models (LLMs)**, the systems behind chat assistants such as Claude, GPT and Gemini, change this. You can describe a task in plain English, show a few examples, and the model does a decent job on the first try. The catch is that an LLM can be confidently wrong, and it can give different answers to the same question on different runs. So the skill is not just "ask the model": it is using the model the way you would use any other model in data science, with clear inputs, checkable outputs and a measured error rate.
+
+### The picture to keep in your head
+
+Think of an LLM as a very well-read intern.
+
+- The intern has read most of the public internet, books and code, so they write fluently about almost anything. That reading is **pretraining**: the model learned to predict the next word piece (**token**) in billions of documents. Later **tuning** taught it to follow instructions politely.
+- The intern has never seen your company's files. Their knowledge stops at a fixed date (the **training cutoff**).
+- What you hand the intern is the **prompt**: instructions plus data. Standing rules for the whole job ("you are a support analyst, answer in JSON") go in a **system prompt**. There is a limit to how much paper fits on the desk at once: the **context window**, measured in tokens. You pay per token in and out.
+- The intern rarely says "I'm not sure" unless told to. When they confidently make something up, that is a **hallucination**.
+- Instead of asking for an essay, you give them a form with fixed boxes. That is **structured output**: you supply a **JSON Schema** (a description of the exact fields and allowed values) and the API guarantees the answer fits it.
+- The company library shelves pages by what they are *about* rather than by title. Each page gets a list of numbers, an **embedding**, so that pages with similar meaning get similar lists. "Refund policy" and "getting your money back" end up on the same shelf.
+- For questions about company policy, the intern walks to that library, pulls the three most relevant pages, and answers with them open on the desk. That is **retrieval-augmented generation (RAG)**.
+- Before trusting the intern with 10,000 tickets, you check their work on a few hundred where you already know the answer. That set is the **evaluation set**, or **eval**.
+
+Where the analogy breaks: a real intern remembers yesterday. An LLM call starts fresh every time; it only knows what is in this prompt.
+
+### Step by step: finding the right document with embeddings
+
+Real embeddings have hundreds of numbers each. To see the mechanics on paper, pretend each text gets just three numbers, scoring how much it is about money, shipping and accounts.
+
+| Text | Money | Shipping | Account |
+| --- | --- | --- | --- |
+| Query: "how do I get my money back?" | 0.9 | 0.1 | 0.2 |
+| Doc A: refunds go to your original card | 0.8 | 0.2 | 0.1 |
+| Doc B: change your delivery address | 0.1 | 0.9 | 0.2 |
+| Doc C: items can be returned within 30 days | 0.6 | 0.5 | 0.1 |
+
+Closeness is measured with **cosine similarity**: multiply the matching numbers and add them up (the **dot product**), then divide by the two vectors' lengths. The result runs from −1 (opposite meaning) to 1 (same direction).
+
+1. Query length = √(0.9² + 0.1² + 0.2²) = √0.86 ≈ 0.927.
+2. Doc A: dot = 0.9×0.8 + 0.1×0.2 + 0.2×0.1 = 0.76. Length ≈ 0.831. Cosine = 0.76 ÷ (0.927 × 0.831) ≈ **0.99**.
+3. Doc B: dot = 0.09 + 0.09 + 0.04 = 0.22. Length ≈ 0.927. Cosine ≈ **0.26**.
+4. Doc C: dot = 0.54 + 0.05 + 0.02 = 0.61. Length ≈ 0.787. Cosine ≈ **0.84**.
+5. Ranking: A, then C, then B. The top two (the **top-k** with k = 2) are the refund and returns documents, even though the query shares no keyword with Doc A.
+
+In RAG, those two documents are pasted into the prompt with an instruction such as "answer only from these documents, cite them, and say you don't know if they do not cover it". Library code does the same arithmetic with longer vectors; if vectors are first scaled to length 1 (**normalised**), the cosine is simply the dot product.
+
+### Labelling text and checking the labels
+
+The most common data-science use is turning messy text into columns. Say you want each ticket labelled `billing`, `delivery`, `account`, `product` or `other`.
+
+1. Write a prompt that names the categories, defines each one, and says what to do with odd cases (use `other`).
+2. Wrap the ticket in tags such as `<ticket>...</ticket>` so the model does not mistake customer text for your instructions (text that tries to give the model new orders is called **prompt injection**).
+3. Add a few worked examples for tricky cases (**few-shot**; with none it is **zero-shot**).
+4. Request structured output with the five allowed values, so every answer is machine-readable.
+5. Run it on an eval set you labelled by hand. If 5 of 6 match, accuracy is 0.83. Read the one mismatch: if the model called "Do you have a student discount?" `other` while you said `billing`, the real problem may be your category definition. Fix the prompt, rerun everything, and compare.
+
+Six examples are only a demo. A real eval uses 100 to 500 examples sampled from real data, and reports results per category.
+
+### What LLMs are not for
+
+For predicting a number from tidy columns (sales from price, region and season), a classic model such as gradient-boosted trees is cheaper, faster and usually more accurate. Use LLMs where the input is language. And use RAG, not fine-tuning, when the model needs facts it was not trained on; fine-tuning changes behaviour or style, not knowledge.
+
+### How you will use this
+
+- Free-text columns (comments, notes, reviews) that need categories or extracted fields: prompt plus structured output, then an eval.
+- "Find similar" or "group these by topic": embeddings, cosine similarity, and clustering such as k-means on the vectors.
+- A chat box over internal documents: RAG, checked in two halves (did retrieval find the right chunk, and is the answer supported by it?).
+- Writing pandas or SQL faster: a coding assistant, with every result reviewed and run.
+- Any change of prompt, model or retrieval setting: rerun the whole eval and change one thing at a time.
 
 ## Core idea
 
@@ -123,14 +191,6 @@ flowchart LR
 ```
 
 Change one thing at a time (prompt wording, model, examples, retrieval settings) and rerun the whole eval, exactly as you would compare models in [[model-evaluation]].
-
-## Explained simply
-
-Think of an LLM as a very well-read intern who has read most of the internet but nothing from your company, and who never says "I'm not sure" unless told to. You get great work from this intern if you give clear instructions, a few examples, and a form to fill in (structured output) instead of asking for an essay.
-
-Embeddings are like a library where books are shelved by what they are about rather than by title, so books on "getting your money back" and "refund policy" sit next to each other. RAG is the intern walking to that library, pulling the three most relevant pages, and answering your question with those pages open on the desk, which is far more reliable than answering from memory.
-
-Evaluation is the probation period: before you trust the intern with 10,000 tickets, you check their answers on 200 tickets where you already know the right answer.
 
 ## Example
 

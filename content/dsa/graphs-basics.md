@@ -5,7 +5,7 @@ parent: null
 order: 130
 level: intermediate
 tags: [dsa, graph, bfs, dfs]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://mitpress.mit.edu/9780262046305/introduction-to-algorithms/
   - https://algs4.cs.princeton.edu/40graphs/
@@ -18,6 +18,91 @@ sources:
 ## TL;DR
 
 A **graph** is a set of **vertices** (nodes) connected by **edges**. Store it as an **adjacency list** (the default; O(V + E) space) or an **adjacency matrix** (O(V^2), fast edge lookup for dense graphs). **BFS** (breadth-first search) explores level by level with a queue and finds shortest paths in unweighted graphs; **DFS** (depth-first search) dives deep with recursion or a stack and powers components, cycle detection, topological sort and backtracking. Both run in O(V + E).
+
+## Explained simply
+
+### The problem, before any jargon
+
+Lots of questions are really about **things and the connections between them**. Who is a friend of a friend? What is the fewest number of flights from Lisbon to Tokyo? Which course must I take before which? How many separate islands are on this map? Can this puzzle be solved in five moves?
+
+Lists and tables are bad at this, because the interesting part is not any single item but how the items link up. A **graph** is the data structure for "items plus links". Once a problem is phrased as a graph, two simple, general ways of walking through it, **BFS** and **DFS**, solve a surprising number of problems with the same short code.
+
+### The picture to keep in your head
+
+Picture a city map.
+
+- Each **intersection** is a **vertex** (also called a **node**).
+- Each **street** joining two intersections is an **edge**. Intersections joined by a street are **neighbours** (or **adjacent**).
+- Two-way streets make an **undirected** graph. One-way streets make a **directed** graph. If streets have lengths or tolls, the graph is **weighted**; if every street counts as "one block", it is **unweighted**.
+- A route along streets is a **path**. A route that comes back to where it started is a **cycle**.
+- If some neighbourhoods have no streets to the rest of the city, the city is split into **connected components**: groups where everyone can reach everyone else.
+
+How do you write the map down? The usual way is an **adjacency list**: for each intersection, a list of the intersections one street away, like a street directory. It takes space proportional to the number of vertices plus edges, written **O(V + E)**. The alternative is an **adjacency matrix**: a big V by V grid with a tick wherever a street exists. Checking one pair is instant, but it needs V × V cells even when most streets do not exist, so it suits only small or very dense graphs.
+
+Now two ways to explore the city from a starting intersection:
+
+- **Breadth-first search (BFS)** is like sending out messengers in waves. Wave 1 goes to every intersection one block away. Wave 2 goes to everything one block further, and so on, like ripples on a pond. You keep a **queue** (first in, first out) of intersections waiting for their turn. Because the waves go out in order of distance, the first time a messenger reaches an intersection, it has taken the fewest possible blocks. That is why BFS finds **shortest paths in unweighted graphs**.
+- **Depth-first search (DFS)** is one explorer with a ball of thread in a maze. They take a street and keep going as far as possible; at a dead end they follow the thread back to the last junction with an untried street (**backtracking**). The "thread" is a **stack** (last in, first out), either an explicit one or the function call stack when DFS is written with recursion.
+
+Both explorers chalk a mark on each intersection they reach (the **visited** set), so they never go round in circles.
+
+### Step by step: BFS on a five-intersection map
+
+Streets (all two-way): 0-1, 0-2, 1-3, 2-3, 3-4. The adjacency list is:
+
+| Vertex | Neighbours |
+| --- | --- |
+| 0 | 1, 2 |
+| 1 | 0, 3 |
+| 2 | 0, 3 |
+| 3 | 1, 2, 4 |
+| 4 | 3 |
+
+Start BFS at 0. `dist` holds the number of blocks from 0, with -1 meaning "not reached yet".
+
+| Step | Take from queue | New neighbours found (dist) | Queue after | dist for 0..4 |
+| --- | --- | --- | --- | --- |
+| start | none | 0 (0) | [0] | 0, -1, -1, -1, -1 |
+| 1 | 0 | 1 (1), 2 (1) | [1, 2] | 0, 1, 1, -1, -1 |
+| 2 | 1 | 3 (2); 0 already marked | [2, 3] | 0, 1, 1, 2, -1 |
+| 3 | 2 | none; 0 and 3 already marked | [3] | 0, 1, 1, 2, -1 |
+| 4 | 3 | 4 (3); 1 and 2 already marked | [4] | 0, 1, 1, 2, 3 |
+| 5 | 4 | none | [] | 0, 1, 1, 2, 3 |
+
+Final distances: `[0, 1, 1, 2, 3]`. Notice step 3: vertex 3 was already marked when it was found from 1, so going through 2 did not queue it twice. That is why you mark a vertex as visited **when you put it in the queue**, not when you take it out.
+
+### Step by step: DFS on the same map
+
+Recursive DFS from 0, always trying neighbours in list order:
+
+1. Visit **0**. First neighbour is 1, not visited: go there.
+2. Visit **1**. Neighbour 0 is visited; neighbour 3 is not: go there.
+3. Visit **3**. Neighbour 1 is visited; neighbour 2 is not: go there.
+4. Visit **2**. Neighbours 0 and 3 are both visited. Dead end: back up to 3.
+5. At 3, the next untried neighbour is 4: go there.
+6. Visit **4**. Its only neighbour, 3, is visited. Back up to 3, then 1, then 0; nothing left untried. Done.
+
+Visit order: `[0, 1, 3, 2, 4]`. DFS reached 2 by the long way round (three blocks), even though it is one block from 0. That is why DFS does not give shortest paths. What it does well is explore everything reachable, which is all you need for counting components, detecting cycles and ordering dependencies.
+
+Both searches touch each vertex once and look along each street a constant number of times, so both run in **O(V + E)** time.
+
+### Grids are graphs in disguise
+
+A grid, such as a map of land `1` and water `0`, is a graph you never write down: each cell is a vertex and its up, down, left and right cells are its neighbours. "Count the islands" means "count connected components of land": scan every cell, and each time you hit unvisited land, add one and run a DFS or BFS that marks the whole island. "How many minutes until every orange is rotten?" is **multi-source BFS**: put every rotten orange in the queue at time 0 and let the waves spread together.
+
+### Choosing between them
+
+- Need the fewest steps or moves, with every step costing the same? **BFS**.
+- Need to visit everything, find groups, detect a cycle, or try all possibilities with undo? **DFS** (recursion is shortest to write; switch to an explicit stack when paths can be thousands deep).
+- Streets have different lengths? Neither: BFS counts streets, not distance. Use Dijkstra's algorithm, covered in [[shortest-paths]].
+
+### How to spot it
+
+- The input is `n` plus a list of pairs `edges = [[a, b], ...]`: build an adjacency list first.
+- Words like "connected", "reachable", "network", "friends", "prerequisites", "islands", "regions".
+- "Minimum number of moves/steps/transformations": BFS over states, even if no graph is mentioned.
+- A grid with walls and open cells, or any 2D map.
+- "Can these be split into two groups so no link stays within a group?": a two-colouring (bipartite) check with BFS.
 
 ## Core idea
 
@@ -148,16 +233,6 @@ A trick: instead of a `visited` array you can mutate the grid (`'1'` to `'0'`) w
 - **Bidirectional BFS.** Run BFS from both start and goal, always expanding the smaller frontier. For branching factor b and distance d it explores about 2 * b^(d/2) vertices instead of b^d.
 - **0-1 BFS** and **Dijkstra**: when edges have weights, BFS no longer gives shortest paths. See [[shortest-paths]].
 - **Iterative deepening DFS**: DFS with a depth limit that grows; uses BFS-like optimality with DFS memory.
-
-## Explained simply
-
-Imagine a city of one-way and two-way streets, with intersections as vertices and streets as edges. A graph is the map.
-
-BFS is like dropping a pebble in a pond: ripples spread outward one ring at a time. The first time a ripple touches a place, that is the shortest number of street blocks from where you dropped the pebble. You keep a to-do queue of intersections on the edge of the ripple.
-
-DFS is like exploring a maze with a ball of thread. You walk down a corridor as far as it goes, and when you hit a dead end you follow the thread back to the last junction with an unexplored branch. You mark each junction as visited so you never loop forever.
-
-The adjacency list is a phone book: for each person, a list of who they know. The matrix is a giant table with a tick if two people know each other: fast to check one pair, but huge when most people know few others.
 
 ## Example
 

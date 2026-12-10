@@ -5,7 +5,7 @@ parent: acid-and-transactions
 order: 10
 level: advanced
 tags: [dbms, concurrency, locking, mvcc]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.postgresql.org/docs/current/mvcc.html
   - https://www.postgresql.org/docs/current/explicit-locking.html
@@ -17,6 +17,78 @@ sources:
 ## TL;DR
 
 **Concurrency control** is the set of techniques a DBMS uses to run many transactions in parallel while making the result look as if they ran one after another (**serializability**) or at least free of specific anomalies. The main families are **pessimistic locking** (two-phase locking, 2PL), **timestamp ordering**, **optimistic concurrency control** (OCC) and **multiversion concurrency control** (MVCC). Most modern engines combine MVCC for reads with locks for writes.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A busy database serves hundreds of requests at the same moment. Running them strictly one after another would be safe but far too slow, so the database runs them side by side. The danger is that two pieces of work, each correct on its own, can damage data when their steps get mixed together.
+
+The classic example: an account holds 100. One request deposits 50, another deposits 20. Both read the balance (100) at about the same time. The first writes 150. The second writes 120. The deposit of 50 has vanished, and nobody got an error. **Concurrency control** is the part of the database that prevents this while still letting work overlap as much as possible.
+
+### The picture to keep in your head
+
+Imagine a kitchen with a shared recipe book that many cooks use at once.
+
+- A **transaction** is one cook's whole job: a group of reads and writes that must succeed or fail together (for example, "read balance, add 50, write balance").
+- A **schedule** is the actual order in which all the cooks' individual steps happened, interleaved. A **serial schedule** is one cook at a time: always safe, but slow. A **serializable** schedule is interleaved but ends with the same result as some one-at-a-time order. That is the gold standard.
+- Two steps **conflict** if they come from different cooks, touch the same page, and at least one of them is a write. Only conflicting steps can cause trouble.
+
+The database has four main ways to manage the cooks. Each maps onto a kitchen habit:
+
+- **Locking** is a sign-out sheet for each page. A **shared lock** (S) means "I am reading this page"; many cooks can hold one at once. An **exclusive lock** (X) means "I am changing this page"; only one cook can hold it, and no readers are allowed meanwhile. A cook who cannot get the lock they need waits.
+- **Timestamp ordering** is a ticket machine. Each cook takes a numbered ticket on arrival, and the book remembers the highest ticket that read or wrote each page. A cook arriving with an old ticket at a page already changed by a newer one is sent back to start over instead of waiting.
+- **Optimistic concurrency control** (OCC) is photocopying the page, writing on your copy, and only at the end checking whether anyone changed the original. If they did, you throw away your work and redo it.
+- **MVCC** (multiversion concurrency control) is a book that keeps every edition. A cook who started reading at 10:00 keeps seeing the 10:00 edition even if someone publishes a new one at 10:05. Each transaction reads from a **snapshot**: a consistent view of the data as of one moment.
+
+### Step by step: the lost deposit, with and without locks
+
+T1 deposits 50 and T2 deposits 20 into an account that starts at 100. Correct final answer: 170.
+
+**Without any control:**
+
+| Step | T1 | T2 | Balance stored |
+| --- | --- | --- | --- |
+| 1 | reads 100 | | 100 |
+| 2 | | reads 100 | 100 |
+| 3 | writes 100 + 50 | | 150 |
+| 4 | | writes 100 + 20 | 120 |
+
+Final balance 120. T1's update was lost, because T2 computed from a value that was already stale.
+
+**With strict two-phase locking:**
+
+1. T1 asks for an X lock on the account (it intends to write). Nobody holds a lock, so it is granted.
+2. T1 reads 100.
+3. T2 asks for an X lock on the same account. T1 holds X, so T2 **waits**. It has not read anything yet.
+4. T1 writes 150 and commits. Only now does it release its lock.
+5. T2 gets the X lock, reads 150, writes 170, commits, releases.
+
+Final balance 170: the same result as running T1 then T2 one at a time.
+
+That "only release at the end" is the important part. The basic rule, **two-phase locking** (2PL), says a transaction first only acquires locks (the growing phase) and then only releases them (the shrinking phase); once it lets go of any lock it may never take another. That rule alone guarantees a serializable result. **Strict 2PL**, which almost every real system uses, goes further and holds write locks until commit. This stops another transaction from reading a value that might still be undone (a **dirty read**), and stops one abort from forcing others to abort too (a **cascading abort**).
+
+### The same story with MVCC
+
+Now suppose a third transaction, T3, only wants to read the balance while T1 is still running. Under plain locking, T3's shared lock clashes with T1's exclusive lock, so T3 would wait. Under MVCC, T1's write creates a new version of the row instead of overwriting the old one. T3's snapshot was taken before T1 committed, so T3 simply reads the old version (100) without waiting. This is the famous MVCC promise: **readers never block writers, and writers never block readers.**
+
+MVCC does not remove every lock. T1 and T2 both trying to *write* the same row still collide: one waits for a row lock, or one is rejected at commit (**first-committer-wins**). And old versions take space until a background cleanup removes them (VACUUM in PostgreSQL, undo purge in MySQL's InnoDB). A transaction left open for hours keeps old versions alive and makes tables swell.
+
+### Locks come in sizes
+
+You can lock a single row, a page, or a whole table. Row locks let more work overlap but cost more bookkeeping. To let both sizes coexist, databases use **intent locks**: before locking a row for writing, a transaction places an "intent exclusive" (IX) marker on the table. Someone who wants to lock the whole table can then see the conflict at the table level without checking every row.
+
+### Waiting versus retrying
+
+The approaches differ mainly in what happens on a clash. Locking makes transactions **wait**, which can produce a **deadlock** (two transactions each waiting for a lock the other holds) that the database must break by aborting one. Timestamp ordering and OCC never wait; they **abort and retry**, which is cheap when clashes are rare and wasteful when they are common. Most modern databases mix them: MVCC for reads, locks for writes.
+
+### How you will use this
+
+- A plain `SELECT` that returns instantly while another session is mid-update: that is MVCC serving an older version.
+- An `UPDATE` that hangs until another session commits: a row lock held under strict 2PL.
+- Read-then-write code ("read stock, subtract one, write stock"): use an atomic `UPDATE stock = stock - 1`, `SELECT ... FOR UPDATE`, or a version column with retry, or you will lose updates.
+- An error like `could not serialize access due to concurrent update` in PostgreSQL: first-committer-wins rejected your write. Retry the whole transaction.
+- Growing table size or slow queries traced to an `idle in transaction` session: a long-open transaction pinning old MVCC versions.
 
 ## Core idea
 
@@ -148,15 +220,6 @@ sequenceDiagram
   T1->>DB: SELECT x
   DB-->>T1: v1 (v2 invisible to snapshot 100)
 ```
-
-## Explained simply
-
-Think of a shared recipe book in a kitchen.
-
-- **Locking** is a sign-out sheet: while one cook is editing a recipe, others must wait; many may read at once only if nobody is editing. 2PL says "you may keep picking up books, but once you put one down you may not pick up another until you are done."
-- **Timestamp ordering** is a ticket machine: each cook has a ticket number and the book remembers the highest ticket that touched each page. If you arrive with an old ticket and a newer cook already changed the page, you are sent back to start over.
-- **Optimistic control** is photocopying the page, scribbling on your copy, and at the end checking nobody else changed the original; if they did, you redo it.
-- **MVCC** is a book that keeps every edition. A cook who started reading at 10:00 keeps reading the 10:00 edition even if someone publishes a new one at 10:05.
 
 ## Example
 

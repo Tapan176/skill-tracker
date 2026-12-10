@@ -5,7 +5,7 @@ parent: linux-essentials
 order: 30
 level: intermediate
 tags: [devops, linux, shell, grep, awk, sed, jq]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.gnu.org/software/grep/manual/grep.html
   - https://www.gnu.org/software/sed/manual/sed.html
@@ -17,6 +17,96 @@ sources:
 ## TL;DR
 
 Unix tools each do one small job on **text streams**, and the **pipe** (`|`) chains them: `grep` selects lines, `cut` and `awk` pick columns, `sort | uniq -c` counts, `sed` rewrites, `xargs` turns output into arguments, `find` locates files, and `jq` does the same for JSON. A one-line pipeline can answer questions like "which IPs hit us most?" in seconds, with no script and no database.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Your web server has written a log file with 200,000 lines, one per request, and your manager asks: "Which visitor sent the most requests, and how many errors did we return?" You could open the file in a text editor and scroll, which is hopeless. You could write a Python script, which takes ten minutes. Or you could type one line into the terminal and have the answer in a second.
+
+Linux and macOS come with a set of small, old, very fast programs that each do one simple thing to text: keep certain lines, pick out a column, sort, count, replace words. On their own each is almost trivial. The power comes from joining them, so the output of one becomes the input of the next. This topic teaches those tools and, more importantly, the habit of building answers out of them one step at a time.
+
+### The picture to keep in your head
+
+Imagine a factory conveyor belt carrying boxes, where each box is one line of text.
+
+- Each worker on the belt does one trivial job. One throws away boxes that do not match a pattern (`grep`). One tears off all but one label, keeping a single column (`awk` or `cut`). One puts the boxes in order (`sort`). One groups identical boxes that sit next to each other and writes how many there were (`uniq -c`). One lets only the first few boxes through (`head`).
+- Workers know nothing about each other. They only agree that boxes arrive on the belt and leave on the belt. The incoming belt is **stdin** (standard input), the outgoing belt is **stdout** (standard output). Every program has both.
+- The belt between two workers is the **pipe**, written `|`. `a | b` means "send a's output into b's input". All the workers run at once, so even a huge file streams through without being loaded into memory.
+- Broken boxes go down a separate chute, **stderr** (standard error), so error messages do not get mixed into your results. It still shows on your screen by default.
+- The loading dock is **redirection**: instead of the belt ending at your screen, `> file` sends the finished boxes to a file (replacing it), and `>> file` adds them to the end of an existing file.
+- Some workers need a description of what to look for, such as "lines ending in 500". That description is a **regular expression** (regex), a small pattern language: `^` means start of line, `$` end of line, `.` any character, `[0-9]` any digit.
+- `jq` is a worker trained to open one special kind of nested box: **JSON**, the format APIs and cloud tools speak. It does for JSON what the others do for lines.
+
+### Step by step: who sent the most requests?
+
+Here is a tiny log, `mini.log`, with four space-separated columns: visitor IP, method, path and status code.
+
+```text
+10.0.0.2 GET /home 200
+10.0.0.1 GET /login 404
+10.0.0.2 POST /cart 200
+10.0.0.3 GET /report 500
+10.0.0.2 GET /home 200
+```
+
+Build the pipeline one stage at a time and look at the output after each stage. This is exactly how experienced people write them.
+
+1. **Pick the first column.** `awk` splits each line on spaces into fields `$1`, `$2` and so on.
+
+```bash
+awk '{print $1}' mini.log
+```
+
+Output: `10.0.0.2`, `10.0.0.1`, `10.0.0.2`, `10.0.0.3`, `10.0.0.2` (one per line).
+
+2. **Sort them**, so identical IPs sit next to each other: add `| sort`. Output: `10.0.0.1`, `10.0.0.2`, `10.0.0.2`, `10.0.0.2`, `10.0.0.3`.
+3. **Count runs of identical lines**: add `| uniq -c`. Output:
+
+```text
+      1 10.0.0.1
+      3 10.0.0.2
+      1 10.0.0.3
+```
+
+4. **Rank by count, biggest first**: add `| sort -rn` (`-n` numeric, `-r` reverse). `10.0.0.2` with 3 now comes first.
+5. **Keep the top line**: add `| head -n 1`. The full command and answer:
+
+```bash
+awk '{print $1}' mini.log | sort | uniq -c | sort -rn | head -n 1
+```
+
+```text
+      3 10.0.0.2
+```
+
+Why step 2 matters: `uniq` only merges *neighbouring* duplicates. Skip the sort and you get five lines each counted once, which is the single most common mistake with this tool.
+
+The second question, "how many errors?", is a filter and a count. `awk '$4 >= 400' mini.log` keeps lines whose fourth field is at least 400 (two lines: the 404 and the 500), and adding `| wc -l` (count lines) prints `2`.
+
+The pattern `sort | uniq -c | sort -rn | head` is worth memorising as a phrase: group, count, rank, show the top. It answers "most common X" for any X you can cut out of a line.
+
+### Which tool for which job
+
+- `grep 'pattern' file`: keep lines that match. `-i` ignores case, `-v` keeps lines that do *not* match, `-c` counts, `-r` searches folders.
+- `cut -d',' -f2`: take field 2 of comma-separated text. Fine for one clean delimiter; use `awk` when spacing is irregular.
+- `awk`: columns, conditions (`$4 >= 400`) and arithmetic (`{s += $10} END {print s}` sums a column).
+- `sed 's/old/new/g'`: replace text on every line. With `-i` it edits the file in place, so preview without `-i` first.
+- `find`: list files by name, age or size, for example `find /var/log -name '*.log' -mtime +30` (older than 30 days).
+- `xargs`: turn lines of input into arguments for commands that do not read stdin, such as `rm`.
+- `jq`: query JSON, for example `jq -r '.items[].name'` prints the `name` of every item.
+
+### Working safely
+
+These tools are fast enough to do damage quickly. Use the order **list, preview, apply, verify**: first see which files match, then run `sed` without `-i` to see the change, then apply it (ideally with a backup such as `-i.bak`), then check the result. Do the same with `find`: run it with `-print` before running it with `-delete`. Always put patterns in single quotes so the shell does not alter them.
+
+### How you will use this
+
+- Incident triage: top IPs, top paths, count of 5xx responses per minute, straight from the access log.
+- Finding errors with surrounding context: `grep -n -C2 'ERROR' app.log`.
+- Bulk edits across config files: `grep -rl` to find them, `sed` to change them.
+- Cleaning up disks: `find` old or large files, preview, then delete.
+- Reading API and Kubernetes output: pipe `kubectl ... -o json` or `aws ...` into `jq` to pull out names, IDs or failing items.
 
 ## Core idea
 
@@ -146,12 +236,6 @@ These patterns cover most real log questions. Assume a web log in **combined log
 | Total bytes served | `awk '{s+=$10} END {print s}' access.log` |
 | Errors with context | `grep -n -C2 'ERROR' app.log` |
 | Unique users who failed login | `grep 'Failed password' auth.log \| awk '{print $9}' \| sort -u` |
-
-## Explained simply
-
-Imagine a factory conveyor belt. Each worker stands at one spot and does one trivial job: one throws away boxes that are the wrong colour (`grep`), one tears off the label on the left side (`cut`), one sorts them into order (`sort`), one counts runs of identical boxes (`uniq -c`), and one only keeps the first ten (`head`). No worker knows about the others; they only agree that boxes arrive on the belt (stdin) and leave on the belt (stdout). The pipe is the belt between them.
-
-Redirection is the loading dock: instead of the belt ending at your terminal screen, you can send the finished boxes to a warehouse (`> file`) or add them to an existing pile (`>>`). stderr is a separate chute for broken boxes, so one bad item does not get mixed in with the good output. `jq` is simply a worker who is trained to open one particular kind of nested box (JSON) and pull out exactly the item you ask for.
 
 ## Example
 

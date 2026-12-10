@@ -5,7 +5,7 @@ parent: null
 order: 130
 level: intermediate
 tags: [trading, python, algo-trading, pandas, automation]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://pandas.pydata.org/docs/
   - https://github.com/ranaroussi/yfinance
@@ -17,6 +17,65 @@ sources:
 ## TL;DR
 
 Python is the most common language for retail and research-level **algorithmic trading** because pandas and numpy make price data easy to manipulate and there are mature libraries for backtesting and broker access. Every trading bot, however simple, has the same five parts: **data** in, a **signal** that decides what you want to hold, a **risk** layer that sizes and vetoes orders, **execution** that talks to the broker, and **monitoring** that logs everything and can stop the bot. This roadmap section walks through them in order: [[market-data-with-python]], [[backtester-in-python]], then [[broker-apis-and-live-trading]]. Writing the code is the easy part; finding an edge that survives costs is the hard part.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Trading by hand has two weaknesses. You cannot watch prices all day, and you do not follow your own rules consistently: you hesitate, skip a trade after a loss, or buy too much after a win. Writing the rules down as a program fixes both. The program checks prices on schedule, applies the same rule every time, and never gets nervous.
+
+That is **algorithmic trading**: trading by explicit rules that a program executes. Python is the most common language for it at the retail and research level, because its data libraries make price history easy to handle and there are ready-made tools for testing ideas and for talking to brokers.
+
+The catch is that a program also makes mistakes consistently, and fast. A bug that buys ten times too much will do it every time the rule fires. So the real skill is not "write code that places orders". It is structuring the program so every decision can be tested on past data, every order passes safety checks, and a human can stop it instantly.
+
+### The picture to keep in your head
+
+Picture a tiny trading desk staffed by five people, each with one job and no authority over the others' jobs.
+
+- A **data clerk** collects prices and also asks the broker "what do we actually hold right now?". Prices usually arrive as **bars**: one row per time period with open, high, low and close prices and volume (**OHLCV**). In Python these rows live in a pandas **DataFrame**, a table indexed by time. Garbage in here means garbage everywhere, so the clerk checks for gaps and obvious errors.
+- An **analyst** looks only at the data up to now and says what position the desk *should* hold: "long 1 unit" or "flat" (nothing). That decision rule is the **signal**, or **strategy**. The analyst never touches the phone to the broker. Keeping the signal a **pure function** (same data in, same answer out, no side effects) means the exact same code can be tested on history and run live.
+- A **risk manager** turns "be long" into a specific number of shares, and can veto anything: an order that is too large, a symbol not on the approved list, trading after a daily loss limit is hit. How many shares to buy is **position sizing**.
+- A **trader** sends the approved order to the broker through its **API** (the broker's programmatic interface), and reports back what really happened: filled, partly filled or rejected. This is **execution**.
+- A **supervisor** writes everything in a log, compares results with expectations, sends alerts, and has a red button that cancels open orders, closes positions and stops the desk: the **kill switch**. This is **monitoring**.
+
+Before the desk ever uses real money, it rehearses on old prices. Running the rules over historical data to see what would have happened is a **backtest**. Running them live but with pretend money at a broker is **paper trading**.
+
+### Step by step: one decision, from signal to order
+
+Take the toy bot from this topic: a made-up stock, Rs 5,00,000 of capital, a rule that says "long when the 10-day average close is above the 50-day average, flat otherwise". An average over the last N closes is a **simple moving average (SMA)**.
+
+1. **Data.** At the close on 11 March, the clerk appends that day's bar. The bot has fewer than 50 days of history for the first 49 bars, so until then the signal just returns "flat".
+2. **Signal.** On 11 March the 10-day SMA rises above the 50-day SMA. The analyst's answer changes from flat to long.
+3. **Wait one bar.** The decision used 11 March's closing price, which you only know once the day is over. So the order is executed at the next bar, 12 March. Acting on a price you could not yet have known is **look-ahead bias**, the most common way backtests lie, and the one-bar delay prevents it.
+4. **Risk: how many shares?** The rule is "risk 1% of capital per trade, assuming the stop-loss is 5% below the entry price".
+   - Money at risk: 1% of 5,00,000 = Rs 5,000.
+   - Price on 12 March: Rs 1,603.24. Risk per share at a 5% stop: 0.05 × 1,603.24 = Rs 80.16.
+   - Shares: 5,000 / 80.16 = 62.4, rounded down to **62**.
+   - Hard limit check: 62 × 1,603.24 is about Rs 99,401, under the Rs 2,00,000 cap per stock. Approved.
+5. **Execution.** The (paper) broker buys 62 shares at 1,603.24 and charges 0.1% in costs, about Rs 99.
+6. **Monitoring.** The log records `2025-03-12 BUY 62 @ 1,603.24`.
+
+Over the full 120-day sample the bot makes 5 orders and finishes with about Rs 4,96,090: a small loss. That is a realistic result for a simple rule on noisy data, and the point of the exercise: the framework works, but it does not create an edge on its own.
+
+### Why the backtest and the live bot must share code
+
+The most painful surprise in algo trading is a strategy that looked great in testing and loses live. A common reason is that the backtest and the live bot were two different programs, with slightly different rules, sizing or timing. Design it so only two parts swap between them: the data source (a historical file versus a live feed) and execution (a simulated broker versus the real API). The signal and risk code stay identical. Also include realistic **costs** (brokerage, taxes, the gap between the price you see and the price you get) in every backtest, because many strategies that win before costs lose after them.
+
+### The toolkit in one line each
+
+- **pandas** and **numpy**: tables of prices and fast maths. Almost everything else builds on them.
+- **matplotlib**: charts of prices and of your account value over time (the **equity curve**).
+- **yfinance**: free historical prices for learning, unofficial and sometimes gappy.
+- **backtesting.py**, **vectorbt**, **backtrader**: ready-made backtesting frameworks, from simplest to most flexible.
+- Broker SDKs such as Kite Connect, Alpaca and Interactive Brokers: live data and order placement, with rules set by each broker and regulator.
+
+### How you will use this
+
+- Write the signal first, as a function of past data only, and test it on years of history before writing any broker code.
+- Put hard limits (maximum order value, maximum position, maximum daily loss) in a separate risk function that can refuse any order.
+- At startup and regularly while running, ask the broker for actual cash, positions and open orders rather than trusting the bot's memory.
+- Log every decision and every order, and build the kill switch before the first live trade.
+- Move from backtest to paper trading to small real money, comparing each stage's results with the last.
 
 ## Core idea
 
@@ -75,18 +134,6 @@ The biggest source of "it worked in the backtest" surprises is that the backtest
 ### Regulation in one paragraph
 
 Automating your own trades is legal in India and the US, but brokers and regulators set conditions. In India, SEBI's circular of 4 February 2025 ("Safer participation of retail investors in algorithmic trading") created a framework in which API orders are tagged for exchange audit trails, retail API users must use a whitelisted **static IP**, and strategies above an exchange-set order-rate threshold (NSE uses 10 orders per second) must be registered; SEBI extended the deadline and phased it in, with full applicability from 1 April 2026. In the US, brokers apply their own API terms and risk checks under SEC Rule 15c3-5. Details are on [[broker-apis-and-live-trading]] and [[taxes-and-regulation]].
-
-## Explained simply
-
-Think of the bot as a small restaurant kitchen.
-
-- **Data** is the supplier delivering ingredients (prices). If the supplier sends rotten vegetables (bad data), nothing downstream can fix the dish, so you inspect deliveries.
-- **Signal** is the chef deciding what to cook from what is available.
-- **Risk** is the head chef who checks every plate before it leaves: right portion size, nothing burnt, not more than the restaurant can afford.
-- **Execution** is the waiter who actually takes the plate to the table and comes back to say whether the customer accepted it.
-- **Monitoring** is the manager watching the till and the fire alarm. If something goes badly wrong, they shut the kitchen (kill switch).
-
-A backtest is running the kitchen on last year's orders to see if the menu would have made money; paper trading is a soft opening with friends paying play money.
 
 ## Example
 

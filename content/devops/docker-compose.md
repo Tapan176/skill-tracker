@@ -5,7 +5,7 @@ parent: docker-basics
 order: 20
 level: beginner
 tags: [docker]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://docs.docker.com/compose/
   - https://docs.docker.com/reference/compose-file/
@@ -20,6 +20,84 @@ sources:
 ## TL;DR
 
 **Docker Compose** lets you describe a whole application, for example an API, a Postgres database, a Redis cache and a background worker, in one YAML file (`compose.yaml`), and start everything with `docker compose up`. Compose creates a private network where services reach each other by name, manages named volumes for data, and can wait for dependencies to be healthy before starting the next service. It is the standard tool for local development and simple single-host deployments; for multi-server production you move to an orchestrator like Kubernetes.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A real app is rarely one program. A typical web app has an API server, a database, a cache and maybe a background worker. With plain Docker, each of those is a separate container you start with a long `docker run` command full of flags: which network, which ports, which environment variables, which folder to store data in. You must start them in the right order (the database before the API), and every teammate must type the same commands exactly. Someone always forgets a flag, and "works on my machine" returns.
+
+**Docker Compose** fixes this. You write the whole setup once in a single file, `compose.yaml`, commit it with your code, and anyone starts the entire app with one command: `docker compose up`. The file is **declarative**: it describes what should be running, and Compose works out what to create, change or remove to get there.
+
+### The picture to keep in your head
+
+Think of a band playing a gig.
+
+- Starting containers one by one with `docker run` is like phoning each musician separately to tell them the venue, the song and when to start, and hoping the drummer is set up before the singer begins.
+- The **compose file** is the **set list and stage plan** handed to the whole band at once: who plays, on what instrument, where they stand, who must be ready before whom.
+- Each musician is a **service**: one component of the app (the API, the database), described by an **image** to run or a Dockerfile to **build**, plus its settings. A running copy of a service is a **container**.
+- The whole gig is a **project**. Its name defaults to the folder name, and Compose prefixes everything it creates with it, like `shop-db-1`.
+- The **stage** is a private **network** Compose creates for the project. On stage, musicians call each other by name: the API reaches the database at the hostname `db`, simply because the service is called `db`. That built-in name lookup is **service discovery**.
+- The **audience** is your own computer (your browser, your desktop tools). It can only hear musicians who have a **microphone pointed outward**: a **port mapping** like `"8000:8000"` (your computer's port 8000 goes to the container's port 8000). Musicians talking to each other on stage need no microphone.
+- The **equipment van** is a **named volume**: storage that lives outside the container. When the band goes home (`docker compose down`), the containers are thrown away, but the gear in the van is still there next time.
+- A **healthcheck** is the singer waiting for the guitarist to actually finish tuning, not just to walk on stage. It is a small command Compose runs repeatedly to ask "are you really ready?"
+
+### Step by step: what `docker compose up` does
+
+Take this small file in a folder called `counter`, next to a Flask app that counts visits in Redis:
+
+```yaml
+services:
+  web:
+    build: .
+    ports:
+      - "5000:5000"
+    depends_on:
+      - redis
+  redis:
+    image: redis:8-alpine
+```
+
+Run `docker compose up -d --build` (`-d` means run in the background):
+
+1. **Read and fill in the file.** Compose reads `compose.yaml` (and `compose.override.yaml` if it exists) and replaces any `${VAR}` placeholders from your shell or a `.env` file.
+2. **Create the stage.** It creates a network called `counter_default` (project name plus `_default`).
+3. **Build what needs building.** `web` has `build: .`, so Compose builds an image from the Dockerfile in this folder. `redis` uses a ready-made image, pulled if not already present.
+4. **Work out the order.** `web` depends on `redis`, so `redis` starts first: container `counter-redis-1`.
+5. **Start the rest.** Then `counter-web-1` starts, joined to the same network, with your computer's port 5000 connected to the container's port 5000.
+6. **Use it.** `curl localhost:5000` reaches `web` through the published port. Inside, the Flask code connects to the hostname `redis`, which the network's name lookup turns into the Redis container's address. You see `visits: 1`, then `visits: 2`.
+7. **Tear down.** `docker compose down` removes both containers and the network. The count is gone, because Redis kept it only in container memory and there was no volume.
+
+| Command | What exists afterwards |
+| --- | --- |
+| `up -d --build` | network, two containers, web image |
+| `down` | only the images (and any named volumes) |
+| `down -v` | only the images; named volumes deleted too |
+
+Note what `redis` does **not** have: a `ports` entry. Your computer cannot reach it directly, but `web` can, over the private network. Leaving databases and caches unpublished keeps them private.
+
+### Why "depends on" is not "ready"
+
+`depends_on: [redis]` only guarantees Redis's container was **started** first. A database like Postgres can take several seconds after starting before it accepts connections, so an API that starts right after it may crash with "connection refused". The fix is to give the database a healthcheck (for Postgres, `pg_isready`) and write the dependency as `condition: service_healthy`. There is also `service_completed_successfully`, for one-off jobs like database migrations that must finish before the API starts. Even then, make the app retry its connection, because databases can restart later too.
+
+### Two kinds of environment variables
+
+This is a common source of confusion. A `.env` file next to `compose.yaml` fills in `${VAR}` placeholders **in the compose file**. The `environment:` key sets variables **inside the container**. A value in `.env` reaches the container only if the compose file uses it. `docker compose config` prints the final file with everything filled in, which is the quickest way to debug either. Keep `.env` out of Git if it holds real secrets.
+
+### Extra tools, briefly
+
+- **Override files**: `compose.override.yaml` is merged automatically for development settings; `-f compose.yaml -f compose.prod.yaml` picks files explicitly.
+- **Profiles**: mark optional services (a database admin UI) so they start only with `--profile debug`.
+- **Watch**: `docker compose watch` copies changed source files into running containers, giving live reload while you code.
+
+### How you will use this
+
+- Starting a project's local environment: `docker compose up -d`, then `docker compose ps` and `docker compose logs <service>`.
+- Connecting services: use the service name as the hostname, never `localhost` (inside a container, `localhost` is that container itself).
+- Keeping data: put databases on a named volume, and use plain `down`, not `down -v`, day to day.
+- Reaching a service from your browser or a desktop client: add a quoted `ports` mapping.
+- Seeing "port is already allocated": another project or program already uses that host port; change the left side of the mapping.
+- Outgrowing one server: Compose runs on one machine; multi-server production is Kubernetes territory.
 
 ## Core idea
 
@@ -131,14 +209,6 @@ flowchart LR
 | Config | CLI flags | `compose.yaml` | YAML manifests, Helm charts |
 | Self-healing across machines | No | No (restart policy only) | Yes |
 | Typical use | Quick experiments | Local dev, CI test stacks, small servers | Production at scale |
-
-## Explained simply
-
-Think of a band. Running containers one by one with `docker run` is like phoning each musician separately, telling them which venue, which song and when to start, and hoping the drummer is set up before the singer starts. A compose file is the **set list and stage plan** handed to the whole band at once: who plays, what instrument, where they stand, who needs to be ready before whom.
-
-The private network is the stage: band members talk to each other by name ("Hey, db!"), while the audience (your browser) can only hear the musicians who have a microphone pointed outward (`ports`). The volume is the equipment van: when the band goes home (`docker compose down`), the gear in the van is still there next time.
-
-`depends_on` with a healthcheck is the singer waiting for the guitarist to actually finish tuning, not just to walk on stage.
 
 ## Example
 

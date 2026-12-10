@@ -5,7 +5,7 @@ parent: null
 order: 100
 level: beginner
 tags: [tools]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://academy.claude.com/courses/claude-101
   - https://academy.claude.com/courses/introduction-to-claude-cowork
@@ -21,6 +21,61 @@ sources:
 ## TL;DR
 
 The Claude apps (web at claude.ai, desktop and mobile) support three **shapes of work**: **chatting** turn by turn when the thinking happens in the exchange, **handing work off** to **Cowork** when you want a finished multi-step deliverable, and **building software** with **Claude Code**. Around them sit features that give Claude context and reach: **projects** (reusable files and instructions), **artifacts** (shareable docs, decks, designs and apps), **connectors** (your email, drive, chat and other tools), **Research** (multi-source investigation with citations) and **scheduled tasks**. Pick the shape that fits the task, give standing context once, and keep approvals on for actions that matter.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Most people start with Claude the same way: one chat box, one question at a time. That works for quick questions. It breaks down in three familiar ways. You paste the same background (your style guide, your team's product names) into every new chat. You copy text out of your email or drive by hand, because Claude cannot see them. And for a job with ten steps, such as "pull this week's tickets, read the team channel, write the status report, save it in the right folder", you end up feeding Claude one step at a time and doing the stitching yourself.
+
+The Claude apps (web at claude.ai, desktop and mobile) have features for each of these problems. The skill this topic teaches is not memorising menus. It is recognising what kind of task is in front of you and picking the matching way of working.
+
+### The picture to keep in your head
+
+Think of Claude as a capable new colleague who has just joined your team. There are different ways to work with a colleague, and each maps onto a feature.
+
+- **Chat** is talking at their desk. You ask, read the answer, and your next question depends on it. This is the **turn by turn** shape of work.
+- A **project** is a shared folder plus a sticky note on their monitor. The folder holds reference files (**project knowledge**); the sticky note holds standing rules such as "always use this template" (**project instructions**). Every chat inside the project starts with both, so you stop repeating yourself.
+- An **artifact** is a document they hand you that stays editable: a doc, slide deck, chart, diagram or small app that opens in its own panel and can be shared by link.
+- **Connectors** are the logins you gave the colleague so they can look things up in your email, calendar, drive, chat or tracker themselves. They are built on the **Model Context Protocol (MCP)**, an open standard for plugging AI apps into other tools, and they only see what your account can see.
+- **Cowork** is giving the colleague a whole job: "put together the Friday report from the tracker and the team channel, save it in the team folder, and check with me before you email anyone." Then you go back to your own work. This is the **hand-off** shape of work: you describe the outcome, Claude plans and works through many steps, and you review the result.
+- **Claude Code** is the colleague who sits with the engineers and works directly inside a codebase. This is the **building software** shape.
+
+Two more pieces fit the same picture. **Research** is asking the colleague to spend several minutes investigating a question across many sources and come back with a cited report. A **skill** is a written procedure you hand them once ("this is how we format board reports") that they follow whenever it is relevant.
+
+Where the analogy breaks: a real colleague remembers yesterday's conversation. Chats inside a project do not see each other's messages. Anything that must carry over has to live in project knowledge or instructions.
+
+### Step by step: one person's week
+
+Priya runs customer communications for a small software company. Here is how she sorts four tasks.
+
+1. **Monday, a quick rewrite.** She wants a gentler wording for a reply to an annoyed customer. Each version changes what she asks next ("shorter", "less apologetic"). That is turn by turn: a plain chat.
+2. **Monday, a proposal for her manager.** She pastes rough notes and asks: "Turn these into a one-page doc titled *Faster onboarding* with sections Problem, Root causes, Proposal, Expected impact, Next steps." Because she asked for a deliverable rather than just content, an artifact opens beside the chat. She comments on the "Expected impact" section ("we have no data; phrase it as a target") and Claude revises just that part. She shares the doc by link.
+3. **Tuesday, the weekly customer update.** She writes this every week and always pastes the same glossary and old examples. So she creates a project called "Weekly product updates", uploads the glossary and last quarter's updates as knowledge, and writes instructions: group items under New, Improved and Fixed, one plain sentence each, under 200 words, and put unclear items under "Needs review" instead of guessing. From now on, every new chat in the project starts with that context, and she only pastes the raw release notes.
+4. **Friday, the team status report.** It needs the tracker, the team chat channel and last week's report, and it ends in a file. That is a hand-off. In Cowork on the desktop app she connects the tracker and chat (connectors), picks a working folder, and describes the outcome, adding "do not post or email it anywhere". Claude asks one clarifying question ("count tickets moved to QA as shipped?"), shows a plan, does the work and saves the file. After checking the first run, she saves it as a **scheduled task** so a fresh report appears every Friday for her to review and send.
+
+| Task | Signal | Shape and feature |
+| --- | --- | --- |
+| Rewrite a reply | Next question depends on the answer | Chat |
+| One-off proposal | A deliverable to keep and share | Chat producing an artifact |
+| Weekly customer update | Same context every time | Project |
+| Friday status report | Many steps, several tools, ends in a file, recurs | Cowork hand-off, scheduled |
+
+### Staying in control when Claude acts
+
+A hand-off means Claude does things, not just says things. Cowork shows its plan first, by default asks before consequential actions (sending, deleting, sharing), and you can steer at any point. Priya's instruction "do not post or email it anywhere" is the kind of guard you add deliberately, especially for a scheduled task that runs while nobody is watching. Connect only the tools a task needs, and only install connectors, skills and plugins from sources you trust, because a connector can read your data and sometimes act on it.
+
+### Where each runs
+
+The web app covers chat, projects and artifacts. The desktop app (macOS and Windows) adds access to local folders, desktop extensions, Cowork on your own files and a Code tab. The mobile apps suit quick questions, voice and checking on running tasks. As of late 2026 many of these features depend on your plan, and on Team and Enterprise plans an admin may need to switch them on, so check the Help Center for what you have.
+
+### How you will use this
+
+- If you paste the same background twice, make a project.
+- If you want something to keep, edit and share, ask for the deliverable by name ("a one-page doc", "a deck") so you get an artifact.
+- If a task has several steps, spans tools, ends in files or repeats, describe the outcome and hand it off.
+- If you need a multi-source answer with citations, use Research; for one quick fact, web search is enough.
+- Keep approvals on for anything that leaves your desk, and check cited sources before acting on a Research report.
 
 ## Core idea
 
@@ -124,17 +179,6 @@ sequenceDiagram
 ### Skills
 
 A **skill** is a packaged set of instructions (and optionally scripts or templates) that teaches Claude a specific workflow, such as your report format or brand guidelines, and is loaded when relevant. Skills turn a process you keep explaining into something Claude applies automatically; see [[agent-skills]] for how they work under the hood.
-
-## Explained simply
-
-Think of Claude as a capable new colleague and the apps as the different ways you work with them.
-
-- **Chat** is talking at their desk: quick questions, thinking out loud, "how would you phrase this?".
-- A **project** is the shared folder and the sticky note on their monitor with the house rules, so you do not have to repeat them every time.
-- An **artifact** is the document they hand you that you both keep editing and can send to others.
-- **Connectors** are the logins you gave them so they can look things up in your email or drive themselves instead of you pasting things over.
-- **Cowork** is saying "please put together the Friday status report from the tracker, Slack and last week's notes, save it in the team folder, and check with me before you email anyone", then getting on with your own work.
-- **Claude Code** is the colleague who sits with the engineers and works directly in the code.
 
 ## Example
 

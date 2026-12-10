@@ -5,7 +5,7 @@ parent: oop
 order: 20
 level: intermediate
 tags: [python]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://docs.python.org/3/library/dataclasses.html
   - https://docs.python.org/3/library/typing.html
@@ -19,6 +19,88 @@ sources:
 ## TL;DR
 
 `@dataclass` writes the boring parts of a class for you (`__init__`, `__repr__`, `__eq__`, optionally ordering, hashing and immutability) from a list of annotated fields. **Type hints** are labels such as `x: int` or `def f() -> str` that describe what values a variable or function expects. Python itself ignores them at runtime; a separate **type checker** such as mypy or pyright reads them and reports mistakes before you run the code. Together they make data-heavy code shorter, self-documenting and safer to refactor.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Much of a real program is about passing small bundles of data around: a point with `x` and `y`, an order with an id, a price and a list of items, a config with a host and a port. In plain Python each bundle needs the same chores written by hand: a constructor that copies every argument onto the object, a way to print it readably, and a way to check whether two of them hold the same data. Add a field and you must remember to update all three places.
+
+A second, separate problem: Python does not check what kind of value you pass around. If a function expects a number and you hand it the text `"3"`, nothing complains until that exact line runs, perhaps in production at 3 a.m. Large codebases need a way to say "this is a number, this is a list of strings" and have a tool catch mismatches before the code runs.
+
+**Dataclasses** solve the first problem. **Type hints** plus a **type checker** solve the second. They are usually used together because dataclass fields are written with type hints.
+
+### The picture to keep in your head
+
+Think of a form template and a building inspector.
+
+- A **dataclass** is a form template. You list the boxes once (`name: str`, `price: float`, `currency: str = "EUR"`) and Python builds the form machinery for you. Each listed box is a **field**. A box with a pre-filled value has a **default**.
+- The machinery it builds is a set of special methods (Python calls them **dunder methods** because their names have double underscores): `__init__` (fill in a new form), `__repr__` (print the form readably) and `__eq__` (are these two forms identical?).
+- A **frozen** dataclass is a form filled in pen: once created it cannot be changed, and to "change" it you make an edited copy.
+- A **type hint** (or **annotation**) is a label on a box or a pipe: `count: int`, `def greet(name: str) -> str`. The label says what should go there. Python stores the label but never enforces it: a pipe labelled "water" still lets oil through.
+- The **type checker** (mypy or pyright) is an inspector who reads the building plans without turning on any taps and says "line 36 connects a water pipe to the oil tank". Because it reads the code rather than running it, this is called **static** checking.
+- A **Protocol** is a job advert that says "must be able to drive" rather than "must have graduated from Driving School X". Any class with the required attributes qualifies, without inheriting from anything.
+
+### Step by step: what one decorator writes for you
+
+Start with this:
+
+```python
+from dataclasses import dataclass
+
+@dataclass
+class Point:
+    x: float
+    y: float = 0.0
+```
+
+1. Python creates the class normally. It has two annotated class attributes, `x` and `y`, with `y` defaulting to `0.0`.
+2. `@dataclass` reads those annotations top to bottom and treats each as a field, in that order.
+3. It generates `__init__(self, x, y=0.0)` that sets `self.x = x` and `self.y = y`. Because the order is the signature order, a field without a default cannot come after one with a default (same rule as `def f(a=1, b)` being illegal).
+4. It generates `__repr__`, so `print(Point(3, 4))` shows `Point(x=3, y=4)` instead of `<Point object at 0x...>`.
+5. It generates `__eq__`, which compares fields in order, so `Point(3, 4) == Point(3, 4)` is `True`. Without it, two separate objects are never equal.
+
+Written by hand, those steps would be about 12 lines; with the decorator they are 4, and adding a field updates everything automatically.
+
+Now notice what did not happen. `Point(3, 4)` passed integers where the hints say `float`, and Python printed `Point(x=3, y=4)` without complaint. Hints are not checked at runtime. To see them used, save this as `shop.py`:
+
+```python
+def total(prices: list[float]) -> float:
+    return sum(prices)
+
+total([1.5, 2.0])
+total([1.5, "2.0"])
+```
+
+6. Run `mypy shop.py` (after `python -m pip install mypy`). Without running anything, mypy reports that the list item `"2.0"` is a `str` where a `float` is expected, and points at the last line.
+7. Run `python shop.py`. The first call works. The second crashes with a `TypeError` only when `sum` hits the string.
+
+The checker found the bug one step earlier and without needing the bad line to execute.
+
+### A few rules that trip people up
+
+- **Mutable defaults are refused.** `tags: list[str] = []` raises `ValueError`, because one shared list would be reused by every object. Use `field(default_factory=list)`, which builds a fresh list per object.
+- **`__post_init__`** is a method you may add; the generated `__init__` calls it right after filling the fields. It is where you validate real input (a port between 1 and 65535, say), since hints will not.
+- **Frozen is shallow.** A frozen dataclass blocks `obj.items = ...` but not `obj.items.append(...)` if `items` is a list. Use tuples inside frozen objects.
+- **A plain dataclass is not hashable** (it cannot be a dict key or set member). `frozen=True` makes it hashable.
+
+### The hints you will see most
+
+- Basic types: `int`, `str`, `float`, `bool`.
+- Containers with element types: `list[int]`, `dict[str, float]`, `tuple[int, ...]`.
+- Either-or: `int | None` (a **union**: an int, or nothing).
+- Exact values only: `Literal["dev", "prod"]`.
+- Dicts with known keys, typical for JSON: `TypedDict`.
+- **Generics**: `def first[T](items: list[T]) -> T | None` (Python 3.12+ syntax) means "you get back whatever type the list holds"; `T` is a placeholder the checker fills in at each call.
+- One surprise: a function that takes `list[Priced]` will not accept a `list[Book]`, even if every `Book` has a price, because the function might add a non-book to your list. If you only read the items, type the parameter as `Sequence[Priced]` and it works.
+
+### How you will use this
+
+- Internal data objects (domain models, results, configs): `@dataclass`, often `frozen=True`.
+- JSON-shaped dicts you receive: describe them with `TypedDict`, then convert to a dataclass.
+- Untrusted input at an API boundary: validate in `__post_init__`, or use Pydantic, which checks at runtime.
+- Functions that work with "anything that has X": a `Protocol` instead of a shared base class.
+- Every project: run mypy or pyright in your editor and in CI; without a checker, hints are only comments.
 
 ## Core idea
 
@@ -125,14 +207,6 @@ classDiagram
   Priced <.. Book : matches structurally
   Priced <.. Coffee : matches structurally
 ```
-
-## Explained simply
-
-Think of a dataclass as a **form template**. You list the boxes on the form ("name", "price", "currency, default EUR") and Python prints the form for you, with the "fill in", "show me" and "are these two forms the same?" features built in. A frozen dataclass is a form written in pen: once filled, you make a new copy to change it.
-
-Type hints are **labels on boxes and pipes**. A label on a pipe says "only water flows here". The pipe itself does not stop oil from flowing; Python never checks the label. The type checker is an **inspector** who walks through the building before anyone turns on the taps and says "this pipe labelled water is connected to the oil tank on line 36". Fixing it then is much cheaper than finding the leak in production.
-
-A Protocol is a job advert that says "must be able to drive", not "must have graduated from Driving School X". Anyone who can drive qualifies.
 
 ## Example
 

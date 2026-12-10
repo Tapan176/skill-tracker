@@ -5,7 +5,7 @@ parent: go-basics
 order: 20
 level: beginner
 tags: [golang]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://go.dev/ref/spec#Statements
   - https://go.dev/tour/flowcontrol/1
@@ -19,6 +19,105 @@ sources:
 ## TL;DR
 
 Go has very few control structures and each has one shape: `if` (optionally with a short init statement), `for` (the only loop, which covers counting, while-style, infinite and `range` loops), and `switch` (which breaks automatically after each case). `defer` schedules a call to run when the surrounding function returns, which is how Go cleans up files, locks and connections. No parentheses around conditions; braces are always required.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A program normally runs one line after another, top to bottom. Real programs need more than that: do this only if a condition holds, repeat this for every item, pick one of several actions, and always tidy up before leaving. The statements that change the order in which lines run are called **control flow**.
+
+Most languages give you many tools for this (`while`, `do-while`, `for`, `foreach`, `switch` with `break`, `try/finally`), each with its own quirks. Go deliberately gives you very few, and each has exactly one shape. That makes Go code easy to read once you know the handful of forms, but it also means some habits from other languages (writing `while`, expecting a `switch` case to fall into the next one) simply do not apply.
+
+### The picture to keep in your head
+
+Imagine giving directions to someone walking through a building.
+
+- **`if`** is a door with a sign: "enter only if you have a badge". The thing being checked is the **condition**, and in Go it must be a real `bool` (true or false). Go has no "truthy" values, so `if count {` with an integer does not compile. An `if` can also start with an **init statement**: a short line that runs right at the door, such as checking the badge. Anything created there exists only inside that `if` and its `else` branches.
+- **`for`** is a corridor you walk along. Go uses this one keyword for every kind of loop: counting steps, walking until you reach a wall (a "while" loop), walking forever until told to stop, or visiting every room on a list. That last form uses **`range`**, which hands you each item of a collection in turn. One pass through the loop body is an **iteration**.
+- **`switch`** is a receptionist who reads your ticket, sends you to exactly one room, and then you leave the area. You never wander into the next room by accident. Each room is a **case**; **`default`** is the room for tickets nobody else takes.
+- **`defer`** is a sticky note on the exit door: "turn off the lights". However you leave the building (normally, early, or because something went badly wrong), you read the note on the way out. If you stuck up several notes, you read the most recent one first.
+
+Two more words you will need: **`break`** leaves the loop you are in, and **`continue`** skips the rest of this iteration and moves on to the next one.
+
+### Step by step: tracing a short program
+
+```go
+func main() {
+	defer fmt.Println("bye")
+	scores := []int{55, 82, 97}
+	for i, s := range scores {
+		if s < 60 {
+			fmt.Println(i, "skip")
+			continue
+		}
+		switch {
+		case s >= 90:
+			fmt.Println(i, "A")
+		case s >= 75:
+			fmt.Println(i, "B")
+		}
+	}
+	fmt.Println("end of main")
+}
+```
+
+Walk through it line by line:
+
+1. `defer fmt.Println("bye")` does not print anything yet. It sticks a note on the exit door of `main`.
+2. `scores` is a slice (a list) of three numbers.
+3. The `for ... range` loop starts. `range` gives two values per iteration: the **index** `i` (position, starting at 0) and the **value** `s`.
+
+| Iteration | i | s | `s < 60`? | switch result | Prints |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 0 | 55 | yes | not reached | `0 skip` |
+| 2 | 1 | 82 | no | `s >= 75` matches | `1 B` |
+| 3 | 2 | 97 | no | `s >= 90` matches | `2 A` |
+
+4. In iteration 1, `continue` jumps straight to the next iteration, so the `switch` is never reached.
+5. This `switch` has no value after the keyword, so each case is just a condition. Go checks cases from top to bottom and runs the **first** one that is true. For 97, `s >= 90` is true, so it prints `A` and stops. It does not go on to also print `B`, even though 97 is also at least 75.
+6. The loop ends and `end of main` prints.
+7. `main` returns, and only now does the deferred note run: `bye`.
+
+Output:
+
+```text
+0 skip
+1 B
+2 A
+end of main
+bye
+```
+
+If you can predict that last line, you understand the key fact about `defer`: it runs when the function ends, not where it is written.
+
+### The four shapes of `for`
+
+- `for i := 0; i < 3; i++ { }`: count with a start, a condition and a step.
+- `for n < 50 { }`: keep going while the condition is true (this is Go's "while").
+- `for { }`: loop forever; leave with `break` or `return`.
+- `for i, v := range xs { }`: visit every item. Use `_` (the **blank identifier**) to ignore one of the two values, as in `for _, v := range xs`. Since Go 1.22 you can also write `for i := range 3` to get 0, 1, 2.
+
+The value `v` from `range` is a **copy** of the item. Changing `v` does not change the list; write `xs[i] = ...` to do that.
+
+### Three rules that explain every `defer`
+
+1. The arguments are worked out immediately, at the `defer` line. If you write `defer fmt.Println(x)` when `x` is 1 and later set `x` to 5, it still prints 1.
+2. Several deferred calls run in reverse order (last in, first out), like taking plates off a stack.
+3. They run at function exit, not at the end of a loop iteration. Deferring a file close inside a long loop keeps every file open until the whole function finishes.
+
+This is why `defer f.Close()` right after successfully opening a file is the standard Go pattern: whichever `return` the function later takes, the file is closed.
+
+### When the shapes nest
+
+A plain `break` exits only the innermost loop or `switch`. When you are two loops deep and want to leave both, put a **label** (a name followed by a colon, like `outer:`) before the outer loop and write `break outer`. The same works with `continue outer`.
+
+### How you will use this
+
+- `if err != nil { return err }` right after a call that can fail. Handling the problem first and returning early (a **guard clause**) keeps the main logic unindented.
+- `if v, ok := m[key]; ok { ... }` to look something up and use it in one step, with `v` and `ok` scoped to that `if`.
+- A value-less `switch` instead of a long `if / else if / else if` chain.
+- `case "sat", "sun":` to match several values in one case, instead of expecting one case to fall into the next.
+- `defer` for every cleanup: closing files, unlocking a lock, closing database rows.
 
 ## Core idea
 
@@ -122,15 +221,6 @@ sequenceDiagram
 ```
 
 `defer` pairs with `panic` and `recover` for crash handling, covered in [[error-handling-go]]. Because a deferred call runs at function exit, not at the end of a loop iteration, deferring inside a long loop keeps every resource open until the function ends.
-
-## Explained simply
-
-Think of control flow as giving directions to someone walking through a building.
-
-- `if` is a door with a sign: "only enter if you have a badge". The init statement is checking your badge right at the door; the badge information is only relevant inside that room.
-- `for` is a corridor you walk up and down. Go uses the same word whether you count steps (three-part), walk until you hit a wall (condition), walk forever until told to stop (infinite), or visit every room in a list (range).
-- `switch` is a receptionist who reads your ticket and sends you to exactly one room, then you leave. You never accidentally wander into the next room.
-- `defer` is a sticky note on the exit door: "turn off the lights". No matter which way you leave the building, you see the note on the way out, and if you stuck several notes, you read the top (last) one first.
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: trading-basics
 order: 50
 level: intermediate
 tags: [trading, futures, derivatives, margin, hedging]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.cmegroup.com/markets/equities/sp/e-mini-sandp500.contractSpecs.html
   - https://www.sebi.gov.in/sebi_data/attachdocs/oct-2024/1727786261636.pdf
@@ -17,6 +17,74 @@ sources:
 ## TL;DR
 
 A **futures contract** is an exchange-traded agreement to buy or sell a fixed quantity of something (an index, a stock, a commodity, a currency) at a price agreed today, for settlement on a future **expiry** date. You do not pay the full value up front: you post **margin**, a deposit of roughly 10 to 20% for Indian index futures, so futures are **leveraged**. Every day the exchange **marks to market**: gains are credited and losses debited in cash, and if your margin runs low you must top it up or be closed out. Futures are used by **hedgers** to reduce risk and by **speculators** to bet on direction; for speculators they are zero-sum before costs, and SEBI data shows most individual derivatives traders lose.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A wheat farmer plants in January and harvests in June. She has no idea what wheat will sell for in June: if the price collapses, her year is ruined. A baker has the opposite worry: if wheat jumps, his bread becomes unprofitable. Both would happily give up the chance of a lucky price in exchange for knowing the price now.
+
+So they sign a deal in January: in June, the farmer will sell the baker 1,000 kg at ₹30 per kg, whatever the market price is then. That private deal is a **forward contract**, and using it to remove a risk you already have is **hedging**. It works, but it has problems: they had to find each other, the terms are custom so nobody else can take over the deal, and if wheat ends at ₹50 the farmer is tempted to walk away.
+
+A **futures contract** is the fix: the same "price agreed today, settled later" idea, but standardised, traded on an exchange, and policed so that nobody can walk away.
+
+### The picture to keep in your head
+
+Keep the farmer and the baker, and put a strict **exchange** between them.
+
+- The contract is now standard: the same quantity, the same **expiry** date (the last day it trades). For the Nifty 50 index future on India's NSE, one contract covers **65** units of the index (the **lot size**, for contracts from January 2026) and expires on the last Tuesday of the month. Anyone can buy or sell it at any moment, without needing a particular partner.
+- The thing the contract tracks is the **underlying**: wheat, a stock, or an index such as the Nifty 50. Its current market price is the **spot** price.
+- Whoever agrees to buy is **long** and gains if the price rises (the baker). Whoever agrees to sell is **short** and gains if it falls (the farmer). Each contract has exactly one long and one short, so what one side gains the other loses: futures are **zero-sum** before costs.
+- The exchange does not trust either side, so it asks both for a deposit called **margin**. It is a good-faith bond, not a down payment, and it is only a fraction of what the contract is worth. Controlling a large position with a small deposit is **leverage**.
+- Every evening the exchange sets a **settlement price** and settles up in cash: if the price rose today, money moves from the short's account to the long's, and the reverse if it fell. This is **mark-to-market** (MTM). Losses can never pile up unpaid.
+- If your account drops too low, you get a **margin call**: deposit more, or your position is closed for you.
+- A **speculator** has no wheat and no bakery. They buy or sell futures purely to bet on the price, taking on the risk the farmer and baker wanted to shed.
+
+### Step by step: one Nifty lot for five days
+
+You buy (go long) one lot of Nifty futures at 25,000.
+
+1. **Contract value**: 25,000 × 65 = **₹16,25,000**. That is the real size of your bet.
+2. **Margin**: suppose your broker requires about 12%: 0.12 × 16,25,000 = **₹1,95,000**. Leverage is 16,25,000 / 1,95,000 ≈ **8.3x**.
+3. **What a 1% move means**: 250 points × 65 = **₹16,250**, which is about 8.3% of your margin. Small index moves are big moves in your account.
+4. **Each evening**, the change since the previous settlement times 65 is paid in or out:
+
+| Day | Settlement | Change (points) | Daily MTM | Margin balance |
+| --- | --- | --- | --- | --- |
+| Start | 25,000 | | | ₹1,95,000 |
+| 1 | 25,120 | +120 | +₹7,800 | ₹2,02,800 |
+| 2 | 24,980 | −140 | −₹9,100 | ₹1,93,700 |
+| 3 | 24,700 | −280 | −₹18,200 | ₹1,75,500 |
+| 4 | 24,850 | +150 | +₹9,750 | ₹1,85,250 |
+| 5 | 25,210 | +360 | +₹23,400 | ₹2,08,650 |
+
+5. **You close** at 25,210. Total profit: 210 × 65 = **₹13,650** before costs, matching the balance rising from ₹1,95,000 to ₹2,08,650.
+6. **The catch**: on Day 3 you were down ₹19,500, about 10% of your deposit, and that loss was taken in cash that evening. In India you must hold the full required margin at all times, so if requirements had risen or your buffer was thin, the broker could have closed the trade before the recovery on Days 4 and 5. A winning idea can still lose money if you cannot fund the bad days.
+
+### Why the future's price differs from spot
+
+Buying the future instead of the index itself means you do not pay the full amount today (you can earn interest on the rest), but you also miss the dividends. That gives a **fair value** a little above spot when interest rates exceed dividend yields. With spot 25,000, interest 6.5%, dividends 1.2% and 30 days to go, fair value works out to about **25,108.90**. This gap is the **cost of carry**.
+
+- When futures trade above spot, the market is in **contango**. When below, it is in **backwardation** (common for commodities in a shortage).
+- **Basis** is spot minus futures (some people quote it the other way round, so check). Here it is −108.90.
+- On expiry day the future and the underlying are the same thing, so the basis shrinks to zero: **convergence**.
+
+### Expiry and rolling over
+
+Contracts end. To keep a position past expiry you **roll**: close this month's contract and open next month's, paying or receiving the price gap between them. Index futures are settled in cash at expiry. Indian stock futures are **physically settled**: hold one into expiry and you must actually buy or deliver the shares.
+
+### Hedging versus speculating, in one example each
+
+- **Hedger**: you own ₹50 lakh of large-cap shares that move about 1.1 times as much as the Nifty (a **beta** of 1.1). Selling about 3 Nifty lots means that if the market falls 4%, gains on the short futures offset most of the portfolio's loss. If the market rises, the futures lose and cancel your gain. A hedge removes upside too.
+- **Speculator**: you own nothing and buy a lot because you expect a rally. You carry the full, leveraged risk.
+
+### How to spot it, and why to be careful
+
+- Futures prices quoted alongside spot, with a small gap that shrinks toward expiry.
+- Broker screens showing "margin blocked" far smaller than the position size: always think in **contract value**, not margin.
+- Daily credits and debits labelled MTM in your account statement.
+- Higher margin requirements announced during volatile markets, sometimes overnight.
+- A sobering fact from the topic's source: SEBI's August 2026 study found about 88% of individual equity derivatives traders lost money in FY26. Learn futures on paper before risking real money.
 
 ## Core idea
 
@@ -105,14 +173,6 @@ Since contracts expire, a trader who wants to keep a position must **roll over**
 | Who else | Farmers, airlines (fuel), exporters (USD/INR) | Prop firms, individuals, funds |
 
 A **hedge ratio** for a stock portfolio is often based on **beta** (how much the portfolio moves for a 1% index move): contracts to sell ≈ (portfolio value × beta) / contract value.
-
-## Explained simply
-
-Imagine a wheat farmer and a bread baker in January. The farmer worries prices will fall by harvest in June; the baker worries they will rise. They sign an agreement today: in June the farmer will sell 1,000 kg to the baker at ₹30 per kg. That is a **forward contract**. Both have removed their price risk (**hedging**).
-
-A **futures contract** is the same idea, but standardised (always 1,000 kg, always the last Tuesday of June) and traded on an exchange, so anyone can buy or sell it at any time without finding a specific partner. The exchange stands in the middle and, to make sure nobody walks away, asks both sides for a deposit (**margin**) and settles up every evening: if the price rose today, the short pays the long today (**mark-to-market**).
-
-A **speculator** is someone with no wheat and no bakery who buys the contract simply because they think wheat prices will rise. They take on the risk the farmer and baker wanted to get rid of.
 
 ## Example
 
