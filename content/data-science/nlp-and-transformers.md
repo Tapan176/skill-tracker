@@ -5,7 +5,7 @@ parent: deep-learning
 order: 40
 level: advanced
 tags: [nlp, llm]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://arxiv.org/abs/1706.03762
   - https://huggingface.co/learn/llm-course/chapter1/1
@@ -18,6 +18,73 @@ sources:
 ## TL;DR
 
 **Natural language processing (NLP)** turns text into numbers a model can learn from. Text is split into **tokens** (usually subword pieces), each token becomes a learned vector called an **embedding**, and a **transformer** repeatedly lets every token look at every other token through **self-attention** to build context-aware representations. Instead of training from scratch, you download a **pretrained** transformer (BERT-style for understanding, GPT-style for generating) and **fine-tune** it on your task.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A computer cannot read. A model only understands numbers, and it can only learn from many examples. So **natural language processing (NLP)**, the field of getting machines to work with text, has to solve three problems in a row:
+
+1. Cut text into pieces the model can handle, without an endless list of words.
+2. Turn each piece into numbers that carry meaning.
+3. Let the meaning of each piece depend on its neighbours. "Bank" means something different in "river bank" and "bank loan", and "it" in a sentence has to know what it refers to.
+
+The **transformer**, introduced in the 2017 paper "Attention Is All You Need", is the design that solved the third problem well and in a way that scales to huge amounts of text. Almost every modern language model, from search ranking to chatbots, is a transformer.
+
+### The picture to keep in your head
+
+Picture a meeting room where each person holds a card with one piece of a sentence.
+
+- **Cutting the sentence into cards** is **tokenisation**. A **tokenizer** splits text into **tokens** and gives each one a number, its **token ID**, from a fixed list called the **vocabulary**. Common words get their own card. Rare words are cut into familiar pieces, so "unhappiness" might become "un" + "happiness". These pieces are **subwords**, and they mean the model never meets a completely unknown word.
+- **What is written on each card** is an **embedding**: a list of numbers (for example 768 of them) that stands for the token. The model learns these numbers, and tokens used in similar ways end up with similar lists.
+- **Talking in the meeting** is **self-attention**. Each person wants to improve their own card. They ask the room a question, their **query**. Everyone holds up a sign describing what they have, their **key**. The asker listens most to people whose sign matches the question, and those people pass on their information, their **value**. The asker then rewrites their card as a weighted mix of what they heard.
+- **Holding several meetings in a row** is stacking **transformer blocks**. After a dozen rounds, the person holding "bank" knows whether the sentence is about rivers or money. The final cards are **contextual embeddings**: same word, different numbers depending on the sentence.
+- **Seat numbers** matter too. On its own, the meeting ignores who sits where, so "dog bites man" and "man bites dog" would sound the same. The model adds **positional information** to every card so order counts.
+
+Where the analogy breaks: the "questions" and "signs" are not words. They are vectors produced by multiplying each card's numbers by learned matrices, and all the people talk at the same time, not in turn.
+
+### Step by step: one attention round by hand
+
+Sentence: "the river bank". We follow the token "bank" as it updates its card. To keep the arithmetic small, assume the model has already computed how well bank's query matches each key (a dot product), and each value is a 2-number vector where the first number means "about nature" and the second "about money".
+
+1. **Match scores** (query of "bank" against each key): the = 0, river = 2, bank = 1.
+2. **Scale.** Divide by the square root of the key size. With a key size of 4, that is dividing by 2: scores become 0, 1, 0.5. Scaling stops scores from becoming so large that the next step picks a single winner.
+3. **Softmax** turns scores into weights that add up to 1. Raise e to each score: e^0 = 1.000, e^1 = 2.718, e^0.5 = 1.649. Sum = 5.367. Divide each by the sum:
+
+| Token | Score | Scaled | e^scaled | Weight (rounded) |
+| --- | --- | --- | --- | --- |
+| the | 0 | 0 | 1.000 | 0.186 |
+| river | 2 | 1 | 2.718 | 0.506 |
+| bank | 1 | 0.5 | 1.649 | 0.307 |
+
+4. **Mix the values.** Values: the = [0, 0], river = [1, 0], bank = [0.5, 0.5]. New card for "bank" = 0.186 × [0, 0] + 0.506 × [1, 0] + 0.307 × [0.5, 0.5] = **[0.66, 0.15]**.
+5. **Read the result.** "Bank" started out evenly split between nature and money. After listening mostly to "river", its card now leans strongly towards nature.
+
+That is the whole formula, softmax(Q K^T / sqrt(d_k)) V, done for one token. A real model does it for every token at once, with hundreds of numbers per card.
+
+### The extra parts in one sentence each
+
+- **Multi-head attention**: several meetings run side by side with different questions, so one head can track grammar while another tracks what "it" refers to.
+- **Causal masking**: a rule that a token may only listen to tokens before it, which is needed for writing text one word at a time.
+- **Feed-forward layer**: after each meeting, every person privately thinks about their own card (a small neural network applied to each token).
+- **Context window**: every token talks to every other token, so the work grows with the square of the sentence length, which is why models have a maximum input size.
+
+### Three families of transformer
+
+- **Encoder-only** models (BERT) let every token see both sides. They are trained by hiding words and guessing them, and are best for understanding tasks such as classification or search.
+- **Decoder-only** models (GPT-style chat models) use causal masking and are trained to predict the next token. They are best at generating text.
+- **Encoder-decoder** models (T5, BART) read with one part and write with the other, which suits translation and summarisation.
+
+### Pretraining, then fine-tuning
+
+**Pretraining** is the room spending a very long time reading a huge amount of text and guessing hidden or next words. No human labels are needed, but it is expensive, so a lab does it once. **Fine-tuning** is giving that experienced room a short session of your own labelled examples, for example 2,000 movie reviews marked positive or negative, with a small new output layer (a **head**) on top. Because the model already knows the language, this works with little data and a small learning rate. **LoRA**, a common shortcut, freezes the original weights and trains small extra matrices instead.
+
+### How you will use this
+
+- Load a tokenizer and model with the same name: token IDs only make sense to the model that was trained with that vocabulary.
+- Count costs and limits in tokens, not words.
+- For labelling or searching lots of text, fine-tune a small encoder. For open-ended writing or chat, use a decoder.
+- When inputs are cut off or results look odd, check token lengths, padding and the attention mask first.
 
 ## Core idea
 
@@ -116,12 +183,6 @@ flowchart TB
 - For many tasks today you can skip fine-tuning and simply **prompt** a large language model, which is covered in [[llms-for-data-science]].
 
 **Hugging Face** is the main hub and library ecosystem: `transformers` (models and tokenizers), `datasets` (data loading), `tokenizers` (fast tokenizers) and `peft` (LoRA and friends). The examples below use APIs that are stable across recent `transformers` releases.
-
-## Explained simply
-
-Picture a room of people, each holding one word of a sentence on a card. To understand their own word properly, each person can ask the room a question (the query). Everybody holds up a sign describing what they have (the key). The asker pays most attention to people whose sign matches the question, and those people whisper their information (the value). After one round, each person updates their card with what they heard. Repeat this a dozen times (the stacked blocks), and the person holding "bank" now knows whether the sentence is about rivers or money.
-
-Tokenisation is how the sentence gets cut into cards in the first place: common words get their own card, rare ones are cut into familiar pieces like "un" + "believ" + "able". Pretraining is the room spending years reading the whole internet and guessing hidden or next words. Fine-tuning is giving that experienced room one afternoon of examples for your specific job.
 
 ## Example
 

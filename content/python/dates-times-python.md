@@ -5,7 +5,7 @@ parent: python-basics
 order: 80
 level: intermediate
 tags: [python, datetime, zoneinfo, time]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://docs.python.org/3/library/datetime.html
   - https://docs.python.org/3/library/zoneinfo.html
@@ -17,6 +17,98 @@ sources:
 ## TL;DR
 
 Use the standard `datetime` module: `date` (calendar day), `time` (clock time), `datetime` (both) and `timedelta` (a duration). A `datetime` is **naive** when it has no time zone and **aware** when it does; store and compute with **aware UTC** values, and convert to a local zone (`zoneinfo.ZoneInfo`) only for display. Parse and write ISO 8601 text with `fromisoformat()` and `isoformat()`, use `strptime`/`strftime` for other formats, and never use the deprecated `datetime.utcnow()`.
+
+## Explained simply
+
+### The problem, before any jargon
+
+"The meeting is at 9:00 on 8 December" sounds precise, but it is not. 9:00 where? In New York that moment is 14:00 in London and 23:00 in Tokyo. If your program stores just "9:00" and a colleague in another country reads it, one of you misses the meeting.
+
+Time has a second trap: many places move their clocks twice a year for **daylight saving time (DST)**. On one night in spring an hour is skipped, and on one night in autumn an hour is lived twice. So "add one hour to the clock" and "wait one hour" are not always the same thing.
+
+Python's `datetime` module gives you types to describe dates, times and durations, and a way to attach a time zone so a value means one exact moment. Most date bugs come from forgetting that second part.
+
+### The picture to keep in your head
+
+Think of sending a meeting note.
+
+- A note that says "meet at 3 pm on 8 December" with no place is a **naive** datetime: just numbers on a clock, with `tzinfo=None`. Nothing in it says which clock.
+- A note that says "meet at 3 pm on 8 December, Paris time" is an **aware** datetime. It carries a **time zone** (`tzinfo`), so it pins down one real instant that anyone can translate to their own clock.
+- The world agrees on one reference clock, **UTC** (Coordinated Universal Time), like the meridian line on a map. Everyone else's clock is UTC plus or minus a **UTC offset**, such as `+01:00` for Paris in winter.
+- A stopwatch reading like "2 hours 30 minutes" is a **timedelta**: a duration, not a position on the calendar. It fits anywhere.
+
+The rule that follows: **do all bookkeeping on the UTC clock, and translate to "3 pm Paris" only when talking to a human.**
+
+The four types you will use:
+
+- `date`: a calendar day, such as `date(2026, 12, 8)`.
+- `time`: a clock time, such as `time(9, 30)`.
+- `datetime`: both together, such as `datetime(2026, 12, 8, 9, 30)`.
+- `timedelta`: a duration, such as `timedelta(hours=2)`. It has days, seconds and microseconds, but no months or years, because those vary in length.
+
+### Step by step: one meeting, three cities
+
+A user in New York books a call for 9:00 on 8 December 2026.
+
+```python
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+
+ny = datetime(2026, 12, 8, 9, 0, tzinfo=ZoneInfo("America/New_York"))
+stored = ny.astimezone(timezone.utc)
+print(stored)
+print(stored.astimezone(ZoneInfo("Asia/Tokyo")))
+print(ny == stored)
+```
+
+1. `ZoneInfo("America/New_York")` looks up New York's rules in the **IANA time zone database**, the shared list of zone names and their DST history. In December New York is on standard time, offset `-05:00`.
+2. Attaching it with `tzinfo=` means "9:00 on New York's wall clock". The value is now aware.
+3. `.astimezone(timezone.utc)` converts to UTC: 9:00 plus 5 hours. Output: `2026-12-08 14:00:00+00:00`. This is what you put in the database.
+4. When a Tokyo user opens the app, convert the stored value to their zone (offset `+09:00`): 14:00 plus 9 hours is 23:00. Output: `2026-12-08 23:00:00+09:00`.
+5. `ny == stored` prints `True`. Aware values compare by the real instant, not by the digits on the clock.
+
+| Step | Value | What it means |
+| --- | --- | --- |
+| User input | `09:00-05:00` | wall clock in New York |
+| Stored | `14:00+00:00` | the same instant in UTC |
+| Shown in Tokyo | `23:00+09:00` | the same instant again |
+
+The flow is always: **parse at the edge, attach a zone, convert to UTC, store and compute, convert back for display.**
+
+### Why naive and aware must not mix
+
+If you compare a naive value with an aware one using `<` or subtract them, Python raises `TypeError: can't compare offset-naive and offset-aware datetimes`. That error is a gift: it stops you comparing "noon somewhere" with "noon in UTC". Oddly, `==` does not raise; it just returns `False`, which can hide the bug.
+
+A related trap: `datetime.utcnow()` returns the current UTC time but as a **naive** value, so later code may treat it as local time. It has been deprecated since Python 3.12. Use `datetime.now(timezone.utc)` instead.
+
+### The daylight saving trap, traced
+
+In New York, DST starts on 8 March 2026: at 02:00 the clocks jump straight to 03:00. Times from 02:00 to 02:59 that day do not exist (a **gap**).
+
+1. Start at `01:30` New York time on 8 March. Offset is `-05:00`.
+2. Add `timedelta(hours=1)` directly. Python adds to the wall-clock fields and gives `02:30-05:00`, a time that never happens, with the old offset.
+3. Do it properly: convert to UTC (`06:30`), add one hour (`07:30`), convert back. The result is `03:30-04:00`, which is one real hour later.
+
+In autumn (1 November 2026) the opposite happens: 01:30 occurs twice (a **fold**). The `fold` attribute picks which one: `fold=0` is the first pass (offset `-04:00`), `fold=1` the second (`-05:00`).
+
+Also, never hard-code an offset like "+1 hour" for a real place. A fixed offset ignores DST. `ZoneInfo("Europe/Paris")` knows the rules. On Windows install the `tzdata` package so the database is available.
+
+### Turning dates into text and back
+
+- **Formatting** turns a datetime into text; **parsing** turns text into a datetime.
+- **ISO 8601** is the international text format: `2026-12-08T14:30:00+01:00`. Write it with `.isoformat()` and read it with `datetime.fromisoformat()`. It is unambiguous and sorts correctly as plain text.
+- For other layouts, `strftime("%d %b %Y")` formats and `strptime(text, "%Y-%m-%d")` parses, using codes like `%Y` (four-digit year) and `%m` (month). The format must match the text exactly.
+- A **Unix timestamp** is a count of seconds since 1970-01-01 00:00 UTC (the **epoch**). For measuring how long code takes, use `time.perf_counter()`, not the wall clock, because the wall clock can be adjusted.
+
+### How you will use this
+
+- Getting "now": `datetime.now(timezone.utc)`, never `utcnow()`.
+- Storing timestamps in a database or API: aware UTC, written as ISO 8601.
+- Showing a time to a user: `.astimezone(ZoneInfo(user_zone))`, then format.
+- Seeing `TypeError: can't compare offset-naive and offset-aware datetimes`: some value entered the program without a zone; fix it at that boundary.
+- A bug report that appears only in March or November: suspect DST arithmetic.
+- "One month later": not `timedelta(days=30)` (31 January plus 30 days is 2 March); use explicit calendar logic or `dateutil.relativedelta`.
+- Dates like `03/04/2026` in a file: ambiguous between countries; insist on `YYYY-MM-DD`.
 
 ## Core idea
 
@@ -109,12 +201,6 @@ The `time` module is lower level. A **Unix timestamp** is the number of seconds 
 ### Deprecations and recent changes
 
 `datetime.utcnow()` and `datetime.utcfromtimestamp()` are **deprecated since Python 3.12** because they return naive datetimes that look local. Use `datetime.now(timezone.utc)` and `datetime.fromtimestamp(ts, tz=timezone.utc)`. On 3.11 and later you can write `from datetime import UTC` as a shorthand for `timezone.utc`.
-
-## Explained simply
-
-Think of a naive datetime as a note saying "meet at 3 pm". It is useless until you know where. An aware datetime says "meet at 3 pm in Paris", which pins down one real instant that anyone in the world can convert to their own clock.
-
-UTC is the world's reference clock, like the meridian line on a map. Do all your bookkeeping against that clock, and only translate to "3 pm in Paris" when you speak to a human. A `timedelta` is a length of time on a stopwatch, not a position on the calendar: "2 hours" fits anywhere. DST is the local government occasionally moving the clock on the wall: one night an hour disappears and another night an hour is lived twice, which is why "add an hour to the wall clock" and "wait an hour" are not always the same.
 
 ## Example
 

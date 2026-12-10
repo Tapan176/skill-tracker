@@ -5,7 +5,7 @@ parent: supervised-learning
 order: 40
 level: intermediate
 tags: [data-science, ml, gradient-boosting, xgboost, lightgbm, catboost]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://xgboost.readthedocs.io/en/stable/tutorials/model.html
   - https://xgboost.readthedocs.io/en/stable/parameter.html
@@ -17,6 +17,69 @@ sources:
 ## TL;DR
 
 **Gradient boosting** builds a strong predictor by adding many small decision trees one at a time, where each new tree is trained to fix the errors the current ensemble still makes. A **learning rate** scales every tree's contribution, and **early stopping** halts adding trees when validation error stops improving. XGBoost, LightGBM and CatBoost are fast, regularised implementations, and on tabular data they are usually the strongest default model, often ahead of random forests, though they need more careful tuning.
+
+## Explained simply
+
+### The problem, before any jargon
+
+You want to predict a number (a house price) or a yes/no answer (will this customer leave?) from a table of columns. A single **decision tree** (a flowchart of yes/no questions such as "more than 4 bedrooms?") is easy to read but crude: a small tree misses patterns, and a huge tree memorises noise. A random forest fixes this by averaging hundreds of independent trees. **Gradient boosting** takes a different route: instead of many independent opinions, it builds a chain of tiny trees where each one exists only to fix the mistakes the chain still makes. On ordinary spreadsheet-like data, this is usually the most accurate approach you can try, and the libraries XGBoost, LightGBM and CatBoost are the popular, fast implementations of it.
+
+### The picture to keep in your head
+
+Imagine estimating house prices with a team of junior analysts who work one after another.
+
+- Your opening guess for every house is the average price. That constant starting point is called **F0**.
+- For each house, the gap between the true price and your current guess is the **residual** (the leftover error).
+- The first analyst studies only the residuals and finds one simple pattern: "big houses are about 120k above your guess." Each analyst is a **weak learner**: a deliberately small tree, often only a few levels deep. A tree with just one question is called a **stump**.
+- You do not adopt the analyst's full correction. You adopt a fraction of it, say half or a tenth, so no single analyst can push you too far. That fraction is the **learning rate** (also called **shrinkage** or `eta`).
+- The next analyst studies the *new* leftovers and finds the next pattern. Your running estimate is the opening guess plus every analyst's damped correction. Adding learners one after another, each fixing the last, is **boosting**. The count of analysts is **`n_estimators`**.
+- Eventually the analysts stop finding real patterns and start "fixing" random quirks of your particular sample. You notice this because their changes stop helping on a separate set of houses you held back (the **validation set**). Stopping the hiring at that point is **early stopping**.
+
+Why "gradient"? For other goals (such as predicting probabilities), "leftover error" is generalised to "the direction that reduces the loss fastest", which mathematically is the **negative gradient** of the loss. For squared-error regression the gradient is exactly the residual, so the analyst picture is precise there.
+
+### Step by step: six houses, three analysts
+
+Take six points with one feature `x` and target `y`, use squared error, a learning rate of 0.5, and stumps (one split each).
+
+| x | 1 | 2 | 3 | 4 | 5 | 6 |
+| --- | --- | --- | --- | --- | --- | --- |
+| y | 3 | 4 | 5 | 10 | 11 | 12 |
+
+1. **Start.** F0 = mean of y = 45 / 6 = **7.5** for every point. The mean squared error (MSE) is **12.92**.
+2. **Residuals, round 1.** y minus 7.5 gives -4.5, -3.5, -2.5, 2.5, 3.5, 4.5.
+3. **Fit a stump.** The best single split is `x < 3.5`. The left group's residuals average -3.5, the right group's average +3.5. So the stump says "left: -3.5, right: +3.5".
+4. **Update with half a step.** Left: 7.5 + 0.5 x (-3.5) = **5.75**. Right: 7.5 + 0.5 x 3.5 = **9.25**. MSE drops to **3.73**.
+5. **Round 2.** New residuals are -2.75, -1.75, -0.75, 0.75, 1.75, 2.75. Same split wins, with averages -1.75 and +1.75. Half a step gives **4.88** and **10.12** (to two decimals). MSE is now **1.43**.
+6. **Round 3.** Now the right group is almost right, and the remaining error sits inside the left group (3, 4, 5 are all predicted 4.88). The best split moves to `x < 2.5`. Predictions become **4.19, 4.19, 5.22, 10.47, 10.47, 10.47**. MSE is **0.72**.
+
+| Round | Split | MSE |
+| --- | --- | --- |
+| start | none | 12.92 |
+| 1 | x < 3.5 | 3.73 |
+| 2 | x < 3.5 | 1.43 |
+| 3 | x < 2.5 | 0.72 |
+
+Each tiny stump fixed whatever was most wrong at that moment. With a learning rate of 1.0 you would get there faster on this toy, but on real noisy data big steps overshoot and memorise noise. Small steps with more trees generalise better: that trade-off is the main lever you tune.
+
+### Why the three libraries exist
+
+The recipe above is old (Friedman, 2001). The libraries make it fast and harder to overfit:
+
+- **XGBoost** adds penalties on tree size and leaf values (**regularisation**), uses the loss curvature as well as the gradient to choose splits, and learns where to send missing values. It is the mature all-rounder.
+- **LightGBM** buckets each column into at most 255 bins so finding splits is cheap, and grows trees **leaf-wise** (always splitting the most useful leaf), which is very fast but overfits small data more easily. Its main size knob is `num_leaves` (default 31).
+- **CatBoost** specialises in **categorical** columns (text labels like city names), encoding them carefully so the target does not leak into the features, and gives good results with little tuning.
+
+### Boosting versus a random forest
+
+A random forest is a hundred independent experts whose opinions are averaged; it mainly reduces **variance** (jumpiness) and rarely gets worse as you add trees. Boosting is an assembly line of specialists; it mainly reduces **bias** (systematic error), is usually a few points more accurate when tuned, but can overfit with too many rounds and reacts more to noisy labels.
+
+### How you will use this
+
+- Reach for gradient boosting as the strong default on tabular data once you have a simple baseline.
+- Set the learning rate around 0.05 to 0.1, set a large number of trees, and let early stopping on a validation set choose the real count.
+- Keep a separate test set: the validation score of an early-stopped model is slightly optimistic, because it was used to pick the stopping point.
+- If validation error rises while training error keeps falling, you have too many or too deep trees.
+- Pass categorical columns through the library's native support instead of turning them into arbitrary integers.
 
 ## Core idea
 
@@ -132,14 +195,6 @@ flowchart TD
 | Training | Parallel | Sequential per tree (parallel inside a tree) |
 
 If you need a quick robust baseline, a random forest is great. If you need the best tabular accuracy, gradient boosting is usually the next step. See [[decision-trees-ensembles]] for the forest side.
-
-## Explained simply
-
-Imagine guessing house prices. Your first guess for every house is the average price, say 250k. You are off by a lot for mansions and for flats. A junior analyst studies only your mistakes and finds a simple rule: "houses with more than 4 bedrooms are about 120k above your guess." You adopt only **a fraction** of that rule (the learning rate), so you do not overreact. Now a second analyst studies your *remaining* mistakes and finds: "houses near the station are 30k above." You again adopt a fraction. After a hundred such analysts, each fixing a small leftover pattern, your estimates are good.
-
-Random forest is different: it is a hundred independent experts each giving a full opinion and you take the average. Boosting is an assembly line of specialists, each fixing the previous one's leftover mistakes.
-
-**Early stopping** is noticing that the 80th analyst is now only fixing random noise in your sample of houses, so you stop hiring.
 
 ## Example
 

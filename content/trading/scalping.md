@@ -5,7 +5,7 @@ parent: trading-strategies
 order: 10
 level: advanced
 tags: [trading, scalping, order-flow, execution, costs]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.nasdaq.com/glossary/s/scalp
   - https://corporatefinanceinstitute.com/resources/wealth-management/scalping-day-trading-technique
@@ -18,6 +18,73 @@ sources:
 ## TL;DR
 
 **Scalping** means taking many very short trades, held for seconds to a few minutes, to capture moves of a few **ticks** (the smallest price increment). Because each gross profit is tiny, **transaction costs**, the **bid-ask spread** and **slippage** decide whether you win or lose. Scalpers read the **order book** and the flow of trades rather than chart patterns. It is the hardest style for retail traders: you compete directly with market makers and high-frequency firms that have faster connections, lower costs and better data.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Most traders try to catch moves of several percent over days or weeks. A scalper does the opposite: they try to make a tiny profit, often a few paise or cents per share, and they do it dozens or hundreds of times a day, holding each trade for seconds or minutes. The appeal is obvious: small moves happen constantly, and you are never exposed to overnight news.
+
+The catch is just as simple. Every time you buy or sell, you pay something: a broker fee, taxes, and the gap between the price buyers offer and sellers ask. On a trade held for weeks, those charges are a rounding error next to the move you are chasing. On a trade where the whole profit is a few cents, the charges can be bigger than the profit. Scalping is the trading style where costs, speed and order quality decide almost everything, which is why it is so hard for an ordinary person with a phone app.
+
+### The picture to keep in your head
+
+Picture a busy vegetable market where the price of onions wobbles by a few paise every minute.
+
+- Two numbers are always shouted at the stall. The **bid** is the best price a buyer will pay right now; the **ask** (or **offer**) is the cheapest price a seller will accept. The gap between them is the **spread**. If you buy at the ask and immediately sell at the bid, you lose the spread.
+- Prices move in fixed steps, like paise coins. The smallest step is a **tick** (for most US stocks above $1 it is $0.01).
+- On a board beside the stall, people pin notes saying "I will buy 300 kg at this price" or "I will sell 500 kg at that price". These waiting orders are **limit orders**, and the board is the **order book** (also called **Level 2** or **market depth**).
+- A clerk calls out every completed deal: price, size, time. That running list is **time and sales**, or **the tape**.
+- Someone who walks up and takes a note off the board, paying the ask or accepting the bid, is the **aggressor**. Many aggressive buyers in a short burst is **buying pressure**. Reading the board and the tape to guess the next few ticks is reading **order flow**, and it is what scalpers watch instead of chart patterns.
+- The market charges an entry fee every time you deal: **brokerage**, plus taxes such as India's **STT** (securities transaction tax). And when you shout "buy now" in a rush, you sometimes get a worse price than the one you saw: **slippage**.
+- Standing next to you is a wholesaler with a direct line to every farmer: the **high-frequency trading (HFT)** firm, whose computers sit inside the exchange building and react in microseconds. When a really good deal appears, he hears first.
+- When a stranger cheerfully fills your "buy" note, it is often because they know prices are about to drop. Getting filled mostly on the trades that go wrong is **adverse selection**.
+
+Where the picture is too kind: in a real exchange you cannot see who is behind the notes, and large notes on the board can be withdrawn in an instant, sometimes deliberately to mislead (**spoofing**, which is illegal).
+
+### Step by step: five scalps with a one-tick cost
+
+Suppose you scalp a liquid stock. Your plan: take profit at +4 ticks, cut the loss at -4 ticks. Your all-in cost (spread, fees, a little slippage) is 1 tick per round trip. You trade 500 shares, so 1 tick is $5.
+
+| Trade | Result | Gross ticks | Cost ticks | Net ticks | Running net |
+| --- | --- | --- | --- | --- | --- |
+| 1 | target hit | +4 | -1 | +3 | +3 |
+| 2 | stop hit | -4 | -1 | -5 | -2 |
+| 3 | target hit | +4 | -1 | +3 | +1 |
+| 4 | target hit | +4 | -1 | +3 | +4 |
+| 5 | stop hit | -4 | -1 | -5 | -1 |
+
+1. You won 3 of 5 trades, a 60% win rate.
+2. Gross, before costs, you made +4 ticks ($20).
+3. Costs took 5 ticks ($25).
+4. Net, you lost 1 tick ($5).
+
+Notice that every loss costs 5 net ticks while every win only earns 3, because the cost is paid on both. With a coin-flip market (no real skill) the average trade loses exactly the cost, 1 tick, and that loss multiplies by the number of trades. Over 1,000 trades in a month that is about 1,000 ticks, or $5,000 at this size.
+
+### Why one-off costs become the whole story
+
+Now the same arithmetic in Indian index futures, using the numbers this topic uses. Nifty futures at 25,000 with a lot size of 65 means one lot is worth ₹16,25,000. STT on futures is 0.05% of the sell value (rate from 1 April 2026), which is ₹812.50 per round trip. Divided by 65, that is 12.5 index points. So a scalp that captures 5 points (₹325 gross) loses money from this one tax alone, before brokerage, exchange charges, GST, stamp duty and slippage. A slower trader aiming for 150 points barely notices the same tax.
+
+The spread works the same way on a zero-commission US stock. Bid $100.00, ask $100.01: you buy 500 shares at $100.01. If the price moves 5 cents up, you sell at $100.05 and make $20. If it moves 5 cents down, you sell at $99.95 and lose $30. Same move, unequal outcome, because you paid the spread on the way in.
+
+### What scalpers actually look for
+
+- **Imbalance**: far more size waiting on the bid than on the ask, hinting at a push upward (unreliable, because those orders can vanish).
+- **Absorption**: aggressive sellers keep hitting one bid price and it does not give way, suggesting a big buyer is soaking them up.
+- **Tape speed**: a sudden burst of aggressive buys that may lead a short move.
+- **Key levels**: round numbers, the day's high and low, and **VWAP** (the volume-weighted average price for the day), where many orders cluster.
+
+### Why the odds are against retail
+
+The professional has faster connections, lower fees (sometimes even rebates from the exchange) and better data. You are last in line for the best fills and first in line for the bad ones. SEBI's July 2024 study found that 7 out of 10 individual intraday traders in NSE's equity cash segment lost money in FY23, and among those making more than 500 trades a year, 80% lost money.
+
+### How to spot it
+
+- Your average gross profit per trade is close to your average cost per trade: you have no edge, only activity.
+- A healthy-looking win rate (50% or more) alongside a falling account balance.
+- Your contract note shows taxes and charges that rival or exceed your gross profit.
+- You are trading something with a wide spread, or at a quiet time of day, and start every trade several ticks behind.
+- A planned 2-minute scalp has turned into a 2-hour "wait until it comes back" trade.
 
 ## Core idea
 
@@ -85,18 +152,6 @@ sequenceDiagram
 - **Evidence**: SEBI's July 2024 study found that 7 out of 10 individual intraday traders in NSE's equity cash segment lost money in FY23. Among those making more than 500 trades a year, 80% lost money, and loss-makers paid trading costs equal to a further 57% of their trading losses.
 
 Some retail scalping does persist, mostly by very disciplined traders in a single liquid instrument with low costs, but it is a full-time skill, not a side activity.
-
-## Explained simply
-
-Imagine a crowded vegetable market where the price of onions wobbles by a few paise every minute. A scalper stands at the stall, buys a sack when a seller is desperate to dump, and resells it seconds later when a buyer arrives, pocketing 5 paise a kilo.
-
-Now add the catches:
-
-- The market charges an entry fee every time you buy or sell (brokerage and taxes).
-- There is a wholesaler next to you with a direct phone line to every farmer (the HFT firm). When a really good deal appears, he hears about it before you.
-- When someone sells you a sack quickly and cheerfully, it is often because they know prices are about to fall (adverse selection).
-
-Five paise of profit minus a four-paise fee is one paise. Get one sack wrong and you lose 20 paise, which wipes out 20 good trades. That is scalping in one picture.
 
 ## Example
 

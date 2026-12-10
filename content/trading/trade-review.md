@@ -5,7 +5,7 @@ parent: trading-journal
 order: 10
 level: intermediate
 tags: [trading, review, journal, mae-mfe, python, pandas]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://help.tradervue.com/article/3440-mfe-and-mae-calculations
   - https://www.tradesviz.com/glossary/maximum-adverse-excursion/
@@ -17,6 +17,74 @@ sources:
 ## TL;DR
 
 A journal records trades; a **trade review** turns those records into decisions. Grade each trade on **process** (did you follow the plan and execute well?) separately from **outcome** (did it make money?), because a good loss is fine and a bad win is dangerous. Tag every error with a consistent **mistake taxonomy** and measure what each type costs in R. Review daily (quick), weekly (metrics by setup and mistake) and monthly (bigger sample, rule decisions). Use **MAE** and **MFE**, how far each trade went against and for you, to test whether stops are too tight and targets too greedy. Change at most one rule at a time, only from an adequate sample, and log the change.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Keeping a trading journal is easy: you write down every trade. Learning from it is the hard part. Most people look back at their week, see that they lost money, and conclude "the strategy doesn't work" or "I need a new indicator". Or they see a profit and assume they did everything right.
+
+Both reactions mix up two different things: what you *decided* and what *happened*. Markets are noisy. A sensible trade can lose because of bad luck, and a reckless trade can win because of good luck. If you only look at profit and loss, you will keep habits that happened to pay this week and drop rules that happened to lose. A **trade review** is a routine for reading your journal so that it produces specific, tested improvements instead of mood swings.
+
+### The picture to keep in your head
+
+Think of a football coach watching match video on Monday.
+
+- The coach does not just look at the score. They ask whether each play followed the game plan. For a trader, that is the **process grade**: was this trade in your written plan, sized correctly, entered and exited by the rules? A common scale is A (all rules followed), B (minor slip), C (one rule broken), F (impulse trade).
+- Separately, the coach notes the score. For a trader, that is the **outcome**, measured in **R**. One R is the amount you planned to risk on the trade (the distance from entry to stop, times your size). A trade that made twice what you risked is +2R; one that hit its stop is −1R. Using R lets you compare trades of different sizes.
+- A goal conceded after a well-executed defence against a brilliant striker is a **good loss**: right plan, unlucky result, nothing to fix. A goal scored after the goalkeeper wandered off and got lucky is a **bad win**: wrong decision, lucky result. Bad wins are the most dangerous, because they teach you to repeat the mistake.
+- The coach counts mistakes by type ("lost the ball in midfield 12 times") because counted problems can be trained away. A trader does the same with a short, fixed list of labels such as `chased-entry`, `widened-stop` or `revenge`: a **mistake taxonomy**.
+- Heat maps show how close each attack came to scoring and how close the other team came. For a trade, **MFE** (maximum favourable excursion) is the furthest the price went in your favour while you were in the trade, and **MAE** (maximum adverse excursion) is the furthest it went against you. Both are measured in R.
+- The coach changes one tactic at a time and watches several matches before judging it. That is the **rule-change pipeline**.
+
+Where the analogy breaks: a coach can see the whole match on video, but you need intraday price data for each trade's holding period to measure MAE and MFE.
+
+### Step by step: reviewing one week
+
+Suppose you risk ₹2,000 per trade, so 1R = ₹2,000, and you took five trades this week.
+
+| Trade | Setup | What happened | Grade | Tags | Outcome |
+| --- | --- | --- | --- | --- | --- |
+| 1 | pullback | all rules followed | A | none | +2.0R |
+| 2 | breakout | all rules followed, stop hit | A | none | −1.0R |
+| 3 | none | bought on a hunch | F | `not-in-plan`, `fomo` | +1.5R |
+| 4 | pullback | moved stop lower when price came near it | C | `widened-stop` | −2.5R |
+| 5 | breakout | entered late, then stopped | B | `chased-entry` | −1.0R |
+
+1. **Total**: 2.0 − 1.0 + 1.5 − 2.5 − 1.0 = **−1.0R**, a loss of ₹2,000. On P&L alone, the week looks like a failed strategy.
+2. **Split by grade.** A-grade trades (1 and 2): 2.0 − 1.0 = **+1.0R**. Everything else (3, 4, 5): 1.5 − 2.5 − 1.0 = **−2.0R**. Following the rules made money; breaking them lost more.
+3. **Sort into four groups.** Trade 1 is an A-grade winner (system working). Trade 2 is a good loss (nothing to fix). Trade 3 is a bad win (dangerous, it rewarded a hunch). Trades 4 and 5 are low-grade losers (fix these first).
+4. **Cost each mistake.** The plan for trade 4 was a −1R loss; widening the stop turned it into −2.5R, so `widened-stop` cost an extra **1.5R** (₹3,000) on its own.
+5. **One lesson.** "Place the stop at entry and do not move it further away." Nothing else changes this week.
+
+### MAE and MFE by hand
+
+Take one long trade: entry $100, stop $96, so 1R = $4 per share. You exit at $108. While you were in, the lowest price was $98.50 and the highest $109.
+
+| Measure | Calculation | Result |
+| --- | --- | --- |
+| Outcome | (108 − 100) ÷ 4 | +2.0R |
+| MAE | (98.50 − 100) ÷ 4 | −0.375R |
+| MFE | (109 − 100) ÷ 4 | +2.25R |
+| Capture | 2.0 ÷ 2.25 | 89% |
+
+**Capture** is how much of the best available move you kept. Collected over many trades, these numbers answer practical questions. If your winners almost never go below −0.5R, your stop may be wider than it needs to be. If many losers were up +1R before turning into −1R, you are giving back open profit and might test taking part of the position off at +1R.
+
+### How often, and how much to trust it
+
+A daily review takes ten minutes: grade and tag today's trades while you remember them, and write one line. A weekly review looks at grades, tag costs and your best and worst trades. Monthly and quarterly reviews have enough trades to compare setups and look at MAE and MFE. The reason for the stagger is sample size: with only 20 trades and a 40% win rate, the true win rate could plausibly be anywhere from about 20% to 60%. Fewer than 20 to 30 trades per setup gives you a hint, not a conclusion.
+
+### Turning a pattern into a rule
+
+When a review spots a pattern, it goes through fixed stages: **observation** ("breakout losers often reached +1R first"), **hypothesis** ("moving the stop to breakeven at +1.2R would cut those losses"), **test** (replay old trades with the new rule, backtest it, or trade it on small size), then **decide** on enough trades and write the change, with its date, into your trading plan. Change only one rule at a time, or you will not know which change helped.
+
+### How you will use this
+
+- After every trade: add a process grade and tags from your fixed list, separate from the R result.
+- When a week is red: split the total by grade before deciding anything about the strategy.
+- When one tag keeps appearing: add up the R it cost and make it next week's single focus.
+- When tempted to tighten a stop or move a target: check MAE and MFE across past trades first, so you do not cut winners.
+- When a winning streak arrives: review anyway, because that is when position size creeps up and rules loosen.
 
 ## Core idea
 
@@ -113,12 +181,6 @@ stateDiagram-v2
 4. **Decide** using enough trades; if adopted, update the [[trading-plan]] with a dated entry.
 
 Change one thing at a time. If you change the stop, the entry and the market in the same month, you will not know what worked.
-
-## Explained simply
-
-A football coach reviews match video on Monday. They don't just look at the score. A goal conceded after a perfectly executed defensive play against a world-class striker is a "good loss": the plan was right, the opponent was better that time. A goal scored after the goalkeeper ran 40 metres out of position and got lucky is a "bad win": if it becomes a habit, it will cost the team many matches later.
-
-The coach also counts types of mistakes ("we lost the ball in midfield 12 times") because counted problems can be trained away. MAE and MFE are like heat maps of how close each attack came to scoring or conceding: they show whether the defence line (your stop) is set too high or too deep, and whether the strikers shoot too early (your exits). And the coach changes one tactic at a time, then watches several matches before judging it.
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: null
 order: 60
 level: intermediate
 tags: [typescript]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://nodejs.org/api/typescript.html
   - https://www.typescriptlang.org/docs/handbook/modules/reference.html
@@ -18,6 +18,79 @@ sources:
 ## TL;DR
 
 **TypeScript** is JavaScript plus a type system that catches mistakes before your code runs. Node cannot execute types, so something must remove them first. Since Node 22.18 and 23.6, Node itself can run `.ts` files directly by **stripping** the type annotations, as long as you only use "erasable" TypeScript syntax. Stripping does not check types, so you still run the TypeScript compiler (`tsc --noEmit`) to find errors. For production you either keep running `.ts` with Node, or compile to `.js` with `tsc` into a `dist/` folder. The key `tsconfig.json` settings for Node are `"module": "nodenext"`, `"strict": true` and `"verbatimModuleSyntax": true`.
+
+## Explained simply
+
+### The problem, before any jargon
+
+JavaScript lets you write `stats(['1', 2])` when the function expects numbers, and you only find out something is wrong when the program produces a strange answer, sometimes months later in production. **TypeScript** fixes this by letting you write down what kind of value each variable and function expects (a **type**, such as `number` or `string`), and a tool reads those notes and complains before the code ever runs.
+
+The catch: Node is a JavaScript engine. It does not understand `: number` or `interface User`. Something has to turn TypeScript into plain JavaScript before Node can run it. For years that meant an extra build step. Since Node 22.18 and 23.6, Node can do the simple part of that job itself. Understanding exactly which part it does, and which part it skips, is the whole topic.
+
+### The picture to keep in your head
+
+Think of your TypeScript file as a recipe covered in sticky notes written by a careful editor: "this must be grams, not cups", "this step needs an egg". The cook is Node, and the cook never reads sticky notes.
+
+- The **type annotations** are the sticky notes. `: number`, `interface`, `type` aliases and `as` casts all describe the recipe but change nothing about how it is cooked.
+- **Type stripping** is a kitchen assistant who peels every sticky note off quickly, without reading any of them, and hands the clean recipe to the cook. This is what `node app.ts` does. It is fast, and it does not find mistakes.
+- **Type checking** is the editor sitting down and reading every note against every page: "page 3 uses cups but page 1 said grams!" The editor cooks nothing. In TypeScript the editor is **`tsc`**, the official compiler, run as `tsc --noEmit` ("check, but do not write any output files"). Your code editor uses the same engine to draw red squiggles.
+- A few TypeScript features are not sticky notes at all. They are **extra pages glued into the recipe**: an `enum`, a `namespace` with values, a constructor written as `constructor(private x: number)`. These produce real JavaScript at runtime. The assistant cannot peel them off without tearing the recipe, so Node refuses them. Syntax that can be peeled off safely is called **erasable syntax**.
+- The **`tsconfig.json`** file is the editor's style guide: the rules `tsc` follows when checking and, if you ask it to, when writing compiled `.js` files. The assistant (Node) ignores this file entirely.
+
+So the healthy routine is: let the assistant peel notes every day for speed, and have the editor read everything before anything goes to customers (in your editor, a pre-commit hook and CI).
+
+### Step by step: one small project, from mistake to shipped code
+
+Suppose you have two files, using Node 24 and TypeScript 6 (current as of December 2026):
+
+```ts
+// src/math.ts
+export function double(n: number): number {
+  return n * 2;
+}
+```
+
+```ts
+// src/index.ts
+import { double } from './math.ts';
+console.log(double(21));
+console.log(double('4'));
+```
+
+1. **Run it with Node.** `node src/index.ts`. The assistant removes `: number` (twice), replacing it with spaces so every line and column stays in the same place. Node prints `42`, then `8`, because JavaScript quietly converts the string `'4'` to the number 4 when multiplying. No error appears, because nobody read the notes.
+2. **Notice the import.** It says `./math.ts` with the real extension. Node never guesses extensions, so `./math` would fail with `ERR_MODULE_NOT_FOUND`.
+3. **See the danger.** The second call passed a string where a number was promised. Here the answer happens to look right; if the function body were `return n + n;` it would print `44`, the two strings glued together, instead of 8. Stripping will never warn you about either.
+4. **Run the checker.** `npx tsc --noEmit` now reports an error like "Argument of type 'string' is not assignable to parameter of type 'number'". This is the editor catching the mistake. In CI, this failure should fail the build.
+5. **Try a glued-in page.** Add `enum Color { Red }` to `index.ts` and run `node src/index.ts`. Node stops with `ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX`. The erasable rewrite is a plain object: `const Color = { Red: 0 } as const`.
+6. **Build for production (optional).** Run `tsc` without `--noEmit`. It checks, then writes `dist/index.js` and `dist/math.js`. With the option `rewriteRelativeImportExtensions` turned on, the compiled import becomes `./math.js`, and you run `node dist/index.js`.
+
+| Step | Command | Reads the notes? | Result |
+| --- | --- | --- | --- |
+| 1 | `node src/index.ts` | No | Runs, prints `42` and `8` |
+| 4 | `tsc --noEmit` | Yes | Reports the string error |
+| 5 | `node src/index.ts` with an enum | No | Refuses: not erasable |
+| 6 | `tsc` then `node dist/index.js` | Yes, during build | Plain `.js` runs |
+
+### The tsconfig settings, each in one sentence
+
+- **`"module": "nodenext"`** tells `tsc` to follow Node's real rules for loading files (the `"type"` field in `package.json`, file extensions, ES modules versus CommonJS), so code that passes the checker also loads at runtime.
+- **`"strict": true`** turns on the strictest checks, such as refusing to let a possibly `undefined` value slip through silently.
+- **`"verbatimModuleSyntax": true`** makes you write `import type { X }` for imports that are only types, because a stripper cannot know which imports to delete otherwise.
+- **`"erasableSyntaxOnly": true`** (TypeScript 5.8 and later) makes `tsc` reject enums, value namespaces and parameter properties, so you never write something Node will refuse.
+- **`"noEmit": true`** is for projects where Node runs `.ts` directly and `tsc` is only the checker.
+
+### Where library types come from
+
+Your code calls libraries written in JavaScript, which have no sticky notes. Their types live in **declaration files** (`.d.ts`), which contain only types. Many packages ship their own. For others you install a community package from the `@types/` scope, such as `@types/express`. Node's own APIs are described by `@types/node`; install the major version that matches the Node you deploy (`@types/node@24` for Node 24), or the checker will happily approve functions your Node does not have.
+
+### How you will use this
+
+- During development: `node --watch src/index.ts` for instant reruns, with red squiggles from your editor.
+- Before committing and in CI: `tsc --noEmit`, treated as the single source of truth for type errors.
+- If you see `ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX`, look for an enum, a namespace or a parameter property, or use a runner like `tsx` that handles all syntax.
+- If you see `ERR_MODULE_NOT_FOUND`, check that relative imports include the `.ts` extension.
+- If you publish an npm package, compile to `.js` plus `.d.ts`: Node will not strip `.ts` files inside `node_modules`.
+- Frameworks that need decorators with metadata, such as NestJS, still need `tsc` or SWC rather than native stripping.
 
 ## Core idea
 
@@ -104,16 +177,6 @@ flowchart TD
   I -->|yes| J["fail the build"]
   I -->|no| K["ship"]
 ```
-
-## Explained simply
-
-Think of TypeScript types as sticky notes a careful editor puts on a recipe: "this must be grams, not cups", "this step needs an egg". The cook (Node) does not read sticky notes. Before cooking, someone has to peel them off.
-
-- **Type stripping** is a kitchen assistant who peels off all the sticky notes very quickly without reading them. The recipe still works, but nobody checked whether the notes found a problem.
-- **Type checking** (`tsc --noEmit`) is the editor reading every sticky note and shouting "page 3 uses cups but page 1 said grams!". It cooks nothing.
-- A few TypeScript features are not sticky notes but extra pages glued into the recipe (enums, namespaces). The quick assistant cannot remove those without breaking the recipe, which is why native stripping refuses them.
-
-So: let the assistant peel notes for speed every day, and have the editor read them before anything goes to customers.
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: risk-management
 order: 20
 level: intermediate
 tags: [trading, risk-management, stop-loss, atr]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.investor.gov/introduction-investing/general-resources/news-alerts/alerts-bulletins/investor-bulletins-15
   - https://www.finra.org/investors/investing/investment-products/stocks/order-types
@@ -17,6 +17,73 @@ sources:
 ## TL;DR
 
 A **stop-loss** is the price at which your trade idea is proven wrong, decided *before* you enter. Put it where the market would have to go to invalidate the setup (beyond a swing low, support level or a volatility buffer), not at a round amount of money you "don't mind losing". Then size the position so that hitting the stop costs your fixed risk (see [[position-sizing]]). Stops limit losses but do not guarantee the exit price: gaps and fast markets can fill you worse. Trailing stops and time stops handle the exit when the trade goes right or goes nowhere.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Every trade starts with a reason: "the stock pulled back to a level where buyers usually step in, so I expect it to bounce." Sometimes the reason is simply wrong. The danger is not being wrong; it is staying in while the loss grows, hoping it comes back. A small loss you accept quickly is a cost of doing business. A small loss you refuse to accept can become the one that empties your account.
+
+A **stop-loss** (or just **stop**) solves this by deciding the exit *before* you enter, while you are calm. It is the price at which you say "my reason for this trade has been proven wrong, I am out". The hard part, and the subject of this topic, is choosing *where* that price goes: too close and normal wobbles throw you out of good trades; too far and each loss is needlessly large.
+
+### The picture to keep in your head
+
+Think of a hiker who plans: "if I reach the river and the bridge is gone, I turn back."
+
+- The **river** is a real feature on the map, not "when I feel tired". In trading the map is the price chart, and the features are levels the market cares about. A **swing low** is a local bottom on the chart, a bar with higher lows on both sides; a **support** level is a price where buying has repeatedly appeared. If price falls clearly below the swing low that your bounce trade depends on, the idea is broken. That point is the **invalidation level**.
+- **Puddles** are normal daily wiggles. Every stock moves around a certain amount each day just from noise. The usual ruler for that is **ATR (Average True Range)**: the average size of a day's move over the last 14 days, including overnight jumps. A stop closer than about 1 ATR will be splashed by puddles often.
+- A little **buffer** beyond the river (often a fraction of ATR) keeps you from turning back because a wave lapped one step past the bank. Many traders put stops exactly at obvious levels, so price often pokes just through them before reversing.
+- A **trailing stop** is moving your turn-back point forward as you climb, so a fall only takes you back to the last ledge, not to the car park. It only ever moves in your favour.
+- A **gap** is an overnight landslide: next morning the price opens already past your line, with no trades in between, and you leave from wherever you are.
+
+Where the picture breaks: a hiker can always stop on the bank. A trader often cannot, because a stop is an instruction to sell, not a guarantee of the price.
+
+### Step by step: placing a stop on a real-looking trade
+
+A stock is in an uptrend. It closes at ₹1,060 and you plan to buy there. All figures are hypothetical. Your account is ₹5,00,000 and you risk 1% per trade, which is ₹5,000.
+
+1. **Find the invalidation level.** The most recent swing low is ₹1,038. If price drops below it, the uptrend pattern you are betting on has failed.
+2. **Measure the noise.** ATR(14) is about ₹17.4. Half an ATR is about ₹8.7.
+3. **Add the buffer.** 1,038 − 8.7 = ₹1,029.3. Round *down* (further from price) to **₹1,029**.
+4. **Check it is outside the noise.** Stop distance = 1,060 − 1,029 = ₹31. That is 31 / 17.4 ≈ 1.8 ATR, comfortably more than 1 ATR.
+5. **Size the position from the stop.** Quantity = risk ÷ stop distance = 5,000 ÷ 31 = 161.3, so **161 shares**. If the stop is hit, you lose about 161 × 31 = ₹4,991, your planned 1%. This planned loss is called **1R**.
+6. **Place the stop as a real order** with the broker at the same time as the entry.
+
+| Step | Value |
+| --- | --- |
+| Entry | ₹1,060 |
+| Swing low | ₹1,038 |
+| ATR(14) | ₹17.4 |
+| Stop (swing low − 0.5 ATR, rounded down) | ₹1,029 |
+| Distance | ₹31 (≈1.8 ATR) |
+| Shares | 161 |
+
+Notice the order: the chart chose the stop, and the *quantity* absorbed the money side. The common beginner mistake runs backwards: "I'll lose ₹2,000 at most, so stop ₹20 below", which puts the stop at a price the market does not care about.
+
+### What happens next: trailing and gaps
+
+**If the trade works.** Say price climbs and the highest close reaches ₹1,100. A 2 × ATR trailing stop sits at 1,100 − 2 × 17.4 = ₹1,065.2, above your entry, so the trade can now only close in profit (ignoring gaps). If price makes a new high, the stop rises; if price falls, the stop stays put. Tight trails lock in more but shake you out more often; loose trails catch bigger trends but give more back.
+
+**If the trade goes nowhere.** A **time stop** says "if this has not moved my way in, say, 5 bars, I leave anyway". The reason for the trade (fresh momentum) has expired, even if the price stop was never touched.
+
+**If bad news arrives overnight.** You hold 100 shares bought at ₹1,000 with a stop at ₹950, so 1R is ₹5,000. Weak results come out after the close and the stock opens at ₹900.
+
+- With a **stop-market order** (becomes a market sell once triggered), you sell near ₹900. Loss: 100 × 100 = ₹10,000, which is 2R.
+- With a **stop-limit order** (becomes a limit sell at, say, ₹945 or better), nobody buys at ₹945, so nothing happens. You are still holding at ₹900, and the loss can keep growing.
+
+That is why a protective stop in a liquid market is usually a stop-market order, and why you trade smaller before known events like earnings or central bank decisions.
+
+### Hard stops versus mental stops
+
+A **hard stop** is an actual order sitting with the broker; it fires even if you are asleep or your internet drops. A **mental stop** is a price you plan to act on yourself. Mental stops fail exactly when they matter: at a loss, people hesitate and hope. Beginners should use hard stops. The worry that "someone is hunting my stop" mostly disappears once stops sit beyond levels with a buffer, rather than exactly on them.
+
+### How you will use this
+
+- Decide in order: setup, invalidation level (the stop), size from the stop distance, then the exit plan.
+- If the stop is less than about 1 ATR away, it is likely inside the noise: widen it and trade fewer shares, or skip.
+- Never move a stop further from price once the trade turns against you. Stops only move in the risk-reducing direction.
+- Expect the occasional 2R or 3R loss from gaps, and size down before scheduled news.
+- If you keep cancelling your stops, your size is too big: shrink it until honouring the stop is easy.
 
 ## Core idea
 
@@ -140,15 +207,6 @@ flowchart TD
   H -- "No" --> J["Place hard stop order with entry"]
   I --> J
 ```
-
-## Explained simply
-
-Think of a stop as the "I was wrong" line you draw *before* you start, like a hiker who says "if I reach the river and the bridge is gone, I turn back". The river is a real feature on the map (a swing low or support level), not "when I'm tired of walking".
-
-- If you set the line too close, any puddle (normal daily wiggle) makes you turn back, and you never reach the summit.
-- If you set it too far, you walk a long way before admitting the route is closed.
-- A trailing stop is moving your turn-back point forward as you climb, so a fall only takes you back to the last ledge, not to the car park.
-- A gap is a landslide overnight: in the morning you are already below your line, and you have to get out from wherever you are.
 
 ## Example
 

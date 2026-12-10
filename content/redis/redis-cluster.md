@@ -5,7 +5,7 @@ parent: null
 order: 70
 level: advanced
 tags: [redis, cluster, sharding, scaling, high-availability]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://redis.io/docs/latest/operate/oss_and_stack/management/scaling/
   - https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/
@@ -17,6 +17,68 @@ sources:
 ## TL;DR
 
 **Redis Cluster** splits the keyspace into **16384 hash slots** and spreads them across several primary nodes, each with optional replicas that take over on failure. A key's slot is `CRC16(key) mod 16384`; clients learn the slot map and talk directly to the right node, following `MOVED` and `ASK` redirections when the map changes. You gain capacity beyond one machine and automatic failover, but multi-key operations only work when all keys share a slot (use **hash tags** `{...}`), and there is no strong consistency: writes can be lost during failover (Redis 7.x / Valkey 8 behaviour).
+
+## Explained simply
+
+### The problem, before any jargon
+
+One Redis server keeps all its data in the RAM of one machine and runs commands mostly on one CPU core. That is fast, but it has a ceiling. If your data grows past what one machine can hold, or your app writes faster than one core can keep up with, a bigger box only buys time.
+
+Adding copies of the server (replicas) does not fix this. Every copy holds the *same* data, so you get more readers and a spare if the main one dies, but no extra room. To grow, you have to **split** the data so each machine holds only part of it. That is called **sharding**. Splitting raises new questions: how does an app know which machine has a given key, what happens when you add a machine, and what if one dies? **Redis Cluster** is the built-in answer to all three.
+
+### The picture to keep in your head
+
+Picture a library with exactly **16384 numbered shelves**, spread across a few rooms.
+
+- Every key is a book. A fixed formula turns the book's title into a shelf number. In Redis the formula is `CRC16(key) mod 16384`: **CRC16** is a simple checksum that turns any text into a number from 0 to 65535, and `mod 16384` keeps the remainder after dividing by 16384. The shelf number is called the key's **hash slot**.
+- Each room is a Redis server, called a **node**. A room that owns shelves is a **primary**. Rooms own whole blocks of shelves, for example room A holds shelves 0 to 5460.
+- A map on the wall lists which room holds which shelves: the **slot map**. Visitors (your app's Redis library, the **client**) keep a personal copy of the map so they can walk straight to the right room.
+- Each room has an understudy who keeps a copy of its books: a **replica**. If a room's librarian disappears, the other rooms vote and the understudy takes over. That is **failover**.
+- The librarians talk to each other constantly on a back corridor, the **cluster bus** (a second network port, the normal port plus 10000), to share who is alive and who owns what.
+
+The key trick: books are assigned to *shelves*, and shelves to *rooms*. When you open a new room you move a few shelves into it. You never have to re-sort the whole library.
+
+### Step by step: one key, one redirect, one migration
+
+Take a 3-primary cluster with the default split: A owns slots 0 to 5460, B owns 5461 to 10922, C owns 10923 to 16383.
+
+1. Your app wants `GET order:1`. The client computes `CRC16("order:1")`, which is 63526. 63526 mod 16384 = 14374. So the key lives in **slot 14374**.
+2. The client's map says slot 14374 is in C's range (10923 to 16383). It sends the command straight to C. C answers. No extra hops.
+3. Now an admin moves slot 14374 to a new node D, permanently. Your client's map is out of date, so it sends `GET order:1` to C again. C does not forward the request. It replies `MOVED 14374 <address of D>`, meaning "this shelf now lives in room D for good".
+4. The client updates its map (slot 14374 now belongs to D) and retries at D. Every later request for that slot goes straight to D.
+5. Back up a moment: moves are not instant. While slot 14374 is *being* moved from C to D, some of its keys are already in D and some are still in C. If you ask C for a key it has already sent over, C replies `ASK 14374 <address of D>`: "try D, just for this one request". The client sends `ASKING` and then the command to D, but does **not** change its map, because the move is not finished.
+6. When the last key arrives, the slot officially belongs to D, and from then on C answers with `MOVED`.
+
+| Reply | Meaning | Client updates its map? |
+| --- | --- | --- |
+| normal answer | right node | no change |
+| `MOVED` | the slot lives elsewhere now | yes |
+| `ASK` | this key is mid-move, try the target once | no |
+
+### Why multi-key commands get awkward
+
+Commands that touch several keys at once, such as `MGET`, transactions (`MULTI/EXEC`) and Lua scripts, only work if every key is in the **same slot**. Keys in different slots may live on different nodes, Redis will not coordinate one command across nodes, so it refuses anything that spans slots (even two slots that happen to sit on the same node). `order:1` is slot 14374 and `order:2` is slot 2117, on different nodes, so a transaction touching both fails with a `CROSSSLOT` error.
+
+The fix is a **hash tag**: put part of the key in curly braces, and only that part is fed to the formula. `{order:1}:header` and `{order:1}:items` both hash just `order:1`, so both land in slot 14374, on the same node. Now you can update them together.
+
+The catch: everything with the same tag sits on one node. Tag per small thing (one order, one user), not per big thing (`{app}`), or you rebuild the single-machine bottleneck you were escaping.
+
+### What the cluster does not promise
+
+- **Writes can be lost.** A primary says "OK" to your write before its replica has copied it. If the primary crashes in that gap, the replica is promoted without your write. This is **asynchronous replication**.
+- **Some commands only see one node.** `KEYS`, `SCAN` and `FLUSHALL` run on whichever node you send them to, not the whole cluster.
+- **Only database 0** is available in Redis cluster mode (newer Valkey releases relax this; check your version).
+- **Balance is by slot count, not by load.** One huge key or one very popular key still lives on one node.
+- **It needs at least 3 primaries** so a majority can vote during failover. A common minimum is 3 primaries plus 3 replicas (6 nodes).
+
+### When you will meet this
+
+- Your Redis memory or write rate is outgrowing one machine, and someone proposes "turn on cluster mode".
+- Code that worked against a single Redis starts throwing `CROSSSLOT` errors after a move to cluster.
+- You see `MOVED` errors in a tool or log: the client is not cluster-aware (for `redis-cli`, add `-c`).
+- Firewall rules block port+10000 and nodes never finish joining.
+- Postmortems mention "lost writes after failover".
+- If your data fits on one machine and you only want automatic failover, a single primary with replicas and Sentinel is simpler and keeps every multi-key command available.
 
 ## Core idea
 
@@ -139,10 +201,6 @@ A **cluster-aware client** (redis-py `RedisCluster`, ioredis `Cluster`, Lettuce,
 5. Optionally routes reads to replicas.
 
 Non-cluster-aware clients will see raw `MOVED` errors. `redis-cli -c` enables follow-redirect mode for manual use.
-
-## Explained simply
-
-Imagine a library with 16384 numbered shelves. A librarian (the CRC16 formula) turns any book title into a shelf number. Rooms (nodes) each hold a block of shelves, and a map on the wall says which room has which shelves. If you walk into the wrong room, the librarian points you to the right room (`MOVED`) and you update your personal copy of the map. If the library is moving shelf 5474 to another room right now, the librarian says "that specific book may already be in the next room, ask there this once" (`ASK`) without telling you to redraw your map. Each room also has an understudy (replica) who takes over if the librarian disappears. A tag like `{user:42}` is writing the same label on several books so they always land on the same shelf: handy for checking them out together, bad if too many books share one label.
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: ci-cd-pipelines
 order: 10
 level: intermediate
 tags: [devops]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://kubernetes.io/docs/concepts/workloads/controllers/deployment/
   - https://kubernetes.io/docs/tasks/run-application/configure-liveness-readiness-startup-probes/
@@ -22,6 +22,94 @@ sources:
 ## TL;DR
 
 A **deployment strategy** is the plan for swapping the running version of an app for a new one. **Recreate** stops everything then starts the new version (simple, but downtime). **Rolling** replaces instances a few at a time (no downtime, the default in Kubernetes). **Blue-green** runs a full copy of the new version beside the old and switches traffic at once (instant rollback, double cost). **Canary** sends a small percentage of real traffic to the new version and increases it only while metrics stay healthy (lowest risk). **Feature flags** go further by separating *deploying* code from *releasing* a feature. Whatever you choose, you need health checks, backward-compatible database changes and a rehearsed rollback.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Your app runs on a few servers and people are using it right now. Replacing the old copies with a new version can go wrong in three ways:
+
+- **Downtime**: for a few seconds or minutes nothing answers, and users see errors.
+- **A bad version reaches everyone**: the new code has a bug, and by the time you notice, every user has hit it.
+- **You cannot go back**: undoing the change is slow, or impossible because the database was changed in a way the old code does not understand.
+
+A **deployment strategy** is the plan for swapping old for new while keeping those three risks small. Each standard plan trades money, speed and safety differently.
+
+### The picture to keep in your head
+
+Think of a busy shop that needs all its light bulbs replaced while customers are inside.
+
+- Each light fitting is an **instance** (also called a replica): one running copy of your app, such as a container or a virtual machine.
+- The shop's front door, which decides which aisle a customer walks into, is the **load balancer**: the component that sends each incoming request to one instance.
+- Before a new bulb is allowed to light an aisle, an electrician checks it works. That is a **readiness check**: the instance says "I am ready to receive traffic". A separate **liveness check** says "I am not stuck, do not restart me".
+- When an old bulb is removed, you wait for the customers under it to finish what they are doing. That is **graceful shutdown**: the old instance stops taking new requests, finishes the ones in progress, then exits.
+- Putting the old bulbs back is a **rollback**: returning to the previous version that was known to work.
+
+Now the strategies are just different ways to change the bulbs:
+
+- **Recreate**: close the shop, swap every bulb, reopen. Simple, but customers are turned away in between.
+- **Rolling update**: swap a few bulbs at a time while the shop stays open. For a while some aisles have old bulbs and some have new ones.
+- **Blue-green**: build a complete second shop next door (green) with new bulbs while the old shop (blue) keeps trading. Check green privately, then move the "Open" sign to green in one go. If something is wrong, move the sign back.
+- **Canary**: put new bulbs in one small aisle and watch whether customers there trip or complain. If not, convert more aisles. (Miners once carried canaries as an early warning of gas, hence the name.)
+- **Feature flag**: install new bulbs everywhere but leave them switched off, then flip switches aisle by aisle from a control panel.
+
+The analogy breaks in one place: real bulbs do not share anything. Your instances usually share one database, and that is where most deployment trouble comes from (see below).
+
+### Deploy versus release
+
+**Deploy** means putting new code onto the servers. **Release** means letting users experience the new behaviour. With recreate or a plain rolling update they happen together. Canaries and feature flags pull them apart: you can deploy code that nobody sees yet (a **dark launch**), then release it to 1% of users, then everyone. The number of users a bad change can hurt is called the **blast radius**, and keeping it small is the whole point.
+
+### Step by step: a rolling update of 4 instances
+
+Say you run 4 instances of version 1.28 and want 1.29. Kubernetes (a popular system that runs containers for you) does rolling updates with two settings:
+
+- **maxSurge**: how many extra instances may exist above the normal count during the update.
+- **maxUnavailable**: how many may be missing below the normal count.
+
+Use `maxSurge: 1` and `maxUnavailable: 0`. That means at most 5 instances exist at once, and at least 4 are always serving.
+
+| Step | What happens | Old (1.28) ready | New (1.29) ready | Total |
+| --- | --- | --- | --- | --- |
+| 0 | Start | 4 | 0 | 4 |
+| 1 | Start one new instance, wait for its readiness check | 4 | 1 | 5 |
+| 2 | Remove one old instance (graceful shutdown) | 3 | 1 | 4 |
+| 3 | Start a second new one, wait until ready | 3 | 2 | 5 |
+| 4 | Remove an old one | 2 | 2 | 4 |
+| 5 | Repeat twice more | 0 | 4 | 4 |
+
+Two things to notice:
+
+1. During steps 1 to 4, **both versions answer real users**. They must be able to work side by side with the same database.
+2. Suppose the new version is broken and never passes its readiness check. Kubernetes stays stuck at step 1: the new instance never becomes ready, so no old instance is removed. All 4 old instances keep serving. You then run a rollback, which is another rolling update back to 1.28.
+
+That rollback takes about as long as the rollout did. Blue-green and canary exist mainly to make going back faster.
+
+### How the other strategies compare
+
+- **Recreate** has downtime, and if the new version fails to start you stay down. Fine for development or jobs where two versions must never run at once.
+- **Blue-green** costs double the servers during the switch, but the old copy is still fully running, so rollback is one switch and takes seconds.
+- **Canary** sends a small share of real traffic (say 5%) to the new version and compares its **error rate** (share of failed requests) and **latency** (how long requests take) against the old version. If healthy, it steps up: 5%, 25%, 50%, 100%. If not, all traffic goes back. Tools that automate this are called **progressive delivery** tools (Argo Rollouts, Flagger, AWS CodeDeploy). Canary needs enough traffic: with 50 requests a day, 5% tells you nothing.
+- **Feature flags** are `if` statements in your code controlled from outside: turn a feature on for staff, then 10% of users, then everyone, with no new deployment. Turning it off is an instant rollback of that one feature. Remove old flags once a feature is fully live, or they pile up.
+
+### Why the database breaks rollbacks
+
+Code can be swapped back in seconds; data cannot. Suppose version 2 renames the column `name` to `full_name`. During a rolling update, version 1 instances are still running and suddenly cannot find `name`. If you roll back, version 1 fails again for the same reason.
+
+The fix is to spread the change over several releases, called **expand/contract** (or parallel change):
+
+1. **Expand**: add `full_name` next to `name`; new code writes both and still reads `name`.
+2. **Migrate**: copy old data into `full_name`, then switch reads to it.
+3. **Contract**: in a later release, when no running version uses `name`, drop it.
+
+At every step, the previous code version still works, so any single deployment can be undone.
+
+### How to spot it
+
+- Errors for a minute during every deploy: missing readiness checks or graceful shutdown.
+- A load balancer config with two target groups called blue and green, or a router switch in the release script: blue-green.
+- Dashboards comparing "canary" and "stable" error rates, or traffic weights like 5/95: canary.
+- Code like `if flags.enabled("new-checkout", user)`: feature flags.
+- A migration that renames or drops a column in the same release as the code change: a rollback waiting to fail.
 
 ## Core idea
 
@@ -121,16 +209,6 @@ Code is easy to roll back; data is not. If v2 renames a column, v1 crashes after
 3. **Contract**: once no running version uses the old column, remove it in a later release.
 
 Every step is backward compatible with the previous code version, so any single deployment can be rolled back safely.
-
-## Explained simply
-
-Imagine replacing the lights in a busy shop.
-
-- **Recreate**: close the shop, swap every bulb, reopen. Simple, but customers are turned away.
-- **Rolling**: swap one aisle's bulbs at a time while the shop stays open. Some aisles have old bulbs and some new ones for a while.
-- **Blue-green**: build an identical second shop next door with new lights, check it carefully, then move the "Open" sign and the front door to the new shop in one go. If something is wrong, move the sign back.
-- **Canary**: put the new bulbs in one small aisle first and watch whether customers there trip or complain. If they are fine, do more aisles.
-- **Feature flag**: install the new lights everywhere but keep them switched off, then flip switches aisle by aisle from a control panel, and flip them off instantly if anything flickers.
 
 ## Example
 

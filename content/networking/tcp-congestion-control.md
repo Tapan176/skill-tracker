@@ -5,7 +5,7 @@ parent: tcp
 order: 10
 level: advanced
 tags: [networking, tcp, performance, interview]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.rfc-editor.org/rfc/rfc5681
   - https://www.rfc-editor.org/rfc/rfc9438
@@ -18,6 +18,77 @@ sources:
 ## TL;DR
 
 **Congestion control** is how a TCP sender decides how fast to send when it cannot see the network. It keeps a **congestion window (cwnd)** that grows while ACKs arrive and shrinks when loss (or delay, or ECN marks) signals overload. Classic algorithms (Reno, **CUBIC**, the Linux default) treat packet loss as the signal; **BBR** models bandwidth and round-trip time instead. Throughput is ultimately bounded by `min(cwnd, rwnd) / RTT`, so long fat paths need big windows, and over-sized router buffers cause **bufferbloat**.
+
+## Explained simply
+
+### The problem, before any jargon
+
+When your computer sends a file over the internet, the data passes through many links owned by other people and shared with millions of other connections. Your computer cannot see how busy those links are. If every sender just blasted data as fast as its own network card allowed, routers would overflow, drop packets, senders would resend them, and the resends would cause even more drops. This actually happened in 1986, and useful throughput on parts of the early internet fell to almost nothing. It was called **congestion collapse**.
+
+The fix was to make every sender behave politely on its own: start gently, speed up while things go well, and back off sharply at the first sign of trouble. That self-regulating behaviour is **congestion control**. It decides how fast a TCP connection really goes, which is why a fast connection can still feel slow on a long or lossy path.
+
+### The picture to keep in your head
+
+Picture pouring water into a long pipe you cannot see inside, shared with strangers. Someone at the far end shouts "got it" for each cup that arrives.
+
+- A cup of water is a **segment**, a packet of data. Its size is the **MSS** (maximum segment size), usually 1,460 bytes.
+- The "got it" shout is an **ACK** (acknowledgement).
+- The time from pouring a cup to hearing "got it" is the **RTT** (round-trip time).
+- The number of cups you allow yourself to have in the pipe without a "got it" yet is the **congestion window**, or **cwnd**. It is your own guess at how much the pipe can hold. (The receiver also limits you with its own window, the **receive window**, so you use whichever is smaller.)
+- The narrowest part of the pipe is the **bottleneck link**. In front of it sits a bucket, the router's **buffer**, that holds water waiting to squeeze through.
+- When the bucket overflows, a cup is lost. That **packet loss** is the classic signal that you are pouring too fast.
+
+Your speed is roughly cups in the pipe divided by the time for one round trip: **rate ≈ window / RTT**.
+
+### Step by step: one connection finding its speed
+
+Assume MSS = 1,460 bytes, RTT = 50 ms, and a bottleneck of 16 Mbit/s. At that speed and RTT, the pipe itself holds about 100 KB, roughly 68 segments, and the router bucket in front of it holds about 10 more. So about 78 segments fit before something spills.
+
+| Round trip | Phase | cwnd (segments) | Data in flight | Rate it aims for |
+| --- | --- | --- | --- | --- |
+| 1 | slow start | 10 | 14.6 KB | 2.3 Mbit/s |
+| 2 | slow start | 20 | 29.2 KB | 4.7 Mbit/s |
+| 3 | slow start | 40 | 58.4 KB | 9.3 Mbit/s |
+| 4 | slow start | 80 | 116.8 KB | 18.7 Mbit/s (too much) |
+| 5 | fast recovery | 40 | 58.4 KB | 9.3 Mbit/s |
+| 6 | congestion avoidance | 41 | 59.9 KB | 9.6 Mbit/s |
+| 7 | congestion avoidance | 42 | 61.3 KB | 9.8 Mbit/s |
+
+1. **Start small.** A new connection starts at the **initial window** of 10 segments (the modern standard).
+2. **Slow start.** For every ACK, cwnd grows by one segment, so it **doubles every round trip**: 10, 20, 40, 80. Despite the name, this is fast, exponential growth.
+3. **Overflow.** At 80 segments the sender aims for 18.7 Mbit/s, more than the 16 Mbit/s link carries. The bucket fills, waiting time (RTT) rises, and one segment is dropped.
+4. **Detect the loss.** Later segments still arrive, so the receiver keeps repeating "I am still waiting for segment X". Three of these **duplicate ACKs** tell the sender one segment went missing.
+5. **Back off by half.** The sender resends that segment at once (**fast retransmit**), sets a marker called **ssthresh** to half of cwnd (40) and continues from cwnd = 40 (**fast recovery**).
+6. **Creep up.** Above ssthresh the sender is in **congestion avoidance**: it adds only about one segment per round trip: 41, 42, 43... until the next loss, then halves again.
+
+This pattern, **AIMD** (additive increase, multiplicative decrease), draws a sawtooth over time. When many connections share a link and all do AIMD, they settle near a fair share.
+
+The worse case: if so much is lost that ACKs stop completely, the sender waits for a **retransmission timeout (RTO)**, at least 200 ms on Linux, and drops cwnd all the way back to the initial window, restarting slow start. That is why losing the last few packets of a response hurts so much.
+
+### Different ideas of "too fast"
+
+The algorithms differ mainly in which signal they trust.
+
+- **Reno** is the textbook version just traced: halve on loss, add one per round trip.
+- **CUBIC**, the default on Linux, Windows and macOS, still reacts to loss, but grows back quickly towards the window where the last loss happened, slows near it, then probes beyond it. It refills big, long paths much faster than Reno.
+- **BBR**, from Google, does not wait for overflow. It measures how fast data is actually coming out of the far end (the bottleneck bandwidth) and the lowest RTT it has seen, then sends at that rate while keeping just enough in flight to fill the pipe. It shines on long or lossy links, but early versions could crowd out CUBIC connections.
+- **ECN** (Explicit Congestion Notification) lets a router mark a packet "I am getting full" instead of dropping it, so the sender slows down without losing data.
+
+### Two things that limit speed
+
+**The bandwidth-delay product (BDP)** is bandwidth × RTT: how much data must be in flight to keep the pipe full. For 1 Gbit/s and 100 ms that is 12.5 MB. If either window is smaller than the BDP, the link sits idle part of every round trip, however fast it is. Long-distance transfers need large windows and buffers.
+
+**Bufferbloat** happens when the bucket in front of the bottleneck is huge. Loss-based senders keep filling it until it overflows, so it stays full and every packet waits in line. A ping that takes 10 ms on an idle line can take 800 ms while someone uploads. The fix belongs at the bottleneck: **AQM** (active queue management) such as fq_codel or CAKE, which drops or marks packets early to keep queues short.
+
+**Head-of-line blocking** is a related side effect: TCP delivers bytes strictly in order, so one lost segment holds back everything behind it, even data that has already arrived.
+
+### How to spot it
+
+- Big files start slowly then speed up: that is slow start. Reusing connections avoids paying it again.
+- A fast link that is slow to a far-away server: compare the window to the BDP.
+- Latency that spikes only while a big upload or download runs: bufferbloat.
+- `ss -ti` on Linux shows each connection's algorithm, `cwnd`, `rtt` and retransmissions.
+- Throughput collapsing as loss rises on a long path: a loss-based algorithm struggling, a case where BBR may help.
 
 ## Core idea
 
@@ -152,14 +223,6 @@ ss -ti dst 203.0.113.10
 ```
 
 Per-socket choice: `setsockopt(fd, IPPROTO_TCP, TCP_CONGESTION, "bbr", ...)` lets different services pick different algorithms. Other knobs: `tcp_slow_start_after_idle` (set to 0 so idle persistent connections keep their cwnd), `initcwnd` via `ip route`, `tcp_notsent_lowat` (limit unsent data buffered in the kernel to reduce latency), and keeping `TCP_NODELAY` on for latency-sensitive RPC.
-
-## Explained simply
-
-Imagine a pipe whose width you cannot see, shared with strangers. You start pouring a small amount of water. If it flows fine, you pour twice as much next time (slow start). Once you get close to what you think the limit is, you only add a little more each round (additive increase). When the pipe overflows (loss), you cut your flow in half and start creeping up again. Everyone doing this at the same time ends up sharing the pipe roughly fairly.
-
-BBR works differently: instead of waiting for overflow, it measures how fast water comes out the far end and how long a drop takes to travel through, then pours at exactly the rate that keeps the pipe full but not backed up.
-
-Bufferbloat is a huge bucket in the middle of the pipe. The bucket hides overflow for a long time, so everyone keeps pouring, and your drop of water waits in the bucket for ages.
 
 ## Example
 
