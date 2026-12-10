@@ -5,7 +5,7 @@ parent: rabbitmq
 order: 10
 level: advanced
 tags: [messaging, rabbitmq, reliability, operations]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.rabbitmq.com/docs/reliability
   - https://www.rabbitmq.com/docs/confirms
@@ -20,6 +20,55 @@ sources:
 ## TL;DR
 
 Reliable RabbitMQ needs four things working together: **publisher confirms** (so producers know the broker took the message), **durable replicated storage** (quorum queues, persistent messages), **manual consumer acks with a sane prefetch** (so work is not lost or hoarded) and a **dead-letter path** for failures. Then you operate it: three or five nodes, watch queue depth and unacked counts, respect memory and disk alarms, and decide between quorum queues (queues) and streams (logs).
+
+## Explained simply
+
+### The problem, before any jargon
+
+A message can be lost in three separate places. Between the sender and the broker, the sender might think it was delivered when it was not. Inside the broker, a restart or a dead machine might wipe it. Between the broker and the receiver, a worker might crash halfway through the job after the broker already forgot the message. Reliability in RabbitMQ means closing all three gaps, because fixing two of three still loses data. After that comes operations: watching the broker so a slow consumer does not quietly fill the disk.
+
+### The picture to keep in your head
+
+You are sending a valuable parcel.
+
+- **Tracking at the sender**: you do not leave the counter until staff stamp "received". That stamp is a **publisher confirm**. Without it, `publish` returning only means "I handed it to the network".
+- **A vault with copies**: the parcel is stored in a fireproof room and copies are kept in two other buildings. That is a **persistent message on a quorum queue**: it is written to disk on a majority of replicas before the confirm is sent.
+- **Sign on delivery**: the courier carries only a few parcels at a time (the **prefetch** limit) and the parcel stays on the books until the recipient signs (the **ack**). If the courier's van breaks down, the parcel returns to the shelf and goes out again.
+- **The problem shelf**: if a recipient keeps refusing a parcel, after several tries it goes to the **dead-letter queue** instead of circulating forever.
+
+Where it breaks: a quorum queue protects against a machine dying, not against a bug. If your consumer acks messages it never processed, they are gone.
+
+### Step by step: one message that fails twice
+
+Setup: a quorum queue `invoices` with `x-delivery-limit` of 5 and a dead-letter exchange. The consumer has prefetch 10.
+
+1. The producer publishes with `delivery_mode=2` and publisher confirms on. The broker writes it on a majority of the 3 replicas (2 of 3) and sends `basic.ack` back. Only now does the producer treat it as sent.
+2. The broker delivers the message to the consumer. Its delivery count is 1.
+3. The consumer hits a temporary error and does `nack` with `requeue=true`. The message goes back on the queue.
+4. Delivery 2 also fails the same way. Count is 2.
+5. Delivery 3 succeeds. The consumer calls `ack`. The broker deletes the message.
+
+Now a different message with bad data: the consumer sees it is permanently invalid and calls `nack` with `requeue=false`. The message goes straight to the **dead-letter exchange (DLX)**. And if a message were requeued until its count passed 5, the delivery limit would dead-letter it automatically, so a poison message cannot loop forever.
+
+### How the pieces fit
+
+- **Publisher confirms** are not transactions. If a confirm times out, you may resend, which can create duplicates, so consumers must be idempotent (safe to run twice on the same message).
+- **Prefetch** trades fairness for throughput. Prefetch 1 means one in flight at a time (fair for long, uneven jobs, but a round trip per message). 10 to 100 suits short jobs. A huge value lets one consumer hoard messages, and all of them are redelivered together if it crashes.
+- **Consumer timeout**: by default RabbitMQ closes a channel that holds an unacked message for over 30 minutes. Long jobs must ack earlier or the timeout must be raised on purpose.
+- **Dead-letter triggers**: a reject with `requeue=false`, a TTL expiry, a queue overflowing its max length, or a quorum queue delivery limit.
+- **Delayed retry** trick: send failures to a retry queue with a 30 second TTL whose dead-letter exchange points back at the main queue. After 30 seconds the message "expires" back into the main queue.
+
+### Quorum queues, streams and clusters
+
+A **quorum queue** keeps copies on several nodes using the Raft algorithm: a leader copies each message to followers and counts it committed once a majority has it. With 3 replicas it survives 1 failure; with 5 it survives 2. That is why clusters use an odd size, since 2 nodes have no majority after one fails. A **stream** is different: an append-only log that consumers read without deleting, so many readers can replay history. Use quorum queues for work distribution and streams for replay and large fan-out.
+
+### How to spot it
+
+- A producer that never checks a confirm: a hidden loss path.
+- `no_ack=True` or `noAck: true` in a consumer: crash loses in-flight work.
+- Consumers repeatedly reprocessing one message: a requeue loop; add a delivery limit or DLX.
+- Publishers suddenly blocked: a memory or disk alarm fired, usually because queues grew while consumers lagged.
+- Metrics to alert on: `messages_ready` growing steadily, consumer count dropping to 0, publish rate staying above ack rate, any resource alarm, dead-letter queue depth.
 
 ## Core idea
 
@@ -161,10 +210,6 @@ Enable the **management plugin** (UI and HTTP API, port 15672, suitable for huma
 | File descriptors / sockets used | Connection limits | Above 80% |
 
 Also set up health checks (`rabbitmq-diagnostics check_running`, `check_local_alarms`), log shipping and alerts on DLQ depth.
-
-## Explained simply
-
-Sending a valuable parcel needs three safeguards. First, **tracking at the sender**: you do not leave the counter until staff stamp "received" (publisher confirm). Second, **a vault with copies**: the parcel is stored in a fireproof room and a copy is kept in two other buildings (persistent message on a quorum queue). Third, **sign on delivery**: the courier carries only a few parcels at a time (prefetch) and the parcel stays on the books until the recipient signs (ack). If a recipient keeps refusing it, after several attempts it goes to the "problem parcels" shelf (dead-letter queue) instead of circulating forever.
 
 ## Example
 

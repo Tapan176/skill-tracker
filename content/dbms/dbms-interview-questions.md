@@ -5,7 +5,7 @@ parent: null
 order: 130
 level: intermediate
 tags: [dbms, interview, sql, transactions]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.postgresql.org/docs/current/transaction-iso.html
   - https://www.postgresql.org/docs/current/sql-select.html
@@ -17,6 +17,67 @@ sources:
 ## TL;DR
 
 This page is a rapid-fire question bank: the questions DBMS interviewers keep asking, each with a short answer you can say out loud in under a minute, and a pointer to the topic that teaches the underlying idea. Read the answers, then close the page and say them without looking. Follow-up probes ("what happens if...") are where senior interviews are won, so each section ends with the usual follow-ups.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A DBMS interview is not a vocabulary test. The interviewer already knows the definitions. What they want to see is whether you can explain an idea clearly, give an example, and say what it costs. Many people know the material but answer badly: they recite a long glossary, or give a one-line definition and stop. Then the interviewer has to dig for every bit of understanding.
+
+This page is a bank of common questions with short answers. The skill to learn alongside the facts is the shape of the answer.
+
+### The picture to keep in your head
+
+Think of every answer as three beats, like a short talk.
+
+1. **Headline.** One sentence that is correct and complete enough to stand alone. If the interviewer interrupts after it, you have still said something useful.
+2. **Example.** One small, concrete case. Examples prove you understand the idea rather than the wording.
+3. **Trade-off.** What it costs or when it fails. This is what separates a junior answer from a senior one. Almost every database feature is a trade, so naming the price shows judgement.
+
+After the three beats, expect a **follow-up**, usually "what happens if...". Follow-ups are where interviews are won. Each section of the bank lists the typical ones.
+
+### Step by step: answering "What is an index?"
+
+1. **Headline:** "An index is a sorted structure that lets the database find rows without scanning the whole table."
+2. **Example:** "If a `users` table has a million rows and I filter on `email`, without an index the database reads every row. With a B+ tree index on `email` it follows a few pages (typically 3 to 4 page reads even for billions of rows) and lands on the row."
+3. **Trade-off:** "Every insert, update or delete must also update the index, and the index takes space. So I index the columns that queries filter and join on, not everything."
+4. **Expected follow-up: "Why would the database not use my index?"** Answer with a short list: a function on the column (`WHERE lower(email) = ...`), a leading wildcard (`LIKE '%x'`), a type mismatch, a predicate that returns most of the table, or stale statistics.
+5. **Next follow-up: "In a composite index on (a, b, c), which queries can use it?"** The leftmost-prefix rule: queries on `a`, on `a, b`, or on `a, b, c`, but not on `b` alone.
+
+Total time: under a minute. Each step answers a question the interviewer was about to ask.
+
+### Reasoning questions: ACID with a bank transfer
+
+Many answers become simple if you use one running example. Take a transfer of 100 from account A to account B.
+
+- **Atomicity**: the debit and the credit both happen or neither does.
+- **Consistency**: rules stay true before and after, for example a balance never goes negative.
+- **Isolation**: another transfer running at the same time does not see the half-finished state.
+- **Durability**: once the commit is acknowledged, a crash cannot undo it, because the log was flushed first.
+
+Reusing the same example for isolation levels, locks and deadlocks makes your answers consistent and easy to follow.
+
+### Trick questions to recognise
+
+- **NULL.** `NULL = NULL` is unknown, not true, so use `IS NULL`. `NOT IN` with a null in the subquery returns no rows; use `NOT EXISTS`.
+- **Ranking functions.** For salaries 100, 100, 90: `ROW_NUMBER` gives 1, 2, 3, `RANK` gives 1, 1, 3, `DENSE_RANK` gives 1, 1, 2.
+- **Write skew.** Two doctors each check "at least one other is on call", each go off call, and both commit. Under snapshot isolation neither write conflicts with the other, so you need `SERIALIZABLE`, `SELECT ... FOR UPDATE` or a constraint.
+- **3NF versus BCNF.** BCNF is stricter: every determinant must be a candidate key. Decomposing to BCNF may lose some dependencies.
+
+### How to practise
+
+- Cover the answer, say it aloud, then compare. Reading silently gives a false sense of knowing.
+- For each answer, invent your own example instead of memorising the one on the page.
+- For each answer, finish the sentence "the cost of this is...".
+- Practise the follow-up chain: index, then composite index, then covering index, then why too many indexes hurt.
+
+### How to spot what the interviewer wants
+
+- "What is X?" wants the headline and one example.
+- "When would you use X?" wants the trade-off.
+- "What happens if..." wants you to trace a scenario step by step, like the write-skew case above.
+- "How would you fix..." wants a ranked list of options with their costs, not one magic answer.
+- If you do not know, say what you do know, then reason from first principles. That is better than guessing.
 
 ## Core idea
 
@@ -209,10 +270,6 @@ Prepare then commit across participants; it blocks if the coordinator fails afte
 
 **OLTP vs OLAP?**
 Many small transactions on normalised row stores versus large analytical scans on columnar star schemas. See [[oltp-olap]].
-
-## Explained simply
-
-Interviewers do not want a recited glossary; they want to see that you can reason. A good pattern is the "headline, example, trade-off" answer. Take "what is an index?": headline, "a sorted structure that lets the database find rows without scanning the table"; example, "an index on `email` turns a million-row scan into three page reads"; trade-off, "but every insert must update it, so I index the columns my queries filter and join on, not everything". Practise the follow-up chain: if you mention isolation levels, expect "which anomaly does that level still allow and how would you fix it in code?"
 
 ## Example
 

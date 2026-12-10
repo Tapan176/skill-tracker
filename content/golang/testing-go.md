@@ -5,7 +5,7 @@ parent: null
 order: 60
 level: intermediate
 tags: [golang]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://pkg.go.dev/testing
   - https://pkg.go.dev/cmd/go#hdr-Test_packages
@@ -20,6 +20,76 @@ sources:
 ## TL;DR
 
 Go ships its own test runner: put functions named `TestXxx(t *testing.T)` in files ending in `_test.go` and run `go test ./...`. The idiomatic style is the **table-driven test**: a slice of cases looped over with `t.Run` subtests. The same package gives you **benchmarks** (`BenchmarkXxx(b *testing.B)`, run with `-bench`), **fuzz tests** (`FuzzXxx(f *testing.F)`, run with `-fuzz`) and **examples** that double as documentation. Add `-race` and `-cover` and you have most of what a real project needs without third-party libraries.
+
+## Explained simply
+
+### The problem, before any jargon
+
+You write a function, try it once by hand, and it works. A week later you change it to handle a new case, and something that used to work quietly breaks. Nobody notices until a user does. Checking every old case by hand after every change is slow and boring, so people stop doing it.
+
+A **test** is a small piece of code that calls your function with a known input and complains if the answer is not the expected one. Once written, it costs nothing to rerun, so you can check every old case after every change in under a second. Many languages need an extra library for this. Go builds it in: the `testing` package plus the `go test` command are enough for most projects.
+
+### The picture to keep in your head
+
+Think of a kitchen that writes down its recipes and checks them.
+
+- The function you are checking is the **recipe**. Its file is `textutil.go`.
+- A **test function** is one tasting: cook the dish, compare it with the description, and write a note if it is wrong. In Go it is a function named `TestXxx(t *testing.T)`, kept in a file ending in `_test.go`. Those files are only compiled when you run tests, never into your real program.
+- `t` is the **tasting notebook**. `t.Errorf` writes "this is wrong" and lets you keep tasting other things. `t.Fatalf` writes "this is wrong" and stops this tasting at once, for when going on makes no sense.
+- A **table-driven test** is a tasting sheet: a list of rows, each saying "this input, expect that result". You loop over the rows, so adding a case is one new line.
+- A **subtest**, made with `t.Run(name, ...)`, gives each row its own name. When one row fails, the report names exactly that row, and you can rerun just it.
+- `go test` is the **head chef** who walks through every `_test.go` file, runs every `TestXxx`, and reports `ok` or `FAIL` for each package.
+
+Three more tools use the same kitchen. A **benchmark** times the recipe many times over so one slow attempt does not mislead you. **Fuzzing** hands the recipe to an apprentice who tries strange ingredients (empty input, odd symbols, long text) and writes down anything that breaks. An **example** is the photo in the recipe book that Go also checks: if the printed output stops matching, the test fails.
+
+### Step by step: one table test catching one bug
+
+Take the `Slug` function from this page: it turns `"Hello, World!"` into `"hello-world"` by keeping letters and digits and turning runs of anything else into a single dash.
+
+First, trace it by hand on `"Hi, Go!"`, to see what the test will check:
+
+| Character | Kept? | Output so far |
+| --- | --- | --- |
+| `h` | letter | `h` |
+| `i` | letter | `hi` |
+| `,` | separator, first in a row | `hi-` |
+| space | separator, dash already written | `hi-` |
+| `g` | letter | `hi-g` |
+| `o` | letter | `hi-go` |
+| `!` | separator, first in a row | `hi-go-` |
+| end | trailing dash trimmed | `hi-go` |
+
+Now the test, step by step:
+
+1. Create `textutil_test.go` in the same package, with a slice of rows: `{"simple", "Hello World", "hello-world"}`, `{"punctuation", "Hi, Go!", "hi-go"}`, `{"empty", "", ""}`.
+2. Loop over the rows. For each, call `t.Run(tc.name, ...)` and inside it compare `Slug(tc.in)` with `tc.want`. If they differ, call `t.Errorf("Slug(%q) = %q, want %q", tc.in, got, tc.want)`. That message shape, "got X, want Y" with the input included, is the Go convention.
+3. Run `go test -v`. All three rows print `--- PASS`, and the package prints `ok`.
+4. Now break the code on purpose: delete the last line's `TrimSuffix`, so the trailing dash stays. Run `go test` again.
+5. The `simple` and `empty` rows still pass (they never produce a trailing dash). The `punctuation` row fails with `Slug("Hi, Go!") = "hi-go-", want "hi-go"`, and the package prints `FAIL`.
+6. You read the message, see the trailing dash, put the trim back, rerun, and see `ok` again.
+
+That loop (change code, run `go test`, read the exact failing row) is most of daily testing. A good habit: every time you fix a bug, add a row that reproduces it, so it can never come back unnoticed.
+
+### White-box and black-box tests
+
+The test file can declare the same package (`package textutil`), which lets it call unexported, lowercase functions. That is **white-box testing**. Or it can declare `package textutil_test`, a separate package that only sees exported names, exactly like a real user of your code. That is **black-box testing**. Both kinds can sit in the same directory.
+
+### The extra tools in one sentence each
+
+- **Benchmarks**: `func BenchmarkXxx(b *testing.B)` with a `for b.Loop() { ... }` loop (Go 1.24 and later) runs only when you pass `-bench`, and reports **ns/op**, the average nanoseconds per run.
+- **Fuzzing**: `func FuzzXxx(f *testing.F)` starts from **seed inputs** you give with `f.Add`, and `go test -fuzz=FuzzXxx` then invents new inputs; any input that fails is saved under `testdata/fuzz/` and replayed by every later `go test`.
+- **Examples**: `func ExampleXxx()` ending with a `// Output:` comment is run and checked, and appears in your package's documentation.
+- **Race detector**: `go test -race` watches for two goroutines touching the same memory without coordination, a bug that ordinary tests often miss.
+- **Coverage**: `go test -cover` reports what share of your lines ran during tests. It shows what ran, not whether anything was checked.
+
+### How you will use this
+
+- Run `go test ./...` before every commit; it tests every package in the module.
+- If the output says `(cached)`, Go reused an earlier passing result because nothing changed. Add `-count=1` when a test depends on a network or database.
+- When one case fails, rerun just it with `go test -run 'TestSlug/punctuation'`.
+- Add `-race` in CI so concurrency bugs fail the build.
+- Reach for a benchmark only when you need to compare two versions of the same code, and run it several times before trusting the numbers.
+- Write a fuzz test for anything that parses outside input, with a simple rule such as "never panics" or "decoding what I encoded gives back the original".
 
 ## Core idea
 
@@ -124,16 +194,6 @@ flowchart LR
 | Benchmark | `BenchmarkXxx(b *testing.B)` | No, needs `-bench` | Speed and allocations |
 | Fuzz | `FuzzXxx(f *testing.F)` | Seeds only; `-fuzz` to mutate | Find unexpected inputs |
 | Example | `ExampleXxx()` | Yes, if it has `// Output:` | Docs that are verified |
-
-## Explained simply
-
-Think of a recipe book. A **test** is tasting the dish to check it matches the description. A **table-driven test** is a tasting sheet: rows of "this input, expect that result", ticked off one by one. **Subtests** are the individual rows, so when one fails you know exactly which.
-
-A **benchmark** is timing how long it takes to make the dish, a hundred times over, so one slow attempt does not mislead you.
-
-**Fuzzing** is handing your recipe to a mischievous apprentice who tries every weird thing: no salt, a kilo of salt, an empty pan. Each time something catches fire, they write it down so you can check it never happens again.
-
-An **example** is the photo in the recipe book that is also proof: the book checks that the dish still looks like the photo every time you print it.
 
 ## Example
 

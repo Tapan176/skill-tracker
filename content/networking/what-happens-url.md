@@ -18,6 +18,70 @@ sources:
 
 Typing `https://www.example.com/shop` and pressing Enter triggers a chain: the browser parses the URL, checks caches, resolves the name to an IP with **DNS**, opens a **TCP** (or **QUIC**) connection, sets up **TLS**, sends an **HTTP** request, which may pass a CDN and load balancer before reaching an application server. The response travels back and the browser parses HTML, fetches subresources and renders pixels. Each step has a cost in round trips, so performance work is mostly about skipping or shortening steps.
 
+## Explained simply
+
+### The problem, before any jargon
+
+You type `https://www.example.com/shop`, press Enter, and a page appears a fraction of a second later. It feels like one action, but your computer has to answer a series of questions first: what did you actually type, have I seen this page before, which machine on the internet is `www.example.com`, can I reach it, can I trust it, what exactly do I ask for, and how do I turn the answer into pixels? Each question takes time, and most of that time is spent waiting for messages to cross the network and come back. That is why this is a favourite interview question: it shows whether you understand the whole stack, and it explains where web pages lose speed.
+
+### The picture to keep in your head
+
+Think of phoning a takeaway shop to order a pizza.
+
+- First you check whether you even need to call: maybe there is still pizza in the fridge. That is the **cache**, a saved copy of something fetched earlier.
+- If you must call, you look up the shop's number in a phone book. The internet's phone book is **DNS** (Domain Name System): it turns a name like `www.example.com` into an **IP address**, the number machines use to find each other.
+- You dial and wait for "hello?", "yes, I can hear you". That greeting is the **TCP handshake**: both sides confirm they can talk before sending anything real.
+- You agree on a private code so nobody listening on the line can understand you, and you check the shop's ID to make sure it is really them. That is **TLS**, the "S" (secure) in HTTPS. The ID is the server's **certificate**.
+- You place the order in a standard format. That is the **HTTP request**, and the reply is the **HTTP response**.
+- Your call may be answered by a local branch that has the standard menu ready (a **CDN**, a network of servers close to users that keep copies of content), or passed to whichever kitchen line is free (a **load balancer**).
+- The kitchen cooks: the **application server** runs code and reads a **database**.
+- The pizza arrives, and you still have to unpack it and set the table. That is **rendering**: the browser turns HTML and CSS into pixels. Extra items you ordered separately (drinks, dessert) are **subresources** like images, CSS files and scripts.
+
+One key unit: a **round trip** (**RTT**, round-trip time) is the time for one message to go to the server and a reply to come back. Most steps cost one round trip each.
+
+### Step by step: one cold page load
+
+Here is a first visit to `https://www.example.com/`, with illustrative timings like the ones `curl` reports. Each time is measured from the moment you pressed Enter.
+
+1. **Read the input.** The browser decides this is a URL, not a search. It splits it into parts: scheme `https`, host `www.example.com`, port 443 (the HTTPS default), path `/`. If the site is on the browser's **HSTS** list (sites that must always use HTTPS), any `http://` is upgraded right here.
+2. **Check caches.** No saved copy of the page, so the network is needed.
+3. **DNS lookup.** The operating system asks a **recursive resolver** (your provider's, or a public one like 1.1.1.1). It finds the answer, for example `93.184.215.14`, and remembers it for a while. Done at **21 ms**.
+4. **TCP handshake.** Three messages: SYN ("can we talk?"), SYN-ACK ("yes, can you?"), ACK ("yes"). One round trip. Done at **45 ms**, so this step took 24 ms.
+5. **TLS handshake.** The browser sends its greeting plus the site name it wants (**SNI**, Server Name Indication, so one server can host many sites). The server sends its certificate. The browser checks it and both sides derive encryption keys. With TLS 1.3 this is one more round trip, plus some computing. Done at **92 ms**, so 47 ms.
+6. **HTTP request.** The browser sends `GET /` with headers such as `Host` and `Accept-Encoding`. It passes through a CDN and maybe a load balancer to an app server, which builds the page.
+7. **First byte back.** The first byte of HTML arrives at **140 ms**. That 48 ms after TLS covers the request travelling there, the server's own work, and the reply travelling back. If a round trip is about 24 ms (as the TCP step suggests), the server itself spent roughly 24 ms.
+8. **Render.** The browser starts parsing HTML while it is still arriving, discovers CSS, script and image links, fetches them (reusing the open connection where it can), then lays out and paints the page.
+
+| Step | Ends at | Took | Mostly |
+| --- | --- | --- | --- |
+| DNS | 21 ms | 21 ms | resolver lookup |
+| TCP | 45 ms | 24 ms | 1 round trip |
+| TLS 1.3 | 92 ms | 47 ms | 1 round trip plus crypto |
+| First byte | 140 ms | 48 ms | 1 round trip plus server work |
+
+Run the same request a second time and DNS drops to about 0 ms because the answer is cached.
+
+### Why distance matters so much
+
+Because almost every step is a round trip, a far-away server multiplies the cost. A user in Sydney talking to a US server 200 ms away pays 200 ms for TCP, 200 ms for TLS, and 200 ms plus 50 ms of server time for the first byte: 650 ms before any HTML. If a CDN server 15 ms away already has the page, the same three trips cost about 47 ms. That single fact explains why CDNs, connection reuse and newer protocols matter.
+
+### The newer shortcut: HTTP/3 and QUIC
+
+**HTTP/3** runs over **QUIC**, a transport built on UDP that merges the "hello" and the "secret code" steps into one round trip. On a repeat visit it can even send the request with the very first message (**0-RTT**). Browsers learn a site supports it from a response header or a DNS record, and fall back to TCP if it is blocked.
+
+### What happens on the server side
+
+The address DNS returned is often not "the server" at all. It is usually a CDN edge or a load balancer that forwards the request. The application then checks who you are (from a cookie or token), runs its logic, reads a cache or database, and returns a status code: `200 OK`, a redirect like `301` or `302` (the browser starts again with the new URL, paying more round trips), or an error.
+
+### How you will use this
+
+- In interviews: give the eight steps first, then offer to go deeper into DNS, TLS or rendering.
+- When a page is slow: run `curl -w` with timing variables and see which phase is large.
+- When DNS is slow: fewer hostnames, longer cache times.
+- When TCP and TLS dominate: reuse connections, use TLS 1.3, HTTP/2 or HTTP/3, and a CDN near users.
+- When the first byte is late: the server or database is the problem.
+- When the page appears late despite fast bytes: blocking CSS or JavaScript in rendering.
+
 ## Core idea
 
 ### Step 0: parse the input
@@ -178,17 +242,6 @@ The HTTP version in step 6 changes the connection pattern:
 | HTTP/3 | QUIC over UDP | Per-stream loss recovery, 0-RTT and 1-RTT setup, connection migration ([[http3-quic]]) |
 
 Redirects also come in kinds: `301` and `308` are permanent (cached by the browser), `302` and `307` are temporary; `307` and `308` preserve the HTTP method while `301` and `302` historically let clients change POST to GET.
-
-## Explained simply
-
-Imagine ordering a pizza by phone.
-
-1. You look up the shop's name in a phone book (**DNS**). If you called last week and remember the number, you skip this (**cache**).
-2. You dial and wait for them to pick up and say "hello, can you hear me?" "yes" (**TCP handshake**).
-3. You agree on a secret code word so nobody listening on the line can understand the order, and you check the shop is really the shop (**TLS**).
-4. You say the order (**HTTP request**). The call may be answered by a local franchise outlet with the standard menu ready (**CDN**), or forwarded to the busiest kitchen's free line (**load balancer**).
-5. The kitchen cooks (**application and database**) and the pizza arrives in a box (**response**).
-6. You open the box and set the table: plates, drinks, then eat (**rendering** - and extra items like drinks are extra orders, which are the **subresources**).
 
 ## Example
 

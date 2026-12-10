@@ -5,7 +5,7 @@ parent: null
 order: 110
 level: intermediate
 tags: [ai-engineering, open-source-models, local-llm, inference]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://huggingface.co/docs/transformers/index
   - https://huggingface.co/docs/hub/index
@@ -17,6 +17,66 @@ sources:
 ## TL;DR
 
 An **open-weight model** is a language model whose trained numbers (the **weights**) you can download and run on your own hardware, instead of calling someone else's API. You find them on the Hugging Face Hub, run them on a laptop with Ollama or llama.cpp, shrink them with **quantisation** so they fit in memory, and serve them to many users with vLLM behind an OpenAI-compatible API. The trade is control, privacy and cost predictability against hardware effort and usually lower peak quality than the best hosted models. Always read the licence: "open weights" is not the same as "open source".
+
+## Explained simply
+
+### The problem, before any jargon
+
+When you use a chatbot or an AI API, the model runs on someone else's computers. You send your text over the internet, pay per request, and accept their rules. That is often fine. It stops being fine when the data must not leave your building, when you send millions of requests and the bill explodes, when you need it to work offline, or when you want to change the model itself.
+
+The alternative is to download a model and run it on your own hardware. A trained language model is mostly one very large file of numbers, the **weights**, produced by training. Some companies publish those numbers. Such a model is an **open-weight model**: Llama (Meta), Mistral, Qwen (Alibaba), Gemma (Google) and DeepSeek are the big families. Running one yourself raises three practical questions: will it fit in my computer's memory, which program runs it, and am I legally allowed to use it this way?
+
+### The picture to keep in your head
+
+A hosted model is a restaurant. An open-weight model is a recipe kit with the ingredients delivered to your door.
+
+- At the restaurant (a **hosted model** behind an API, such as Claude), you order, someone else cooks, and you pay per dish. You never see the kitchen, and the top chefs usually cook the best dishes in town.
+- With the kit, you cook at home. You need a kitchen big enough (enough **memory**, on the graphics card or in RAM). You can change the recipe, cook in private and make as many portions as you like, but you pay for the stove and your own time.
+- The size of the kit is measured in **parameters**: each parameter is one learned number, and "8B" means about eight billion of them. More parameters usually means better answers and more memory.
+- **Quantisation** is vacuum-packing the ingredients. Each number is normally stored in 16 bits (2 bytes). Storing it in 4 bits makes the package four times smaller and the dish tastes almost the same, until you pack it too tightly.
+- **Ollama** and **llama.cpp** are home kitchens: easy tools that run a model on a laptop for one person. **vLLM** is a catering kitchen: a server program that cooks for hundreds of guests at once on a GPU.
+- The **Hugging Face Hub** is the supermarket: the website where almost every open model is published, each with a **model card** (its label: what it is for, how it was tested, its licence).
+- The **licence** is the fine print on the box. Some say "cook whatever you like", some say "not for restaurants". "Open weights" is not the same as **open source**: a fully open-source model also publishes its training code and data under an open licence, and most popular models do not.
+
+### Step by step: will it fit on a 16 GB laptop?
+
+You have a laptop with 16 GB of memory and want a local assistant. The rule of thumb for the weights alone is:
+
+```text
+bytes ≈ parameters × bits per weight ÷ 8
+```
+
+1. **An 8B model at full 16-bit precision:** 8 billion × 16 ÷ 8 = 16 GB. That uses all your memory before the operating system, browser or anything else. It will not run well.
+2. **The same 8B model at 4-bit:** 8 billion × 4 ÷ 8 = 4 GB, plus a little overhead for the file format. That fits comfortably.
+3. **A 70B model at 4-bit:** 70 billion × 4 ÷ 8 = 35 GB. Does not fit, however you pack it.
+4. **Remember the extra memory.** While the model works, it stores a running summary of every token in the conversation, the **KV cache**. It grows with the length of the conversation and with the number of people using the model at once. For long documents it can approach the size of the weights. So leave headroom.
+5. **Choose and run.** You pick an 8B **instruct** model (one trained to follow instructions and chat, unlike a **base** model, which only continues text) in a 4-bit file. With Ollama this is two commands: one downloads the model, the other sends it a prompt.
+6. **Connect your code.** Ollama starts a small local server. Because it copies the request format of OpenAI's API, any standard client library can talk to it by changing only the server address to `http://localhost:11434/v1`.
+
+| Model | 16-bit weights | 4-bit weights | Fits in 16 GB? |
+| --- | --- | --- | --- |
+| 8B | 16 GB | 4 GB | Only at 4-bit |
+| 70B | 140 GB | 35 GB | No |
+
+A useful rule from practice: for the same memory, a bigger model at 4-bit usually beats a smaller model at 16-bit. Below about 4 bits, quality drops noticeably, especially for code and maths.
+
+### Reading the labels
+
+- **File formats.** On the Hub, weights usually come as **safetensors** files, a safe format used by Python tools and vLLM. Laptop tools use **GGUF**, a single file holding the weights, the tokenizer (the piece that splits text into tokens) and settings, usually already quantised. Avoid old pickle-based `.bin` files from unknown publishers: loading them can run hidden code.
+- **Quantisation names.** A GGUF name like `Q4_K_M` reads as "about 4 bits per weight, K-quant method, medium variant". `Q4_K_M` and `Q5_K_M` are the usual sweet spot; `Q8_0` is near-lossless at half the 16-bit size.
+- **Mixture of experts (MoE).** Some models contain many "expert" sub-networks and use only a few for each token. They run about as fast as a much smaller model, but you still need memory for all the parameters.
+- **Gated models.** Some repos make you accept the licence on the website and log in before downloading.
+
+### Why a server like vLLM exists
+
+A laptop tool answers one request at a time. A production service gets many at once. vLLM keeps the GPU busy with **continuous batching** (new requests join the batch already being processed instead of waiting their turn) and stores the KV cache in small blocks so little memory is wasted (**PagedAttention**). It also speaks the OpenAI-style API, so the same client code works against a laptop, a vLLM server or a hosted API.
+
+### When you will meet this
+
+- A team says customer data cannot be sent to an outside API: a self-hosted open-weight model is the usual answer.
+- A high-volume, narrow task (classifying tickets, extracting fields) costs too much on a large hosted model: a small open model, maybe fine-tuned, can be cheaper.
+- You read a model card: check its size, whether it is instruct or base, the file format and the licence (commercial use, user-count limits, and the fact that fine-tuned copies inherit it).
+- Someone claims "it is free": count hardware, idle GPU time and engineering effort. Test quality on your own examples, because the best hosted models are usually still ahead on hard reasoning.
 
 ## Core idea
 
@@ -139,28 +199,6 @@ flowchart TD
 ```
 
 Many teams use both: a hosted model for hard reasoning and agents, a small local model for high-volume classification, embeddings or private data.
-
-## Explained simply
-
-Think of a hosted model as a restaurant and an open-weight model as a recipe kit with the ingredients delivered.
-
-- At the restaurant (API), you order, someone else cooks, and you pay per dish. You never see the kitchen, and the chef's best dishes are usually the best in town.
-- With the kit (open weights), you cook at home. You need a kitchen (a computer with enough memory), and you can change the recipe, cook in private and make as many portions as you like, but you pay for the stove and your own time.
-- **Quantisation** is like vacuum-packing the ingredients. The package is much smaller and the dish tastes almost the same, until you pack it too tightly.
-- **Ollama** is a kit with the instructions printed on the box. **vLLM** is a catering kitchen that cooks for hundreds of guests at once.
-- The **licence** is the fine print on the box: some say "cook whatever you like", some say "not for restaurants".
-
-```mermaid
-flowchart LR
-  HF["Hugging Face Hub: safetensors"] --> TR["transformers: Python, research, fine-tuning"]
-  HF --> VL["vLLM: GPU server, many users"]
-  HF --> CV["Convert and quantise to GGUF"]
-  CV --> LC["llama.cpp or Ollama: laptop"]
-  TR --> APP["Your app"]
-  VL --> API["OpenAI-compatible API"]
-  LC --> API
-  API --> APP
-```
 
 ## Example
 

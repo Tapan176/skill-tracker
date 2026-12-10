@@ -5,7 +5,7 @@ parent: ci-cd-pipelines
 order: 30
 level: intermediate
 tags: [devops, gitops, kubernetes, argocd]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://opengitops.dev/
   - https://argo-cd.readthedocs.io/en/stable/
@@ -18,6 +18,81 @@ sources:
 ## TL;DR
 
 **GitOps** means Git is the single source of truth for what should be running: you change a YAML file in a repository, and a **controller** inside the cluster notices and makes the cluster match. Instead of your CI pipeline pushing changes into production (**push**), the cluster pulls and continuously reconciles them (**pull**), which gives you an audit trail, easy rollbacks with `git revert`, and automatic correction of manual drift. **Argo CD** and **Flux** are the two main open-source tools; both are CNCF graduated projects.
+
+## Explained simply
+
+### The problem, before any jargon
+
+You run an app on Kubernetes, a system that runs containers on a group of machines (a **cluster**) and keeps them running according to YAML files that describe what you want. The usual way to ship a new version is a CI pipeline whose last step runs `kubectl apply` against the cluster. That works, but it causes three quiet problems:
+
+- The pipeline needs keys that can change anything in production. Anyone who breaks into CI gets those keys too.
+- Nobody can say for sure what is running right now. The repository says one thing, but someone may have edited the cluster by hand at 2 a.m. during an incident.
+- That hand edit is invisible. It survives until the next deploy silently overwrites it, or it never gets undone at all.
+
+**GitOps** fixes this by making a Git repository the one place where "what should be running" is written down, and putting a small program inside the cluster whose only job is to make the cluster match that repository, over and over. **Argo CD** is the most popular such program; **Flux** is the other big one.
+
+### The picture to keep in your head
+
+Think of a model railway club with a printed track plan pinned to the wall.
+
+- The **plan on the wall** is the Git repository. It holds the **desired state**: what the layout should look like.
+- The **track on the table** is the cluster. It is the **actual state**: what really exists.
+- A volunteer walks the layout every few minutes holding the plan. That volunteer is the **controller** (Argo CD). Comparing plan and track and fixing the gap is the **reconciliation loop**.
+- Any difference between plan and track is **drift**. If a member quietly adds a siding that is not on the plan, the volunteer notices. With **self-heal** turned on, the volunteer removes it.
+- To change the layout, you do not touch the track. You redraw the plan, another member reviews the drawing (a **pull request**), and then it is pinned up. The volunteer builds the new junction.
+- Nobody from outside the room rushes in with a toolbox. The person already in the room does the work. This is the **pull model**: the cluster fetches changes, instead of CI pushing them in (**push model**).
+
+The plan's revision history tells you who changed what, when and why. Rolling back means pinning the old drawing back up (`git revert`).
+
+Where the analogy breaks: the volunteer does not check "every few minutes" by choice. Argo CD polls Git about every 3 minutes by default, and a Git webhook makes it react almost instantly.
+
+### Step by step: shipping version 1.5.0 of a shop
+
+Say a `shop` service runs version `1.4.0` in production. The team keeps two repositories: an **application repo** (code, Dockerfile, CI) and a **config repo** (Kubernetes YAML for each environment).
+
+1. A developer merges a code change in the application repo. CI builds, tests and pushes a container image tagged `1.5.0`. CI does **not** touch the cluster.
+2. CI (or an image-update tool) commits to the config repo, changing the staging file so its image tag reads `1.5.0`.
+3. Inside the cluster, Argo CD has an **Application**: a small YAML object that says "take the files in this repo folder and keep them applied in this cluster namespace". On its next check it sees the staging folder changed. The app turns **OutOfSync** (Git and cluster differ).
+4. Staging has **automated sync** on, so Argo CD applies the change. A **sync** is simply "apply what Git says". The app turns **Synced**.
+5. The pods start. Argo CD also tracks **health** separately: `Progressing` while pods start, then `Healthy`. If the new pods crash, the app is still `Synced` but `Degraded`.
+6. Staging looks good. Someone opens a pull request changing the production folder's tag from `1.4.0` to `1.5.0`. A second person approves it. That review is the change-approval gate.
+7. After merge, production goes OutOfSync, Argo CD syncs it, and the new version rolls out.
+8. An hour later a bug appears. Someone runs `git revert` on that commit. Argo CD sees the tag back at `1.4.0` and rolls back.
+
+| Moment | Git says | Cluster has | Sync status |
+| --- | --- | --- | --- |
+| Before step 6 | 1.4.0 | 1.4.0 | Synced |
+| After merge (step 7) | 1.5.0 | 1.4.0 | OutOfSync |
+| After sync | 1.5.0 | 1.5.0 | Synced |
+| After revert (step 8) | 1.4.0 | 1.5.0, then 1.4.0 | OutOfSync, then Synced |
+
+Moving a version from staging to production this way is called **promotion**, and in GitOps it is always a Git change.
+
+### The two switches that make it automatic
+
+Automated sync has two extra settings, both off by default because they can delete or overwrite things:
+
+- **`prune`**: if a file is removed from Git, delete the matching object from the cluster. Without it, removed things linger.
+- **`selfHeal`**: if someone edits the cluster directly (for example scales a Deployment from 1 to 5 replicas by hand), put it back to what Git says within seconds.
+
+Some fields are changed on purpose by other programs. An autoscaler changes the replica count, for instance. You tell Argo CD to ignore those fields (`ignoreDifferences`) so the two do not fight forever.
+
+### Managing many apps at once
+
+One Application per service gets tedious with dozens of services and several clusters. Two patterns help:
+
+- **App of apps**: one root Application whose folder contains other Application files. You apply the root by hand once and everything else appears from Git. This is how a fresh cluster is set up (**bootstrapped**).
+- **ApplicationSet**: a template that generates many Applications, for example one per environment or one per cluster.
+
+Secrets need special care, because Git history is forever. You commit an encrypted version (Sealed Secrets, SOPS) or only a reference to a secret stored in a vault (External Secrets Operator).
+
+### How you will use this
+
+- When you deploy: you open a pull request to the config repo, never run `kubectl apply` against production.
+- When an app shows `OutOfSync`: Git and the cluster differ, either a new commit or a hand edit.
+- When an app shows `Synced` but users see errors: check health, because sync only means "matches Git", not "works".
+- When you need to roll back: `git revert` the commit, and the controller does the rest.
+- When you see CI holding cluster-admin credentials: that is the push model, and the thing GitOps removes.
 
 ## Core idea
 
@@ -177,12 +252,6 @@ Pair promotion with **PR approvals** on the production folder; that review is yo
 ### Secrets in GitOps
 
 You cannot commit plaintext secrets to Git. Standard answers: **Sealed Secrets** (encrypt with a cluster public key; only the cluster can decrypt), **SOPS** with age or a cloud KMS (Flux has native support), or the **External Secrets Operator** that syncs secrets from Vault or a cloud secret manager so Git only holds a reference.
-
-## Explained simply
-
-Picture a model railway club with a printed **track plan** on the wall. The plan is Git. A volunteer, the **controller**, walks the layout every few minutes holding the plan. If someone has added a siding that the plan does not show, the volunteer notes the **drift** and (with `selfHeal`) removes it. If the plan was updated with a new junction, the volunteer builds it. Nobody from the committee rushes in from outside with a toolbox (push); the volunteer who is already in the room does the work (pull).
-
-To change the layout, you do not touch the track. You redraw the plan, a second member reviews the drawing (pull request), and then it is pinned to the wall. If the new layout derails a train, you pin the previous drawing back up (`git revert`) and the volunteer restores the old track. The plan's revision history tells you exactly who changed what and why.
 
 ## Example
 

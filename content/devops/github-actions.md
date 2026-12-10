@@ -5,7 +5,7 @@ parent: ci-cd-pipelines
 order: 20
 level: intermediate
 tags: [devops, ci-cd, github]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://docs.github.com/en/actions
   - https://docs.github.com/en/actions/writing-workflows/workflow-syntax-for-github-actions
@@ -17,6 +17,96 @@ sources:
 ## TL;DR
 
 **GitHub Actions** is the automation system built into GitHub. You describe a **workflow** in a YAML file under `.github/workflows/`; GitHub runs it on a **runner** (a fresh virtual machine) whenever an **event** such as a push or pull request happens. A workflow is made of **jobs**, and each job is a list of **steps** that run shell commands or reusable **actions**. Add caching, matrix builds, OIDC (passwordless cloud login), reusable workflows and environment approvals, and you have a full CI/CD pipeline without running any servers.
+
+## Explained simply
+
+### The problem, before any jargon
+
+On a team, someone pushes code that breaks the tests, and nobody notices until the next morning. Releases depend on one person who remembers the twelve commands to build, upload and deploy, and who is on holiday this week. Production credentials live on a laptop. **CI/CD** (continuous integration and continuous delivery) is the practice of having a machine run those checks and steps automatically on every change, the same way every time. **GitHub Actions** is the CI/CD system built into GitHub: you describe the automation in a text file inside your repository, and GitHub runs it for you on its own machines, with no servers for you to manage.
+
+### The picture to keep in your head
+
+Picture a restaurant kitchen with a ticket printer.
+
+- A customer order prints a ticket. That is an **event**: something that happens in GitHub, such as a `push` (new commits), a `pull_request`, a timer (`schedule`), or someone pressing a "Run workflow" button (`workflow_dispatch`).
+- Pinned next to the printer is a recipe card that says what to do for that kind of ticket. That is a **workflow**: one YAML file in the folder `.github/workflows/`. A repository can have many.
+- The recipe is split into **jobs**, such as "prepare salad", "grill steak" and "plate and serve". Each job is done by a different cook at their own station.
+- Each station is a **runner**: the machine that executes a job. GitHub-hosted runners (`ubuntu-latest`, `windows-latest`, `macos-latest`) are fresh virtual machines, wiped and thrown away after every job. You can also attach your own machines as **self-hosted** runners.
+- Jobs start at the same time unless one says it must wait for another. "Plate and serve" waits for the salad and the steak: in YAML that is `needs: [salad, steak]`.
+- Each job is a numbered list of **steps**, run in order on the same station. A step is either a plain instruction, a shell command written with `run:`, or a ready-made sub-recipe written by someone else, called an **action** and used with `uses:` (for example `actions/checkout`, which copies your code onto the runner).
+
+Because every station is wiped before use, nothing from one job exists in the next unless you hand it over on purpose: files go across as **artifacts**, small values as **outputs**.
+
+Where the analogy breaks: an action is third-party code that runs with your job's permissions and secrets, more like letting a stranger cook in your kitchen than using a recipe from a book. Treat actions like dependencies you must trust.
+
+### Step by step: one push, three test runs
+
+Here is a small workflow file:
+
+```yaml
+# .github/workflows/ci.yml
+name: CI
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: [20, 22, 24]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - run: npm test
+```
+
+What happens when you push a commit to `main`:
+
+1. **The event fires.** GitHub sees a push to `main`, finds every workflow whose `on:` matches, and picks `ci.yml`.
+2. **The matrix expands.** A **matrix** runs the same job once per value. `node: [20, 22, 24]` becomes three jobs: `test (20)`, `test (22)` and `test (24)`. `${{ matrix.node }}` is an **expression**: GitHub swaps in the value for each copy.
+3. **Three runners start**, one fresh Ubuntu machine per job, side by side.
+4. **On each runner the steps run in order:** check out the code; install that Node version; restore the npm download folder from the **cache** if one exists; `npm ci` installs exact dependency versions from the lockfile; `npm test` runs the tests.
+5. **Results come back.** If any step exits with an error, that job is marked failed and later steps are skipped. The commit gets a green tick only if all three pass.
+6. **You push again two minutes later.** The `concurrency` block puts both runs in the same group, and `cancel-in-progress: true` cancels the older, now pointless, run.
+
+| Run | Node | First run | Second run |
+| --- | --- | --- | --- |
+| `test (20)` | 20 | no cache, full download | cache restored, faster |
+| `test (22)` | 22 | no cache, full download | cache restored, faster |
+| `test (24)` | 24 | no cache, full download | cache restored, faster |
+
+The cache is keyed on a hash of `package-lock.json`, so it is reused until your dependencies change. It is only a speed-up: the job must still pass with an empty cache.
+
+### Secrets, tokens and logging in to the cloud
+
+- **Secrets** are encrypted values you store in repository or organisation settings and read with `${{ secrets.NAME }}`. GitHub hides them in logs, but any step you run can still read them, which is another reason to trust your actions.
+- Every run gets a short-lived **`GITHUB_TOKEN`** for talking to GitHub itself. The `permissions:` block limits what it can do; `contents: read` is a safe default.
+- **OIDC** (OpenID Connect) lets a job deploy to AWS, Azure or Google Cloud without storing any cloud password. The job asks GitHub for a short-lived signed ID card that says "this is repository X, branch Y, environment Z". The cloud checks the signature and a rule you wrote, then hands back credentials that expire in about an hour. Nothing long-lived exists to leak.
+
+### Pieces you add as the pipeline grows
+
+- **Environments** such as `staging` and `production` are named deployment targets in repository settings. They can require a named person to click "approve" before a job runs, limit which branches may deploy, and hold their own secrets.
+- **Reusable workflows** (`on: workflow_call`) package whole jobs, such as "build, scan, push image", so many repositories can call them instead of copying YAML.
+- **Composite actions** bundle a few steps into one, for small repeated snippets.
+
+### How to spot it
+
+- A `.github/workflows/` folder in a repository: that is where its automation lives.
+- A green tick or red cross next to a commit or pull request: a workflow ran on it. Click it to see each job and step log.
+- `uses: owner/name@...`: third-party code. Prefer a full commit SHA over a tag for anything that sees secrets, because a tag can be moved.
+- `${{ github.event.pull_request.title }}` pasted straight into a `run:` line: a script injection risk. Pass it through `env:` instead.
+- `pull_request_target` combined with checking out the pull request's code: gives strangers' code access to your secrets.
+- A "workflow did nothing": check the `on:` filters, and remember that manual and scheduled triggers read the file from the default branch.
 
 ## Core idea
 
@@ -176,12 +266,6 @@ An **environment** (such as `staging` or `production`) is a named deployment tar
 ### Runners: hosted or self-hosted
 
 GitHub-hosted runners are zero-maintenance, clean every time, and free for public repositories (private repositories get a monthly quota of minutes depending on plan). Larger hosted runners and ARM runners cost extra. **Self-hosted runners** let you use special hardware, private network access or cheaper compute, but you own the patching and security. Never attach a self-hosted runner to a public repository, since any pull request could run code on your machine. Tools such as **Actions Runner Controller** run ephemeral runners as Kubernetes pods.
-
-## Explained simply
-
-Imagine a restaurant kitchen with a ticket printer. The **event** is a customer order printing a ticket. The **workflow** is the recipe card pinned next to the printer. The recipe has **jobs**: "prepare salad", "grill steak", "plate and serve". Each job is done by a different cook at their own station (the **runner**), and every station is wiped clean before use. The salad and steak cooks start at the same time; the plating cook waits for both (`needs:`). Each job is a numbered list of **steps**: "chop lettuce" is a plain instruction (`run:`), while "make the house dressing" is a ready-made sub-recipe someone else wrote (`uses:`, an action).
-
-A **matrix** is like cooking the same dish for five different dietary needs in parallel. A **cache** is the walk-in fridge where yesterday's chopped onions are kept so nobody chops them again. **OIDC** is the restaurant manager vouching for a cook at the supplier's door ("yes, this is Sam from the main kitchen, order 812") so the supplier hands over a one-hour pass instead of a permanent key. And an **environment with required reviewers** is the head chef who must say "go" before a dish leaves the pass.
 
 ## Example
 

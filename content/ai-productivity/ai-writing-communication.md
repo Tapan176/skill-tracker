@@ -5,7 +5,7 @@ parent: null
 order: 60
 level: beginner
 tags: [ai, writing, communication]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://docs.claude.com/en/docs/build-with-claude/prompt-engineering/overview
   - https://academy.claude.com/courses/claude-101
@@ -16,6 +16,70 @@ sources:
 ## TL;DR
 
 AI is excellent at turning rough notes into structured prose and at editing text you wrote; it is poor at knowing your context, your decisions and your voice. Give it your raw material and constraints, ask for a draft or an edit, then read it as the author who is accountable for every sentence. Use it more for **editing** than for **generating from nothing**, and never send what you have not read.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Engineers write a lot: pull request descriptions, design docs, commit messages, emails, status updates, incident reports, tickets. It is tedious, and the tedious part is usually the shape (structure, tone, length), not the thinking. AI is very good at shape. It is much worse at knowing your context: the decision you made last Thursday, the approach you discarded, your team's tone, the number you measured.
+
+So the problem is how to use AI to save time on writing without sending out something that is generic, subtly wrong or not in your voice. Whatever you send carries your name, not the tool's.
+
+### The picture to keep in your head
+
+Imagine a very quick editor who has never met your team.
+
+- Hand them **blank paper** and a one-line request and they write something plausible and bland. This is **generating**: the model produces text from a short instruction. Every factual detail it adds is a guess, unless you supplied it.
+- Hand them **your scribbled notes**, say who will read the result and what you want the reader to do, and you get a clean version in seconds. This is **editing**: you supply the content and the model improves the form (tighten, restructure, change tone, find gaps). It is safer because the facts are yours.
+
+The rule that follows: **put your thinking into the input and the model's skill into the form.** A rough bullet list of true statements plus "turn this into a clear status update" beats "write a status update about the migration".
+
+Where the analogy breaks: a human editor might phone you to ask whether the migration really shipped. The model will not. It writes what is plausible, so you are the one who knows that the "database change" was postponed.
+
+### Step by step: notes to a PR description
+
+A **PR description** (pull request description) tells reviewers what changed, why, how it was tested and what to look at. Here is the whole flow with a real example.
+
+1. **Collect true raw facts.** Your notes:
+   - adds an idempotency key to `POST /refunds`
+   - reason: double refunds when mobile clients retry after a timeout
+   - stored in the refunds table, unique index on (merchant_id, idempotency_key)
+   - tested with unit tests, and 50 duplicate requests replayed in staging all returned the same refund id
+   - behind flag `refund_idempotency`, default off, enable for 5 percent first
+2. **Write the prompt with audience, sections and a guard.** "Write a PR description for reviewers on the payments team. Sections: Summary, Why, How it was tested, Risk and rollout. Do not add any facts that are not in the notes."
+3. **Read the draft.** It gives a one-line summary, the mobile-retry reason, the test evidence, and the flag and 5 percent rollout. Every sentence traces back to a note.
+4. **Check what it could not know.** The model sees your notes but not the approach you rejected or the reviewer's concern from last week. Add anything that matters.
+5. **Send it as yours.**
+
+The last instruction in step 2 ("do not add facts") is what keeps the output honest. Without it, models tend to fill gaps with plausible but invented detail, such as a test you did not run.
+
+### The same idea for other documents
+
+- **Design docs and RFCs.** A design doc explains the problem, options and chosen approach so others can review before code is written. Use AI to organise a messy brainstorm into context, goals, non-goals, proposal, alternatives, risks and rollout, and to play a sceptic ("list the five hardest questions a senior engineer would ask"). It must not invent numbers or alternatives you did not consider.
+- **Commit messages.** A short imperative subject line (about 50 characters) and an optional body for the why. AI drafts from the diff; you add the why.
+- **Emails and chat.** Paste the thread, state your goal and your relationship to the reader, ask for two variants. Check names, dates and commitments, since a polite draft can accidentally promise something.
+- **Status updates.** Give it ticket titles and merged PRs, ask for done, doing, blocked, next. Make sure nothing started is described as finished.
+- **Meeting notes.** Ask for decisions, action items as owner, task and date, and unanswered questions, writing "unassigned" where nothing was stated. Get consent before recording and follow company policy ([[ai-safety-privacy-users]]).
+- **Postmortems.** Supply the timeline and facts. Keep a blameless tone, and never let it smooth over uncertainty about the cause.
+
+### Keeping your own voice
+
+Default AI prose is recognisable: smooth, hedged, full of stock openers and tidy triplets. Readers notice, and it can signal low effort.
+
+- Paste two or three samples of your own writing and ask it to match them.
+- Prefer editing prompts such as "shorten by 30 percent without changing meaning".
+- Write the opening paragraph yourself, since it sets your thesis and voice.
+- Replace generic words with specific details only you know.
+- Read it aloud. If you would not say it, change it.
+
+### How you will use this
+
+- A rewrite for a different reader: "Rewrite for a non-technical VP, 120 words."
+- A shortening pass: "Cut to half the length, keep all numbers."
+- Structure for messy notes: "Organise into context, decision, risks."
+- A pre-send critique: "Act as a sceptical reviewer and list the weakest claims", or "What would a reader still be confused about?"
+- A tone shift: "Make this firmer but polite."
+- A final habit: if you cannot explain a paragraph to a colleague without looking at it, you should not have sent it. Related: [[context-projects-memory]], [[career/communication-for-engineers]].
 
 ## Core idea
 
@@ -114,10 +178,6 @@ AI default prose is recognisable: smooth, hedged, full of stock phrases and tidy
 ### Disclosure and integrity
 
 Norms vary. Many workplaces accept AI-assisted drafting but expect you to own the result. Some contexts (academic work, regulated documents, open-source projects with AI policies) require disclosure or forbid generated text. When unsure, ask. Never present AI-generated content as the output of experiments or reviews that did not happen.
-
-## Explained simply
-
-Imagine a very quick editor who has never met your team. If you hand them blank paper they write something plausible and bland. If you hand them your scribbled notes and say who will read the result and what you want the reader to do, they give you a clean version in seconds. But they do not know that the "database change" was postponed last Thursday, so you must read the final text and fix it. The editor makes you faster; it does not take over responsibility for what is said.
 
 ## Example
 

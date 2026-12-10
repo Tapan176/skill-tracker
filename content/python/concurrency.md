@@ -5,7 +5,7 @@ parent: null
 order: 70
 level: advanced
 tags: [python]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://docs.python.org/3/library/threading.html
   - https://docs.python.org/3/library/multiprocessing.html
@@ -20,6 +20,83 @@ sources:
 ## TL;DR
 
 **Concurrency** means structuring a program so several tasks make progress during the same period; **parallelism** means they literally run at the same instant on different CPU cores. In standard CPython, the **GIL** (Global Interpreter Lock) lets only one thread run Python bytecode at a time, so **threads** speed up work that mostly *waits* (network, disk, databases) but not pure Python number-crunching. For **CPU-bound** work use **processes** (`ProcessPoolExecutor`), which each have their own interpreter and GIL, or push the work into libraries like NumPy that release the GIL. `concurrent.futures` gives one simple API for both. Since Python 3.14 an officially supported **free-threaded** build without the GIL exists, but it is a separate install and not yet the default.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Most programs spend their time in one of two ways. Some mostly **wait**: for a web page to download, a database to answer, a file to arrive from disk. Others mostly **compute**: parsing, compressing, resizing images, crunching numbers in loops. A plain Python script does one thing at a time, so if it downloads 8 pages that each take a third of a second, it sits idle for almost 3 seconds while the network does the work.
+
+**Concurrency** means arranging a program so several tasks make progress during the same stretch of time (one waits while another works). **Parallelism** is the stronger version: tasks literally run at the same instant on different CPU **cores** (the independent processors inside your computer's chip). Python gives you tools for both, but in standard Python they behave very differently, because of one design decision called the **GIL**. Picking the wrong tool gives you either no speed-up at all or a program that is slower and harder to debug.
+
+### The picture to keep in your head
+
+Picture a kitchen.
+
+- The kitchen is a **process**: a running program with its own private memory. Everything inside one kitchen (the fridge, the whiteboard) is shared by whoever works there. A second kitchen cannot see the first one's fridge.
+- Each cook is a **thread**: a sequence of instructions running inside the process. All threads of one process share its memory, which makes sharing data easy and dangerous.
+- The kitchen has **one chef's knife**, and only the cook holding it may chop. That knife is the **GIL** (Global Interpreter Lock). In **CPython**, the standard Python interpreter, a thread must hold the GIL to run Python code, so only one thread runs Python at any moment.
+- When a cook has to wait (for water to boil, for a delivery), they put the knife down. In Python, a thread **releases the GIL** when it blocks on input/output (**I/O**: network, disk, `time.sleep`) and inside many C libraries such as NumPy, hashlib and zlib.
+- Opening a second kitchen means a second knife. That is **multiprocessing**: separate processes, each with its own interpreter and its own GIL, so they truly run on separate cores. But setting up a kitchen is expensive, and passing ingredients between kitchens means packing them into boxes. In Python that packing is **pickling**: turning objects into bytes to send to another process.
+- A whiteboard says "eggs: 5". Two cooks read it, each uses an egg, and each writes "4". One egg vanished from the records. That is a **race condition**: a bug where the result depends on the unlucky timing of threads. The fix is a rule that only the cook holding the marker may read and update the board. The marker is a **lock** (also called a **mutex**).
+
+Where the analogy breaks: a real cook puts the knife down politely. the operating system's **scheduler** can switch threads between almost any two steps, at moments you do not choose.
+
+### Step by step: three downloads, with and without threads
+
+Suppose each "download" is really `time.sleep(1.0)`, a stand-in for waiting on the network.
+
+**Sequential** (one cook, one task after another):
+
+| Time (s) | What happens |
+| --- | --- |
+| 0.0 | start download 0, wait |
+| 1.0 | download 0 done, start download 1, wait |
+| 2.0 | download 1 done, start download 2, wait |
+| 3.0 | download 2 done, total 3.0 s |
+
+**Three threads**:
+
+1. At 0.0 s, thread 0 holds the GIL, calls `sleep`, and releases the GIL because it is now waiting.
+2. Thread 1 grabs the GIL almost immediately, calls `sleep`, and releases it.
+3. Thread 2 does the same. All three are now waiting *at the same time*.
+4. At about 1.0 s all three waits end. Each briefly takes the GIL to print "finished".
+5. Total: about 1.0 s instead of 3.0 s.
+
+Now change the task to pure Python arithmetic (counting primes up to 200,000, four times). Nobody ever waits, so nobody puts the knife down willingly; the threads just take turns. In the topic's measurement on a 4-core machine: serial 0.9 s, four threads 1.0 s (no gain, slight overhead), four processes 0.3 s (four kitchens, four knives).
+
+### Step by step: losing an increment
+
+Two threads each run `counter += 1`, which is really three steps: read, add, write. Start with `counter = 5`.
+
+| Step | Thread A | Thread B | `counter` |
+| --- | --- | --- | --- |
+| 1 | reads 5 | | 5 |
+| 2 | | reads 5 | 5 |
+| 3 | computes 6 | | 5 |
+| 4 | writes 6 | | 6 |
+| 5 | | computes 6, writes 6 | 6 |
+
+Two increments ran, but the counter only went up by one. The GIL did not prevent this: it stops two threads running Python *at the same instant*, not a switch between the read and the write. Wrapping the update in `with lock:` makes steps 1 to 4 finish before Thread B may start its read, so the result is 7.
+
+### The other moving parts
+
+- **A Future** is a ticket for a result that will exist later. `concurrent.futures` gives you **executors** (pools of reusable workers): `ThreadPoolExecutor` and `ProcessPoolExecutor` share one interface. `pool.submit(fn, arg)` returns a Future at once; `future.result()` waits and returns the value, or re-raises the error the worker hit.
+- **A queue** (`queue.Queue`) is the safest way to share work between threads: one side `put()`s items, the other `get()`s them, and the queue does the locking for you.
+- **A deadlock** happens when thread A holds lock 1 and waits for lock 2 while thread B holds lock 2 and waits for lock 1. Both wait forever. Always take locks in the same order.
+- **The `if __name__ == "__main__":` guard** is required with processes on Windows, macOS, and Linux since Python 3.14, because each new process re-imports your main file. Without the guard, every child tries to start its own pool.
+- **asyncio** is a third model: one thread, and tasks pause voluntarily at `await`. It shines with thousands of network connections and has its own topic, [[asyncio]].
+- **Free-threaded Python**: since 3.14 there is an officially supported separate build with no GIL (about 5 to 10 percent slower for single-threaded code). The default `python` still has the GIL as of December 2026.
+
+### How to choose
+
+- Ask first: is the task **waiting** or **computing**?
+- Waiting on network, disk or a database, tens to hundreds of tasks: `ThreadPoolExecutor`.
+- Waiting on thousands of connections, with async libraries available: asyncio.
+- Computing in pure Python: `ProcessPoolExecutor`, with module-level functions and small, picklable arguments.
+- Computing in NumPy or another C library: try one thread first; these libraries are fast and often release the GIL.
+- Any shared variable that more than one thread writes: protect it with a lock or replace it with a queue.
+- Always call `result()` on every Future, or worker errors disappear silently.
 
 ## Core idea
 
@@ -104,14 +181,6 @@ sequenceDiagram
   M->>P: future.result()
   P-->>M: value, or re-raised error
 ```
-
-## Explained simply
-
-Picture a kitchen with **one chef's knife** (the GIL). You can hire four cooks (threads), but only the cook holding the knife can chop. If the job is chopping vegetables all day (CPU-bound), four cooks are no faster than one; they just pass the knife around. But if most of the job is waiting (for water to boil, for a delivery), four cooks are great: while one waits by the oven, another uses the knife.
-
-Processes are **four separate kitchens**, each with its own knife. Now four cooks really chop at the same time, but setting up a kitchen is expensive, and passing ingredients between kitchens means packing them in boxes (pickling).
-
-A race condition is two cooks both reading "3 eggs left" on the whiteboard, each using one, and each writing "2". The lock is a rule: only the person holding the marker may read and update the whiteboard.
 
 ## Example
 

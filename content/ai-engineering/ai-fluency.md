@@ -5,7 +5,7 @@ parent: ai-fundamentals
 order: 10
 level: beginner
 tags: [fluency]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://academy.claude.com/courses/ai-fluency-framework-foundations
   - https://academy.claude.com/courses/ai-fluency-for-builders
@@ -16,6 +16,63 @@ sources:
 ## TL;DR
 
 **AI fluency** is the skill of working with AI effectively, efficiently, ethically and safely. Anthropic's AI Fluency course organises it into four competencies, the **4Ds**: **Delegation** (deciding what the AI should do), **Description** (explaining it clearly), **Discernment** (judging what comes back) and **Diligence** (taking responsibility for the result). Description and Discernment form a loop you go around until the output is good enough.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Most people learn an AI chat app in five minutes: type a question, get an answer. The trouble starts afterwards. Someone asks the AI to summarise a report and forwards the summary without noticing a wrong number. Someone else pastes a confidential contract into a tool their company has not approved. A third person gets a bland, generic answer, decides "AI is useless for this", and gives up, when a better request would have worked.
+
+None of these are button problems. They are judgement problems: Should I use AI for this at all? Did I explain what I need? Is the answer right? Am I willing to put my name on it? Prompting tricks change every time models change, but these questions stay the same. **AI fluency** is the skill of answering them well, so that your work with AI is effective, efficient, ethical and safe. Anthropic's AI Fluency course breaks it into four named skills, the **4Ds**, so you can practise each one on purpose.
+
+### The picture to keep in your head
+
+Picture a brand-new intern who is fast, widely read and tireless, but knows nothing about your team, your customers or today's news, and who sometimes says wrong things in a very confident voice.
+
+- **Delegation** is deciding what to hand the intern. You need to understand your own goal first (**problem awareness**), know what this intern can and cannot do (**platform awareness**: no web access means no current prices; a code tool means exact arithmetic), and split the work sensibly between the two of you (**task delegation**). A good rule: hand over work where checking the result is much cheaper than doing it yourself.
+- **Description** is how you brief the intern. A good brief covers three things: the **product** (what the finished thing looks like: audience, format, length, tone), the **process** (how to go about it: "list the assumptions first, then compare"), and the **performance** (how to behave while working: "be blunt", "ask me questions before starting").
+- **Discernment** is reading the intern's work critically, on the same three levels: is the **product** accurate and complete, did the **process** make sense or skip a step, and did the **performance** match what you asked (too flattering, too confident, off-topic)?
+- The **Description-Discernment loop** is the feedback cycle: you brief, they produce, you spot what is off, you give a sharper brief. Expect two to four rounds, not one.
+- **Diligence** is owning the result. Choose tools responsibly, especially with private data (**creation diligence**). Be honest about AI's role where people expect to know (**transparency diligence**). Check and vouch for the work before it goes out under your name (**deployment diligence**).
+
+The intern picture also explains the three **modes** of working. Giving the intern a clear, repeatable job ("translate these 40 descriptions") is **automation**. Thinking out loud together, turn by turn, is **augmentation**. Setting the intern up to act on their own for other people, like answering customer emails with tools, is **agency**, and it needs boundaries agreed in advance because you will not see every action.
+
+### Step by step: summarising customer interviews
+
+Priya, a product manager, has transcripts of 12 customer interviews and needs a one-page summary for her team by Friday.
+
+1. **Delegation, problem awareness.** She writes down what "done" means: the top 3 problems customers mention, how many of the 12 mentioned each, and one direct quote per problem. Without that definition, no tool could help.
+2. **Delegation, platform awareness.** The transcripts contain customer names and company details. She checks which AI tool her company has approved for customer data and uses that one.
+3. **Delegation, task split.** The AI does the tedious reading and grouping. Priya keeps the final ranking, because she knows which customers matter most to the business.
+4. **Description.** Her first prompt is "Summarise these interviews." It returns a vague page of themes. Her second prompt states product ("top 3 problems, a count out of 12 for each, one exact quote each, under 300 words"), process ("first list every problem each customer mentions, then group them") and performance ("if a problem is mentioned by only one customer, say so instead of calling it a trend").
+5. **Discernment, round 1.** The AI says 9 of 12 customers complained about onboarding. Priya checks the list from step 4's process: only 6 did. The model counted the same customer more than once. One quote is also slightly reworded.
+6. **The loop.** She replies specifically: "Your count for onboarding includes customers 3 and 7 twice. Recount by customer, not by mention. Quotes must be copied exactly; mark any you cannot find word for word."
+7. **Discernment, round 2.** The new count says 6 of 12, which matches her check, and the quotes now match the transcripts.
+8. **Diligence.** She removes customer names before sharing the page more widely, and adds a line saying an AI assistant produced the first draft, which she checked against the transcripts.
+
+| Round | Prompt quality | Onboarding count | Quotes exact? |
+| --- | --- | --- | --- |
+| 1 | "Summarise these" | not given | not given |
+| 2 | Product, process, performance | 9 of 12 (wrong) | one reworded |
+| 3 | Specific feedback | 6 of 12 (correct) | yes |
+
+Notice that the biggest improvement came from specific feedback, not from a cleverer first prompt.
+
+### Why discernment needs knowledge
+
+Fluent AI output reads well even when it is wrong, so spotting mistakes takes enough knowledge of the subject to notice them. That is why AI speeds experts up more safely than beginners: the expert catches the plausible but wrong sentence. If you could not tell a good answer from a bad one, either keep that task yourself or attach a reliable check, such as a source, a test or an expert reviewer.
+
+### From user to builder
+
+The same four skills apply when AI becomes part of a product. Delegation becomes "which steps should the model do, and which should plain code do?". Description becomes system prompts, tool definitions and examples. Discernment becomes automated tests of model output, called **evaluations** (see [[evals]]), plus monitoring. Diligence becomes guardrails, privacy reviews and telling users when they are talking to AI.
+
+### How you will use this
+
+- Before opening a chat, ask: can I describe what "done" looks like, and could I check the result faster than doing it myself?
+- When a reply is generic, add product, process and performance details rather than giving up.
+- When a reply is wrong, say exactly what is wrong and what you want instead. "Make it better" wastes a round.
+- Before sharing, verify numbers, names and quotes, and disclose AI help where your team, school or readers expect it.
+- Before giving an AI agent access to email, files or customers, set limits and approval steps first. A sample check is fine for automation but not for agency.
 
 ## Core idea
 
@@ -98,18 +155,6 @@ Anthropic's AI Fluency for builders course applies the 4Ds to people who build p
 | Description | My prompt in the chat | System prompt, tools, few-shot examples |
 | Discernment | Reading and checking the reply | Evals, test sets, monitoring, human review |
 | Diligence | Disclose and verify before sharing | Guardrails, data handling, user disclosure, incident response |
-
-## Explained simply
-
-Think about delegating to a brand-new, very capable intern who knows a lot about the world but nothing about your team.
-
-- **Delegation**: you decide what to give them. You would not hand them the CEO's board presentation on day one, but you would happily ask for a first draft of meeting notes.
-- **Description**: you brief them properly. "Write up the meeting" gets you something generic. "One page for people who missed it, decisions first, then open questions with owners" gets you something useful.
-- **Discernment**: you read what they produce with a critical eye. Is that number right? Did they misunderstand who owns the action item?
-- **The loop**: you give specific feedback and they revise. Two rounds later, it is good.
-- **Diligence**: when you forward it to your boss, it is your work now. You checked it, and if the team expects to know that the intern drafted it, you say so.
-
-AI fluency is being a good manager of that intern, at the speed of a chat window.
 
 ## Example
 

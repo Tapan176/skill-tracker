@@ -5,7 +5,7 @@ parent: eda
 order: 10
 level: beginner
 tags: [visualisation]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://matplotlib.org/stable/users/explain/quick_start.html
   - https://matplotlib.org/stable/users/explain/figure/api_interfaces.html
@@ -19,6 +19,67 @@ sources:
 ## TL;DR
 
 A chart is an answer to a question, so start from the question: **distribution** (histogram, box plot), **comparison** (sorted bar chart), **relationship** (scatter plot), **change over time** (line chart), **composition** (stacked bar). In Python, **Matplotlib** is the foundation (a Figure holding one or more Axes), **seaborn** draws statistical plots straight from a DataFrame in one line, and **Plotly** makes interactive HTML charts. Exploratory charts are for you and can be rough; explanatory charts are for others and need a clear title that states the finding, labelled axes with units, and nothing that distracts.
+
+## Explained simply
+
+### The problem, before any jargon
+
+You have a table of 1,000 online orders: which channel each came from (web, app or store), how many visits the customer made, the basket value in euros, and whether the order was returned. Someone asks, "Are web orders returned more often?" You could hand them the table, but nobody can see a pattern in 1,000 rows. Even a summary table of numbers takes effort to read.
+
+The eye, however, compares lengths and positions almost instantly. A chart translates numbers into shapes so the answer jumps out. The catch is that a translation can also mislead: the wrong chart type hides the point, and a careless axis can invent a difference that is not really there. This topic is about choosing the right shape for the question and drawing it honestly, using Python's main plotting libraries.
+
+### The picture to keep in your head
+
+Think of a chart as a **translation from a table into a picture**, and of the tools as an artist's kit.
+
+- Every chart **maps columns to visual channels** (also called **encodings**): x position, y position, colour, size, shape. Position is read most accurately; colour, angle and area much less so. That ranking, from perception research by Cleveland and McGill in the 1980s, is why a sorted bar chart beats a pie chart.
+- The question decides the chart. "How are values spread?" is a **distribution** question: a **histogram** (counts of values falling in equal-width ranges called **bins**) or a **box plot** (median, middle half of the data as a box, outliers as dots). "How do groups compare?" calls for a **bar chart**. "Do two numbers move together?" calls for a **scatter plot**, one dot per row. "How does it change over time?" calls for a **line chart**.
+- **Matplotlib** is the sheet of paper and the pencil. The whole sheet is the **Figure**. Each framed picture on it is an **Axes** (singular, despite the spelling), with its own x and y axis. `fig, ax = plt.subplots()` gives you one sheet with one frame, and you draw by calling methods on `ax`. Naming the frame you draw on is the **explicit** (object-oriented) style that the docs recommend.
+- **seaborn** is a set of stencils for statistical pictures. You hand it a DataFrame and column names, and it groups, averages, colours and adds the legend for you.
+- **Plotly** draws on a screen instead of paper: readers can hover over a point to see its details, zoom and toggle groups. It saves as a self-contained HTML file.
+
+One more distinction matters. **Exploratory** charts are quick sketches you make for yourself to learn what is in the data; dozens of them, no polish. **Explanatory** charts are for other people and make one point clearly. Most bad charts in reports are sketches that skipped the second step.
+
+### Step by step: from question to a chart someone else can read
+
+Question: are web orders returned more often than app or store orders?
+
+1. **Name the question type.** It compares one number (return rate) across three groups. That is a comparison, so a bar chart.
+2. **Compute the numbers.** The `returned` column is true or false, and the mean of true/false values is the share that are true. Grouping by channel gives:
+
+| channel | share returned |
+| --- | --- |
+| store | 0.041 |
+| app | 0.050 |
+| web | 0.153 |
+
+   Web is about three times the others (0.153 / 0.050 is about 3.1).
+3. **Sketch it (exploratory).** A seaborn `barplot` of `returned` by `channel` shows the web bar towering over the others, with error bars (a **confidence interval**, the range the true rate plausibly lies in) that do not overlap. Note that `barplot` draws the *mean*, not a count, which surprises people.
+4. **Sort the bars** by value, so the ranking reads at a glance: store, app, web.
+5. **Start the axis at zero.** Bar length is the message. If the axis started at 0.03, store's bar would be 0.011 long and web's 0.123, making web look more than ten times bigger instead of about four times.
+6. **Use colour on purpose.** Grey for store and app, one strong colour for web, the thing to notice. Choose a colourblind-safe colour; about 1 in 12 men has some colour-vision deficiency, so never rely on red versus green alone.
+7. **Label directly.** Write 4%, 5% and 15% at the end of each bar so nobody has to read the axis.
+8. **Write a title that states the finding**: "Web orders are returned about 3x as often", not "Return rate by channel". Label the axis with what it measures: "Share of orders returned".
+9. **Remove clutter**: top and right borders, heavy gridlines, a legend that repeats the bar labels.
+
+The result is a chart a manager understands in two seconds. If you cannot write the title sentence in step 8, you do not have a finding yet.
+
+### When the data is lopsided
+
+Money is usually **right-skewed**: most baskets here sit between about 15 and 50 euros, but a few reach about 300. On a normal (linear) axis those few stretch the scale, squashing everything else into a couple of bars on the left. A **log scale** spaces 10, 100 and 1,000 evenly, so the bulk of the data becomes visible again. Basket values here look like a symmetric hump on a log axis, a sign of a **log-normal** distribution. Always say "log scale" on the axis.
+
+### Too many points, too many colours
+
+A scatter plot with thousands of solid dots becomes a blob, called **overplotting**. Make dots small and partly transparent, or switch to a hexbin, which counts points per hexagonal cell. If a chart needs six colours to separate groups, draw **small multiples** (also called **faceting**) instead: the same small chart once per group, side by side, sharing axes.
+
+### How you will use this
+
+- Before plotting, write the question. Spread, comparison, relationship, trend or parts of a whole each point to a chart family.
+- Exploring a new dataset: histograms of each numeric column, box plots by group, scatter plots of pairs.
+- Presenting: one chart per point, sorted bars starting at zero, a title that states the finding, units on the axes.
+- Skewed values like prices or counts: try a log axis.
+- Sharing something people will poke at: a Plotly HTML file with hover details.
+- Use `ax.set_title()` and friends rather than `plt.title()` once a figure has more than one Axes, so you label the right picture.
 
 ## Core idea
 
@@ -121,12 +182,6 @@ classDiagram
 5. **Use colour on purpose**: grey for context, one strong colour for the thing to notice. Use **colourblind-safe** palettes (for example Matplotlib's `viridis` for continuous values, seaborn's `"colorblind"` palette for categories). About 1 in 12 men has some form of colour-vision deficiency, so never rely on red vs green alone.
 6. **Remove clutter**: heavy gridlines, 3D effects, borders, redundant legends. Label lines directly when you can.
 7. **Use a log scale** for right-skewed data such as money or counts, and say so on the axis.
-
-## Explained simply
-
-A chart is a translation: from a table of numbers, which the brain reads slowly, into shapes and positions, which the eye reads instantly. A good translation keeps the meaning and makes the key point jump out. A bad one either loses meaning (a pie with 12 similar slices) or adds false meaning (a bar chart whose axis starts at 95, making a 2% difference look like a cliff).
-
-Think of Matplotlib as a sheet of paper (Figure) on which you draw one or more framed pictures (Axes). seaborn is a set of stencils that draw common statistical pictures for you. Plotly draws on a screen instead of paper, so the reader can point at things and ask "which one is that?".
 
 ## Example
 

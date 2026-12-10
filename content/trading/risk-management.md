@@ -5,7 +5,7 @@ parent: null
 order: 60
 level: beginner
 tags: [trading, risk-management, money-management]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.cmegroup.com/education/courses/trade-and-risk-management/the-2-percent-rule
   - https://www.cmegroup.com/education/courses/trade-and-risk-management.html
@@ -17,6 +17,72 @@ sources:
 ## TL;DR
 
 You cannot control whether the next trade wins, but you can control how much it costs you if it loses. **Risk management** is the set of rules that caps that cost: risk a small, fixed fraction of your account on each trade (commonly 0.5–2%), limit how much you can lose in a day or week, avoid stacking several bets on the same idea, and never let a single mistake knock you out of the game. A mediocre strategy with tight risk control survives long enough to learn; a good strategy with loose risk control usually blows up.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Nobody can know whether the next trade will win. Even a strategy that makes money over hundreds of trades will have runs of five, eight or ten losers in a row. That is not bad luck you can avoid; it is how chance works.
+
+So the real danger is not one losing trade. It is losing so much during an unlucky stretch that you cannot continue, either because the money is gone or because you panic and abandon the plan. Losses also hurt more than they look: if your account falls by half, you need to *double* what is left just to get back to where you started.
+
+**Risk management** is the set of rules that decides, before any trade, how much you are allowed to lose: on one trade, in one day, on one idea, and in total. You cannot control wins. You can control the size of the damage.
+
+### The picture to keep in your head
+
+Think of your account as a **fuel tank on a long desert drive** with no petrol pumps. Each trade is a stretch of road where you might find fuel (a profit) or burn some (a loss).
+
+- **Capital** (or **equity**) is the fuel in the tank right now.
+- **Risk per trade** is the most fuel one stretch may burn. You fix it in advance with a **stop-loss**: a price at which you get out of a losing trade, no arguing. The amount at stake if the stop is hit is called **1R** ("one unit of risk"). A trade that hits its stop is a **-1R** loss; one that makes twice the risk is **+2R**.
+- The **1-2% rule** says one stretch may burn at most 1-2% of the fuel *currently* in the tank. Because it is a percentage of what is left, your bets shrink automatically after losses and grow after wins.
+- **Drawdown** is how far the tank has dropped from its fullest point. A 50% drawdown means ₹10 lakh became ₹5 lakh.
+- A **max daily loss** is the rule "if I've burned 3% today, I park and sleep". Tired, frustrated drivers make worse turns.
+- **Correlation** is how much two positions move together. Five cars in a convoy on the same road all run dry together if that road is bad. Five trades in five similar bank stocks are really one big bet.
+- **Portfolio heat** is the total risk of all open trades added up.
+- **Risk of ruin** is the chance of being stranded: the account falling so far (often defined as a 50% drawdown) that you cannot carry on.
+
+### Step by step: a bad day at 1% versus 10%
+
+You have **₹5,00,000** and a strategy that wins 45% of the time, with winners averaging 1.5 times the size of losers. Your rules: risk 1% of current equity per trade, and stop for the day after three losses in a row or a 3% loss.
+
+**First, turning 1% into a trade.** 1% of ₹5,00,000 is ₹5,000. You want to buy a stock at ₹1,000 with a stop at ₹980, so each share risks ₹20. Quantity = 5,000 / 20 = **250 shares**. The position is worth ₹2,50,000, half the account, yet the risk is still 1%, because the stop limits the loss. Risk is not the same thing as position size.
+
+**Now the day goes badly.**
+
+| Trade | Equity before | 1% risk (1R) | Result | Equity after |
+| --- | --- | --- | --- | --- |
+| 1 | ₹5,00,000 | ₹5,000 | loss, -1R | ₹4,95,000 |
+| 2 | ₹4,95,000 | ₹4,950 | loss, -1R | ₹4,90,050 |
+| 3 | ₹4,90,050 | ₹4,900.50 | loss, -1R | ₹4,85,149.50 |
+
+1. Each loss is slightly smaller than the last, because 1% of a smaller tank is less fuel.
+2. After three losers you are down 2.97%. That hits both the three-in-a-row rule and, almost, the 3% daily limit. You stop for the day.
+3. Next day, a winner at +1.5R: 1% of ₹4,85,149.50 is ₹4,851.49, times 1.5 is ₹7,277.24. Equity rises to ₹4,92,426.74. Most of the bad day is already repaired.
+
+**The same three losses at 10% risk:** ₹5,00,000 becomes ₹4,50,000, then ₹4,05,000, then ₹3,64,500. The same +1.5R winner (+15%) only brings you back to ₹4,19,175. You are still 16% down, and a few more normal bad days would leave you needing a huge gain to recover.
+
+Over a longer streak the gap widens: ten losses in a row cost about 9.6% at 1% risk, but about 65% at 10% risk. A streak of ten is quite likely somewhere in a few hundred trades at a 45% win rate.
+
+### Why big bets ruin even a good strategy
+
+The strategy above has a small positive edge: on average each trade earns 0.45 × 1.5 - 0.55 × 1 = **+0.125R**. You might think a bigger bet simply earns more. A simulation of 10,000 possible 200-trade sequences in this topic shows otherwise: at 1% risk the typical worst drawdown is about 12%; at 10% it is about 78%; at 20% risk the same profitable strategy *loses money* in the typical case. Betting too big turns a winning edge into a losing account, and in real life you do not even know for sure that you have an edge.
+
+### One idea, many tickets
+
+Five trades risking 1% each look like 5% total. But if all five are Indian private banks, one piece of bad banking news can hit every stop on the same day, so it is really one bet of nearly 5%. Correlations also rise in crashes, when many unrelated-looking assets fall together. That is why traders cap **heat** (for example 5-6% open risk in total) and risk per theme (for example 2% on banks combined).
+
+### What a stop cannot protect you from
+
+A stop-loss assumes you can get out near your price. Sometimes you cannot: prices can **gap** past your stop overnight or on results day, **leverage** (borrowed money, as in futures and options) makes small moves cause large losses, a thin market may have nobody to sell to, and platforms or brokers can fail. Your real loss can be larger than 1R, which is another reason to keep 1R small.
+
+### How you will use this
+
+- Decide your risk per trade (0.5-2% of current equity) before you ever look at a setup.
+- Size every position from the stop: quantity = rupees at risk / (entry - stop).
+- Set a daily, weekly and consecutive-loss limit, and actually stop when one is hit.
+- Add up open risk before a new trade; treat similar stocks as one bet.
+- Expect losing streaks and judge the plan over many trades, not one.
+- Remember the evidence: SEBI found 93% of individual futures and options traders lost money between FY22 and FY24. Risk rules will not make a losing approach profitable, but they keep the learning phase from becoming a disaster.
 
 ## Core idea
 
@@ -106,17 +172,6 @@ Each layer protects the one above it. A single trade can only lose its 1R; a bad
 - **Liquidity risk**: in thin markets you may not get out near your price.
 - **Operational risk**: wrong quantity typed, internet outage, broker downtime, an algo bug.
 - **Counterparty risk**: the broker or exchange itself fails (more relevant in crypto).
-
-## Explained simply
-
-Think of your trading account as a fuel tank on a long drive across a desert with no petrol pumps. Each trade is a stretch of road where you might find fuel (profit) or burn some (loss).
-
-- If you allow yourself to burn at most 1% of the tank per stretch, you can survive many bad stretches in a row and still reach the next oasis.
-- If you burn 20% per stretch, three or four bad stretches and you are stranded, even if the road ahead was full of oases.
-- Correlation is driving five cars in a convoy down the same road: if that road is bad, all five run dry together. Spreading out only helps if the roads are genuinely different.
-- A daily loss limit is the rule "if I've burned 3% today, I park and sleep". Tired, frustrated drivers make worse turns.
-
-The goal of the beginner is not to get rich quickly. It is to still have fuel when you finally learn the roads.
 
 ## Example
 

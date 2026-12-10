@@ -5,7 +5,7 @@ parent: null
 order: 130
 level: intermediate
 tags: [networking, debugging, tools, troubleshooting]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://man7.org/linux/man-pages/man8/ss.8.html
   - https://www.tcpdump.org/manpages/tcpdump.1.html
@@ -18,6 +18,69 @@ sources:
 ## TL;DR
 
 Network debugging is **isolating the layer** where a request fails: is the name resolved (`dig`), is the host reachable (`ping`, `mtr`), is the port open (`nc`, `ss`), does TLS work (`openssl s_client`), does the application respond (`curl -v`), and what is really on the wire (`tcpdump`, Wireshark)? Work from the bottom up, change one thing at a time, and compare against a working path.
+
+## Explained simply
+
+### The problem, before any jargon
+
+"It does not work" is the worst bug report. A web request passes through many steps: turn a name into an address, find a route to that address, open a connection to a port, agree on encryption, then finally exchange HTTP messages. Any step can fail, and from the outside several of them look identical: a spinner, then an error. Randomly changing things wastes hours.
+
+Network debugging is a method, not a pile of commands. You find out **which step** fails, then investigate only that step. Each common tool answers exactly one question about one step.
+
+### The picture to keep in your head
+
+You sent a package and it never arrived. You check the chain in order:
+
+1. **Does the address exist?** That is DNS, checked with `dig`.
+2. **Is the road to town open?** That is reachability and path, checked with `ping`, `traceroute` and `mtr`.
+3. **Is the building open and is the front desk staffed?** That is whether the port accepts connections, checked with `nc` (netcat) from outside and `ss` on the server.
+4. **Does the guard accept your delivery ID?** That is the TLS handshake and certificate, checked with `openssl s_client`.
+5. **Does the person upstairs sign for it?** That is the HTTP response, checked with `curl -v`.
+6. **When the story does not add up, watch the CCTV.** That is packet capture with `tcpdump` or Wireshark.
+
+Work from the bottom up. The first step that fails is where to dig.
+
+### Step by step: "api.example.com is unreachable"
+
+Here is a realistic session. The illustrative output is the kind of thing you would see.
+
+1. **DNS.** `dig +short api.example.com` prints `203.0.113.50`. The name resolves, so DNS is fine. (If it printed nothing, or `NXDOMAIN` appeared in the full output, stop here and fix DNS.)
+2. **Port.** `nc -vz -w 3 203.0.113.50 443` prints `timed out`.
+3. **Read the failure carefully.** There are two very different outcomes. **Connection refused** means a machine answered with a reset: it is reachable but nothing listens on that port. **Timeout** means no answer at all, usually a firewall or security group silently dropping packets, or a routing problem. Here it is a timeout, so packets are being dropped somewhere.
+4. **Find where.** Run `mtr -rwc 20 -T -P 443 203.0.113.50` to see the path with TCP probes. Then on the server run `sudo tcpdump -i eth0 -nn 'host 198.51.100.7 and port 443'`, where that address is the client.
+5. **Interpret the capture.**
+   - No packets arrive: the problem is upstream (a firewall, security group or route).
+   - A SYN (connection request) arrives but no SYN-ACK goes out: a host firewall, or nothing is listening.
+6. If the port opens, move up: `openssl s_client -connect ... -servername api.example.com` for TLS, then `curl -v` for HTTP.
+
+### Reading one latency number
+
+`curl -o /dev/null -s -w 'dns=%{time_namelookup} tcp=%{time_connect} tls=%{time_appconnect} ttfb=%{time_starttransfer} total=%{time_total}\n' https://example.com` might print `dns=0.012 tcp=0.045 tls=0.110 ttfb=0.320 total=0.335`. The values are cumulative, so subtract:
+
+| Stage | Cumulative | This stage |
+| --- | --- | --- |
+| DNS | 12 ms | 12 ms |
+| TCP connect | 45 ms | 33 ms |
+| TLS done | 110 ms | 65 ms |
+| First byte | 320 ms | 210 ms |
+
+About 210 ms is the server thinking, so the backend, not the network, is slow.
+
+### Three traps that fool people
+
+- **No ping reply does not mean down.** Many firewalls and cloud security groups drop ICMP (the protocol ping uses).
+- **`* * *` in traceroute is often harmless.** A router may just refuse to answer probes. What matters is whether later hops respond and loss persists to the final destination.
+- **"Works on the server, not remotely."** In `ss -tlnp`, a service listening on `127.0.0.1` accepts only local clients. `0.0.0.0` means all IPv4 addresses.
+
+### How to spot it
+
+- Name does not resolve: `dig`, `resolvectl query`; compare your resolver with `dig @1.1.1.1`.
+- Refused: service down or wrong port; check `ss -tlnp` on the server.
+- Timeout: firewall, routing; `mtr` and `tcpdump` on both ends.
+- Certificate errors: expiry, missing chain, or a missing `-servername` (SNI).
+- Slow but working: `curl -w` timings, then `mtr` for path loss.
+- Many connections stuck in `CLOSE_WAIT` in `ss`: your application is not closing sockets.
+- Only capture traffic you are authorised to see, since captures can hold credentials.
 
 ## Core idea
 
@@ -208,10 +271,6 @@ Typical line: `10:00:01.123 IP 10.0.0.2.51234 > 203.0.113.7.443: Flags [S], seq 
 | Browser DevTools, `chrome://net-export` | Request waterfall, protocol, timing |
 | `kubectl exec`, `kubectl debug`, `netshoot` image | Debugging inside Kubernetes ([[devops/kubernetes-networking-storage]]) |
 | `testssl.sh`, SSL Labs | TLS configuration audits |
-
-## Explained simply
-
-Debugging a network problem is like finding why a package never arrived. First check the address exists (DNS). Then check the road to town is open (ping, traceroute). Then check the building is open and the front desk is staffed (port open). Then check the guard accepts the delivery ID (TLS). Then check the person upstairs signs for it (HTTP response). Packet capture is the CCTV footage: when the story does not add up, you watch what really happened.
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: modules-packages
 order: 20
 level: intermediate
 tags: [python, ruff, mypy, pre-commit, linting, typing]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://docs.astral.sh/ruff/
   - https://black.readthedocs.io/en/stable/
@@ -17,6 +17,85 @@ sources:
 ## TL;DR
 
 Four jobs keep a Python codebase healthy: a **linter** finds likely bugs and style problems, a **formatter** rewrites code into one consistent layout, a **type checker** verifies your type hints, and **pre-commit hooks** run them automatically before each commit. **Ruff** does linting and formatting in one very fast tool (replacing flake8, isort, pyupgrade and Black for most teams), **mypy** or **pyright** check types, and everything is configured in `pyproject.toml`. Run the same commands in CI so nothing slips through.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Picture a team of five people working on the same Python project. One uses single quotes, another double quotes. One leaves unused imports everywhere. One writes `def load(items=[])`, which looks fine but secretly shares the same list between every call. One passes the text `"2"` to a function that expects the number `2`, and nothing complains until that line runs in production. Code reviews turn into arguments about spacing, while real bugs slip past.
+
+None of these problems need a human to find them. A few tools can read the code without running it, which is called **static analysis**, and flag or fix them in seconds. The trick is to agree on the tools once, configure them in one file, and make them run automatically so nobody has to remember.
+
+### The picture to keep in your head
+
+Think of a newspaper preparing an article for print, with three desks and two checkpoints.
+
+- The **formatter** is the layout desk. Whatever you submit, it rewrites the spacing, line breaks and quotes into the house style. It never changes what the code does. Tools: **Ruff** (`ruff format`) or the older **Black**, which produce almost identical output.
+- The **linter** is the proofreader. It circles things that are probably mistakes or outdated: an unused import, a variable name that does not exist, a risky default argument. Some circles come with a suggested correction it can apply for you (an **auto-fix**). Tool: Ruff (`ruff check`). Each kind of problem has a **rule code** such as `F401` (unused import) or `B006` (mutable default argument), and rules are grouped by their letter prefix.
+- The **type checker** is the fact-checker. Python lets you write **type hints** such as `def add(a: int, b: int) -> int`, but Python itself ignores them when running. The type checker reads them and reports contradictions, like passing a string where an int is promised. Tools: **mypy** or **pyright**.
+- **pre-commit** is the rule "nothing goes to print until it passed the desks". It installs a **Git hook**, a small script Git runs automatically, so every `git commit` first runs the tools on the files you are committing and stops the commit if something fails.
+- **CI** (continuous integration) is the printing room's own inspector. A server runs the same checks on every push and pull request and blocks merging if they fail. It exists because anyone can skip the hook with `git commit --no-verify`.
+
+All of the tools read their settings from one file, `pyproject.toml`, except pre-commit, which has its own `.pre-commit-config.yaml`.
+
+### Step by step: cleaning up one messy file
+
+```python
+# app.py
+import sys
+import os
+from typing import List, Optional
+
+def total(prices: List[float], tax: Optional[float] = None) -> float:
+    if tax is None:
+        tax = 0.2
+    return sum(prices) * (1 + tax)
+
+def load(items=[]):
+    items.append(1)
+    return items
+
+print(total([1.0, 2.0]), load(), os.name)
+```
+
+`pyproject.toml` selects the rule groups `E`, `F`, `I`, `B`, `UP` and `SIM` and sets `target-version = "py312"`, meaning "the code only needs to run on Python 3.12 or newer".
+
+1. **Run the linter**: `ruff check app.py`. It reports six problems:
+   - `I001`: the imports are not sorted.
+   - `F401`: `sys` is imported but never used.
+   - `UP035` and `UP006`: `typing.List` is old style; since Python 3.9 you can write `list[float]`.
+   - `UP045`: `Optional[float]` can be written `float | None` on modern Python.
+   - `B006`: `items=[]` creates one list when the function is defined, so every call to `load()` appends to the *same* list. Call it twice and you get `[1]`, then `[1, 1]`.
+2. **Apply the fixes**: `ruff check --fix --unsafe-fixes app.py`. The safe fixes (sorting, removing `sys`, modern type syntax) cannot change behaviour. The `B006` fix rewrites `load` to take `items=None` and create a new list inside. That changes behaviour (for the better here), which is why Ruff labels it **unsafe** and only applies it when asked. Review the diff.
+3. **Format**: `ruff format app.py` normalises spacing and blank lines.
+4. **Type check** a different file that calls `add(1, "2")` and `name: str = None`: `mypy --strict` reports an `arg-type` error for the string and an `assignment` error for `None`, with line numbers, without running anything.
+5. **Commit**: with pre-commit installed, `git commit` runs Ruff and mypy on the staged files. If a hook fixed something, the commit stops with "files were modified by this hook". You run `git add -u` and commit again; this time every hook passes.
+6. **Push**: CI runs `ruff check .`, `ruff format --check .` (report only, never rewrite), `mypy .` and the tests. Green means the pull request can merge.
+
+| Problem | Found by | Fixed how |
+| --- | --- | --- |
+| Unsorted imports, unused `sys` | Linter (`I001`, `F401`) | Safe auto-fix |
+| `List[float]`, `Optional[float]` | Linter (`UP` rules) | Safe auto-fix |
+| `items=[]` shared list | Linter (`B006`) | Unsafe fix, reviewed by you |
+| Inconsistent spacing | Formatter | Rewritten automatically |
+| `add(1, "2")` | Type checker | You fix the call |
+
+### Choosing rules without surprises
+
+Ruff's default rule set has changed between versions, so an upgrade could suddenly add or remove findings. List the rule groups you want with `select` and pin the tool version. To silence a rule on one line, write `# noqa: B006` with the specific code, never a bare `# noqa`. To read what any rule means, run `ruff rule B006`.
+
+### Adding types without drowning
+
+Turning on mypy's `strict` mode on an old codebase can produce hundreds of errors on day one. Start in the default mode, fix errors in new code, then switch on stricter checking module by module. Libraries that ship without type hints need small **stub packages** (for example `types-requests`) so the checker understands them.
+
+### How you will use this
+
+- Starting a project: add Ruff and mypy as development dependencies, put their settings in `pyproject.toml`, and run `pre-commit install` once per clone.
+- A pull request fails on formatting: run `ruff format .` locally and push again.
+- Adopting a formatter on old code: do it in one dedicated commit, so real changes are not buried in layout noise.
+- Seeing the same check pass locally and fail in CI: tool versions differ; install from the same lock file in both places.
+- Never run Black and `ruff format` on the same files; pick one.
+- Remember the limits: these tools catch whole classes of mistakes, but only tests prove the code does the right thing.
 
 ## Core idea
 
@@ -111,12 +190,6 @@ flowchart TD
   G -->|Yes| M["Merge allowed"]
   G -->|No| X["Fix and push again"]
 ```
-
-## Explained simply
-
-Picture a newspaper. The **formatter** is the layout desk: whatever the writer submits, it puts into the house style (same fonts, same margins). The **linter** is the proofreader who circles spelling mistakes and sentences that probably do not mean what you intended. The **type checker** is the fact-checker making sure the names and numbers in one article agree with those in another. **pre-commit** is the rule that nothing goes to the printing room until it has passed the three desks. **CI** is the printing room's own inspector, in case anyone sneaked a page past the rule.
-
-None of them understands what the story is about, which is why you still need tests and humans, but they remove the boring problems before a person has to look.
 
 ## Example
 

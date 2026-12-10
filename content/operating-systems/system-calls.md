@@ -5,7 +5,7 @@ parent: what-is-an-os
 order: 10
 level: intermediate
 tags: [os, syscalls, linux, performance]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://man7.org/linux/man-pages/man2/syscalls.2.html
   - https://man7.org/linux/man-pages/man7/vdso.7.html
@@ -17,6 +17,75 @@ sources:
 ## TL;DR
 
 A **system call (syscall)** is the only legitimate way for a user-space program to ask the kernel to do something privileged: read a file, allocate memory, create a process, send a packet. On x86-64 Linux the program loads a syscall number and arguments into registers and executes the `syscall` instruction; the CPU jumps into the kernel at a fixed entry point, the kernel does the work and returns with `sysret`. A syscall costs on the order of a hundred nanoseconds to a few microseconds, so high-performance code reduces how many it makes (batching, buffering, `io_uring`, the **vDSO**).
+
+## Explained simply
+
+### The problem, before any jargon
+
+Many programs run on one computer at the same time, and they share the same disk, network card and memory. If any program could talk to the hardware directly, one buggy or malicious program could overwrite another program's memory, read files it has no right to, or crash the whole machine.
+
+So the CPU itself enforces a split. Ordinary programs run in a restricted state where they physically cannot touch hardware or other programs' memory. Only the **kernel**, the core of the operating system, runs with full power. That raises an obvious question: how does your program open a file or send a network packet at all? It has to ask the kernel, through a narrow, controlled doorway. Each such request is a **system call** (syscall).
+
+### The picture to keep in your head
+
+Think of a **bank with a teller window**.
+
+- The lobby is **user mode** (on x86 CPUs, **ring 3**). Your program lives here. It can do anything that only involves its own memory: arithmetic, loops, building strings.
+- The vault is the hardware and the kernel's own memory. Only staff behind the counter can enter. That is **kernel mode** (**ring 0**). If a program in the lobby tries a forbidden instruction or touches kernel memory, the CPU raises an alarm and the kernel usually kills it (a segmentation fault).
+- To get something from the vault you fill in a **numbered request slip**: the **syscall number** says what you want (on x86-64 Linux, 0 means `read`, 1 means `write`, 60 means `exit`) and the rest of the slip holds the **arguments** (which file, where to put the data, how much).
+- You pass the slip through the window by executing a special CPU instruction, `syscall` on x86-64. The window is the only way in, and it always leads to the same fixed kernel entry point.
+- The teller, the kernel, **checks everything** before acting: is this a real file you opened, does the memory address you gave really belong to you, are you allowed to do this?
+- The result comes back through the window: a number of bytes, or an error code.
+- Most people never fill slips by hand. A helper at the desk, the **C library (libc)**, offers friendly functions like `read()` and `printf()` and fills in the slips for you. These helpers are called **wrappers**.
+
+### Step by step: what happens when you call `read()`
+
+Your program wants up to 100 bytes from a file it already opened, which the kernel identified as file descriptor 3 (a **file descriptor** is just a small number naming an open file).
+
+1. **Your code calls the libc wrapper** `read(3, buf, 100)`. Ordinary function call, still in the lobby.
+2. **The wrapper fills in the slip** by loading CPU registers:
+
+| register | value | meaning |
+| --- | --- | --- |
+| `rax` | 0 | syscall number for `read` |
+| `rdi` | 3 | file descriptor |
+| `rsi` | address of `buf` | where to put the data |
+| `rdx` | 100 | maximum bytes |
+
+3. **The wrapper executes `syscall`.** The CPU saves where to come back to, switches to ring 0, and jumps to the kernel's entry point. This switch is called a **mode switch**.
+4. **The kernel moves onto its own stack** (each thread has a private kernel stack), saves your registers, and looks up entry 0 in its table of handlers: the `read` handler.
+5. **The handler validates.** Is 3 an open file for this process? Does `buf` point into this program's memory, not the kernel's? If anything is wrong it prepares an error instead.
+6. **The handler does the work.** If the file data is already cached in memory, it copies, say, 42 bytes into `buf` (the file only had 42 left). If the data must come from disk, the thread is put to sleep and the CPU runs another program until the disk answers. That is called **blocking**.
+7. **The kernel returns** with the instruction `sysret`: back to ring 3, with 42 in `rax`.
+8. **The wrapper hands back 42.** If the kernel had returned an error (a negative code such as "no such file"), the wrapper would return -1 and store the reason in a variable called `errno`.
+
+Notice that 42 is less than the 100 you asked for. That is a **short read**, and it is normal, especially for pipes and network sockets. Correct code loops until it has what it needs.
+
+### Why syscalls are slow, and what people do about it
+
+Each trip through the window costs far more than a normal function call: the mode switch, saving registers, security checks, and, on CPUs that need protection against the 2018 Meltdown flaw, switching page tables. The kernel's code also pushes your data out of the CPU's fast caches. A trivial syscall costs roughly 50 to 300 nanoseconds on a modern x86 machine, and several times that with heavy mitigations (illustrative; measure your own hardware). A function call costs a nanosecond or two.
+
+That adds up. Writing 200,000 bytes one byte at a time means 200,000 trips. Writing them in one call means one. So high-performance code makes fewer, bigger requests:
+
+- **Buffering**: collect small writes in memory and send them together (this is what `printf` and Go's `bufio` do).
+- **Batching**: one call that handles many items, such as `writev` or `sendmmsg`.
+- **Asynchronous submission**: `io_uring` lets a program queue many operations through shared memory.
+
+### The clock on the lobby wall
+
+Some requests only read harmless information, such as the current time. Going through the window for that would be wasteful. So the kernel maps a tiny read-only library into every program, the **vDSO** (virtual dynamic shared object), plus a data page the kernel keeps updated. Calling `clock_gettime` reads that page directly in user mode, with no mode switch, in tens of nanoseconds. It is like a clock on the lobby wall.
+
+### Watching the slips go by
+
+The tool `strace` prints every syscall a program makes, with arguments and results. Even `ls` makes around a hundred, mostly loading shared libraries at start-up. `strace -c` gives a summary table, `-f` follows child processes, and `-e trace=file` or `-e trace=network` filters. It slows the target a lot, so lighter tools such as `perf trace` or eBPF are preferred on busy production machines.
+
+### Where you will meet this
+
+- A program hangs: `strace -p PID` shows which syscall it is stuck in (waiting on `connect`, `read` from a pipe, or `futex`, a lock).
+- A program is slow on lots of tiny reads or writes: count syscalls and add buffering.
+- Errors like `ENOENT`, `EACCES`, `EINTR` or `EAGAIN` are syscall error codes surfacing through your language.
+- Containers use **seccomp** filters to block risky syscalls, so a program may fail with "operation not permitted" inside Docker but not outside.
+- Interview questions like "what happens when you call `read()`?" or "why is a syscall slower than a function call?".
 
 ## Core idea
 
@@ -146,10 +215,6 @@ Because every privileged action passes the gate, the gate is also a control poin
 | Exception (trap) | Debug or `int3` | Yes | Breakpoint | Next instruction |
 | Hardware interrupt | A device or timer | No | NIC packet arrived, timer tick | Interrupted instruction |
 | Signal (software) | Kernel to process | Delivered on return to user mode | `SIGINT`, `SIGSEGV` | Handler, then resume |
-
-## Explained simply
-
-Imagine a bank. You (a user program) can walk into the lobby, but the vault (hardware) is behind a locked door. To withdraw money you fill out a numbered request slip (the syscall number plus arguments) and hand it through a teller window (the `syscall` instruction). A guard (the kernel) checks your ID and the slip, goes into the vault, comes back with the money and passes it through the window. Walking up to the window, having the guard verify you and walking back takes time, so if you need ten notes, ask for them all in one slip rather than ten trips. Reading the wall clock in the lobby does not need the vault at all: that is the vDSO.
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: null
 order: 40
 level: intermediate
 tags: [redis, transactions, lua, pipelining]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://redis.io/docs/latest/develop/using-commands/transactions/
   - https://redis.io/docs/latest/develop/using-commands/pipelining/
@@ -17,6 +17,80 @@ sources:
 ## TL;DR
 
 Redis offers three tools to combine commands. **Pipelining** sends many commands without waiting for replies, saving network round trips but giving no atomicity. **Transactions** (`MULTI`/`EXEC`) queue commands and run them back to back with no interleaving, but have **no rollback**; `WATCH` adds optimistic locking. **Lua scripts** (`EVAL`) and **Functions** (Redis 7) run custom logic atomically on the server, which is the right tool for read-compute-write operations like rate limiters and safe lock release.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Redis is a very fast in-memory data store. A program (the **client**) talks to it over the network by sending **commands** such as `GET balance` or `INCR counter`, one at a time, and waiting for each reply. Two separate problems show up quickly:
+
+1. **Waiting is slow.** Redis handles a command in microseconds, but each send-and-wait over the network (a **round trip**) might take 0.5 ms. At 0.5 ms each, 1,000 commands sent one by one spend 1,000 x 0.5 ms = 500 ms, half a second, just waiting.
+2. **Other clients get in between your commands.** Redis runs one command at a time, but many clients share it. If you read a value, decide something in your program, and then write a new value, another client may change the value in the gap. Your write then wipes out theirs (a **lost update**).
+
+Redis gives you three tools for this. **Pipelining** fixes the waiting. **Transactions** (`MULTI`/`EXEC`, plus `WATCH`) and **Lua scripts** fix the getting-in-between, in different ways.
+
+### The picture to keep in your head
+
+Think of a busy shop with a single cashier (Redis runs commands one at a time).
+
+- **Pipelining** is handing over your **whole shopping list at once** instead of walking up for each item. It saves trips, but the cashier may serve other shoppers' items between yours. Fast, not protected.
+- A **transaction** is **reserving the till for one batch**: you say `MULTI` (start the list), name your items (each is answered `QUEUED`), then `EXEC` (ring them all up now). While your batch rings up, nobody else is served. That is **isolation**. But if item 2 turns out to be faulty, items 1 and 3 are still bought: Redis has **no rollback** (no undoing earlier parts when a later part fails).
+- **`WATCH`** is **noting the price tag before you queue**. If the price changes before your batch is rung up, the cashier refuses the whole batch and you start again. This is **optimistic locking**: you do not block anyone, you just detect that someone changed the thing and retry.
+- A **Lua script** is a **personal shopper inside the shop**. You send instructions once; the shopper looks at the shelf, decides, and acts, and the cashier serves nobody else until the shopper is done. That makes the whole read-decide-write **atomic** in Redis's sense: no other client can interleave.
+
+### Step by step: two withdrawals from one balance
+
+The key `balance` holds 100. Client A wants to withdraw 10, client B wants to withdraw 30. The correct final balance is 60.
+
+**Plain commands, no protection:**
+
+| Time | Client A | Client B | `balance` in Redis |
+| --- | --- | --- | --- |
+| 1 | `GET balance` gets 100 | | 100 |
+| 2 | | `GET balance` gets 100 | 100 |
+| 3 | | `SET balance 70` | 70 |
+| 4 | `SET balance 90` | | 90 |
+
+Final balance 90: B's withdrawal vanished. A decided using a value that was out of date by the time it wrote.
+
+**With `WATCH`:**
+
+1. A sends `WATCH balance`, then `GET balance` and receives 100.
+2. B changes the balance to 70 (with `DECRBY balance 30`).
+3. A sends `MULTI`, `SET balance 90`, `EXEC`.
+4. Because a watched key changed after `WATCH`, `EXEC` returns nil and **nothing runs**.
+5. A starts over: `WATCH`, `GET` (now 70), `MULTI`, `SET balance 60`, `EXEC`. This time it succeeds. Final balance 60.
+
+**With a Lua script:** A sends one command that runs on the server: read `balance`, check it is at least 10, write `balance - 10`. Nothing can run in the middle, so there is no conflict to detect and no retry loop, in a single round trip.
+
+### Why `MULTI` alone does not solve it
+
+A transaction's replies only come back at `EXEC`. So inside `MULTI` you cannot read the balance and choose what to write based on it; you can only queue fixed commands. That is exactly why `WATCH` (decide in your program, retry on conflict) and Lua (decide on the server) exist.
+
+And remember the rollback point with a real case: `SET name Ada`, then `MULTI`, `SET a 1`, `INCR name`, `SET b 2`, `EXEC`. The `INCR` fails because "Ada" is not a number, but `a` and `b` are both still set. There is one exception: if a command is broken before it runs (unknown command, wrong number of arguments), Redis refuses the whole `EXEC` and nothing happens.
+
+### Rules for scripts, in plain words
+
+- Inside a script you call Redis with `redis.call('GET', KEYS[1])`. Pass every key name in **`KEYS`** and every other value in **`ARGV`**, so Redis (and Redis Cluster, which splits keys across machines) knows which keys the script touches.
+- A script stops everyone else while it runs, so keep it short. If a script runs longer than a threshold (5,000 ms by default), Redis starts answering other clients with `BUSY` errors.
+- Scripts can be cached on the server and called by a fingerprint (`EVALSHA`), but that cache is lost on restart. Since Redis 7, **Functions** let you load named scripts that are saved and copied to replicas like data, called with `FCALL`.
+- Lua does not roll back either: if a script writes one key and then hits an error, the first write stays. Check first, write last.
+
+### Which tool when
+
+- Many independent commands, speed is all you need: pipeline.
+- Several writes that must not be interleaved, no decisions in between: `MULTI`/`EXEC`.
+- Read, decide, write, with little contention: `WATCH` plus `MULTI`/`EXEC`, and retry.
+- Read, decide, write, under heavy traffic or where a crash between steps matters: Lua script or Function.
+- A single counter or field change: just use the one built-in command (`INCR`, `HINCRBY`); it is already atomic.
+
+### When you will meet this
+
+- Bulk-loading thousands of keys: client libraries offer a `pipeline()` object.
+- Rate limiters, where `INCR` and `EXPIRE` must happen together, or a crash in between leaves a counter that never expires.
+- Releasing a distributed lock only if you still own it ("if the value is my token, delete it").
+- A Redis Cluster error about keys in different slots when using `MULTI`, `WATCH` or a script with several keys.
+- Logs showing `BUSY` errors, usually a slow script blocking the server.
 
 ## Core idea
 
@@ -124,10 +198,6 @@ end)
 | EVAL / FUNCTION | Yes | Yes, server side | 1 | No (script stops at error, earlier writes stay) | Rate limiters, safe unlock, compare-and-set |
 
 Redis has **no rollback anywhere**: a Lua script that writes two keys and then errors leaves the first write in place. Validate before writing.
-
-## Explained simply
-
-Pipelining is **ordering a whole shopping list at once** instead of walking to the shop for each item. It saves trips, but other shoppers can still sneak items between yours. A transaction is **reserving the checkout** for a batch: nobody else gets served while your items scan, but if item 3 turns out to be wrong, items 1 and 2 are still bought. `WATCH` is glancing at the price tag before queueing; if the price changed while you waited, you drop the basket and try again. A Lua script is **hiring a personal shopper** who can look at the shelf, decide, and act, all without anybody else interrupting.
 
 ## Example
 

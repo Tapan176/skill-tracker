@@ -5,7 +5,7 @@ parent: null
 order: 20
 level: intermediate
 tags: [realtime, websockets, protocols, networking]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.rfc-editor.org/rfc/rfc6455
   - https://developer.mozilla.org/en-US/docs/Web/API/WebSockets_API
@@ -18,6 +18,76 @@ sources:
 ## TL;DR
 
 A **WebSocket** is a persistent, full-duplex message channel between a client and a server, built on TCP. It starts as an HTTP/1.1 `GET` with `Upgrade: websocket`; after the server replies `101 Switching Protocols`, both sides exchange small **frames** (text, binary, ping, pong, close) with very low overhead. The protocol is RFC 6455. You must handle authentication, heartbeats, reconnection and message framing semantics yourself.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Ordinary web traffic (**HTTP**) works like a vending machine: the browser asks, the server answers, and that exchange is over. The server cannot speak first. That is a problem for chat, live scores, multiplayer games, collaborative editors and dashboards, where the server has news the moment it happens. The old workarounds were to ask again and again ("anything new? anything new?"), which wastes bandwidth and adds delay, because every request carries a few hundred bytes of headers even when the answer is "no".
+
+A **WebSocket** fixes this by opening one connection and keeping it open, so that **either side can send at any time**, with only a few bytes of overhead per message. The rules for how this works on the wire are written in a standard called RFC 6455.
+
+### The picture to keep in your head
+
+Think of HTTP as sending letters and a WebSocket as a phone call.
+
+- The call starts with a letter that says "can we switch to a phone call?". This is the **opening handshake**: a normal HTTP `GET` request with the header `Upgrade: websocket`. Because it starts as HTTP, it passes through the usual ports (80 and 443) and existing infrastructure.
+- The server writes back "yes, switching now", the status **`101 Switching Protocols`**. From then on the same connection (a **TCP** connection, the reliable byte pipe under most internet traffic) stops carrying HTTP and carries WebSocket data.
+- On the call, both people talk whenever they like. This is **full-duplex**: both directions at once.
+- What your code sends and receives is a **message**: a piece of text or a chunk of binary data. On the wire, each message travels in one or more **frames**: small packets with a 2 to 14 byte header saying what kind of frame it is (the **opcode**: text, binary, ping, pong, close) and how long it is.
+- Every so often one side asks "still there?" and the other says "yes". These are **ping** and **pong** frames. They exist because a phone line can go silently dead: if a phone leaves Wi-Fi without saying goodbye, the server may think the connection is open for minutes.
+- To hang up, one side says goodbye with a reason number, the **close code** (1000 means normal), the other repeats it, and the line closes.
+- Callers (clients) must scramble each frame they send with a random 4-byte key. This is **masking**. It is not secrecy (the key travels inside the frame). It stops a malicious script from crafting bytes that a confused proxy in the middle could mistake for an HTTP request. Real secrecy comes from using **`wss://`**, which wraps everything in TLS encryption, as `https://` does.
+
+### Step by step: a tiny chat session on the wire
+
+1. **The browser runs** `new WebSocket("wss://example.com/chat")`. It opens a TLS connection and sends:
+
+```http
+GET /chat HTTP/1.1
+Host: example.com
+Upgrade: websocket
+Connection: Upgrade
+Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==
+Sec-WebSocket-Version: 13
+Origin: https://app.example.com
+```
+
+The key is 16 random bytes, base64 encoded.
+
+2. **The server computes the reply.** It appends the fixed string `258EAFA5-E914-47DA-95CA-C5AB0DC85B11` to the key, takes the SHA-1 hash, and base64 encodes it: `s3pPLMBiTxaQ9kYGzzhZRbK+xOo=`. It answers `HTTP/1.1 101 Switching Protocols` with `Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=`. This proves the server really speaks WebSocket (a plain web server or cache could not produce it). It proves nothing about who the user is.
+3. **The browser sends "Hello".** The library builds one text frame:
+
+| Bytes | Meaning |
+| --- | --- |
+| `81` | final frame of the message (FIN = 1), opcode 1 = text |
+| `85` | mask bit set (client frame), payload length 5 |
+| `37 fa 21 3d` | the random masking key |
+| `7f 9f 4d 51 58` | "Hello" XORed byte by byte with the key, repeating every 4 bytes |
+
+Eleven bytes in total, for a five-character message. The server XORs again with the same key to get "Hello" back. If a client frame ever arrives unmasked, the server must close the connection.
+
+4. **The server replies "hi".** Server frames are not masked: `81 02 68 69` (text, length 2, then the letters). Four bytes.
+5. **Thirty seconds pass with no chat.** The server sends a ping frame; the browser answers with a pong automatically. If no pong comes back before the next round, the server assumes the peer is gone and drops the connection.
+6. **The user closes the tab.** The browser sends a close frame with code 1001 ("going away"), the server echoes a close frame, and the TCP connection ends. If the network had simply died instead, the client would report code 1006 (abnormal closure, no close frame received); that code is never actually sent on the wire.
+
+### What TCP gives you, and what it does not
+
+Because WebSockets run on TCP, messages arrive complete and in order as long as the connection lives. But there is no confirmation that the other side's application processed a message, and no automatic resume after a drop. Messages sent just before a disconnect may be lost. Real apps add their own message ids, acknowledgements and "send me what I missed" logic, plus reconnect with growing, randomised delays (**backoff with jitter**) so thousands of clients do not all reconnect at the same instant.
+
+### The security gaps you must close yourself
+
+- **Browsers do not apply the usual cross-site protections** (the same-origin policy and CORS) to WebSocket handshakes, but they do send the user's cookies. So a page on another site could open a socket to your server as the logged-in user: **cross-site WebSocket hijacking**. Check the `Origin` header against an allow-list.
+- **The browser API cannot set an `Authorization` header.** Common patterns: cookies plus an Origin check, a short-lived single-use ticket in the URL fetched from an authenticated HTTP call, or an "auth" message sent first, with the server closing the socket (a private code such as 4401) if it is missing or wrong.
+- **Limit message size and rate**, or one client can send gigabytes.
+
+### How to spot it
+
+- In browser developer tools, the Network tab shows a request with status `101` and a Messages panel listing frames.
+- URLs that start with `ws://` or `wss://`; production should always use `wss://`.
+- Close codes in logs: 1000 normal, 1001 going away, 1006 dropped without goodbye, 1008 policy violation, 4000 to 4999 application-defined.
+- Connections that pile up on a server long after users left: missing ping/pong heartbeats.
+- Reconnect storms after a deploy: missing backoff, or retrying after an authentication failure that will never succeed.
 
 ## Core idea
 
@@ -168,10 +238,6 @@ ws.onerror = () => { /* gives no detail on purpose; onclose follows */ };
 ```
 
 `readyState`: 0 CONNECTING, 1 OPEN, 2 CLOSING, 3 CLOSED. `ws.bufferedAmount` tells you bytes queued but not yet sent: check it to avoid unbounded buffering (**backpressure**). The classic `WebSocket` API has no built-in backpressure for incoming messages; a newer `WebSocketStream` proposal exists but is not broadly supported, so check compatibility before use.
-
-## Explained simply
-
-HTTP is sending letters: each question needs a new envelope and a reply envelope. A WebSocket starts with one letter that says "can we switch to a phone call?" The server answers "yes", and then both talk freely over that open line with no envelopes. Every so often someone says "still there?" (ping) and the other answers "yes" (pong), because a phone line can silently go dead. When the call ends, both say goodbye with a reason code before hanging up. The "masking" detail is like the caller always scrambling their words with a throwaway code word, purely so that eavesdropping equipment in the middle cannot be fooled into reading the call as a letter.
 
 ## Example
 

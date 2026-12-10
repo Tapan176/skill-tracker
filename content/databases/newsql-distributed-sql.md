@@ -5,7 +5,7 @@ parent: null
 order: 120
 level: advanced
 tags: [databases, distributed-sql, cockroachdb, spanner]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://research.google/pubs/spanner-googles-globally-distributed-database-2/
   - https://www.cockroachlabs.com/docs/stable/architecture/overview
@@ -18,6 +18,74 @@ sources:
 ## TL;DR
 
 **Distributed SQL** (also called **NewSQL**) databases give you a relational model, SQL and ACID transactions on a cluster that scales out by adding nodes and survives node or even region loss. Data is split into **ranges** (shards), each replicated with a consensus protocol (Raft or Paxos), and transactions that span ranges commit via a distributed protocol. You gain horizontal write scale and automatic failover; you pay in latency (consensus round trips, cross-region writes) and operational complexity. For most apps a single PostgreSQL or MySQL primary is still the better answer.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A classic relational database such as PostgreSQL or MySQL runs all its writes on one machine, the **primary**. You can buy a bigger machine, and you can add read-only copies (**replicas**), but every insert and update still goes through that single primary. For most applications that is plenty. For a few, it is not: the write volume outgrows the largest machine, or the business needs the database to keep working when a whole data centre or region goes offline.
+
+The traditional escape routes both hurt. You can split the data across several independent databases yourself (**manual sharding**), and then cross-shard transactions, joins and re-splitting become your code's problem. Or you can move to a NoSQL store that scales writes but gives up SQL joins or multi-row transactions. **Distributed SQL** (also called **NewSQL**) tries to have both: ordinary SQL and all-or-nothing **ACID transactions**, on a cluster that grows by adding machines and heals itself when some fail. Main examples: Google **Spanner**, **CockroachDB**, **YugabyteDB** and **TiDB**. The price is extra latency and complexity.
+
+### The picture to keep in your head
+
+Think of a company ledger so big it no longer fits in one book.
+
+- You split it into volumes by account number: accounts 1 to 999 in volume A, 1,000 to 1,999 in volume B. Each volume is a **range** (CockroachDB's word; YugabyteDB says **tablet**, TiDB says **region**). Volumes that grow too big or too busy are **split** in two automatically.
+- So a fire cannot destroy a volume, three copies of each are kept in three different buildings. These are its **replicas**, and the three copies form a **replication group**.
+- A change only becomes official when a majority of copies, 2 of 3, have written it down. That majority is the **quorum**, and the method the copies use to agree on the order of changes is a **consensus protocol** (**Raft** in CockroachDB, YugabyteDB and TiDB; **Paxos** in Spanner).
+- One copy of each volume is the chief clerk, the **leader** (or **leaseholder**), which receives requests and sends them to the others. If its building burns down, the surviving copies elect a new chief within seconds, and nothing that was official is lost.
+- A transfer between accounts in two different volumes needs both changes or neither. A coordinator writes a pending note (an **intent**) in each volume, then marks one replicated "transaction record" page as committed, after which both notes become permanent. This is a version of **two-phase commit (2PC)**.
+- Finally, the buildings must agree which transfer came first. Spanner gives every building GPS and atomic clocks (**TrueTime**) and waits out a few milliseconds of uncertainty. CockroachDB and YugabyteDB use ordinary clocks plus a counter (a **hybrid logical clock**). TiDB uses a central ticket dispenser (a **timestamp oracle**).
+
+Where the analogy breaks: the buildings are connected by networks with real travel time, and that travel time, not computation, dominates how long a write takes.
+
+### Step by step: moving 10 between two accounts
+
+`UPDATE` account 1 (in range A) to subtract 10 and account 2 (in range B) to add 10, in one transaction. Each range has 3 replicas. First, all replicas are in three zones of one region, about 1 ms apart.
+
+1. The client connects to **any** node; it speaks the normal PostgreSQL or MySQL protocol.
+2. That node's SQL layer finds that account 1 lives in range A (leader on node 1) and account 2 in range B (leader on node 2).
+3. It sends "write intent: balance minus 10" to A's leader. The leader copies it to one follower; with 2 of 3 copies written, the intent is durable. About 1 ms.
+4. Same for "balance plus 10" on range B. About 1 ms (it can overlap with step 3).
+5. The coordinator marks the transaction record as committed, again replicated to a quorum. About 1 ms.
+6. The client gets "COMMIT OK". The pending intents are cleaned up into normal values in the background.
+
+Total: a few milliseconds, in line with the topic's estimate of 2 to 5 ms for one region.
+
+Now put the three replicas in three regions: us (leader), eu 80 ms away, and ap 150 ms away.
+
+| Writer location | Reach the leader | Leader gets a second vote | Rough commit time |
+| --- | --- | --- | --- |
+| us | about 0 ms | from eu, 80 ms | about 80 ms |
+| ap | 150 ms | from eu, 80 ms | about 230 ms |
+
+The quorum always waits for the **second-fastest** copy, because the leader itself is one of the two votes. If the transaction sends 10 statements one after another, each may pay a trip to the leader, so an interactive transaction from ap could take over a second. That is the price of surviving the loss of a whole region.
+
+### How the systems cut that cost
+
+- **Geo-partitioning** (`REGIONAL BY ROW` in CockroachDB, tablespaces in YugabyteDB, placement rules in Spanner and TiDB) keeps each user's rows and their leader in that user's region, so most writes stay local.
+- **Follower reads** read from the nearest copy at a timestamp a few seconds old: fast, slightly stale, never inconsistent.
+- **Global tables** suit read-mostly reference data: fast reads everywhere, slow writes.
+- **Survival goals** let you choose: surviving a zone failure is cheap; surviving a region failure needs at least 3 regions and slower writes.
+- **Fewer round trips**: batch statements or use single-statement transactions.
+
+### Two habits these databases force on you
+
+**Retry transactions.** Many of these systems default to **serializable** isolation: the result must equal some one-at-a-time order of transactions. When two transactions conflict, one is aborted with error code `40001` and your application must re-run the whole transaction, ideally with a short random delay.
+
+**Avoid hot ranges.** Keys that always increase, such as auto-increment IDs or timestamps, send every new row to the last range, so one leader does all the work while the rest sit idle. Use random UUIDs, hash-sharded indexes or keys that start with a tenant or region.
+
+One limit no setting removes: during a network split, the side without a majority stops accepting writes (consistency is chosen over availability).
+
+### When you will meet this
+
+- A team says "Postgres can't keep up with our writes" or "we must survive losing a region": distributed SQL is a candidate, after checking that a well-tuned single primary really is not enough (it handles tens of thousands of simple transactions per second).
+- Random `40001` serialization errors under load: missing retry logic.
+- One node at high CPU while others idle during bulk inserts: a hot range from sequential keys.
+- Writes from one continent are several times slower than from another: leaders live far from those users; consider geo-partitioning.
+- An app ported from Postgres or MySQL fails on an extension, trigger or locking detail: compatibility is high but not complete; test before migrating.
+- A node shuts itself down complaining about clock offset: its clock drifted past the configured limit (500 ms by default in CockroachDB).
 
 ## Core idea
 
@@ -121,10 +189,6 @@ With leaders in us-east, a write from Europe pays: client to leader (about 80 ms
 - **Follower reads / stale reads**: read from the nearest replica at a timestamp a few seconds in the past; no cross-region round trip, bounded staleness.
 - **Global tables** (read-mostly reference data): fast reads everywhere, slow writes.
 - **Survival goals**: survive zone loss (cheap, 3 zones in one region) versus region loss (needs at least 3 regions, higher write latency).
-
-## Explained simply
-
-Think of a company ledger so large it cannot sit in one book. You split it into volumes by account number ranges (ranges). To avoid losing a volume to a fire, three copies of each volume are kept in three buildings, and any change is only official when two of the three copies have written it (quorum). One copy per volume is the "chief" (leader) that takes requests. When a transfer moves money between accounts in different volumes, a clerk (transaction coordinator) writes a pending note in both volumes, then marks the transfer "committed" on a single replicated page; afterwards both pending notes become permanent. The tricky part is agreeing which transfer came first across buildings: Google gives every building atomic clocks and waits a few milliseconds to be sure; others use clocks plus counters, or a central ticket dispenser.
 
 ## Example
 

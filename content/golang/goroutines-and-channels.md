@@ -5,7 +5,7 @@ parent: null
 order: 50
 level: intermediate
 tags: [golang]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://go.dev/ref/spec#Go_statements
   - https://go.dev/ref/spec#Channel_types
@@ -19,6 +19,102 @@ sources:
 ## TL;DR
 
 A **goroutine** is a function running concurrently with the rest of your program, started with the `go` keyword; it costs a few kilobytes, so you can run thousands. A **channel** is a typed pipe that lets goroutines send values to each other and, at the same time, synchronise. Unbuffered channels make sender and receiver meet; buffered channels let the sender run ahead up to a capacity. `select` waits on several channel operations and runs whichever is ready first.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Many programs spend most of their time waiting: for a web page to download, for a database to answer, for a user to click. If the program does one thing at a time, it sits idle during every wait. A web server handling 10,000 visitors cannot afford to finish visitor 1 completely before even looking at visitor 2.
+
+So you want several tasks in progress at once. That raises two new problems. First, how do you start a background task cheaply? Second, how do tasks hand results to each other without both scribbling on the same variable at the same moment and corrupting it? Go answers the first with **goroutines** and the second with **channels**.
+
+**Concurrency** means organising a program as several tasks that make progress during overlapping periods. **Parallelism** means literally running at the same instant on several CPU cores. Go gives you concurrency; you get parallelism too when the machine has more than one core.
+
+### The picture to keep in your head
+
+Picture a restaurant kitchen.
+
+- Each **cook** is a **goroutine**: a function running on its own, alongside the rest of the program. You hire one by writing `go` in front of a function call, as in `go cook(order)`. Hiring is cheap: a goroutine starts with a few kilobytes of memory, so thousands are fine.
+- The head chef is the **main goroutine**, the one that runs `main`. When the head chef goes home, the restaurant shuts, even if cooks are mid-dish. In Go, when `main` returns, the whole program exits and nothing waits for other goroutines.
+- Cooks never reach into each other's pots. They hand plates across a counter. The counter is a **channel**: a typed pipe, such as `chan int`, that carries values from one goroutine to another. `ch <- v` puts a plate down (a **send**). `v := <-ch` picks one up (a **receive**).
+- An **unbuffered channel**, `make(chan int)`, is a counter with no room for plates. The cook must wait until a waiter is standing there with free hands, then hands the plate over directly. Waiting like this is called **blocking**.
+- A **buffered channel**, `make(chan int, 3)`, is a counter with room for 3 plates. The cook can put down up to 3 and go back to cooking. Only a full counter makes the cook wait; only an empty counter makes the waiter wait. The 3 is the **capacity**.
+- At closing time, the cook rings a bell: `close(ch)`, meaning "no more plates are coming". Waiters still collect plates already on the counter, then go home.
+- A **select** is a waiter watching several counters at once and walking to whichever gets a plate first.
+
+The analogy misses one thing: a channel hand-over also guarantees that everything the sender did before sending is visible to the receiver afterwards. That is what makes channels safe without extra locks.
+
+### Step by step: a buffered channel, then closing it
+
+It runs in one goroutine, so the output never varies.
+
+```go
+ch := make(chan int, 2)
+ch <- 10
+ch <- 20
+fmt.Println("queued:", len(ch), "capacity:", cap(ch))
+close(ch)
+for i := 0; i < 3; i++ {
+	v, ok := <-ch
+	fmt.Println(v, ok)
+}
+```
+
+1. `make(chan int, 2)` creates a counter with room for 2 integers. It is empty.
+2. `ch <- 10` puts 10 down. There is room, so the send does not block.
+3. `ch <- 20` puts 20 down. The counter is now full.
+4. `len(ch)` is the number of queued values (2) and `cap(ch)` is the capacity (2), so it prints `queued: 2 capacity: 2`.
+5. `close(ch)` rings the bell. The two values are still there.
+6. The loop receives three times using the two-value form `v, ok := <-ch`. The `ok` says whether a real value was received.
+
+| Receive | Counter before | `v` | `ok` | Why |
+| --- | --- | --- | --- | --- |
+| 1 | [10, 20] | 10 | true | values come out in the order they went in |
+| 2 | [20] | 20 | true | last queued value |
+| 3 | [] | 0 | false | closed and empty: you get the **zero value** for `int` |
+
+Output:
+
+```text
+queued: 2 capacity: 2
+10 true
+20 true
+0 false
+```
+
+Two experiments to try. Add a third send, `ch <- 30`, before the close: the counter is full and no other goroutine exists to take a plate, so the program stops with `fatal error: all goroutines are asleep - deadlock!`. Instead, add `ch <- 30` after the close: sending on a closed channel causes a **panic** (a crash). Now change the channel to unbuffered, `make(chan int)`: even the very first send blocks, because an unbuffered send needs a receiver waiting in another goroutine.
+
+### How goroutines and channels work together
+
+The usual pattern: start goroutines to do work, have each one send its result on a channel, and have `main` receive.
+
+```go
+done := make(chan string)
+go func() { done <- "hello, gopher" }()
+fmt.Println(<-done)
+```
+
+`main` starts the goroutine, then blocks on `<-done` until the goroutine sends. Without that receive, `main` would likely exit before the goroutine ever ran, and nothing would print. The receive both delivers the value and makes `main` wait.
+
+To read every value until the sender is finished, write `for v := range ch`. The loop ends once the channel is closed and empty. This is why the **sender closes**, never the receiver: only the sender knows when there is nothing more to send.
+
+### Waiting on several things at once
+
+`select` looks like a `switch`, but each case is a channel operation. It waits until one case can proceed and runs it. If several are ready, it picks one at random so none is starved. A common use is a timeout: one case receives data, another receives from `time.After(time.Second)`, and whichever is ready first wins. A `default` case runs immediately when nothing is ready, so the `select` never waits.
+
+### Two questions before every `go`
+
+A goroutine cannot be stopped from outside. It ends only when its function returns. A goroutine stuck forever on a send or receive nobody will complete is a **goroutine leak**: it holds memory until the program exits. So before starting one, answer: how will it stop (a closed channel, or a cancellation signal from the `context` package), and who waits for it (a channel receive or a `sync.WaitGroup`)?
+
+### How to spot it
+
+- `go someFunc()` anywhere: a goroutine starts here. Check who waits for it.
+- `make(chan T)` with no number: unbuffered, so sender and receiver must meet.
+- `make(chan T, n)`: buffered, the sender can run ahead by up to n values.
+- `for v := range ch`: this loop only ends if someone calls `close(ch)`.
+- `v, ok := <-ch`: the code is checking whether the channel was closed.
+- `fatal error: all goroutines are asleep - deadlock!`: every goroutine is waiting on a channel nobody will serve.
+- `panic: send on closed channel`: someone closed too early, or the wrong goroutine closed.
 
 ## Core idea
 
@@ -140,16 +236,6 @@ stateDiagram-v2
   Closed --> Closed: "receive gives zero, ok=false"
   Closed --> Panic: "send or close again"
 ```
-
-## Explained simply
-
-Picture a restaurant kitchen. Each cook is a goroutine: hiring one is cheap, and they all work at the same time. The cooks do not reach into each other's pots. Instead there is a **pass**, the counter where plates are handed over. That counter is the channel.
-
-With an **unbuffered** pass, a cook holding a plate must wait until a waiter is standing there with free hands; the hand-over is direct. With a **buffered** pass that holds three plates, the cook can put down up to three plates and go back to cooking; only when the counter is full does the cook wait.
-
-When the kitchen closes, the head chef rings a bell (`close`). Waiters keep taking the plates already on the counter, and once it is empty they know to go home. If a cook tries to put down a new plate after the bell, that is a serious error (a panic).
-
-A `select` is a waiter watching several counters at once and walking to whichever one gets a plate first, or giving up after a timer rings.
 
 ## Example
 

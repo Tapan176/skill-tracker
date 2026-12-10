@@ -5,7 +5,7 @@ parent: null
 order: 100
 level: intermediate
 tags: [trading, backtesting, python, quant]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.investopedia.com/terms/b/backtesting.asp
   - https://papers.ssrn.com/sol3/papers.cfm?abstract_id=2326253
@@ -17,6 +17,66 @@ sources:
 ## TL;DR
 
 A **backtest** runs a fully specified trading rule over historical prices to estimate how it *would have* performed. It is a filter, not a forecast: a bad backtest kills an idea cheaply, but a good backtest only means the idea survived one replay of the past. Do it honestly: reserve data the strategy has never seen (**out-of-sample**), test in rolling **walk-forward** windows, include costs, then **paper trade** live before using real money. Expect real results to be worse than the backtest.
+
+## Explained simply
+
+### The problem, before any jargon
+
+You have a trading idea: "buy when the price climbs above its recent average". It sounds sensible, but most sensible-sounding ideas lose money once you pay brokerage and taxes. Finding that out with real money is slow and expensive. The cheaper route is to ask: "if I had followed this rule over the past few years, what would have happened?" Replaying a rule over old prices is called a **backtest**.
+
+The catch is that the past is easy to fool yourself with. If you keep adjusting the rule until it looks good on the same history, you end up with a rule that fits that history perfectly and predicts nothing. So backtesting is really two skills: running the replay correctly, and keeping yourself honest about what the result means. A backtest is a filter, not a forecast: a bad result kills an idea cheaply, and a good result only means the idea survived one replay.
+
+### The picture to keep in your head
+
+Imagine you invent a cricket betting rule: "bet on the team batting second whenever the pitch is green". You have the scorecards of the last 200 matches.
+
+- Writing the rule down so precisely that anyone could follow it without judgment gives you a **trading strategy**: what to trade, when to enter, when to exit, how much, and what each trade costs.
+- Going through the scorecards one match at a time, applying the rule without peeking at the result first, is the **backtest**. The running total of your winnings is the **equity curve**.
+- If you invented and tuned the rule by studying all 200 matches, it will of course look good on them. That is **overfitting**: fitting noise. The defence is to hide the last 50 scorecards in a drawer. You design and tune on the first 150 (**in-sample** data), then open the drawer and test **once** (**out-of-sample** data). If you go back and tweak after opening the drawer, those 50 become in-sample too.
+- Doing the drawer trick repeatedly through the seasons, tune on two seasons, test on the next, move forward one season, is **walk-forward testing**. Stitching all the test seasons together gives a more honest estimate than any single tuned result.
+- Finally you "bet" on live matches with play money, writing down the odds you would really have got. That dress rehearsal is **paper trading**, also called a **forward test**. It catches problems the scorecards cannot show, like late data or orders that do not go through.
+- The comparison you must always make: would simply backing the stronger team every time (buying and holding the index) have done better? That plain alternative is the **benchmark**.
+
+### Step by step: a five-day backtest by hand
+
+Rule (hypothetical): "If a Nifty-tracking ETF closes above its average close of the last 3 days, hold it during the next day; otherwise stay in cash." You decide at the close and the position applies to the **following** day, because you only know the close once the day is over.
+
+1. **Day 1 and 2.** Closes are Rs 250.0 and Rs 252.0. You need 3 closes for the average, so there is no signal yet. You hold nothing.
+2. **Day 3.** Close Rs 254.0. Average = (250 + 252 + 254) / 3 = 252.0. Since 254 > 252, the signal is "hold tomorrow". During day 3 itself you still hold nothing.
+3. **Day 4.** You hold the ETF all day because of yesterday's signal. It closes at Rs 251.0, a move of (251 − 254) / 254 = −1.18%. The new average is (252 + 254 + 251) / 3 = 252.33, and 251 < 252.33, so the signal is "cash tomorrow".
+4. **Day 5.** You hold nothing. The ETF rises 1.00% to Rs 253.5, but you miss it. The average is 252.83, so the signal turns back to "hold".
+5. **Add costs.** You bought once and sold once. At 0.05% each way, the strategy ends about −1.28%.
+6. **Compare with the benchmark.** Holding the ETF the whole time made (253.5 − 250) / 250 = +1.4%.
+
+| Day | Close (Rs) | 3-day avg | Signal at close | Held this day? | Strategy return |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 250.0 | - | - | no | 0 |
+| 2 | 252.0 | - | - | no | 0 |
+| 3 | 254.0 | 252.0 | hold | no | 0 |
+| 4 | 251.0 | 252.33 | cash | yes | −1.18% |
+| 5 | 253.5 | 252.83 | hold | no | 0 |
+
+The one-day shift between "signal" and "held" is the heart of an honest backtest. If you wrongly let day 3's signal earn day 3's own +0.79% move, you are using a price you could not have known when deciding. That mistake is **look-ahead bias**, and it is the most common backtesting bug. In pandas code, the fix is the `.shift(1)` on the position.
+
+### What data you need, in plain words
+
+- **Price bars**: for each period, the open, high, low, close and volume (OHLCV). The bar size must suit the rule; daily bars cannot tell you whether an intraday stop or target was hit first.
+- **Adjusted prices**, so share splits and dividends do not appear as fake crashes.
+- **Delisted companies**. If your list contains only today's survivors, you never test the losers. That is **survivorship bias**.
+- **Costs**: brokerage, taxes such as STT in India, exchange fees, the **spread** (gap between buying and selling price) and **slippage** (getting a worse fill than expected).
+
+### Why the out-of-sample number is usually worse
+
+When you try many settings and keep the best, part of what you picked is luck. On new data the luck does not repeat. In this topic's walk-forward example on random prices with no real edge, the best of 12 settings looked positive in-sample in three of four windows and lost money out-of-sample in three of four. Real data shows a smaller gap, but almost always some gap. The more combinations you try, the more likely the winner is overfit.
+
+### How you will use this
+
+- Write the rule down completely before testing, including costs and position size.
+- Hold back a later period, and look at it only once the rules are frozen.
+- Prefer a walk-forward result over a single optimised backtest, and be suspicious if the "best" settings jump around between windows.
+- Distrust any result with few trades (15 good trades can be luck); aim for dozens to hundreds across bull, bear and sideways markets.
+- Always compare with buy and hold after costs.
+- Paper trade for a while before real money, and compare each paper trade with what the backtest says should have happened. Expect live results to be worse than the backtest.
 
 ## Core idea
 
@@ -83,14 +143,6 @@ This is the **rolling** (fixed-length) version. An **anchored** version keeps th
 - **Costs**: every entry and exit. Active strategies are often killed by costs alone (see [[backtesting-pitfalls]]).
 - **Position sizing** and available cash or margin (see [[position-sizing]]).
 - **Benchmark**: compare against simply buying and holding the index (Nifty 50 or S&P 500). If the strategy cannot beat that after costs and with similar risk, it adds nothing.
-
-## Explained simply
-
-Imagine you invent a cricket betting rule: "bet on the team batting second whenever the pitch is green". Before betting real money you take the scorecards of the last 200 matches and check how the rule would have done. That is a backtest.
-
-Now the traps. If you looked through those same 200 matches to *invent* the rule, of course it looks good on them: you fitted the rule to those matches. So you hide the last 50 scorecards in a drawer, invent and tune on the first 150 (in-sample), and only then open the drawer and test once (out-of-sample). Walk-forward is doing that repeatedly through the seasons: tune on two seasons, test on the next one, move on.
-
-Paper trading is the dress rehearsal: you "bet" on live matches with play money, writing down the odds you would actually have got, to check the rule still works when you cannot see the result in advance.
 
 ## Example
 

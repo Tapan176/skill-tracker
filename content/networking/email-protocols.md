@@ -5,7 +5,7 @@ parent: null
 order: 120
 level: beginner
 tags: [networking, email, smtp, dns, security]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.rfc-editor.org/rfc/rfc5321
   - https://www.rfc-editor.org/rfc/rfc9051
@@ -18,6 +18,75 @@ sources:
 ## TL;DR
 
 Email is a chain of servers that hand a message along using **SMTP**, find the destination through **MX records** in DNS, and store it until the recipient reads it with **IMAP** (or POP3). Because SMTP has no built-in sender authentication, receivers rely on three DNS-published policies: **SPF** (which servers may send for the domain), **DKIM** (a cryptographic signature on the message) and **DMARC** (what to do if both fail to align with the visible From domain).
+
+## Explained simply
+
+### The problem, before any jargon
+
+When you press Send, your message does not travel straight to your friend's laptop. Their laptop might be switched off, and you have no idea where it is on the internet anyway. So email is a relay: your message is handed from server to server until it reaches a server that keeps a mailbox for the recipient, and it waits there until they check. That raises three questions every email system must answer. How does my mail server find the right destination server? How does the recipient read mail that sits on a server? And, because the original design trusted everyone, how does a receiver know a message claiming to come from your bank really did?
+
+### The picture to keep in your head
+
+Think of the postal service.
+
+- You write the letter in your **mail client**, the **MUA** (mail user agent): Gmail in a browser, Apple Mail, Thunderbird.
+- You drop it at your local post office, which checks that you are a customer. That is **submission**: your client logs in to your provider's **MSA** (mail submission agent) on port 587 or 465.
+- Post offices pass letters to each other using one shared set of rules. The rules are **SMTP** (Simple Mail Transfer Protocol), and a server that relays mail is an **MTA** (mail transfer agent). Server-to-server relay uses port 25.
+- To find which office serves a town, the clerk checks a directory. That directory is **DNS**, and the entry for "where does mail for this domain go?" is an **MX record** (mail exchanger). Each MX has a **preference** number; lower numbers are tried first, higher ones are backups.
+- The destination office puts the letter in the recipient's pigeonhole. That is the **MDA** (mail delivery agent) writing to the mailbox.
+- The recipient reads it with **IMAP**, which leaves the mail on the server and keeps every device in sync (read on your phone, it shows as read on your laptop). The older **POP3** downloads mail to one device, like emptying the pigeonhole into your bag.
+- Every letter has an **envelope** (used by the post office to route it and to return it if undeliverable) and a **letterhead** inside (what the reader sees). In email, the envelope is the SMTP commands `MAIL FROM` and `RCPT TO`; the letterhead is the **headers** `From:`, `To:` and `Subject:`. They can differ, and that gap is where forgery lives.
+
+Now the security part. Anyone can write any return address on a letter, and SMTP is just as trusting. Three DNS records fix that:
+
+- **SPF** (Sender Policy Framework) is your company's list of registered couriers: "only these servers (IP addresses) may send mail for my domain".
+- **DKIM** (DomainKeys Identified Mail) is a tamper-evident wax seal. Your server signs the message with a private key; receivers check it with the public key you published in DNS. Change a byte and the seal breaks.
+- **DMARC** is a note to every post office: "if a letter claiming to be from me has neither a valid courier nor a valid seal *matching the name on the letterhead*, put it in spam (or throw it away) and send me a report."
+
+### Step by step: Alice emails Bob
+
+Alice is `alice@example.com`; Bob is `bob@example.org`.
+
+1. **Submission.** Alice's client connects to `smtp.example.com` on port 465 (encrypted from the first byte), logs in, and hands over the message.
+2. **Find Bob's server.** Alice's provider asks DNS for the MX records of `example.org`. Suppose the answer is `10 mx1.example.org` and `20 mx2.example.org`. It tries `mx1` first because 10 is lower.
+3. **Relay.** It opens an SMTP conversation with `mx1` on port 25 and they exchange short text commands, each answered by a three-digit code:
+
+| Sender says | Receiver replies | Meaning |
+| --- | --- | --- |
+| `EHLO smtp.example.com` | `250` and a list of features | Hello, here is what I support |
+| `STARTTLS` | `220` | Switch this connection to encryption |
+| `MAIL FROM:<alice@example.com>` | `250 Ok` | Envelope sender, where bounces go |
+| `RCPT TO:<bob@example.org>` | `250 Ok` | Envelope recipient |
+| `DATA` | `354` | Send the headers, a blank line, the body, then a line with only `.` |
+| (message) `.` | `250 Ok: queued` | Accepted |
+| `QUIT` | `221` | Goodbye |
+
+   A code starting with 2 means success, 4 means "temporary problem, try again later", 5 means "permanent failure" (the message bounces).
+4. **Checks.** Before accepting, `mx1` asks: is the connecting server's IP in `example.com`'s SPF record? Does the DKIM signature verify? Do they line up with the `From:` domain, as DMARC requires? It records its verdict in an `Authentication-Results` header, for example `spf=pass`, `dkim=pass`, `dmarc=pass`.
+5. **Delivery.** The MDA files the message in Bob's mailbox.
+6. **Reading.** Bob's phone, connected by IMAP on port 993, is told a new message arrived and shows it.
+
+If `mx1` had been down, Alice's server would have tried `mx2`, or queued the message and retried for typically 4 to 5 days before sending Alice a bounce.
+
+### Step by step: a forgery is caught
+
+A spammer sends from their own server with `From: support@example.com`.
+
+1. **SPF:** the spammer's IP is not on `example.com`'s list. Fail. (They could put their own domain in the envelope so SPF passes for *that* domain, but it would not match the visible `From:`.)
+2. **DKIM:** the spammer does not hold `example.com`'s private key, so there is no valid `example.com` signature. Fail.
+3. **DMARC:** neither check passed for a domain matching `example.com` (this matching is called **alignment**). The published policy says `p=reject`, so the receiver refuses the message and later emails `example.com` a summary report of the attempt.
+
+### Why you need all three
+
+SPF alone breaks when mail is forwarded (the forwarder's IP is not on your list) and only looks at the envelope, which users never see. DKIM survives forwarding but says nothing about whether the signing domain matches the visible sender. DMARC ties both to the `From:` address the reader sees, and tells receivers what to do on failure. Domains usually start with `p=none` (just collect reports), fix every legitimate sender they discover (newsletter tool, CRM, help desk), then move to `quarantine` and finally `reject`.
+
+### When you will meet this
+
+- Setting up a new domain or a service that sends mail "as" you: add it to SPF and give it a DKIM key, or its mail lands in spam.
+- Mail from your app vanishes: check `Authentication-Results` in the raw message source, and `dig` the MX, SPF, DKIM and DMARC records.
+- An SPF `permerror`: the record needs more than the allowed 10 DNS lookups.
+- Bulk senders (over about 5,000 messages a day) to Gmail and Yahoo must have SPF, DKIM, DMARC and one-click unsubscribe, a rule in force since February 2024.
+- A cloud server cannot send on port 25: many providers block it outbound; submit through a mail provider on 587 or 465 instead.
 
 ## Core idea
 
@@ -160,10 +229,6 @@ A safe rollout: publish `p=none` with `rua`, read reports to find every legitima
 | **IP and domain reputation, feedback loops** | Receivers score senders by complaints and spam traps; warm up new IPs gradually |
 | **S/MIME and PGP** | End-to-end message encryption and signing (DKIM/TLS only protect transit and domain) |
 | **Greylisting** | Temporary `4xx` for unknown senders; legitimate MTAs retry, many spambots do not |
-
-## Explained simply
-
-Email is like physical post with many sorting offices. You hand the letter to your local post office (submission). It looks up the destination's address book (MX record) to find the right sorting office and passes it along (SMTP relay). The destination office places it into the recipient's pigeonhole (mailbox), and the recipient comes to collect or check it from any device (IMAP). The problem: anyone can write any return address on the envelope. SPF is the list of vehicles your company has registered as official couriers. DKIM is a tamper-evident wax seal made with a stamp only your company owns. DMARC is a note to the sorting office saying "if neither the courier nor the seal checks out, throw the letter away and send me a report."
 
 ## Example
 

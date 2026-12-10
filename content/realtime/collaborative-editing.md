@@ -5,7 +5,7 @@ parent: null
 order: 70
 level: advanced
 tags: [realtime, crdt, ot, collaboration, local-first]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://crdt.tech/
   - https://docs.yjs.dev/
@@ -18,6 +18,76 @@ sources:
 ## TL;DR
 
 When two people edit the same text at the same time, their edits cross on the network and must be merged so that everyone ends up with the same document. **Operational transformation (OT)** rewrites incoming operations against concurrent ones, usually with a central server ordering them. **CRDTs (conflict-free replicated data types)** are data structures designed so that replicas merge automatically in any order, which makes peer-to-peer and offline editing natural. Yjs and Automerge are the mainstream CRDT libraries; Google Docs is the classic OT system.
+
+## Explained simply
+
+### The problem, before any jargon
+
+In a shared document, every person must see their own typing instantly. Waiting for a server round trip before a letter appears would feel awful. So each person edits their own copy first, then sends the edit to everyone else.
+
+That creates a problem. Two people can edit at the same moment, each without having seen the other's change yet. The edits cross on the network. If each side just replays the other's edit exactly as it was written, the copies can end up different, or an edit can land in the wrong place.
+
+Here is the smallest example. The document is `cat`. Alice adds an `s` at position 3 (counting from 0), making `cats`. At the same instant Bob deletes the letter at position 0, making `at`. Bob then receives "insert `s` at position 3". But his text is now only 2 letters long, so position 3 does not exist, or points to the wrong place. The number 3 meant something in Alice's version and means something else in Bob's.
+
+A good solution must guarantee three things:
+
+- **Convergence**: once everyone has received everything, all copies are identical.
+- **Causality**: if an edit was made after seeing another edit, everyone applies them in that order.
+- **Intention**: the result matches what each person meant. Alice's `s` still ends the word.
+
+Two words you will see everywhere: a **replica** is one copy of the document (a browser tab, a phone, a server), and two edits are **concurrent** when neither author had seen the other's edit yet.
+
+### The picture to keep in your head
+
+Imagine two people with photocopies of a shopping list, each marking changes on a plane with no contact.
+
+- **Operational transformation (OT)** is a clerk who collects everyone's scribbles later. For each one the clerk says: "Bob already crossed out line 1, so Alice's note about line 3 now belongs on line 2." The edits keep their position numbers, and the clerk rewrites the numbers.
+- A **CRDT** (conflict-free replicated data type) is a list where every line has a permanent ID written next to it, and a crossed-out line stays in the list, just hidden. Edits say "put this line after the line with ID 7", never "put this at position 3". IDs never shift, so photocopies can be combined in any order, even twice, and always give the same list. No clerk is needed.
+
+### Step by step: the same conflict, solved both ways
+
+Start with `cat`. Alice inserts `s` at the end. Bob deletes the `c`.
+
+**With OT** (a central server decides the order):
+
+1. Server receives Alice's `insert(3, "s")` first, giving `cats`.
+2. Server receives Bob's `delete(0)`, which was based on the old version. It transforms it against Alice's edit: Alice inserted at 3, which is after 0, so Bob's operation is unchanged. Result `ats`.
+3. Bob's screen is already `at`. He receives Alice's edit, transformed against his own: his delete at 0 comes before 3, so everything after it shifted left by one. `insert(3, "s")` becomes `insert(2, "s")`. Result `ats`.
+4. Alice's screen is `cats`. She receives `delete(0)` unchanged. Result `ats`.
+
+Everyone ends on `ats`.
+
+**With a sequence CRDT** (each letter has an ID):
+
+1. Every letter has an ID of the form (replica, counter): `c(A,1)`, `a(A,2)`, `t(A,3)`.
+2. Alice's insert says: "new letter `s` with ID (A,4), placed after the letter with ID (A,3)".
+3. Bob's delete says: "mark the letter with ID (A,1) as deleted". The letter stays in the list as a hidden **tombstone**, because someone else's edit might still refer to it.
+4. Each side receives the other's message. Neither message mentions positions, so no rewriting is needed. The full list is `c(deleted) a t s`, which shows as `ats`.
+
+You can reproduce this with the Yjs library: two documents, concurrent edits, exchange updates in either order, and both print `ats`.
+
+### The building blocks of CRDTs
+
+A CRDT merges by a rule that gives the same answer in any order. Small ones you will meet:
+
+- **G-Counter** (grow-only counter): each replica owns one slot and only raises its own slot. Merge takes the larger number per slot; the value is the sum. If A has `{A:3, B:0}` and B has `{A:0, B:2}`, the merge is `{A:3, B:2}`, value 5. Merging again changes nothing.
+- **LWW-Register** (last writer wins): one value plus a timestamp, the newest wins. Simple, but when two people write at once, one write is silently lost.
+- **OR-Set** (observed-remove set): each add gets a unique tag, and a remove deletes only the tags it has seen. A concurrent add on another replica survives.
+- **Sequence CRDTs** (RGA, YATA used by Yjs, Fugue) are the ones for text, as in the cat example. They differ in how they order two inserts at the same spot and how they avoid interleaving two people's words letter by letter.
+
+### OT or CRDT?
+
+OT is compact and mature (Google Docs, Etherpad), but it practically needs a central server to give one order, and every pair of operation types needs a transform rule. CRDTs work offline and peer to peer, because correctness lives in the data structure, but they carry extra metadata (an ID per character, plus tombstones) that libraries compress heavily.
+
+CRDTs do not enforce rules like "the balance never goes below zero" or "only one person can book the last seat". Rules like that still need a server check.
+
+### How you will use this
+
+- Building a shared editor? Use a library: **Yjs** (shared text, arrays, maps, with editor bindings) or **Automerge** (a JSON-like document with full history). Do not write your own merge.
+- Cursors, names and "who is typing" do not belong in the document. Send them as short-lived presence data, see [[presence-and-fanout]].
+- Plan for growth: tombstones and history accumulate, so use the library's garbage collection or snapshots for long-lived documents.
+- Still authenticate and validate updates on your server. Merging being automatic does not mean every update is trustworthy.
+- Offline-first apps (the "local-first" idea: the main copy lives on the user's device and the network only syncs it) are the natural home for CRDTs.
 
 ## Core idea
 
@@ -152,10 +222,6 @@ Others to recognise: **Loro** (Rust, rich text and movable trees), **Diamond Typ
 ### Local-first software
 
 The **local-first** idea (Ink & Switch, 2019) says the primary copy of the data lives on the user's device and the network is for sync, not for permission to work. The seven ideals include fast (no spinners), multi-device, offline, collaboration, longevity, privacy and user control. CRDTs are the common enabler. Today's **sync engines** (Replicache and successors such as Zero, ElectricSQL, PowerSync, Jazz, TinyBase) package the same idea around databases rather than documents. Many of them are not pure CRDTs; some use server reconciliation instead (the server stays authoritative and clients rebase pending mutations), which allows enforcing business rules.
-
-## Explained simply
-
-Imagine a shared shopping list written on paper, with each person holding a photocopy while on a plane. OT is like a clerk who takes everyone's scribbles later and, for each one, says "since Bob removed line 1 first, Alice's note meant line 2 now". CRDT is like numbering every line with a permanent id as it is written and keeping crossed-out lines in the list (just hidden). When photocopies are combined, ids tell you where each line belongs, no clerk needed, and combining twice or in any order gives the same list.
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: node-basics
 order: 30
 level: beginner
 tags: [nodejs]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://docs.npmjs.com/cli/v11/configuring-npm/package-json
   - https://docs.npmjs.com/about-semantic-versioning
@@ -21,6 +21,75 @@ sources:
 ## TL;DR
 
 **npm** is the package manager bundled with Node: it downloads libraries (**packages**) from the public **npm registry** into a `node_modules` folder. Your project's `package.json` lists what you depend on, using **semver ranges** like `^4.21.0` that allow safe updates. The **lockfile** (`package-lock.json`) records the exact versions actually installed, so `npm ci` reproduces the same tree on every machine. `package.json` also holds **scripts** (`npm run test`), and **workspaces** let one repo hold several packages. **pnpm** is a popular, faster and stricter alternative with the same basic ideas.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Almost no Node project is written from scratch. You use a web framework someone else wrote, a date library, a test runner. Each of those uses other libraries in turn. A small app can easily end up depending on hundreds of pieces of other people's code.
+
+That raises three practical problems. How do you download all of them, and the things they need, without doing it by hand? How do you take bug fixes from their authors without accidentally taking changes that break your code? And how do you make sure your laptop, your teammate's laptop and the production server are all running exactly the same code? npm is the tool that answers all three, and most of its files and commands exist for one of these reasons.
+
+### The picture to keep in your head
+
+Think of cooking from a shopping list.
+
+- A **package** is one product on the shelf: a folder of code with a `package.json` describing it. Packages live in a big public shop, the **npm registry**.
+- Your project's **`package.json`** is your **shopping list**. It says what you need and how fussy you are about the version: "milk, any brand, at least 1 litre". Each thing you list is a **dependency**. The things your dependencies need in turn are **transitive dependencies**: you never wrote them down, but they come home in the same bags.
+- The version fussiness is written as a **range**, like `^5.12.0`. Ranges rely on **semantic versioning** (**semver**): every version is `MAJOR.MINOR.PATCH`. A PATCH bump (5.12.**3**) means a bug fix. A MINOR bump (5.**13**.0) means new features that should not break anything. A MAJOR bump (**6**.0.0) means breaking changes. The **caret** `^5.12.0` says "anything from 5.12.0 up to, but not including, 6.0.0". The **tilde** `~5.12.0` is stricter: only 5.12.x.
+- **`package-lock.json`** (the **lockfile**) is the **receipt** from the last shopping trip: the exact version of every product, including transitive ones, where it came from, and a fingerprint (an **integrity hash**) proving it was not tampered with.
+- **`node_modules`** is the **pantry** where everything is stored. You never edit it by hand and never commit it to git. You can throw it away and restock it any time.
+
+Sending someone shopping with only the list may get you slightly different items. Sending them with the receipt gets you exactly the same items. That is the whole difference between `npm install` and `npm ci`.
+
+### Step by step: one range, two months apart
+
+The version numbers here are hypothetical, chosen to show the mechanism. Your `package.json` says `"fastify": "^5.12.0"`.
+
+1. **Day 1.** You run `npm install`. The newest fastify that fits `^5.12.0` is 5.12.3. npm downloads it plus its transitive dependencies into `node_modules` and writes `5.12.3` and its hash into `package-lock.json`. You commit both `package.json` and the lockfile.
+2. **Day 30.** The fastify team publishes 5.13.0 (a minor release). Your project does not change: nothing reinstalls on its own.
+3. **Day 60, teammate A** clones the repo and runs `npm ci`. `npm ci` ignores what is new in the shop and installs exactly what the receipt says: 5.12.3.
+4. **Day 60, teammate B** deletes the lockfile and runs `npm install`. npm only has the list, so it picks the newest version that fits the range: 5.13.0.
+
+| Who | Command | Lockfile used? | fastify installed |
+| --- | --- | --- | --- |
+| You, day 1 | `npm install` | written | 5.12.3 |
+| Teammate A, day 60 | `npm ci` | read only | 5.12.3 |
+| Teammate B, day 60 | `npm install`, no lockfile | none | 5.13.0 |
+
+5. If 5.13.0 accidentally broke something (semver is a promise made by people, not enforced by any tool), only teammate B sees the bug. "Works on my machine" is born. With the lockfile committed and `npm ci` used in CI and on servers, everyone runs the same code.
+6. When you *want* the update, you upgrade deliberately (`npm update` or `npm install fastify@^5.13`), run the tests, and commit the new lockfile.
+
+### The different kinds of dependency
+
+- **`dependencies`**: needed when the app runs in production (the web framework).
+- **`devDependencies`**: only needed to build, lint or test (ESLint, a test runner, TypeScript). Production installs can skip them with `npm ci --omit=dev`.
+- **`peerDependencies`**: "I plug into this, but the app must install it". A React component library does not bring its own React; it expects yours.
+
+### Scripts: the project's buttons
+
+The `scripts` section of `package.json` gives names to commands: `"test": "node --test"`, `"dev": "node --watch src/server.js"`. You run them with `npm run dev`. While a script runs, npm puts `node_modules/.bin` on the path, so tools installed in the project work without being installed globally. `npm start` and `npm test` work without `run`. `npx <tool>` runs a package's command, downloading it temporarily if needed.
+
+Some scripts run automatically during installation, like `postinstall`. Packages that compile native code need them, but they are also the main way a malicious package runs code on your machine the moment you install it.
+
+### Workspaces and alternatives
+
+A **monorepo** is one repository holding several related packages. **Workspaces** let the root `package.json` list them (`"workspaces": ["packages/*"]`), so one `npm install` sets everything up, writes one lockfile, and links local packages to each other instead of downloading them.
+
+**pnpm** works on the same list-and-receipt idea but stores each package version once on your disk and links it into every project, so it uses much less space. It also refuses to let your code import a package you did not list, which npm's flat `node_modules` allows by accident (a **phantom dependency**).
+
+### Why installs are a security decision
+
+Installing a package runs other people's code with your permissions. Attackers publish look-alike names (`expresss`), hijack maintainers' accounts, or hide credential-stealing code in install scripts. The habits that protect you are the same ones that give reproducible builds: commit the lockfile, use `npm ci`, review what you add, and run `npm audit`.
+
+### How you will use this
+
+- Starting a project: `npm init -y`, then `npm install <pkg>` (adds a caret range and updates the lockfile).
+- Tools like linters and test runners: `npm install -D <pkg>` so they land in `devDependencies`.
+- In CI, Dockerfiles and deploys: `npm ci`, never `npm install`.
+- Code review: a change to `package.json` without a matching lockfile change is a red flag.
+- Debugging "why is this package here?": `npm explain <pkg>`.
+- Checking for updates and known vulnerabilities: `npm outdated`, `npm audit`.
 
 ## Core idea
 
@@ -156,16 +225,6 @@ Installing a package means running other people's code with your permissions. Re
 - Run `npm audit` for known vulnerabilities and `npm audit signatures` to verify registry signatures and **provenance** attestations.
 - Consider `npm ci --ignore-scripts` (or pnpm's default blocking) and allow scripts only for packages that truly need them.
 - Do not upgrade to a version published minutes ago in automated pipelines; many teams wait a few days before adopting new releases.
-
-## Explained simply
-
-Think of `package.json` as a **shopping list** that says "milk, any brand, at least 1 litre" (ranges). The **lockfile** is the **receipt** from the last trip: "Brand X milk, 1 litre, batch 4471". If you send someone to the shop with only the list, they may come back with slightly different items. If you give them the receipt (`npm ci`), they buy exactly the same things.
-
-`node_modules` is the **pantry** where the groceries are stored. You never write in the pantry by hand; you throw it away and restock it from the receipt whenever you like.
-
-Semver is the labelling system on the products: the PATCH number changes when the recipe is fixed without changing the taste, MINOR when a new flavour is added, and MAJOR when the product is reformulated and might not fit your recipes anymore.
-
-Workspaces are like a family that shares one pantry: each person has their own shelf, but everyone shops together with one receipt.
 
 ## Example
 

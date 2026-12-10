@@ -5,7 +5,7 @@ parent: null
 order: 130
 level: intermediate
 tags: [architecture, cpu, memory, compilers]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://standards.ieee.org/ieee/754/6210/
   - https://docs.python.org/3/tutorial/floatingpoint.html
@@ -18,6 +18,76 @@ sources:
 ## TL;DR
 
 A computer stores everything as **bits** and a **CPU** repeatedly fetches an instruction, decodes it and executes it against registers and memory. Integers use **two's complement** and wrap around on overflow; real numbers use **IEEE 754 floating point**, which is binary and therefore cannot represent 0.1 exactly. Your high-level code reaches the CPU through a **compiler** (ahead of time), an **interpreter** (line by line at run time) or a **JIT** (compiled at run time from hot code).
+
+## Explained simply
+
+### The problem, before any jargon
+
+You write `total = price + tax` and the computer just does it. Most of the time you never need to know how. But sooner or later something strange happens: `0.1 + 0.2` prints `0.30000000000000004`, a counter that only ever goes up suddenly becomes negative, a loop over sorted data runs much faster than the same loop over shuffled data, or Python is many times slower than C for the same arithmetic.
+
+None of these are bugs in your language. They come from how the machine underneath stores numbers in fixed-size boxes, runs instructions one tiny step at a time, and fetches data from memory that is far slower than the processor. Knowing the basic machine turns these surprises into things you can predict.
+
+### The picture to keep in your head
+
+Picture a cook in a kitchen following a recipe.
+
+- The cook is the **CPU** (central processing unit), the circuit that actually does the work. It can only do very small steps: add two numbers, compare them, copy a value, jump to another line of the recipe.
+- The recipe is the program, written as **instructions** stored in memory. A bookmark called the **program counter** marks which step comes next.
+- The cook's hands are **registers**: a few (16 to 32) tiny, extremely fast slots inside the CPU where the numbers being worked on sit.
+- The counter beside the stove is the **cache**, small and fast. The fridge is **RAM** (main memory), much bigger but slower. The supermarket is the **SSD**, huge and permanent but far slower again. A good cook keeps frequently used ingredients on the counter.
+- Every ingredient comes in a fixed-size box. The smallest unit is a **bit** (0 or 1); 8 bits make a **byte**, which has 256 possible patterns.
+- The recipe was originally written in a human language (your source code). Someone had to translate it into the cook's tiny steps. A **compiler** translates the whole book before cooking starts. An **interpreter** translates sentence by sentence while cooking. A **JIT** (just-in-time compiler) starts by reading sentence by sentence, notices which pages are used over and over, and quietly writes a fast translation of just those.
+
+Where the picture breaks: a real CPU does not finish one step before starting the next. It overlaps many steps like an assembly line (**pipelining**) and even guesses ahead at `if` decisions (**branch prediction**). That guessing is why sorted data can be faster: the guesses are right more often.
+
+### Step by step: an 8-bit counter that goes negative
+
+How can a box of 8 bits hold negative numbers? Modern CPUs use **two's complement**: to get -x, flip every bit of x and add 1. The top bit then counts as -128 instead of +128.
+
+1. Write 5 in binary using the place values 128, 64, 32, 16, 8, 4, 2, 1: `0000 0101` (4 + 1).
+2. Flip every bit: `1111 1010`.
+3. Add 1: `1111 1011`. That is -5.
+4. Check it: -128 + 64 + 32 + 16 + 8 + 2 + 1 = -5. Correct.
+5. Now take the largest positive 8-bit value, 127 = `0111 1111`, and add 1. The binary result is `1000 0000`.
+6. Read that pattern back: only the top bit is set, worth -128. So 127 + 1 = -128.
+
+That is **overflow**: the answer did not fit, so it wrapped around like a car odometer rolling over. The 8-bit range is -128 to 127. Real code uses 32 or 64 bits, so the limits are larger, but the wrap is the same. Languages differ: Java and Go wrap silently, C and C++ call signed overflow "undefined behaviour", Python integers simply grow and never overflow, and JavaScript stores all numbers as floats that are exact only up to 2^53 - 1.
+
+### Step by step: why 0.1 + 0.2 is not 0.3
+
+Numbers with a fractional part are stored as **floating point**, which is scientific notation in base 2 with a fixed number of digits. The standard is **IEEE 754**; the usual 64-bit version (a **double**) keeps about 15 to 16 significant decimal digits.
+
+1. In decimal, 1/3 is 0.3333... forever, so any fixed number of digits must round it. In binary, 1/10 has the same problem: 0.000110011001100... forever.
+2. So `0.1` is stored as the closest double: 0.1000000000000000055511151231257827...
+3. `0.2` is stored as 0.2000000000000000111022302462515654...
+4. Adding the two stored values and rounding to the nearest double gives 0.3000000000000000444089209850062616...
+5. But `0.3` itself is stored as 0.2999999999999999888977697537484345..., a different double.
+6. So `0.1 + 0.2 == 0.3` is `False`, and printing the sum shows `0.30000000000000004`.
+
+The fix is not to avoid floats but to compare them with a tolerance (`math.isclose`), and to use whole numbers of cents or a decimal type for money.
+
+### One instruction, start to finish
+
+For `ADD R1, R2, R3` (put R2 + R3 into R1), the cook does the same loop it does billions of times per second (3 GHz means 3 billion clock ticks per second):
+
+1. **Fetch**: read the instruction at the address in the program counter.
+2. **Decode**: work out that it is an addition using registers R2 and R3.
+3. **Execute**: the **ALU** (arithmetic logic unit, the part that does math and comparisons) adds them.
+4. **Write back**: store the result in R1, and move the program counter to the next instruction.
+
+The set of instructions a chip understands is its **ISA** (instruction set architecture). Laptops and most cloud servers use x86-64; phones, Apple silicon Macs and AWS Graviton servers use ARM64. A program compiled for one does not run on the other without translation.
+
+### Why memory speed matters as much as CPU speed
+
+A register access takes under a nanosecond; a trip to RAM takes roughly 50 to 100 nanoseconds. When the CPU fetches from RAM, it brings a whole 64-byte **cache line**, so reading data that sits next to each other (an array) is fast, and jumping around (a linked list) wastes those trips. Two regions of memory matter to most programmers: the **stack**, where each function call gets a small frame that vanishes on return, and the **heap**, for data that must outlive the call.
+
+### How you will use this
+
+- Never compare floats with `==`; use a tolerance. Store money as integers or decimals.
+- Know your integer limits: a 32-bit signed counter wraps after 2,147,483,647, and JavaScript loses exactness above 2^53 - 1.
+- Prefer arrays and sequential access in hot loops; they keep the cache full.
+- "Compiled is fast, interpreted is slow" is a rule of thumb, not a law: a JIT or Python calling NumPy can be very fast.
+- Interviews often ask exactly these: two's complement, 0.1 + 0.2, and compiler versus interpreter versus JIT.
 
 ## Core idea
 
@@ -151,16 +221,6 @@ flowchart TD
 - **JIT (just-in-time) compiler**: a VM that watches which code runs often (**hot** code), then compiles it to machine code at run time using real type information. V8 (JavaScript) uses tiers: an interpreter (Ignition) and optimising compilers (such as TurboFan). The JVM uses **tiered compilation** (C1 quick, C2 aggressive). If an assumption fails (a variable changes type), the JIT **deoptimises** back to slower code.
 - **Transpiler**: source-to-source translation (TypeScript to JavaScript).
 - **Garbage collection** (Go, Java, JavaScript, Python) vs **manual management** (C) vs **ownership/borrow checking** (Rust) decide who frees memory.
-
-## Explained simply
-
-Think of a kitchen. The CPU is the cook with a few hands (registers). The recipe is the instruction list and the cook reads one step at a time (fetch, decode, execute). Ingredients on the counter are the cache; the fridge is RAM; the supermarket is the SSD. Walking to the supermarket for every step would be absurdly slow, so a good cook fetches what they need in advance and keeps frequently used items nearby.
-
-Numbers are stored in fixed-size boxes. An 8-bit box holds 256 patterns; two's complement just decides that the second half of those patterns means negative numbers. If you keep adding 1 to the largest value, it flips to the most negative, like a car odometer rolling over.
-
-Floats are like writing numbers in scientific notation with a fixed number of digits. You can write 1/3 as 0.3333 but never exactly; in binary, 1/10 has the same problem. So the computer stores the closest value it can, and tiny errors appear.
-
-Compilers translate a whole book into another language before the reader opens it. Interpreters translate sentence by sentence while reading aloud. A JIT starts as an interpreter but notices which pages are read repeatedly and quietly writes a faster translation of those.
 
 ## Example
 

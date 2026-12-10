@@ -5,7 +5,7 @@ parent: order-types
 order: 10
 level: intermediate
 tags: [trading, execution, slippage, transaction-costs, backtesting, python]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.finra.org/rules-guidance/guidance/reports/2026-finra-annual-regulatory-oversight-report/best-execution
   - https://www.sec.gov/newsroom/press-releases/2018-253
@@ -17,6 +17,68 @@ sources:
 ## TL;DR
 
 The price on your screen is not the price you get. Between deciding to trade and being filled you pay the **spread**, suffer **slippage** from fast prices and thin books, may **move the price yourself** (market impact), and sometimes don't get filled at all. A market order buys certainty of execution at the cost of price; a limit order buys price at the cost of maybe missing the trade. **Implementation shortfall** adds all of this up against the price at the moment you decided. For short-term strategies these costs are often bigger than the edge, so measure them in your journal and put realistic numbers into every backtest.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Your chart says a stock is at ₹500. You click "buy" and your account shows you paid ₹500.11 a share. Nobody cheated you. The number on the chart is usually the last trade or a midpoint, not a price anyone is offering you right now. Between the moment you decide and the moment you own the shares, small costs pile up: the gap between buyers and sellers, prices moving while your order travels, your own order pushing the price, fees and taxes, and sometimes the part of the order that never fills at all.
+
+Each cost looks tiny on one trade, often a few hundredths of a percent. But a short-term strategy also earns only a small amount per trade, so these costs can be the whole difference between a strategy that makes money and one that loses it. This topic is about naming those costs, measuring them and putting honest numbers into your tests.
+
+### The picture to keep in your head
+
+Think of selling a used car.
+
+- If you need cash today, you drive to a dealer. The dealer buys from people at one price and sells to people at a higher price. The gap between those two prices is the **spread**. In a market, the best price buyers are offering is the **bid**, the best price sellers are asking is the **ask**, and halfway between them is the **mid price**. Selling instantly to the dealer is a **market order**: you are certain to be paid, but at the dealer's price, not the middle.
+- If used-car prices are dropping while you drive across town, you get even less than you expected when you set out. That is **slippage**: the fill is worse than the price you expected because the market moved, your order was slow, or prices jumped (a **gap**).
+- If you arrive with 50 identical cars, the dealer pays less per car because you are flooding the market. That is **market impact**: a big order uses up all the sellers (or buyers) at the best price and has to accept worse ones.
+- Instead you could list the car online at your own price and wait. That is a **limit order**: you set the worst price you will accept. You may get a better price, or no buyer may come. The buyer who does show up quickly may know something about that model that you do not; your patient order tends to fill exactly when the price is about to move against you. That is **adverse selection**.
+- The commission, paperwork fee and tax are the **explicit costs**: brokerage, exchange fees and, in India, taxes like STT and stamp duty.
+
+Finally, the honest total bill is **implementation shortfall**: the difference between the price on the day you decided to sell and what actually landed in your account, counting fees and counting the cars you never managed to sell (**opportunity cost**).
+
+Costs are usually written in **basis points (bps)**. One basis point is 0.01%, so 5 bps on a ₹1,00,000 trade is ₹50.
+
+### Step by step: one market buy, by hand
+
+Your signal fires when the mid is ₹499.80. By the time you send the order, the best bid is ₹499.90 and the best ask is ₹500.00, so the **arrival mid** is ₹499.95. You send a market buy for 1,000 shares. The sellers waiting in the **order book** (the list of everyone's resting orders) are:
+
+| Ask price (₹) | Shares offered |
+| --- | --- |
+| 500.00 | 400 |
+| 500.10 | 300 |
+| 500.25 | 500 |
+
+Your order takes the cheapest shares first, then moves up. This is called **walking the book**.
+
+1. Take all 400 at ₹500.00: 400 × 500.00 = ₹2,00,000. Still need 600.
+2. Take all 300 at ₹500.10: ₹1,50,030. Still need 300.
+3. Take 300 of the 500 at ₹500.25: ₹1,50,075. Done.
+4. Total paid: ₹5,00,105 for 1,000 shares, an **average fill** of ₹500.105.
+5. Cost versus the arrival mid: (500.105 − 499.95) ÷ 499.95 ≈ **3.1 bps**, or ₹155 on the whole order. About 1 bp of that is simply the half-spread (₹500.00 versus ₹499.95); the rest is your order walking up the book.
+6. Cost versus the decision price: (500.105 − 499.80) ÷ 499.80 ≈ **6.1 bps**, or ₹305. The extra 3 bps came from the price drifting while you hesitated.
+7. Add brokerage and taxes from your broker's charge sheet, and you have the true cost of this one buy. Selling later costs a similar amount again.
+
+Notice what each reference price tells you. Arrival mid isolates the cost of the order itself. Decision price also counts your delay. Neither is visible if you only look at the chart.
+
+### Why a limit order is not free
+
+A limit order at ₹500.00 would have bought only 400 shares immediately and saved most of that ₹155. But if the price then rose and the other 600 never filled, you missed the move on those shares. That missed profit is opportunity cost. If the stock later trades ₹1 higher, those 600 unfilled shares cost you ₹600 of missed gain, far more than the ₹155 you saved. Limit orders also wait in a **queue**: at the same price, earlier orders fill first (**price-time priority**), so the price touching your limit does not mean you were filled.
+
+A common compromise is the **marketable limit order**: a limit placed a little beyond the current ask. It fills at once in normal conditions but refuses an absurd price if the book is thin or prices gap.
+
+### Why size matters
+
+For a small order in a busy stock, impact is close to zero because the shares at the best ask cover you. Once your order is bigger than what is visible at the top of the book, or more than roughly 1% of the stock's daily volume, you start eating into worse prices, as steps 2 and 3 showed. Large traders split such orders into pieces over time.
+
+### How you will use this
+
+- Log three prices for every trade: the decision price, the arrival mid and your average fill. Compute both slippage numbers in bps.
+- In a backtest, charge each side half the spread plus slippage plus fees, and add taxes on the side where they apply. Never assume you trade at the mid or at a closing price you only learn afterwards.
+- Compare your average profit per trade to your round-trip cost. If the profit is not comfortably larger, the strategy is unproven.
+- In thin markets, at the open, or in cheap options, prefer limit or marketable limit orders over plain market orders.
+- Track how often your limit orders fill. A low fill rate is a hidden cost.
 
 ## Core idea
 
@@ -90,12 +152,6 @@ In the US, brokers and market centres publish order-routing reports under SEC **
 cost per side (bps) = half-spread + slippage + fees (+ taxes on the side where they apply)
 
 For Indian trades, include STT: for futures 0.05% on the sell side and for options sold 0.15% of premium (rates from 1 April 2026), plus exchange charges, SEBI fees, stamp duty on buys and GST on brokerage and charges. Use your broker's current charge sheet. For low-priced options, a single tick of spread can be several percent of the premium, which overwhelms most short-term edges.
-
-## Explained simply
-
-Think about selling your old car. If you need cash today, you drive to a dealer: you get paid instantly, but below what the car is worth. That discount is the **spread**. If prices for used cars are falling fast while you drive there, you get even less: **slippage**. If you have a fleet of 50 identical cars to sell at once, the dealer offers less per car because you are flooding the market: **market impact**.
-
-Or you can list the car online at a good price and wait: you might get more (a **limit order**), but the buyer might never come, or come only after used-car prices have fallen, and the person who does buy may know something about that model you don't (**adverse selection**). **Implementation shortfall** is the difference between the price in the newspaper on the day you decided to sell and the money that finally lands in your account, including the commission, and including the cars you never managed to sell.
 
 ## Example
 

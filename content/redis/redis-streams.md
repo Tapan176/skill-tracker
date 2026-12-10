@@ -5,7 +5,7 @@ parent: redis-data-structures
 order: 20
 level: intermediate
 tags: [redis, streams, messaging, consumer-groups]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://redis.io/docs/latest/develop/data-types/streams/
   - https://redis.io/docs/latest/commands/xreadgroup/
@@ -17,6 +17,70 @@ sources:
 ## TL;DR
 
 A Redis **Stream** is an append-only log of entries, each with a time-ordered ID and a set of field-value pairs. Producers `XADD`; consumers read with `XREAD` or, for load-balanced processing, join a **consumer group** with `XREADGROUP`, then `XACK` each message. Unacknowledged messages stay in a **pending entries list** so crashed consumers can be recovered. Streams give at-least-once delivery inside Redis, but they are bounded by memory and are not a Kafka replacement.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Suppose your shop app needs to hand "new order" jobs to a team of workers. You have a few needs:
+
+1. **Jobs must not vanish.** If a worker crashes halfway, the job must not be lost.
+2. **Each job should go to one worker**, not to all of them, or you would bill the customer five times.
+3. **You want to look back.** What orders came in in the last hour? Where did this worker stop?
+
+A Redis list can hold jobs, but once a job is popped it is gone, and there is no record of who took it. Pub/Sub ([[redis-pubsub]]) forgets everything. A **Redis Stream** is built for exactly this: a log that keeps its entries, tracks who took which one, and lets another worker pick up the pieces after a crash.
+
+### The picture to keep in your head
+
+A stream is a **notebook where lines are only ever added at the bottom**. You never erase a line by reading it.
+
+- Each line is an **entry**. It has an **ID** that Redis creates for you, shaped like `1733650000123-0` (milliseconds since 1970, a dash, then a counter for entries in the same millisecond). IDs only go up. The line also holds a few **field-value pairs**, like `customer ada total 19.5`.
+- `XADD orders * customer ada total 19.5` writes a new line at the bottom (`*` means "make the ID for me").
+- A **consumer group** is a team sharing the notebook's tasks. The notebook keeps one bookmark for the team (the `last-delivered-id`) and each new line is handed to exactly one teammate.
+- A **consumer** is one teammate (a worker with a name like `worker-1`).
+- The **pending entries list (PEL)** is a sticky-note board: "task 456 is held by worker-2, taken 84 seconds ago, taken once". A line sits on the board from the moment it is handed out until the teammate crosses it off with `XACK` (acknowledge).
+- If a teammate disappears, others look at the board, spot a task untouched for too long, and take it over (`XCLAIM`, or `XAUTOCLAIM` to find and take in one step).
+- Old pages can be torn out (**trimming**), but the notebook does not check whether the team has finished them first.
+
+Where the picture breaks: the whole notebook lives in RAM, so it is for minutes to days of traffic, not years.
+
+### Step by step: one order through a group
+
+Setup: stream `orders`, group `billing`, workers `w1` and `w2`.
+
+1. `XGROUP CREATE orders billing 0 MKSTREAM` creates the group. The `0` means "start from the very beginning". (`$` would mean "only new entries from now", which skips what is already there.)
+2. A producer runs `XADD orders * customer ada total 19.5`. Say it gets ID `100-0`. Then another gets `101-0`.
+3. `w1` runs `XREADGROUP GROUP billing w1 COUNT 1 BLOCK 5000 STREAMS orders >`. The `>` means "entries nobody in this group has been given yet". `w1` gets `100-0`. The sticky-note board now says: `100-0` held by `w1`.
+4. `w2` runs the same with its own name and gets `101-0`. The board shows both.
+5. `w1` finishes and runs `XACK orders billing 100-0`. The board now shows only `101-0`.
+6. `w2` crashes before acknowledging. `101-0` stays on the board.
+7. A healthy worker runs `XAUTOCLAIM orders billing w1 60000 0-0`: "take anything idle for more than 60,000 ms". It receives `101-0`, handles it, and acknowledges.
+
+Result: every order handled, even though a worker died. The price: an entry can be handled **twice** (say `w2` finished the work but crashed just before `XACK`). That is called **at-least-once** delivery. So handlers must be **idempotent**: doing the same job twice must be harmless, for example by using the entry ID as a "already done" key.
+
+### Reading without a group
+
+`XREAD` is the plain version: "give me every entry after this ID". Every reader gets every entry, and Redis keeps no state for the reader. Use it for fan-out or for tailing a log. `BLOCK 0` waits forever for new entries instead of polling. Use `XREADGROUP` when you want to split the work.
+
+### Keeping memory under control
+
+Entries stay until you remove them, and they live in RAM. So you trim:
+
+- `XADD orders MAXLEN ~ 100000 * ...` keeps about 100,000 entries. The `~` means "approximately": Redis removes whole internal blocks, which is much cheaper than exact trimming.
+- `MINID` trims entries older than a given ID, which gives time-based retention.
+
+Warning: trimming ignores the pending board. If you trim too hard, you can delete jobs nobody has finished. Size retention generously and watch `XINFO GROUPS` (pending count and lag).
+
+### Poison messages
+
+A job that always crashes the handler will be claimed again and again. The PEL records a **delivery count** for each entry. A common rule: after, say, 5 deliveries, copy it to a "dead letter" stream for a human to inspect, then `XACK` it so it stops circulating.
+
+### How you will use this
+
+- A job queue where losing work is not acceptable but you do not want to run Kafka.
+- A reliable backplane for events that clients may need to resume from a given ID (see [[realtime/scaling-websockets]]).
+- Choosing tools: Pub/Sub for throwaway broadcasts, Streams for moderate, replayable, acknowledged flows that fit in RAM, Kafka ([[messaging/kafka]]) for huge volume or long retention.
+- Operations checks: a growing pending count or large idle times means workers are stuck or not acknowledging.
 
 ## Core idea
 
@@ -105,10 +169,6 @@ Trimming does not look at consumer groups: it will happily delete entries nobody
 | Best for | Small to medium event flows, job queues, already using Redis | High-volume event backbone, long retention, stream processing | Ephemeral notifications | Simple queues |
 
 Rules of thumb: choose Streams when the volume fits comfortably in RAM, the retention is minutes to days, and you want low latency without new infrastructure. Choose Kafka (see [[messaging/kafka]]) for high throughput, long retention, many independent consumer groups, partition-level scaling and the ecosystem (Connect, Streams). Streams have no native partitions: to scale one logical stream across a Redis Cluster you create several keys (`orders:{0}`..`orders:{N}`) and hash producers across them, losing global ordering. Redis replication is asynchronous, so a failover can lose recent entries (see [[redis-replication-sentinel]]); Kafka's replicated log with `acks=all` is stronger.
-
-## Explained simply
-
-A stream is a **notebook where entries are only ever added at the bottom** and each line gets a timestamped number. A **consumer group** is a team sharing one stack of tasks: the notebook keeps a bookmark for the team and a sticky-note board of "who took which task, and when". When a teammate finishes a task they cross it off (`XACK`). If a teammate vanishes, other teammates look at the board, see a task nobody has finished for five minutes, and take it over (`XAUTOCLAIM`). Old pages can be torn out (`XTRIM`), but the notebook does not check whether the team has finished them.
 
 ## Example
 

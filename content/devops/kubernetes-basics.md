@@ -5,7 +5,7 @@ parent: null
 order: 70
 level: intermediate
 tags: [kubernetes]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://kubernetes.io/docs/concepts/overview/
   - https://kubernetes.io/docs/concepts/overview/components/
@@ -21,6 +21,71 @@ sources:
 ## TL;DR
 
 **Kubernetes** (often **K8s**) is a system that runs containers across a group of machines and keeps them running. You write YAML files describing what you want ("three copies of my API, reachable on port 80"), send them to the cluster with `kubectl apply`, and Kubernetes' controllers continuously work to make reality match. The key objects to learn first are **Pods** (running containers), **Deployments** (keep N Pods running and roll out new versions), **Services** (a stable address in front of Pods), and **ConfigMaps/Secrets** (configuration).
+
+## Explained simply
+
+### The problem, before any jargon
+
+A **container** packages an app with everything it needs, and Docker can run one on one machine. Real systems are bigger: dozens of services, each needing several copies, spread over many machines. Someone has to decide which machine runs which copy, restart copies that crash, move them when a machine dies, roll out a new version without downtime, and send user traffic only to copies that are healthy. Doing this by hand at 3 a.m. does not scale.
+
+A **container orchestrator** does it automatically, and **Kubernetes** (often written **K8s**) is the dominant one. The big shift it asks of you: you stop giving step-by-step orders ("start a container on server 2") and instead describe what should exist ("three copies of my web app, reachable on port 80"). Kubernetes keeps working, forever, to make reality match.
+
+### The picture to keep in your head
+
+Picture the head office of a restaurant chain.
+
+- The **cluster** is the whole chain: head office plus all its kitchens.
+- Head office is the **control plane**:
+  - The **API server** is the reception desk. Every request, from you or from inside the system, goes through it.
+  - **etcd** is the filing cabinet where every standing order is kept.
+  - The **scheduler** decides which kitchen gets each new chef, based on how much room each kitchen has.
+  - **Controllers** are managers who walk around checking: "the order says 3 chefs on pizza, I see 2, hire one." This endless compare-and-fix cycle is called **reconciliation**.
+- Each kitchen is a **node**, a machine (virtual or physical) that runs your work. Its supervisor, the **kubelet**, makes sure the chefs assigned to that kitchen are actually working.
+- A **Pod** is a chef: one running container (occasionally a chef plus an assistant sharing one workstation and one phone extension). Pods are **ephemeral**: a sick chef is never nursed back, only replaced by a new one, with a new internal address.
+- A **Deployment** is a standing instruction: "always have 3 pizza chefs; when the recipe changes, retrain them a few at a time so the station never closes." The retraining is a **rolling update**.
+- A **Service** is the pizza station's phone number. Customers call the number, not a particular chef, and the number stays the same while chefs come and go.
+- **Labels** are name badges like `app: web`. A Service finds its chefs by badge (a **label selector**), not by name. Get the badge wrong and the phone rings into an empty room.
+- A **ConfigMap** is the recipe card on the wall (settings); a **Secret** is the safe combination in an envelope (passwords, keys). One caution: a Secret is only base64-encoded by default, which is not encryption.
+- A **namespace** is a separate floor of the building, such as `dev` or `team-payments`, for grouping and access control.
+
+You write the standing orders as **YAML** files (called **manifests**) and hand them to reception with the command-line tool **kubectl**: `kubectl apply -f web.yaml`.
+
+### Step by step: watching Kubernetes repair itself
+
+Use a local practice cluster such as kind. The file `web.yaml` asks for a Deployment named `web` with `replicas: 3`, running `nginx:1.27`, Pods labelled `app: web`, plus a Service named `web` that selects `app: web` on port 80.
+
+1. **Apply it.** `kubectl apply -f web.yaml`. Reception stores both objects in etcd.
+2. **The managers act.** The Deployment controller sees 0 Pods but 3 wanted, and asks for 3. The scheduler picks a node for each. Each node's kubelet pulls the image and starts the container.
+3. **Check.** `kubectl get deploy,pods,svc` shows `web 3/3` ready, three Pods with random suffixes such as `web-7c9d6b8f5d-4kq2x`, and a Service with a stable internal address such as `10.96.120.33`.
+4. **Break it on purpose.** `kubectl delete pod -l app=web` deletes every Pod with that badge.
+5. **Watch it heal.** Within seconds, `kubectl get pods` shows new names in `ContainerCreating`, then `Running`. The controller saw 0 instead of 3 and closed the gap. You did nothing.
+6. **Reach it.** `kubectl port-forward svc/web 8080:80` and `curl localhost:8080` returns the nginx welcome page. The Service address never changed, even though every Pod behind it did.
+
+| Moment | Desired | Actually running | Controller does |
+| --- | --- | --- | --- |
+| After apply | 3 | 0 | create 3 |
+| Steady | 3 | 3 | nothing |
+| After delete | 3 | 0 | create 3 new |
+
+Compare that with a Pod created on its own (`kubectl run hello ...`): delete it and it is gone for good, because no standing instruction owns it. That is why real apps always run through a Deployment.
+
+### Rolling out, and rolling back
+
+Change the image to `nginx:1.28` and the Deployment creates new Pods a few at a time, removing old ones only once new ones report ready. Now push a typo, `nginx:does-not-exist`. The new Pods cannot download the image and sit in `ImagePullBackOff`. Because they never become ready, the old Pods keep serving users the whole time. `kubectl rollout undo deploy/web` returns to the previous version.
+
+### Health checks and resource budgets
+
+How does Kubernetes know a Pod is "ready" or "stuck"? You tell it with **probes**. A **readiness probe** asks "can this Pod take traffic right now?"; failing it removes the Pod from the Service but leaves it running. A **liveness probe** asks "is this process frozen?"; failing it repeatedly makes the kubelet restart the container.
+
+Each container should also declare **requests** (the CPU and memory the scheduler reserves for it, for example `50m`, which is 0.05 of a CPU core, and `64Mi` of memory) and a memory **limit** (go over it and the container is killed with `OOMKilled`).
+
+### How to spot what is going on
+
+- A Pod stuck in `ImagePullBackOff`: wrong image name or tag, or no access to the registry.
+- `CrashLoopBackOff`: the app keeps crashing; run `kubectl logs NAME --previous` to see the last crash.
+- A Service that answers nothing: its selector does not match the Pods' labels; `kubectl describe svc web` shows no endpoints.
+- Anything strange: `kubectl describe pod NAME` and read the Events at the bottom first, because many failures never reach the app's own logs.
+- "My Pods disappeared": check the namespace; `kubectl get pods` only shows the current one (`-A` shows all).
 
 ## Core idea
 
@@ -121,19 +186,6 @@ You will also see container-level reasons in `kubectl get pods`, such as `Contai
 | `kubectl delete -f file.yaml` | Delete what the file describes |
 
 `kubectl` reads cluster address and credentials from a **kubeconfig** file (`~/.kube/config`); a **context** in it selects cluster, user and default namespace.
-
-## Explained simply
-
-Picture a restaurant chain's head office.
-
-- The **control plane** is head office. The **API server** is the reception desk: every request goes through it. **etcd** is the filing cabinet of orders. The **scheduler** decides which kitchen gets each new order. **Controllers** are managers who keep checking: "the order says 3 chefs on the pizza station, I see 2, hire one".
-- **Nodes** are the kitchens. Each kitchen has a supervisor (**kubelet**) who makes sure the assigned chefs are actually working.
-- A **Pod** is a chef (sometimes a chef with an assistant who shares the same workstation).
-- A **Deployment** is the standing instruction "always have 3 pizza chefs, and when the recipe changes, retrain them one at a time so the station never closes".
-- A **Service** is the station's phone number. Customers call the number; they do not care which chef answers, and the number stays the same when chefs are replaced.
-- A **ConfigMap** is the recipe card pinned on the wall; a **Secret** is the safe combination kept in an envelope.
-
-You never phone a chef directly. You change the standing instructions, and the managers make it happen.
 
 ## Example
 

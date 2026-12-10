@@ -5,7 +5,7 @@ parent: null
 order: 50
 level: intermediate
 tags: [dbms, normalization, theory, schema-design]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.postgresql.org/docs/current/ddl-constraints.html
   - https://dl.acm.org/doi/10.1145/362384.362685
@@ -17,6 +17,93 @@ sources:
 ## TL;DR
 
 A **functional dependency (FD)** `X -> Y` says that if two rows agree on the attributes `X`, they must agree on `Y`. FDs are the formal rules behind keys and normal forms. You compute the **closure** of an attribute set to find keys, then check each FD against the normal forms (1NF, 2NF, 3NF, BCNF, and the multivalued-dependency forms 4NF and 5NF) and decompose the table when a dependency causes redundancy. A good decomposition is **lossless** (a join gets back exactly the original rows) and, ideally, **dependency-preserving**.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Imagine one spreadsheet that records every order line of a small shop:
+
+| order_id | customer_id | customer_city | product_id | product_name | qty |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 7 | Pune | 100 | Pen | 3 |
+| 1 | 7 | Pune | 101 | Book | 1 |
+| 2 | 7 | Pune | 100 | Pen | 5 |
+
+It works, but "customer 7 lives in Pune" is typed three times and "product 100 is a Pen" twice. Three things go wrong with that:
+
+- Customer 7 moves to Mumbai, someone fixes one row and forgets the others. The data now contradicts itself.
+- You add a new product, but there is nowhere to put it until someone orders it.
+- You delete the only order for a product, and the product's name disappears with it.
+
+These are called **update, insertion and deletion anomalies**. The fix is obvious once you see it: store each fact once, in its own table. The hard part is doing that systematically for a table with twenty columns, where the repeated facts are not obvious. This topic gives you the precise tools: a way to write down "what decides what", an algorithm to find the keys, and a checklist (the **normal forms**) that tells you which column is in the wrong table.
+
+### The picture to keep in your head
+
+Think of each column as a question, and ask: "if I know the answer to *this*, is the answer to *that* already decided?"
+
+- Knowing `customer_id` decides `customer_city` (each customer lives in one city). We write this as `customer_id -> customer_city` and call it a **functional dependency (FD)**: whenever two rows agree on the left side, they must agree on the right side. The left side is the **determinant**.
+- An FD is a business rule about all valid data, not a pattern you notice in today's rows. Three rows that happen to share a value prove nothing.
+- The set of everything you can work out from some starting columns, by following FDs over and over, is that set's **closure**, written with a plus sign: `{customer_id}+`.
+- If the closure of a set of columns is the whole table, those columns identify a row: they are a **superkey**. A superkey with nothing removable is a **candidate key**. A column that belongs to some candidate key is **prime**; others are **non-prime**.
+
+The guiding rule: every fact should live in a table where its determinant is a key. A fact that hangs off something smaller than the key, or off another ordinary column, is a fact in the wrong place.
+
+### Step by step: finding the key of the order table
+
+Write the shop's rules as FDs (short names: O = order_id, C = customer_id, Ci = customer_city, P = product_id, N = product_name, Q = qty):
+
+- `O -> C` (an order belongs to one customer)
+- `C -> Ci`
+- `P -> N`
+- `{O, P} -> Q` (the quantity depends on the order and the product together)
+
+Now compute closures with a simple loop: start with your columns, then keep adding the right side of any FD whose left side you already have, until nothing changes.
+
+1. Which columns never appear on any right side? O and P. Nothing can produce them, so every key must contain both.
+2. Closure of {O, P}: start with {O, P}.
+3. `O -> C` applies: {O, P, C}.
+4. `C -> Ci` applies: {O, P, C, Ci}.
+5. `P -> N` applies: {O, P, C, Ci, N}.
+6. `{O, P} -> Q` applies: {O, P, C, Ci, N, Q}. That is every column, and nothing more can be added.
+7. So {O, P} is a superkey. Drop either column and the closure no longer covers the table ({O}+ is only {O, C, Ci}), so {O, P} is the one candidate key.
+
+Now check each FD against that key:
+
+| FD | Left side | Problem | Fix |
+| --- | --- | --- | --- |
+| `{O, P} -> Q` | the whole key | none | stays in `order_lines` |
+| `P -> N` | part of the key | partial dependency | move to `products(P, N)` |
+| `O -> C` | part of the key | partial dependency | move to `orders(O, C)` |
+| `C -> Ci` | a non-key column | transitive dependency | move to `customers(C, Ci)` |
+
+After the split, each table stores each fact once: `customers(C, Ci)`, `products(P, N)`, `orders(O, C)` and `order_lines(O, P, Q)`. Changing Pune to Mumbai is now a one-row update.
+
+### The normal forms as a checklist
+
+Each normal form fixes one kind of misplaced fact, and each includes the one before it.
+
+- **1NF**: one value per cell. No `phones = "111, 222"`.
+- **2NF**: no non-prime column depends on only *part* of a composite key (the `P -> N` problem).
+- **3NF**: no non-prime column depends on another non-key column (the `C -> Ci` problem). The slogan: depend on "the key, the whole key, and nothing but the key".
+- **BCNF**: stricter still. Every determinant of a non-trivial FD must be a superkey, with no exceptions. It only differs from 3NF when a table has overlapping composite candidate keys.
+- **4NF** and **5NF**: deal with independent lists (a person's phones and hobbies stored in one table, forcing every combination) and rare three-way rules that FDs cannot express.
+
+### Splitting without breaking anything
+
+When you split a table, two questions matter:
+
+- **Lossless join**: does joining the pieces give back exactly the original rows, with no invented ones? For a split into two pieces, it does when the shared columns are a key of at least one piece. `orders(O, C)` and `customers(C, Ci)` share C, which is the key of `customers`, so it is safe.
+- **Dependency preservation**: can every original rule still be checked inside a single table? If a rule now spans two tables, enforcing it needs a join on every write.
+
+3NF can always get both. BCNF can always get the first, but sometimes has to give up the second, which is why many designers stop at 3NF.
+
+### When you will meet this
+
+- Database course exams and interviews: "find the candidate keys", "what normal form is this in", "decompose to BCNF".
+- Designing a schema: when the same value is typed into many rows, look for the FD behind it.
+- Reviewing a bug where two rows disagree about the same fact (two cities for one customer): that is an update anomaly from a missing split.
+- Deciding to denormalize for reporting speed: you should know which FD you are deliberately breaking.
 
 ## Core idea
 
@@ -166,18 +253,6 @@ Splitting on a non-key column generates spurious rows: if you split `Teaches` in
 4. Drop any table that is contained in another.
 
 **Canonical cover** is the minimal equivalent set of FDs: no extraneous attributes, no redundant FDs, one distinct left side per rule after merging. Test an attribute `B` in `AB -> C` for extraneousness by checking whether `A+` under `F` already contains `C`.
-
-## Explained simply
-
-Think of a spreadsheet where you keep retyping a customer's city on every order line. If the city is always decided by the customer, then "customer decides city" is an FD, and retyping it is wasteful and error-prone. Normalization says: store each fact once, in the place where the thing that decides it lives. The customer's city lives with the customer. The product's name lives with the product. An order line only stores what is decided by the order and the product together: the quantity.
-
-The normal forms are a checklist of how well you did that:
-
-- 1NF: one fact per cell.
-- 2NF: facts about only a piece of the key moved out.
-- 3NF: facts about another non-key column moved out.
-- BCNF: if something decides something else, it must be a key.
-- 4NF and 5NF: independent lists and cyclic rules stored apart.
 
 ## Example
 

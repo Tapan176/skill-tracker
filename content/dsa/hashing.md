@@ -18,6 +18,77 @@ sources:
 
 A **hash table** stores key-value pairs in an array and uses a **hash function** to turn each key into an array index, so insert, lookup and delete take O(1) on average. A **hash map** (dictionary) maps keys to values; a **hash set** stores keys only. When two keys land on the same slot (a **collision**) the table resolves it by chaining or open addressing, and it resizes when the **load factor** gets too high. In interviews hash maps are the default tool for turning an O(n^2) search into O(n): counting, "have I seen this before", complement lookup and grouping.
 
+## Explained simply
+
+### The problem, before any jargon
+
+Suppose you keep a list of 1,000,000 usernames and someone asks "is `maya_92` taken?". With a plain list you have to compare against names one by one, and in the worst case you check all million. Do that for every sign-up and the program crawls. Sorting the list helps (you can halve the search each time), but every new name then has to be squeezed into the right place.
+
+What you really want is a way to go *straight* to the spot where `maya_92` would be, without looking at anything else. A **hash table** does exactly that. It turns the key itself into a position, so finding, adding or removing an item takes roughly the same tiny amount of work whether you store ten items or ten million. In Big-O terms that is **O(1) on average**.
+
+### The picture to keep in your head
+
+Think of a coat check with a row of numbered hooks.
+
+- The row of hooks is an ordinary **array**. Each hook is a **bucket** (also called a slot). The number of hooks is the table's **capacity**.
+- When you hand in your coat, the attendant does not pick a hook at random. They apply a fixed rule to your name that produces a number. That rule is the **hash function**, and the number it produces is the **hash**.
+- The hash may be huge, so the attendant takes the remainder after dividing by the number of hooks: `hook = hash mod capacity`. That remainder is your **index**.
+- To get your coat back, the attendant applies the same rule to your name and walks to the same hook. No searching.
+
+The coat is the **value** and your name is the **key**. A coat check that stores coats under names is a **hash map** (Python calls it a `dict`, Java a `HashMap`, JavaScript a `Map`). A coat check that only remembers which names have visited, with no coats, is a **hash set**.
+
+Two things can go wrong. Two different names can produce the same hook number: that is a **collision**. And as more coats arrive, the hooks fill up. How full the room is gets measured by the **load factor**: items stored divided by number of hooks.
+
+### Step by step: storing four numbers in eight buckets
+
+To keep the arithmetic easy, use whole numbers as keys and the simplest hash function: the number itself. Capacity is 8, so the index is `key mod 8`. Collisions are handled by **chaining**: each bucket holds a small list, and a collision just adds to that list.
+
+| Step | Insert key | Index (key mod 8) | Bucket contents after | Load factor |
+| --- | --- | --- | --- | --- |
+| 1 | 10 | 2 | bucket 2: [10] | 1/8 = 0.125 |
+| 2 | 3 | 3 | bucket 3: [3] | 2/8 = 0.25 |
+| 3 | 18 | 2 | bucket 2: [10, 18] (collision) | 3/8 = 0.375 |
+| 4 | 27 | 3 | bucket 3: [3, 27] (collision) | 4/8 = 0.5 |
+
+Now look up 18:
+
+1. Compute 18 mod 8 = 2. Go to bucket 2.
+2. Bucket 2 holds [10, 18]. Compare with 10: no. Compare with 18: yes. Found after 2 comparisons.
+
+Look up 5:
+
+1. Compute 5 mod 8 = 5. Go to bucket 5.
+2. Bucket 5 is empty. Answer: not present, after 0 comparisons.
+
+Notice that we never touched buckets 0, 1, 4, 6 or 7. That is the whole trick. The work depends on how long one bucket's list is, not on how many items exist in total. As long as items spread out evenly, each list stays short.
+
+### Collisions: two ways to share a hook
+
+Collisions are unavoidable, because there are far more possible keys than buckets. There are two standard fixes:
+
+- **Separate chaining**: each bucket keeps a list, as in the walkthrough. Simple, and the room can even hold more items than hooks. Java's `HashMap` works this way, and turns a very long chain into a small tree so a bad bucket stays manageable.
+- **Open addressing**: every bucket holds at most one item. If your hook is taken, you **probe**, meaning you try another hook by a fixed rule, such as the next one along (`i+1, i+2, ...`). Python's `dict` and `set` work this way. Deleting is trickier here: you leave a "deleted" marker called a **tombstone**, so later searches know to keep probing past that spot.
+
+### Why the table grows
+
+With a load factor near 0, most buckets are empty and lookups are instant. As it climbs, chains get longer (or probes run further), and lookups slow down. So when the load factor passes a threshold (Java's default is 0.75), the table **resizes**: it allocates a bigger array, usually twice as big, and **rehashes** every item, because `key mod 16` gives different indices than `key mod 8`. For example, 18 mod 16 = 2 but 10 mod 16 = 10, so the crowded bucket 2 splits up.
+
+Rehashing a million items is slow once, but doubling means it happens rarely, so averaged over all inserts each insert still costs O(1). That averaging is called **amortised** cost.
+
+### What makes a key usable
+
+The rule has to give the same answer every time for the same key. If a key could change after being stored, its hook would change and the coat would be lost. That is why only **hashable** keys are allowed: values that cannot change, like numbers, strings and tuples. A Python `list` as a key raises `TypeError`. In JavaScript, a `Map` compares arrays and objects by identity, so two separate `[1, 2]` arrays are different keys; join them into a string like `"1,2"` instead.
+
+Also note what a hash table cannot do: it keeps no sorted order. "Smallest key" or "all keys between 10 and 20" need a sorted structure instead.
+
+### How you will use this
+
+- **"Have I seen this before?"** Put items in a set as you go; checking membership is O(1). Spotting duplicates becomes one pass instead of comparing every pair.
+- **Counting.** Map each item to how many times it appeared (Python's `Counter`).
+- **Finding a partner.** In two-sum, for each number `x` ask "have I already seen `target - x`?". That turns an O(n^2) pair search into O(n).
+- **Grouping.** Compute a shared label for things that belong together (for anagrams, the sorted letters or the letter counts) and use that label as the key.
+- **Red flags in an interview:** a nested loop that searches for a matching element, or a question containing "duplicate", "count", "frequency" or "pair that sums to". Reach for a hash map first.
+
 ## Core idea
 
 ### The structure
@@ -125,12 +196,6 @@ Related containers built on the same idea:
 | Bloom filter | bit array and k hashes; "maybe present" or "definitely absent" | none | cache pre-checks, databases |
 
 Pick a plain hash map for speed, a tree map when you need sorted or range queries, and a Bloom filter when memory matters more than exactness (false positives, no false negatives).
-
-## Explained simply
-
-Imagine a coat check with 100 numbered hooks. Instead of searching every hook for your coat, the attendant uses a rule: add up the letters in your name and take the remainder after dividing by 100. That number is your hook. Finding your coat is instant because the rule tells you exactly where to look.
-
-Sometimes two people get the same hook number. Chaining says "hang both coats on the same hook, then look through that hook's pile." Open addressing says "if your hook is taken, check the next one along." If the room gets too crowded, the attendant builds a bigger room with twice the hooks and re-hangs everything using the same rule with a new remainder; slow once, but rarely.
 
 ## Example
 

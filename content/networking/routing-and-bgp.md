@@ -19,6 +19,74 @@ sources:
 
 A **router** forwards each packet by looking up its destination IP in a **routing table** and choosing the entry with the **longest matching prefix**. Entries come from direct connections, static configuration or **dynamic routing protocols**. Inside one organisation, **IGPs** such as OSPF compute shortest paths; between organisations, **BGP** exchanges reachability between **autonomous systems** and chooses paths by policy, not speed. BGP is also the system whose mistakes take large parts of the internet offline.
 
+## Explained simply
+
+### The problem, before any jargon
+
+When your laptop sends a packet to a server on the other side of the world, no single machine knows the whole route. The packet hops from box to box, and each box has to answer one question in a few nanoseconds: "which of my cables do I push this out of?" Those boxes are **routers**. Two problems need solving. First, each router needs a fast, unambiguous rule for picking a direction. Second, the routers need some way to *learn* which directions exist, and to notice when a cable breaks, without a human editing every box by hand. On the scale of the whole internet there is a third problem: tens of thousands of separate companies own the networks, and they will only carry each other's traffic on terms they agree to.
+
+### The picture to keep in your head
+
+Think of road signs at a junction.
+
+- Every junction has a board of signs. That board is the router's **routing table**: a list of entries, each saying "for addresses in this range, go to this neighbour". The range is a **prefix**, written like `10.2.0.0/16`: the `/16` means "the first 16 bits must match", so a bigger number means a narrower, more specific range.
+- The neighbour you hand the packet to is the **next hop**.
+- A sign that says "everything else: take the motorway" is the **default route**, `0.0.0.0/0`, which matches every address.
+- When several signs fit, you follow the most specific one: "Berlin Mitte" beats "Berlin", which beats "Germany", which beats "everywhere". That rule is **longest prefix match**.
+
+Now, who paints the signs?
+
+- Inside one country, all the junctions share a full map of the local roads, and each one works out the quickest route itself. That is an **IGP** (interior gateway protocol) such as **OSPF**, which floods a description of every link to every router and then runs a shortest-path calculation.
+- Between countries, nobody shares their road map. Each country only tells its neighbours "I can reach these cities, and the route goes through these countries". A country is an **autonomous system (AS)**, a network run under one routing policy and identified by a number (an **ASN**). The protocol for this border talk is **BGP**, and the list of countries a route has crossed is its **AS_PATH**.
+
+Where the analogy breaks: real countries choose borders by geography. BGP routes are chosen by business deals first, so the "best" route is often not the shortest or fastest one.
+
+### Step by step: three packets through one router
+
+Take a router with this table:
+
+```text
+Destination    Next hop     Interface
+10.2.0.0/16    192.168.1.2  eth1
+10.2.5.0/24    192.168.1.3  eth2
+0.0.0.0/0      203.0.113.1  eth0       <- default route
+```
+
+1. **A packet to `10.2.5.9` arrives.** Check every entry. `10.2.0.0/16` contains it (first 16 bits are `10.2`). `10.2.5.0/24` contains it (first 24 bits are `10.2.5`). The default contains everything. Three matches; the longest prefix is `/24`, so the packet goes to 192.168.1.3 on eth2.
+2. **A packet to `10.2.9.9` arrives.** The `/24` needs `10.2.5`, which does not match. The `/16` and the default match. `/16` is longer, so it goes to 192.168.1.2.
+3. **A packet to `8.8.8.8` arrives.** Only the default matches, so it goes out to the upstream provider at 203.0.113.1.
+4. **Before sending, every time:** the router lowers the packet's **TTL** (a hop counter) by 1. If it hits 0, the packet is dropped and the sender gets a "time exceeded" message. This stops packets looping forever, and it is exactly how `traceroute` discovers each hop.
+
+| Destination | Matching prefixes | Winner | Next hop |
+| --- | --- | --- | --- |
+| 10.2.5.9 | /16, /24, /0 | /24 | 192.168.1.3 |
+| 10.2.9.9 | /16, /0 | /16 | 192.168.1.2 |
+| 8.8.8.8 | /0 | /0 | 203.0.113.1 |
+
+Notice that "cost" or "speed" never came into it. A more specific prefix always wins.
+
+### Where the entries come from
+
+A router's table is filled from three places. **Connected** routes appear automatically for the subnets its own interfaces sit on. **Static** routes are typed in by an administrator, which is fine for a small office with one way out but cannot react to a broken link. **Dynamic** routes are learned from other routers by a protocol, which is how large networks fail over automatically. If two sources offer the same prefix, the router trusts the one with the lowest **administrative distance**, a built-in trust ranking.
+
+### How BGP decides between countries
+
+BGP neighbours (**peers**) talk over a TCP connection on port 179. One AS announces "I can reach `203.0.113.0/24`". Its neighbour passes that on with its own number added to the AS_PATH, and so on outward. If a router ever sees its own ASN already in the path, it rejects the route, which prevents loops.
+
+When several routes to the same prefix arrive, BGP first applies policy and only then looks at path length. Money drives the policy: a **customer** pays a **provider** for transit, and two **peers** swap traffic for free. So a network prefers routes learned from customers (they pay), then peers, then providers. It records that preference as **LOCAL_PREF**, which is checked before AS_PATH length.
+
+### Why BGP mistakes take sites offline
+
+Out of the box, BGP believes what peers tell it. If an AS wrongly announces a prefix it does not own, or a *more specific* slice of it, longest prefix match pulls traffic toward the wrong place. That is a **hijack** (or a **route leak** when accidental). The opposite failure is withdrawal: in October 2021 Facebook withdrew the routes to its own DNS servers, so nobody could look up its names. The main defence is **RPKI**: signed records stating which AS may announce which prefix, so routers can drop announcements that do not match.
+
+### When you will meet this
+
+- Running `ip route` on Linux or reading a cloud VPC route table: same longest-prefix rule.
+- Reading `traceroute` or `mtr` output: each line is one router decrementing TTL.
+- Wondering why traffic takes a slow detour: BGP policy, not distance.
+- Using 1.1.1.1 or a CDN: that is **anycast**, the same prefix announced from many sites so BGP delivers you to a nearby one.
+- Reading an outage report that says "routes were withdrawn" or "a prefix was hijacked".
+
 ## Core idea
 
 ### The routing table and forwarding
@@ -141,12 +209,6 @@ Routing can be classified by **who builds the table**, by **how routers learn**,
 | **Path vector** | BGP | Full AS path per prefix | Policy then AS path length | Slow (minutes), by design | The internet |
 
 BGP sessions also come in kinds. **eBGP** crosses AS boundaries; **iBGP** distributes external routes inside an AS and needs a full mesh, **route reflectors** or confederations because iBGP does not re-advertise iBGP routes. Message types are **OPEN**, **UPDATE**, **KEEPALIVE** and **NOTIFICATION**. Common attributes: **AS_PATH** (loop prevention, length), **NEXT_HOP**, **LOCAL_PREF** (prefer exit inside your AS), **MED** (hint to a neighbour about which entry to prefer) and **communities** (tags that trigger policy). Peering relationships are **transit** (customer pays provider), **settlement-free peering** (equal exchange) and **IXP** peering over a shared exchange fabric.
-
-## Explained simply
-
-Routers are like road signs at junctions. Each junction has a list: "to get to Berlin go left, to anywhere in Germany go straight, to anywhere else go right (the motorway)". The rule "pick the most specific sign" is **longest prefix match**: a sign for "Berlin Mitte" beats "Berlin", which beats "Germany", which beats "everywhere".
-
-Inside one country (OSPF), every junction publishes a full map of the local roads, and each sign-painter works out the quickest route. Between countries (BGP), nobody shows their roads; each country only tells its neighbours "I can reach these cities through me, via these countries". Countries choose routes by agreements and money: "I prefer the route through my customer because they pay me", not necessarily the shortest one. If one country wrongly announces "I can reach Paris" it can pull everybody's traffic towards itself.
 
 ## Example
 

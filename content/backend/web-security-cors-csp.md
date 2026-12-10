@@ -5,7 +5,7 @@ parent: api-security
 order: 10
 level: intermediate
 tags: [backend, security, web, cors, csp]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS
   - https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CSP
@@ -18,6 +18,66 @@ sources:
 ## TL;DR
 
 Browsers run code from many sites at once, so they enforce rules: the **same-origin policy** blocks one site from reading another's data, **CORS** is how a server opts in to sharing, **CSP** limits what scripts a page may run, and **cookie flags** limit where cookies travel. Your server must send these headers correctly, use HTTPS with HSTS, defend against **CSRF** (forged requests) and **XSS** (injected scripts), and know the **OWASP Top 10** categories.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Your browser is logged in to many sites at once: your email, your bank, your company dashboard. Each of those logins is usually a **cookie**, a small value the site stored in your browser that the browser sends back automatically with every request to that site. Now you open a random page in a new tab. That page runs its own JavaScript, in the same browser that holds all your cookies.
+
+Without rules, that page could quietly fetch your inbox and read it, or submit a "transfer money" form to your bank with your cookie attached. Browsers therefore enforce a set of rules, and servers send instructions (in **response headers**, small labelled lines that come back with each page or API reply) that tighten or loosen those rules. This topic is about those rules and headers: what each one blocks, and what your backend must send to be safe.
+
+### The picture to keep in your head
+
+Think of the browser as the manager of an apartment building, and every website as a tenant in a locked flat.
+
+- **A flat's address** is an **origin**: the combination of scheme, host and port. `https://app.example.com` and `https://api.example.com` are different flats, and so are `http://` versus `https://` versus a different port. A **site** is the wider building wing (the registered domain, `example.com`), which matters for cookies.
+- **The basic house rule** is the **same-origin policy**: a tenant may send letters to any other flat (make requests), but may not open the replies from another flat (read the response). This alone stops a random page from reading your email.
+- **A note on a reply saying "the tenant in flat A may read this"** is **CORS** (Cross-Origin Resource Sharing). The server opts in to sharing with specific origins by adding an `Access-Control-Allow-Origin` header. Before delivering certain bigger or unusual packages, the manager phones ahead to ask "will you accept this?". That phone call is the **preflight**, an automatic `OPTIONS` request.
+- **A tenant's own house rules** posted on the door, "only run scripts brought in by my own staff", are **CSP** (Content Security Policy): a header telling the browser which script, style and image sources the page may use.
+- **Keys** are cookies, and the flags on them are restrictions. `Secure`: only use the key inside an encrypted connection. `HttpOnly`: page scripts cannot read the key. `SameSite`: do not hand the key over when another building's tenant sent the request.
+- **The encrypted tunnel** to the building is **HTTPS** (HTTP over TLS encryption). **HSTS** is a sign on the door saying "for the next year, only ever arrive through the tunnel".
+
+Two classic attacks fit the same picture. **CSRF** (Cross-Site Request Forgery) is a stranger tricking you into signing a form at a counter where the clerk recognises your face (your cookie). **XSS** (Cross-Site Scripting) is a stranger who gets inside your flat and acts as you, because their script now runs on your own site.
+
+Where the analogy breaks: the manager (browser) enforces CORS, not the server. A tool like `curl` ignores CORS completely, so CORS never protects your server from direct requests; it protects users' data in their browsers.
+
+### Step by step: a cross-origin call that needs a preflight
+
+Your frontend lives at `https://app.example.com`. It wants to update an order on `https://api.example.com` using `PUT` with an `Authorization` header.
+
+1. **The browser notices the request is not "simple".** Simple requests are GET, HEAD, or form-style POST without custom headers. `PUT` and the `Authorization` header both disqualify this one, so a preflight is needed.
+2. **Preflight.** The browser sends `OPTIONS /orders` with `Origin: https://app.example.com`, `Access-Control-Request-Method: PUT` and `Access-Control-Request-Headers: authorization`. It carries no login, so the server must answer it *before* any authentication check.
+3. **The server answers** `204` with `Access-Control-Allow-Origin: https://app.example.com`, the allowed methods and headers, and `Access-Control-Max-Age: 600` (the browser may remember this answer for 10 minutes).
+4. **The browser compares.** Origin matches, `PUT` is allowed, `Authorization` is allowed. It sends the real `PUT`.
+5. **The real response** also carries `Access-Control-Allow-Origin: https://app.example.com`, so the frontend's JavaScript may read it.
+6. **Now a page at `https://evil.example` tries the same.** The server's allow-list does not include that origin, so no CORS headers come back, and the browser refuses to send the `PUT` (and would hide any reply from the page's JavaScript).
+
+If cookies should travel too, the server adds `Access-Control-Allow-Credentials: true`, and then the allowed origin must be named exactly, never `*`. Echoing back whatever `Origin` arrives, with credentials on, is the classic mistake: it lets every website read your logged-in users' data.
+
+### Step by step: a forged transfer, then the fix
+
+1. You log in to `bank.example`. It sets a session cookie.
+2. Later you open `evil.example`, which contains a hidden form that POSTs to `bank.example/transfer`.
+3. Without defences, the browser attaches your bank cookie, the bank sees a valid session, and money moves. CORS does nothing here: the request is sent; the attacker never needed to read the reply.
+4. With `SameSite=Lax` on the session cookie, the browser does not attach it to a cross-site POST. The bank sees no session and refuses.
+5. As a second layer, the bank requires a **CSRF token**: a random value the bank's own page includes with each state-changing request. `evil.example` cannot know it, so the request fails even if the cookie were sent. Modern browsers also send a `Sec-Fetch-Site: cross-site` header that the server can reject.
+
+### Stopping injected scripts
+
+XSS happens when untrusted text (a comment, a URL parameter) is put into a page as HTML, so the browser runs it as code. The main fix is **output encoding**: turn characters like `<` into `&lt;` so they display as text. Template engines do this by default; the danger is the escape hatches that switch it off. CSP is the second line: a strict policy using a per-response random **nonce** on trusted scripts means injected inline code is refused. `HttpOnly` cookies limit what a successful injection can steal.
+
+### The OWASP Top 10, briefly
+
+The **OWASP Top 10** is a ranked list of the most critical web application risks. In the 2025 edition, **Broken Access Control** (users acting outside their permissions) is first, followed by security misconfiguration, software supply chain failures, cryptographic failures and injection. It is the shared vocabulary of security reviews and audits.
+
+### How to spot it
+
+- A browser console error mentioning "blocked by CORS policy": check the API's allow-list and that `OPTIONS` is handled before authentication.
+- `Set-Cookie` lines without `Secure`, `HttpOnly` or `SameSite`.
+- No `Strict-Transport-Security` or `Content-Security-Policy` header in responses, or a CSP containing `'unsafe-inline'`.
+- Code that builds HTML by string concatenation, or uses `innerHTML`, `|safe` or `dangerouslySetInnerHTML` with user data.
+- State-changing actions (transfers, deletes) reachable by GET, or POST endpoints with no token or origin check.
 
 ## Core idea
 
@@ -156,14 +216,6 @@ The **OWASP Top 10** is a ranked awareness list of the most critical web applica
 | A10 | Mishandling of Exceptional Conditions | Errors that leak data or fail open |
 
 The previous edition (2021) is still widely cited in audits; its main differences are that supply chain and exceptional conditions were new in 2025. For APIs, pair it with the API-specific list in [[api-security]].
-
-## Explained simply
-
-Think of a browser as an apartment building manager. Each website is a tenant with its own locked flat (origin). The manager lets tenants send letters to each other (requests) but will not let one tenant read mail addressed to another (same-origin policy). If tenant B wants to share a letter with tenant A, B writes a note on it, "A may read this" (CORS). Before delivering a big package, the manager phones ahead to ask whether it is welcome (preflight).
-
-CSP is the tenant's own house rules: "only run scripts brought by my own staff". Cookies are keys with restrictions: `Secure` means "only use inside the encrypted tunnel", `HttpOnly` means "the key cannot be photographed by visitors' scripts", `SameSite` means "do not hand the key over when someone else sent you".
-
-CSRF is a stranger who tricks you into signing a form you did not read, at a counter where the clerk knows your face. XSS is a stranger who sneaks into your flat and starts acting as you.
 
 ## Example
 

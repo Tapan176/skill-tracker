@@ -5,7 +5,7 @@ parent: typescript-basics
 order: 20
 level: intermediate
 tags: [typescript, generics]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.typescriptlang.org/docs/handbook/2/generics.html
   - https://www.typescriptlang.org/docs/handbook/2/keyof-types.html
@@ -16,6 +16,77 @@ sources:
 ## TL;DR
 
 **Generics** let you write a function, type or class once and keep the relationship between its input and output types: `identity<T>(x: T): T` returns the same type it receives, instead of `any`. Add **constraints** (`T extends { id: number }`) to require capabilities, **defaults** (`T = string`) for convenience, and let inference fill in the type arguments at call sites.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Imagine a function that returns the first item of a list. In plain JavaScript it works for any list. In TypeScript you have to say what type it takes and returns. If you write `first(arr: any[]): any`, the function works, but the answer comes back as `any`: the checker has forgotten that the list held numbers, so `first([1, 2, 3]).toUpperCase()` compiles and crashes at run time. The other option is to write `firstNumber`, `firstString`, `firstUser` and so on, one function per type, which is a lot of copy and paste.
+
+What you want is: "this function works for any type of list, and whatever type the list holds, that is the type you get back". **Generics** are the feature that lets you say exactly that.
+
+### The picture to keep in your head
+
+A generic is a **mold with a blank**: "a box that holds a ___".
+
+- The blank is a **type parameter**, usually named `T`. You write it in angle brackets: `function first<T>(arr: T[]): T | undefined`.
+- You do not build a new mold for every item. When you *use* the mold, the blank gets filled in: "a box of apples". From then on the compiler knows only apples go in and apples come out.
+- Filling in the blank is called supplying a **type argument**. Usually you do not write it: the compiler works it out from what you pass. That is **inference**.
+- A **constraint** is a sign on the mold: "the blank must be something that has a length". You write it with `extends`: `T extends { length: number }`.
+- `keyof T` is a menu of the valid property names of a particular type. `T[K]` means "whatever property K holds in T".
+
+Think of `<T>` as a function parameter for types. Values flow into a function at run time, and types flow into a generic at compile time. Like all types, generics are erased when the code is compiled, so you cannot use `T` at run time (no `new T()`).
+
+### Step by step: inference at a call site
+
+```ts
+function first<T>(arr: T[]): T | undefined { return arr[0]; }
+const n = first([1, 2, 3]);
+const s = first(["a", "b"]);
+```
+
+1. The compiler sees the call `first([1, 2, 3])`. The parameter is `T[]` and the argument is `number[]`.
+2. It matches the pattern `T[]` against `number[]` and concludes `T = number`.
+3. It replaces `T` everywhere in the signature: the function is now `(arr: number[]) => number | undefined`.
+4. So `n` has type `number | undefined`. Calling `n.toFixed(2)` without handling `undefined` is an error, which is good: an empty list really would give `undefined`.
+5. For `first(["a", "b"])` the same steps give `T = string`.
+
+### Step by step: a constraint and keyof
+
+```ts
+function pluck<T, K extends keyof T>(obj: T, key: K): T[K] {
+  return obj[key];
+}
+const user = { id: 1, name: "Ada" };
+const nm = pluck(user, "name");
+pluck(user, "age");
+```
+
+1. From the first argument, `T = { id: number; name: string }`.
+2. `keyof T` is the menu `"id" | "name"`. The constraint `K extends keyof T` says the second argument must be on that menu.
+3. For `"name"`: it is on the menu, so `K = "name"`, and the return type `T[K]` becomes `T["name"]`, which is `string`. So `nm` is a `string`.
+4. For `"age"`: not on the menu, so the compiler reports an error at the call. A typo in a property name is caught before running.
+
+### Where you meet generics
+
+- **Built-in types**: `Array<number>` (same as `number[]`), `Promise<User>`, `Map<string, number>`, `Record<string, boolean>`. The angle brackets are always a type argument.
+- **Your own containers**: `class Stack<T>`, `interface Box<T>`, `type Maybe<T> = T | null`.
+- **Defaults**: `interface ApiResponse<TData = unknown>` lets callers omit the argument. A parameter with a default must come after required ones.
+- **Wrappers that keep a signature**: `function logCalls<A extends unknown[], R>(fn: (...args: A) => R)` captures the whole argument list `A` and return type `R`, so the wrapped function keeps its exact types.
+- **React**: `useState<User | null>(null)`, and generic components such as `List<T>` whose `items` and `renderItem` agree on the item type.
+
+### Two warnings
+
+- **A type parameter that appears only once adds nothing.** `function f<T>(x: T): void` is no safer than `x: unknown`. A generic is useful when `T` ties two places together (input and output, key and value).
+- **A type argument is not a run-time check.** `api<User>("/api/me")` that simply casts `res.json()` only *claims* the result is a `User`. If the server sends something else, nothing complains. Pass a parser or use a schema library to check at run time.
+
+### How to spot it
+
+- You find yourself writing `any` in a helper's signature: ask whether a type parameter would carry the type through.
+- Two functions that differ only by type: merge them into one generic.
+- A function takes a key name and an object: use `K extends keyof T` and return `T[K]`.
+- You write `<T>(x) => ...` in a `.tsx` file and the file breaks: write `<T,>` so it is not read as a JSX tag.
+- More type-level tools are in [[typescript-advanced-types]], and the base ideas in [[typescript-basics]].
 
 ## Core idea
 
@@ -163,10 +234,6 @@ function List<T>({ items, getKey, renderItem }: ListProps<T>) {
 ```
 
 Hooks are generic too: `useState<User | null>(null)`, `useRef<HTMLInputElement>(null)`, `useReducer`, `createContext<Theme | null>(null)`. Details in [[react/react-typescript]]. Note that `React.forwardRef` and `memo` erase generics; with React 19, `ref` is a normal prop, which makes generic components with refs simpler.
-
-## Explained simply
-
-A generic is a mold with a blank: "a box that holds a ___". You do not build a new mold for every item; you fill the blank when you use it ("a box of apples"), and from then on the compiler knows only apples go in and apples come out. A constraint is a sign on the mold: "the blank must be something that has a length". `keyof` is a menu of valid labels for a particular object, and `T[K]` is "whatever that label holds".
 
 ## Example
 

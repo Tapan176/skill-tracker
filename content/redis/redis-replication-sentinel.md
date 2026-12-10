@@ -5,7 +5,7 @@ parent: null
 order: 60
 level: advanced
 tags: [redis, replication, sentinel, high-availability, failover]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://redis.io/docs/latest/operate/oss_and_stack/management/replication/
   - https://redis.io/docs/latest/operate/oss_and_stack/management/sentinel/
@@ -17,6 +17,70 @@ sources:
 ## TL;DR
 
 Redis replication copies a **primary** (master) to one or more **replicas** asynchronously: the primary acknowledges writes before replicas have them. Replicas give read scale-out and a failover target. **Sentinel** is a separate set of monitor processes that detect a dead primary by quorum, elect a leader, promote the best replica and tell clients where the new primary is. Because replication is asynchronous, a failover can lose acknowledged writes; `WAIT` and `min-replicas-to-write` shrink but do not eliminate that window.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A single Redis server keeps your data in memory on one machine. If that machine dies, every request that needs Redis fails until someone notices, restarts it and, if persistence was off, starts again from empty. One machine also has a ceiling on how many reads it can serve.
+
+**Replication** fixes the "only one copy" part: other Redis servers keep a live copy of the data. **Sentinel** fixes the "someone has to notice and act" part: a small group of watcher processes detects that the main server is gone and switches everyone over to a copy automatically, usually within seconds. The catch, which this topic keeps coming back to, is that the copies are always slightly behind, so a switch-over can lose the last few writes that clients were told had succeeded.
+
+### The picture to keep in your head
+
+Picture a busy restaurant kitchen.
+
+- The **primary** (older docs say "master") is the head chef. Only the head chef takes orders, which in Redis means only the primary accepts writes.
+- The **replicas** are apprentices who copy down every order the chef shouts. They can answer questions about orders (serve reads), but their notebook may be a few lines behind.
+- The chef never waits for the apprentices to finish writing before telling the customer "confirmed". That is **asynchronous replication**: the primary replies `OK` first and sends the change to replicas just afterwards.
+- Every apprentice tracks how many characters of orders they have written so far. That counter is the **replication offset**. The bigger the offset, the more up to date the copy.
+- The chef keeps the most recent orders on a small whiteboard, the **replication backlog** (1 MB by default). An apprentice who stepped out briefly can catch up from the whiteboard (**partial resync**). One who was gone too long must be handed a full photocopy of the whole notebook (**full resync**), which is expensive.
+- **`WAIT`** is the chef pausing to ask "did at least N of you get that?" before confirming to the customer.
+- The **Sentinels** are a night-watch committee of at least three guards. Each guard regularly calls out to the chef. If the chef does not answer for long enough, that guard privately thinks "the chef is down" (**SDOWN**, subjectively down). When enough guards agree, the agreed number being the **quorum**, the chef is officially down (**ODOWN**, objectively down). Then a majority of guards must elect one guard to lead the switch-over, which is the **failover**.
+
+### Step by step: a failover that loses one write
+
+Setup: one primary, two replicas A and B, three Sentinels with quorum 2, and `down-after-milliseconds 5000` (5 seconds of silence counts as down).
+
+1. A client writes `SET invoice:7 paid`. The primary applies it, replies `OK`, and its offset moves from 2860 to 2900. The change is sent to the replicas.
+2. Replica A receives it (offset 2900). Replica B is a little slow and is still at 2860.
+3. The client writes `SET invoice:8 paid`. Primary offset becomes 2940, the client gets `OK`. Before this change reaches anyone, the primary machine loses power.
+4. Each Sentinel's pings go unanswered. After 5 seconds, Sentinel 1 marks the primary SDOWN and asks the others. Sentinel 2 agrees. Two agreeing guards meet the quorum of 2, so the primary is ODOWN.
+5. Sentinels vote on who leads the failover. Sentinel 1 gets 2 of 3 votes, a majority, and wins.
+6. Sentinel 1 picks the best replica. Among healthy replicas with equal priority, it prefers the largest offset: A at 2900 beats B at 2860.
+7. It sends `REPLICAOF NO ONE` to A, which turns A into the new primary. Then it tells B to replicate from A. B catches up from 2860 to 2900.
+8. Clients that ask the Sentinels "where is the primary?" now get A's address and reconnect.
+9. Result: `invoice:7` survived because A had it. `invoice:8` is gone, even though its client was told `OK`.
+
+| Node | Offset before crash | Has invoice:7? | Has invoice:8? | Role after failover |
+| --- | --- | --- | --- | --- |
+| Old primary | 2940 | Yes | Yes | Down (rejoins later as a replica) |
+| Replica A | 2900 | Yes | No | New primary |
+| Replica B | 2860 | No (until it syncs from A) | No | Replica of A |
+
+When the old primary comes back, the Sentinels tell it to become a replica of A, and its copy of `invoice:8` is thrown away.
+
+### How to shrink the loss window
+
+- **`WAIT 1 100`** after an important write blocks the client until at least 1 replica confirms it received everything, or 100 ms pass. It returns how many replicas confirmed. If the client in step 3 had used `WAIT` and seen `0`, it would know the write was at risk. `WAIT` only confirms the replica has the data in memory, and a failover could still pick a different replica, so it reduces risk rather than removing it.
+- **`min-replicas-to-write 1` with `min-replicas-max-lag 10`** makes a primary refuse writes when it has no replica that answered within 10 seconds. That matters in a network split: a primary cut off from everyone stops accepting writes that would be discarded later. The price is that writes fail during the outage.
+
+### Why three Sentinels, in different places
+
+The vote in step 5 needs a majority of all Sentinels. With two Sentinels, losing one leaves no majority, so no failover can happen. And if all Sentinels sit on the same machine or rack as the primary, the event that kills the primary also kills the committee. Run at least three, spread across failure zones, and set the quorum no higher than a majority.
+
+### What Sentinel does not do
+
+Sentinel gives **high availability** (the service keeps running), not more capacity. Every write still goes to one primary, and the data must fit on one machine. For splitting data across several primaries, Redis Cluster is the tool, and it has its own built-in failover.
+
+### How you will use this
+
+- Configuring clients: point them at the list of Sentinels, not at a fixed primary address, so they follow failovers.
+- Reading from replicas: expect slightly stale data; read your own fresh writes from the primary.
+- Writes that must not vanish (payments, invoices): use `WAIT`, design the operation so it can be safely retried, and keep a durable record elsewhere.
+- Logs showing repeated full resyncs: the backlog is too small for your disconnections; raise `repl-backlog-size`.
+- Unexpected failovers during slow commands or pauses: `down-after-milliseconds` may be too low.
+- Before relying on it: rehearse a failover in a test environment and measure how long clients take to reconnect.
 
 ## Core idea
 
@@ -122,10 +186,6 @@ The split-brain risk can be bounded with `min-replicas-to-write 1` and `min-repl
 ### Terminology and Valkey
 
 Older docs say master and slave; current Redis and Valkey docs use **primary** and **replica** (`SENTINEL MASTERS` and `sentinel monitor mymaster` still use "master" in names). Sentinel exists in both Redis and Valkey with the same model.
-
-## Explained simply
-
-The primary is a **chef** who shouts every order to a **line of apprentices** (replicas) who copy it down. The chef never waits for them to finish writing, so if the chef collapses, the last few orders may exist only in the chef's head. `WAIT` is the chef asking "did at least two of you hear that?" before telling the customer the order is confirmed. **Sentinels** are the restaurant's **night-watch committee**: if three guards agree the chef has stopped responding, they hold a vote, appoint the apprentice who wrote down the most orders as the new chef, and tell all the waiters (clients) who the chef is now. Two guards in the same room are no good: if the room floods, there is no committee.
 
 ## Example
 

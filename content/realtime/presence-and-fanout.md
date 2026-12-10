@@ -5,7 +5,7 @@ parent: null
 order: 60
 level: intermediate
 tags: [realtime, presence, fanout, redis]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://redis.io/docs/latest/develop/data-types/sorted-sets/
   - https://redis.io/docs/latest/develop/pubsub/
@@ -17,6 +17,85 @@ sources:
 ## TL;DR
 
 **Presence** answers "who is online or active right now?"; **fan-out** means delivering one event to many recipients. Presence is soft state that must expire on its own, because clients vanish without saying goodbye, so it is built from heartbeats plus TTLs. Fan-out is a choice about where you spend work: copy the message to every recipient at write time (fan-out on write), assemble it at read time (fan-out on read), or a hybrid. Rooms, channels, typing indicators and receipts are all small variations on these two ideas.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Two questions come up in every chat, game or collaboration app.
+
+1. **Who is here right now?** The green dot beside a name, the "Ana is typing..." line.
+2. **How do I get one event to many people?** One message sent to a room of 200 people, one post shown to 10 million followers.
+
+The first is harder than it looks, because people disappear without saying goodbye: a phone loses signal, a laptop lid closes, a server crashes. If you rely on a "user went offline" message, you will show ghosts as online forever. The second is hard because the work multiplies: one input becomes many outputs, and you must decide where to spend that work.
+
+### The picture to keep in your head
+
+Think of a school.
+
+**Presence** is the attendance sheet, but with a twist: students do not get ticked present once. Each student must wave every few seconds. If someone stops waving for a while, you tick them absent without asking them. The waving is a **heartbeat**, and the "for a while" is a **TTL** (time to live, an expiry timer).
+
+**Fan-out** is the teacher making an announcement. There are three ways to do it:
+
+- Shout once so the whole room hears (**pub/sub**: publish once, everyone subscribed receives it).
+- Hand every student a personal note (**fan-out on write**: copy the item to each recipient's inbox when it is created).
+- Pin it on a board that students check when they walk past (**fan-out on read**: store it once, and gather it when someone looks).
+
+A **read receipt** is like each student keeping a bookmark of the last page they read, rather than the teacher initialling every page.
+
+### Step by step: presence with a heartbeat
+
+Rules: the client sends a heartbeat every 15 seconds. The server treats a user as online if their last heartbeat is less than 45 seconds old. (The interval is one third of the TTL, so one lost heartbeat does not flip someone offline.) The server keeps a Redis sorted set where each user's score is the time of their last heartbeat.
+
+| Time (s) | Event | Score of user 42 | Online? |
+| --- | --- | --- | --- |
+| 0 | User 42 connects, server stores `ZADD presence 0 user42` | 0 | yes |
+| 15 | Heartbeat | 15 | yes |
+| 30 | Heartbeat | 30 | yes |
+| 35 | Phone loses signal. No more heartbeats, and no "goodbye" arrives | 30 | yes (not noticed yet) |
+| 60 | Someone asks who is online: cutoff = 60 - 45 = 15. Score 30 is above the cutoff | 30 | yes |
+| 80 | A sweep removes everyone with a score at or below 80 - 45 = 35 | removed | no |
+
+So the ghost disappears about 45 seconds after the last heartbeat, with nobody having to clean up. That is the **self-healing** property presence needs.
+
+To avoid flicker, wait 5 to 10 seconds before announcing "offline". A phone switching networks reconnects within that time and nobody ever sees the blip.
+
+### Typing indicators
+
+A typing indicator is presence with a very short life. Send "typing" when the user starts, then repeat at most every 2 to 3 seconds while they continue. Receivers show it and clear it themselves after about 5 seconds unless refreshed. Do not depend on a "stopped typing" message, since it can be lost. Never store these, and send them only to people in that conversation.
+
+### Fan-out: where do you spend the work?
+
+Within one server, a **room** (or **channel**) is a named group of connections, and sending to the room loops over its members. With several servers, a message published on server A must reach clients on server B, so servers share it through a **backplane** such as Redis Pub/Sub (see [[scaling-websockets]]).
+
+For feeds, compare the strategies with numbers. A normal user has 200 followers. A celebrity has 10 million.
+
+| | Fan-out on write | Fan-out on read |
+| --- | --- | --- |
+| Normal user posts | 200 inbox writes, reads are one cheap lookup | 1 write, but each reader merges many people's posts |
+| Celebrity posts | 10,000,000 inbox writes for one post | 1 write |
+| Reading a feed | cheap | expensive |
+
+Most real systems use a **hybrid**: push for normal accounts, pull for very large ones, and merge both at read time.
+
+One more rule: a slow client must never stall a broadcast. Give each connection an outbound limit, and when it is reached, drop old messages, send only the latest state (**conflation**, good for prices and positions), or disconnect that client.
+
+### Delivery and read receipts
+
+A chat message moves through three states:
+
+1. **Sent**: the server stored it and replied with an ID. The client attached its own generated ID first, so a retry does not create a duplicate.
+2. **Delivered**: the recipient's device acknowledged it.
+3. **Read**: store one number per user per conversation, the **read cursor** (the ID of the last message seen). One tiny write marks thousands of messages as read, and group chats stay cheap.
+
+If the recipient is offline, queue the message and send a push notification (see [[push-notifications-webhooks]]). When they reconnect, resume from the last ID they have.
+
+### How to spot it
+
+- Any "online", "typing" or "viewing now" feature is presence: expect heartbeats, TTLs and a debounce.
+- Any "send to everyone in the room" feature is fan-out: ask how many recipients, and whether work happens at write time or read time.
+- Beware status changes for users with thousands of contacts: only push presence for what is on screen, and let clients ask for the rest.
+- If the design stores a flag per message per reader, suggest a read cursor instead.
 
 ## Core idea
 
@@ -139,10 +218,6 @@ Chat apps show a progression: sent, delivered, read.
 4. **Offline recipients**: queue the message, send a push notification ([[push-notifications-webhooks]]), and deliver on reconnect, resuming from the last ID the client has (`since=<id>`), as in SSE's `Last-Event-ID` ([[server-sent-events]]).
 
 Group receipts multiply by N, so many products show "read by 5" only for small groups and aggregate for large ones.
-
-## Explained simply
-
-Think of a school. Presence is the attendance sheet, but instead of marking students present once, each student must wave every few seconds. If someone stops waving for a while, you tick them absent without asking them. Fan-out is the teacher announcing something: either shouting it once in the room (pub/sub), or handing each student a personal note (fan-out on write), or posting it on a board that students check when they walk by (fan-out on read). Read receipts work like each student keeping a bookmark of the last page they read, rather than the teacher initialling every page.
 
 ## Example
 

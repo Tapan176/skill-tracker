@@ -5,7 +5,7 @@ parent: python-basics
 order: 30
 level: beginner
 tags: [python]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://docs.python.org/3/tutorial/datastructures.html
   - https://docs.python.org/3/library/stdtypes.html#sequence-types-list-tuple-range
@@ -18,6 +18,94 @@ sources:
 ## TL;DR
 
 Python has four core collections. A **list** is an ordered, changeable sequence (`[1, 2, 3]`). A **tuple** is an ordered, unchangeable sequence (`(1, 2, 3)`), good for fixed records. A **dict** maps unique keys to values (`{"a": 1}`) with near-instant lookup by key. A **set** is an unordered bag of unique items (`{1, 2, 3}`) with near-instant membership tests. Pick by asking: do I need order, do I need to change it, do I look things up by key, do I need uniqueness?
+
+## Explained simply
+
+### The problem, before any jargon
+
+Almost every program holds more than one value at a time: the lines of a file, the users who logged in today, the price of each product. You need somewhere to keep them, and the "somewhere" you pick decides what is fast, what is slow and what is impossible. Keep a million usernames in the wrong container and asking "is this name taken?" means checking all million, one by one. Keep them in the right one and the answer is instant.
+
+Python gives you four built-in containers (called **collections**), and each answers a different question well:
+
+- "Keep these in order and let me change them" (a **list**).
+- "Keep these in order and never let them change" (a **tuple**).
+- "Find the value that belongs to this name" (a **dict**).
+- "Is this thing in the group, and keep each thing only once" (a **set**).
+
+Choosing well is mostly about asking those four questions before you write the first line.
+
+### The picture to keep in your head
+
+Picture a small office with four storage systems.
+
+- **A row of numbered lockers (list).** Lockers are numbered from 0. You can open locker 3 instantly, swap its contents, or bolt a new locker on the end cheaply. But "which locker has the blue bag?" means opening them one after another. Inserting a new locker at the front means renumbering every locker after it. The number of a locker is its **index**.
+- **A printed receipt (tuple).** The lines are in a fixed order and nobody can edit them. Because it can never change, you can safely use it as an ID, for example a `(latitude, longitude)` pair. A value that can never change is called **immutable**; one that can is **mutable**.
+- **A coat check (dict).** You hand in a coat and get ticket "A17". Later you show "A17" and the attendant walks straight to the right hook without searching. The ticket is the **key**, the coat is the **value**, and together they are a **key-value pair**. The attendant finds the hook by running the ticket through a fixed formula that turns it into a hook number. That formula is a **hash function**, and the whole arrangement is a **hash table**. If someone could rewrite the ticket after handing in the coat, the formula would point to the wrong hook, which is why keys must be immutable (Python calls such values **hashable**).
+- **A guest list at the door (set).** Each name appears at most once, and the bouncer can answer "is this name on the list?" instantly, using the same hook trick as the coat check, just with no coats. There is no meaningful order to the list.
+
+Where the analogy stretches: a Python list does not hold the objects themselves, only **references** (arrows pointing to objects that live elsewhere). That matters when you copy, as you will see below.
+
+### Step by step: counting visitors by hand
+
+Say a log records these visits, in order:
+
+```python
+visits = ["ana", "ben", "ana", "cy", "ben", "ana"]
+```
+
+You want three answers: who visited at all, how many times each person came, and whether "dan" visited.
+
+1. **Unique visitors with a set.** Start with an empty set and add each name. Adding a name that is already there does nothing.
+
+| Step | Name read | Set after |
+| --- | --- | --- |
+| 1 | ana | {ana} |
+| 2 | ben | {ana, ben} |
+| 3 | ana | {ana, ben} (already there) |
+| 4 | cy | {ana, ben, cy} |
+| 5 | ben | {ana, ben, cy} |
+| 6 | ana | {ana, ben, cy} |
+
+Result: 3 unique visitors. In code, `set(visits)` does all six steps at once.
+
+2. **Visit counts with a dict.** Start with an empty dict. For each name, look up its current count (0 if missing) and add 1.
+
+| Step | Name | Dict after |
+| --- | --- | --- |
+| 1 | ana | {"ana": 1} |
+| 2 | ben | {"ana": 1, "ben": 1} |
+| 3 | ana | {"ana": 2, "ben": 1} |
+| 4 | cy | {"ana": 2, "ben": 1, "cy": 1} |
+| 5 | ben | {"ana": 2, "ben": 2, "cy": 1} |
+| 6 | ana | {"ana": 3, "ben": 2, "cy": 1} |
+
+In code: `counts[name] = counts.get(name, 0) + 1`. Each lookup jumps straight to the right slot, so this stays fast even with millions of names. `collections.Counter(visits)` does the same in one call.
+
+3. **"Did dan visit?"** Asking the list (`"dan" in visits`) compares "dan" with all 6 entries before saying no. Asking the set (`"dan" in set(visits)`) hashes "dan", looks at one slot, finds nothing, and says no. With 6 items you cannot feel it; with 6 million you can.
+
+### Why some operations are fast and others slow
+
+Programmers describe speed with **Big-O notation**, which says how the work grows as the number of items *n* grows. **O(1)** means "about the same work no matter how many items". **O(n)** means "work grows in step with the number of items".
+
+- List index access and appending at the end are O(1): the locker number tells Python exactly where to go, and there is usually spare room at the end. Occasionally the row is full and Python moves everything into a bigger row, but that is rare enough that appending is O(1) **on average over many appends** (called **amortised**).
+- Inserting or removing at the front of a list is O(n), because every other item shifts by one.
+- `x in some_list` is O(n): a scan from the start.
+- Dict and set lookups, inserts and deletes are O(1) on average, thanks to hashing.
+
+If you find yourself doing `x in big_list` inside a loop, converting the list to a set once is usually the fix.
+
+### The copying trap
+
+Because collections hold references, `b = a` does not copy anything: both names point to the same list. A **shallow copy** (`a.copy()` or `a[:]`) makes a new outer container but the items inside are still shared. That is fine for a list of numbers, but for a list of lists, changing an inner list through the copy changes the original too. A **deep copy** (`copy.deepcopy(a)`) copies everything, all the way down. The same trap explains why `[[0] * 2] * 2` gives you two references to one inner list rather than two separate rows.
+
+### How you will use this
+
+- Reading rows from a file to process in order: a **list**.
+- Returning two values from a function, like `return total, count`: a **tuple**.
+- Looking things up by an ID, name or code (user by email, price by product): a **dict**.
+- Removing duplicates or checking "have I seen this before?": a **set**.
+- Counting things: `collections.Counter`. Grouping things into lists by a key: `collections.defaultdict(list)`. A queue you add to at one end and remove from at the other: `collections.deque`.
+- An error saying `unhashable type: 'list'` means you tried to use a mutable list as a dict key or set member; use a tuple instead.
 
 ## Core idea
 
@@ -113,13 +201,6 @@ Collections hold **references** to objects, not copies (see [[variables-and-type
 | `deque` | Queue with O(1) append and pop at **both** ends |
 | `namedtuple` | Lightweight tuple with named fields |
 | `OrderedDict` | Rarely needed now; has `move_to_end` for LRU-style ordering |
-
-## Explained simply
-
-- A **list** is a numbered row of lockers. You can add lockers at the end cheaply, swap what is inside, and find locker 7 instantly. Finding "the locker with the blue bag" means opening them one by one.
-- A **tuple** is a printed receipt. The lines are in order and you cannot edit it, which is exactly why you can trust it as an ID or a key.
-- A **dict** is a coat check. You hand in a coat and get ticket "A17"; later you show "A17" and the attendant walks straight to the right hook. They never search every hook. The ticket (key) must not change, or the attendant would look on the wrong hook.
-- A **set** is a guest list. Each name appears once, and the bouncer can check "is this name on it?" instantly, but the list has no meaningful order.
 
 ## Example
 

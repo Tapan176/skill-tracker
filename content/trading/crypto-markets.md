@@ -5,7 +5,7 @@ parent: trading-basics
 order: 40
 level: beginner
 tags: [trading, crypto, perpetual-futures, stablecoins]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.binance.com/en/support/faq/360033525031
   - https://incometaxindia.gov.in/w/taxation-of-virtual-digital-asset-vda-
@@ -17,6 +17,73 @@ sources:
 ## TL;DR
 
 Crypto assets such as Bitcoin and Ether trade **24/7** on many competing venues, with far higher **volatility** than stocks and much weaker investor protection. You can buy the coin itself (**spot**) or trade **perpetual futures** ("perps"), leveraged contracts with no expiry that are kept near the spot price by periodic **funding payments** between longs and shorts. Leverage plus volatility means **liquidation** (your margin is taken when price moves against you) can happen within minutes. Your biggest risks are often not price but **counterparty** and **custody** risk: exchanges have collapsed (FTX, 2022) and lost keys cannot be recovered. In India, gains are taxed at a flat **30%** with **1% TDS** on transfers and no loss set-off.
+
+## Explained simply
+
+### The problem, before any jargon
+
+If you have traded shares, you are used to a market that opens at a fixed time, closes in the evening, runs on one or two regulated exchanges, and keeps your shares with a regulated custodian. Crypto removes almost all of that. It trades every minute of every day, on hundreds of competing venues, mostly outside securities regulation, and prices often move more in a day than a large stock moves in a month.
+
+That creates three new kinds of risk that stock traders rarely think about. A popular product (the perpetual future) lets you borrow heavily, so a normal move can wipe out your deposit in minutes. Holding a position can cost money every few hours even if the price does nothing. And the place holding your coins can itself fail, as FTX did in November 2022. This page explains each one before any formula.
+
+### The picture to keep in your head
+
+Imagine a night market that never closes, with hundreds of stalls trading the same tokens at slightly different prices.
+
+- The tokens are **crypto assets**: digital tokens recorded on a **blockchain**, a shared ledger kept by a network of computers. Bitcoin (BTC) and Ether (ETH) are the largest; everything else is an **altcoin**.
+- Most stalls price everything in **stablecoins**, tokens designed to stay at $1, such as USDT or USDC. They are the market's cash, but they are a claim on an issuer or a mechanism, not actual dollars, and they can **de-peg** (slip below $1) under stress.
+- Buying a token and taking it home is **spot** trading. You own the coin. The worst case is that it falls to zero.
+- Making a bet with a stall about the token's price, with no end date, is a **perpetual future** ("perp"). You own a contract, not the coin. It is easy to bet on a fall (**short**) as well as a rise (**long**).
+- The stall lets you make a bet ten times bigger than the deposit you leave. That deposit is **margin**, and the multiple is **leverage**. If the price moves against you far enough, the stall closes the bet and keeps the deposit: **liquidation**.
+- To stop the bet price drifting away from the real price, every few hours (usually every 8) the crowded side pays the other side. If too many people are betting up, longs pay shorts. That payment is **funding**, and the percentage is the **funding rate**.
+- Leaving your tokens with a stall is **custodial** holding. Keeping them in your own locked box is **self-custody**: the box is a **wallet**, the key is a **private key**, and a list of 12 or 24 words called a **seed phrase** can recreate the key. Lose the words and nobody can open the box. Share them and someone else will.
+
+Where the analogy breaks: a real market stall would honour your bet personally. A crypto exchange is a company that can freeze withdrawals or go bankrupt, and in most countries there is no deposit insurance behind it.
+
+### Step by step: the same view, spot versus a 10x perp
+
+Bitcoin is at a hypothetical $60,000. Two traders both think it will rise.
+
+**Trader A buys 0.1 BTC spot.** That costs 60,000 × 0.1 = $6,000 of their own money.
+
+**Trader B goes long 0.1 BTC on a perp at 10x leverage.**
+
+1. **Size of the bet.** The position is still worth 0.1 × 60,000 = **$6,000**. That full value is the **notional**.
+2. **Deposit.** At 10x, the deposit (**initial margin**) is 6,000 ÷ 10 = **$600**.
+3. **Safety floor.** The exchange requires equity to stay above a **maintenance margin**, here 0.5% of the position value.
+4. **Liquidation price.** Solving "deposit minus loss equals maintenance margin" gives about **$54,271**. A fall of only **9.55%** wipes out Trader B.
+5. **Cost of waiting.** Suppose funding is +0.01% every 8 hours and the price stays flat for 30 days. That is 3 payments a day × 30 days = 90 payments of 6,000 × 0.0001 = $0.60, so **$54** in total. That is 9% of Trader B's $600 deposit, paid for nothing. Trader A pays no funding.
+6. **A 10% drop arrives.**
+
+| | Trader A (spot) | Trader B (10x perp) |
+| --- | --- | --- |
+| Money put in | $6,000 | $600 |
+| Loss on a 10% fall | $600 | $600, the whole deposit |
+| Loss as share of money put in | −10% | −100%, liquidated |
+| Can they wait for a recovery? | Yes, still holds the coin | No, the position is gone |
+
+Same view, same price path, completely different outcome. Real exchanges use tiered margin levels and fees, so the actual liquidation price shown before you open the trade will differ slightly.
+
+### Why funding exists, and why it adds up
+
+A normal futures contract has an expiry date, and on that date its price must meet the real price. A perp never expires, so funding does that job. When the perp trades above the **index price** (an average of spot prices across exchanges), funding turns positive, holding a long gets more expensive, some longs close, and the perp price drifts back. The exchange does not keep the payment; it moves between traders. A "tiny" 0.01% every 8 hours is about 11% a year on the full position, and in euphoric markets the rate can be many times higher.
+
+### Where your coins live
+
+A **centralised exchange (CEX)** works like a broker: it checks your identity (**KYC**), matches orders, and holds your coins for you. It is convenient, but your balance is really a promise from that company ("not your keys, not your coins"). A **decentralised exchange (DEX)** runs as **smart contracts** (programs on the blockchain) and you trade from your own wallet. There is no company to fail, but there are code bugs, scam tokens and network fees, and a mistaken transaction cannot be reversed.
+
+### Tax in India, in one paragraph
+
+As of December 2026, India treats crypto as **virtual digital assets (VDAs)**. Gains are taxed at a flat 30% (plus surcharge and 4% cess), only the purchase cost can be deducted, and a loss on one token cannot reduce a gain on another. A 1% **TDS** (tax deducted at source) is taken on transfers above thresholds. Buy at ₹1,00,000 and sell at ₹1,40,000: ₹1,400 TDS is deducted at sale, the gain is ₹40,000, and tax with cess is ₹12,480.
+
+### How you will use this
+
+- Before any perp trade, read the liquidation price the exchange shows you and ask whether a normal day's move could reach it.
+- Check the current and recent funding rate before holding a perp for more than a day.
+- Prefer spot, or no leverage, while learning.
+- Keep only trading money on exchanges; move long-term holdings to a wallet you control and store the seed phrase offline.
+- Treat stablecoins and exchange balances as credit risk, not cash.
+- In India, budget for 30% tax on gains with no offset for losses on other tokens.
 
 ## Core idea
 
@@ -114,15 +181,6 @@ Exchanges are not banks or regulated brokers in most countries, and there is usu
 - **India**: crypto is not regulated by SEBI as a security, but service providers must register with the **Financial Intelligence Unit (FIU-IND)** under anti-money-laundering rules. Tax: **30%** flat on gains from transfer of VDAs (plus surcharge and cess), no deduction except cost of acquisition, losses cannot be set off against any other income (including gains on other VDAs) or carried forward, and **1% TDS** on transfers above thresholds. Budget 2026 kept these rates. See [[taxes-and-regulation]].
 - **US**: spot Bitcoin ETPs were approved in January 2024 and spot Ether ETPs later in 2024, giving regulated, exchange-traded exposure. The SEC and CFTC split oversight depending on the asset.
 - **UK**: the FCA has banned the sale of crypto derivatives (including CFDs) to retail consumers since January 2021.
-
-## Explained simply
-
-Imagine a night market that never closes, with hundreds of stalls trading the same tokens at slightly different prices.
-
-- **Spot** is buying a token and taking it home in your pocket.
-- A **perp** is a bet with the stall about the token's price, with no end date. To stop the bet price drifting away from the real price, every eight hours the crowd betting "up" pays the crowd betting "down" (or the other way round), depending on which side is too crowded. That payment is **funding**.
-- **Leverage** is the stall letting you bet ten tokens' worth while only leaving one token's worth as a deposit. If the price falls about 10%, the stall keeps your deposit and closes the bet: **liquidation**.
-- Leaving your tokens with the stall overnight is **custodial risk**: if the stall owner runs away (FTX), you may never get them back. Keeping them in your own locked box with a key only you know is **self-custody**, but if you lose the key, nobody can open the box.
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: null
 order: 60
 level: intermediate
 tags: [react, forms, validation, react-hook-form, zod]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://react.dev/reference/react-dom/components/input
   - https://react.dev/reference/react/useActionState
@@ -17,6 +17,64 @@ sources:
 ## TL;DR
 
 A **form** collects user input and sends it somewhere. In React you either keep each input's value in state (**controlled**) or let the browser own the value and read it when needed (**uncontrolled**). For real apps, a library such as **React Hook Form** (uncontrolled, fast, few re-renders) plus a **Zod** schema (one source of truth for validation and types) is the common choice. React 19 adds **form actions** (`<form action={fn}>`) and `useActionState`, which handle submission, pending state and server errors without hand-written `onSubmit` plumbing. Good forms are mostly about validation UX and accessibility, not about state.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A signup form looks simple: a few boxes and a button. The work hides behind it. Where is each value kept while the user types? When do you tell them "that email is not valid": on every keystroke, when they leave the box, or when they press the button? What if the server says the email is already taken? What if someone skips your page and sends bad data straight to your server? And can a screen reader user tell which field is wrong?
+
+The browser already handles some of this: an HTML `<form>` submits on Enter, `type="email"` and `required` give basic checks, and password managers fill fields in. React's job is to add the rest without fighting the browser. This topic is about the few decisions that make that work.
+
+### The picture to keep in your head
+
+Picture a paper application form at a bank counter, and a clerk.
+
+- A **controlled input** is a clerk who watches every letter you write and copies it into their own ledger. The ledger, which is React **state**, is the truth: the box shows whatever the ledger says. In code, the input gets `value` from state and an `onChange` handler that updates state on every keystroke. Easy to check or reformat as you type, but the component **re-renders** (runs again to redraw) on every letter.
+- An **uncontrolled input** is you filling in the paper yourself, and the clerk reads it only when you hand it in. The browser keeps the value. You read everything at submit time with **`FormData`**, a browser object that collects every input that has a `name` attribute. Less work, no re-render per letter.
+- **React Hook Form** (often shortened to RHF) is a smart clerk who lets you write on paper but glances at it at checkpoints you choose, such as when you leave a box. It keeps uncontrolled inputs but still gives you error messages and a "submitting" flag.
+- **Zod** is the checklist on the clerk's desk: "email must look like an email, password at least 12 characters, age a number 18 or over". This checklist is called a **schema**. One schema can check data in the browser and again on the server, and can also generate the TypeScript type for the form.
+- **Validation** is running the checklist. **Client-side** validation (in the browser) is about speed and friendliness. **Server-side** validation is about safety: anyone can bypass the browser, so the server must run the checklist again.
+- A **form action** (React 19) is a slot in the wall: you drop the whole form in, and a function receives its `FormData`. `useActionState` adds a "result" note and a "still processing" light (`isPending`).
+
+### Step by step: one signup with React Hook Form and Zod
+
+Take the signup form from this page. It uses the schema (email, password of 12+ characters, matching confirm, age 18+, terms ticked) and `mode: "onTouched"`, meaning: first check a field when the user leaves it, then re-check it on every change after that.
+
+| Step | User does | What RHF and Zod do | What the user sees |
+| --- | --- | --- | --- |
+| 1 | Types `anna@` in Email | Nothing yet: field not touched | No error |
+| 2 | Presses Tab to leave | Field touched, runs the email rule: fails | "Enter a valid email" |
+| 3 | Goes back, adds `site.com` | Now re-checks on each change: passes | Error disappears |
+| 4 | Types `16` in Age, tabs away | Input gives the string `"16"`, `z.coerce.number()` turns it into 16, min 18 fails | "Must be 18 or over" |
+| 5 | Changes it to `30` | Passes | Error disappears |
+| 6 | Fills the rest, presses Sign up | `handleSubmit` runs the whole schema: all pass, so it calls `onSubmit` with typed data | Button shows "Saving..." (`isSubmitting`) |
+| 7 | Server answers 409 (email exists) | Code calls `setError("email", ...)` | "That email is already registered" under Email; everything typed is kept |
+
+Notice three things. The user was not nagged while still typing in step 1. Every number came in as a string and needed converting (step 4). And the server had the final word on something the browser could not know (step 7).
+
+### Controlled or uncontrolled: how to choose
+
+Use **controlled** inputs for a small form where you need live behaviour: formatting a phone number as it is typed, showing field B only when field A has a certain value. Use **uncontrolled** inputs (plain `FormData`, or React Hook Form) for large forms, simple submits and file uploads, which can never be controlled. Two classic mistakes with controlled inputs: giving `value` without `onChange` makes the box read-only, and starting state as `undefined` then setting a string makes React warn that the input switched from uncontrolled to controlled. Start with `""`.
+
+### When to show errors
+
+- **On submit**: show everything after the first attempt. A safe default.
+- **On blur / on touched**: check a field when the user leaves it. The best balance for most forms.
+- **On change**: check every keystroke. Only for things like password-strength meters.
+- **On the server**: always, and for anything that needs the database, such as "is this username taken?".
+
+### Making errors usable for everyone
+
+Every input needs a visible `<label>`; placeholder text is not a label. Mark a wrong field with `aria-invalid="true"` and point it at its message with `aria-describedby`, so a screen reader reads the message. Say how to fix the problem ("At least 12 characters"), not just "Invalid". Keep the submit button enabled so users can discover what is wrong, and disable it only while the request is in flight to prevent double submits.
+
+### How you will use this
+
+- A login or contact form with three fields: uncontrolled inputs and `FormData`, or a React 19 form action.
+- A big signup, checkout or settings form: React Hook Form with a Zod schema shared with the server.
+- A list of rows the user can add and remove: RHF's `useFieldArray`, using its generated `id` as the React key, never the row index.
+- A date picker or select from a component library that has no ref: wrap it in RHF's `Controller`.
+- A Next.js app with Server Actions: `useActionState`, so the form works even before JavaScript loads.
 
 ## Core idea
 
@@ -141,10 +199,6 @@ In frameworks with server functions (Next.js Server Actions, see [[nextjs-server
 - Preserve input on error. Never clear the form because the server rejected one field.
 
 See [[react-accessibility]] for the broader checklist.
-
-## Explained simply
-
-Think of a paper form at a bank. A **controlled** form is a clerk who watches you write each letter and writes it again in a ledger ("the ledger is the truth"). An **uncontrolled** form is you filling the paper in, and the clerk only reads it when you hand it in. The clerk-per-letter approach lets them stop you the moment you write something wrong, but it is slower and more work. React Hook Form is a clever clerk who only looks at the paper at checkpoints you choose. Zod is the checklist on the clerk's desk: "name: at least 1 character; email: must look like an email; age: a number 18 or over". A **server action** is like the paper going straight into a slot in the wall; the form works even if the clerk is not at the desk yet.
 
 ## Example
 

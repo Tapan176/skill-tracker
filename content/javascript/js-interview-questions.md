@@ -5,7 +5,7 @@ parent: null
 order: 90
 level: intermediate
 tags: [javascript, interview, polyfills]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise
   - https://developer.mozilla.org/en-US/docs/Web/API/Window/structuredClone
@@ -17,6 +17,80 @@ sources:
 ## TL;DR
 
 Most JavaScript machine-coding rounds draw from a small set: **debounce/throttle**, **deep clone**, **Promise combinators** (`all`, `allSettled`, `race`, `any`), **curry/compose**, **memoize**, an **event emitter**, and **polyfills** for built-ins (`bind`, `call`, `map`, `reduce`, `flat`). Each tests a core language concept (closures, `this`, prototypes, promises). Know the basic version, then the edge cases and follow-ups.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A JavaScript interview coding round rarely asks you to build an app. It asks you to write a small helper that the language does not give you, such as "write `debounce`", "write `Promise.all` yourself" or "copy this object completely". The same dozen or so questions come up again and again. They are popular because each one is a small test of a core idea: **closures** (a function remembering variables from where it was created), `this`, prototypes and promises.
+
+So the goal is not to memorise code. It is to know, for each helper, what problem it solves in everyday work, what its core trick is, and which edge cases a careful programmer would mention.
+
+### The picture to keep in your head
+
+Think of each helper as a small everyday machine.
+
+- **Debounce** is an elevator door that stays open while people keep arriving and closes only after a quiet moment. Its trick: a stored **timer** that is cancelled and restarted on every call.
+- **Throttle** is a turnstile that lets one person through per second, however big the crowd. Its trick: remember when the last call happened.
+- **Deep clone** is photocopying a whole folder with every sub-folder. A **shallow copy** photocopies only the cover page and shares the sub-folders with the original.
+- **Promise.all** is a group trip: leave when all friends are ready, cancel if one drops out.
+- An **event emitter** is a mailing list: people subscribe to a topic, and when something is published everyone on the list gets it.
+- **Memoize** is a notebook beside a calculator: before computing, check if you already wrote down the answer for these inputs.
+
+In all of them, the machine's memory (the timer, the notebook, the subscriber list) lives in variables captured by a closure, which is why closures are the thread running through the whole topic.
+
+### Step by step: debounce, by hand
+
+`debounce(fn, 100)` returns a new function. Inside it keeps one variable, `timer`. Each call does: cancel the old timer, start a fresh 100 ms timer that will call `fn`. Now the user types, and the debounced function is called at 0 ms, 40 ms and 80 ms with arguments 1, 2 and 3.
+
+| Time | Event | Timer state |
+| --- | --- | --- |
+| 0 ms | call with 1 | no timer, so start one due at 100 ms |
+| 40 ms | call with 2 | cancel the timer due at 100, start one due at 140 |
+| 80 ms | call with 3 | cancel the timer due at 140, start one due at 180 |
+| 180 ms | timer fires | `fn(3)` runs once, with the last arguments |
+
+Only the last call survives, and `fn` runs 100 ms after the user went quiet. Two details worth saying in an interview: the wrapper must be a regular function using `fn.apply(this, args)` so that `this` is passed on, and in React the debounced function must be created once (`useRef` or `useMemo`), otherwise every render makes a new timer and nothing is debounced.
+
+### Step by step: Promise.all, by hand
+
+```js
+const wait = (ms, v) => new Promise((res) => setTimeout(() => res(v), ms));
+promiseAll([wait(30, "a"), 2, wait(10, "c")]);
+```
+
+1. Make an empty `results` array of length 3, and set `remaining = 3`. If the input were empty, resolve immediately with `[]`.
+2. For each item, wrap it with `Promise.resolve(item)` so plain values like `2` are treated as already-finished promises.
+3. Each item stores its answer at **its own index**, not in the order it finishes. That is what keeps the output in input order.
+4. The plain value `2` settles first (almost instantly): `results[1] = 2`, `remaining = 2`.
+5. At 10 ms: `results[2] = "c"`, `remaining = 1`.
+6. At 30 ms: `results[0] = "a"`, `remaining = 0`, so the outer promise resolves with `["a", 2, "c"]`.
+7. If any item had rejected, the outer promise would reject right away with that error, and later results would be ignored.
+
+The four combinators differ only in when they resolve and reject: `all` waits for everyone or fails fast, `allSettled` waits for everyone and never rejects, `race` takes the first outcome whatever it is, `any` takes the first success and fails only if all fail.
+
+### Deep clone: what the real choices are
+
+- `structuredClone(value)` is the modern default (built into browsers and Node). It handles cycles, `Date`, `Map`, `Set` and typed arrays, but throws on functions and drops prototypes.
+- `JSON.parse(JSON.stringify(x))` is the old trick. It loses `undefined`, functions and symbols, turns dates into strings, and crashes on circular references.
+- A hand-written recursive clone needs a `WeakMap` that remembers "this original object was already copied to that copy". Without it, an object that points to itself loops forever.
+
+### The same idea in disguise
+
+Many of the small questions are variations on a few moves:
+
+- **Remember something between calls**: `once`, `memoize`, debounce, throttle, LRU cache. Use a closure variable or a `Map`.
+- **Do not lose `this`**: `bind`, `call`, `apply` polyfills. Use a normal function, not an arrow, for the wrapper.
+- **Walk and rebuild**: deep clone, flatten, deep equal. Use recursion and think about cycles.
+- **Coordinate promises**: combinators, `mapLimit`, retry, timeout. Use counters and `Promise.resolve`.
+
+### How you will use this
+
+- Start every answer by restating the spec and asking about edge cases (arguments, `this`, errors, empty input).
+- Write the simple version first, then add the follow-up (leading edge for debounce, `cancel`, cycles for clone).
+- Say complexity and name the concept being tested ("this is a closure holding the timer").
+- Test with two or three inputs out loud, like the tables above.
+- Related fundamentals: [[scope-closures-hoisting]], [[this-and-functions]], [[prototypes-classes]], [[async-js]] and [[browser-event-loop]] for output-order puzzles.
 
 ## Core idea
 
@@ -316,10 +390,6 @@ Also be ready for: `new` operator (create object from `Fn.prototype`, call with 
 | Wait for everything regardless | `Promise.allSettled` | |
 | First success wins | `Promise.any` | |
 | Timeout | `Promise.race` with timer, or `AbortSignal.timeout` | |
-
-## Explained simply
-
-Debounce is an elevator door that keeps staying open while people keep arriving and closes only after a quiet moment. Throttle is a turnstile that lets one person through per second no matter how big the crowd. A deep clone is photocopying a folder including every sub-folder, while a shallow copy photocopies only the cover page and shares the folders. `Promise.all` is a group trip: leave when all friends are ready, cancel if any one drops out. An event emitter is a mailing list: people subscribe to a topic, and when something is published everyone on the list gets it.
 
 ## Example
 

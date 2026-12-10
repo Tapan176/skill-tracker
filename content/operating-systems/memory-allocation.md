@@ -5,7 +5,7 @@ parent: memory-management
 order: 20
 level: advanced
 tags: [os, memory, allocator, gc]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://man7.org/linux/man-pages/man3/malloc.3.html
   - https://man7.org/linux/man-pages/man2/mmap.2.html
@@ -19,6 +19,68 @@ sources:
 ## TL;DR
 
 Each thread has a **stack** (automatic, LIFO, tiny cost, fixed limit) and the process shares a **heap** (dynamic lifetime, managed by an allocator such as glibc `malloc`, jemalloc, tcmalloc or mimalloc). The allocator asks the kernel for big regions with `brk` or `mmap` and carves them into blocks using free lists, size classes and per-thread caches. **Fragmentation**, **copy-on-write** and **garbage collection** are the three ideas that explain most memory behaviour you see in `top`.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Every variable your program creates has to live somewhere in memory, and that memory has to be handed back when it is no longer needed. Some data has an obvious lifetime: a loop counter inside a function is needed only while that function runs. Other data does not: a web server loads a user's shopping cart, and nobody knows in advance how big it will be or how long it must stay around.
+
+So programs use two very different kinds of memory. One is fast and automatic but small and strictly ordered. The other is flexible but needs a manager to keep track of which pieces are in use. Most mysterious memory behaviour (a crash from deep recursion, a server whose memory use never goes down, a forked process that suddenly doubles its memory) comes from how those two areas, and the manager, work.
+
+### The picture to keep in your head
+
+Think of a cafeteria.
+
+- The **stack** is the pile of trays at your table. When you start a task (call a function), you put a tray on top holding everything that task needs: its local variables, its arguments and where to return to. That tray is a **stack frame**. When the task finishes, you remove the top tray. You can only add or remove at the top, which is called **LIFO** (last in, first out). It is extremely fast, there is no bookkeeping, but the pile has a height limit, commonly 8 MiB for a program's main thread on Linux. Pile too high (very deep recursion, a huge local array) and it topples: a **stack overflow**. Each thread has its own pile.
+- The **heap** is a big shared storage room with a manager at the desk. You ask for a shelf space of some size; the manager finds a free spot and gives you its location (a **pointer**). You must tell the manager when you are done (`free` in C), or a cleaner (the **garbage collector**) walks around and reclaims spaces nobody points to any more. The manager is the **allocator**; `malloc` is the C library's version.
+- The manager does not own the building. When the room runs out, they ask the landlord, the **kernel**, for more, and the kernel only hands out whole **pages** (usually 4 KiB). Small requests are served from a heap area the allocator extends with the `brk` system call; big ones (128 KiB and up by default in glibc) get their own fresh region via `mmap`.
+- To find free spots fast, the manager keeps lists of empty spaces sorted by size, called **free lists** or **bins**.
+
+### Step by step: how holes appear
+
+The Example section simulates a tiny 100-byte heap with a first-fit allocator: for each request it takes the first free gap (a **hole**) big enough, and splits off what is left. Trace it:
+
+| Step | Action | Blocks in use | Free holes |
+| --- | --- | --- | --- |
+| 0 | start | none | [0, 100) |
+| 1 | a = alloc(30) | a at 0..30 | [30, 100) |
+| 2 | b = alloc(30) | a, b at 30..60 | [60, 100) |
+| 3 | c = alloc(30) | a, b, c at 60..90 | [90, 100) |
+| 4 | free(a) | b, c | [0, 30), [90, 100) |
+| 5 | free(c) | b | [0, 30), [60, 100) |
+| 6 | alloc(50) | b | fails: "no hole big enough" |
+
+In step 5, the freed block c (60..90) touched the hole at 90..100, so the allocator merged them into one 40-byte hole. That merging is called **coalescing**. Even so, at step 6 there are 70 bytes free in total (30 + 40), yet no single hole holds 50, because the live block b sits in the middle. That is **external fragmentation**: plenty of free memory, all in pieces that are too small.
+
+The other kind, **internal fragmentation**, is waste inside a block you were given. Allocators round sizes up and add a small header to each block, so in glibc `malloc(1)` actually uses 24 to 32 bytes.
+
+### Why freeing does not always shrink memory
+
+This explains a common puzzle. A long-running server frees most of its objects, yet tools like `top` still show the same memory use (the **RSS**, resident set size, the RAM the process actually occupies). The allocator keeps freed blocks for reuse instead of giving them back, and memory in the middle of the heap cannot be returned while a live block sits above it, just like hole [0, 30) above. Multi-threaded programs make it worse: glibc gives threads separate **arenas** (separate storage rooms) to avoid waiting on one lock, and each one fragments on its own. Switching to an allocator like jemalloc or tcmalloc, or limiting arenas with `MALLOC_ARENA_MAX`, often helps.
+
+### Copy-on-write: sharing until someone writes
+
+When a Unix process calls `fork()`, the child gets a copy of the parent's entire memory, instantly. The trick is **copy-on-write (COW)**: parent and child initially share every physical page, marked read-only. The moment either one writes to a page, the kernel makes a private copy of just that page for the writer. If the child immediately runs another program with `exec`, almost nothing is ever copied. But if the parent keeps writing heavily while the child is alive (Redis saving a snapshot in a forked child is the classic case), many pages get copied and memory use can approach double.
+
+### Who cleans up the heap
+
+There are three broad approaches:
+
+- **Manual**: you call `free` yourself (C). Fast, but forgetting causes a **leak**, and freeing too early causes a **use-after-free** bug.
+- **Ownership rules**: the compiler inserts the cleanup for you when a value's owner goes out of scope (Rust, and C++ with RAII and smart pointers).
+- **Garbage collection (GC)**: the runtime periodically finds objects no longer reachable from your variables and frees them (Java, Go, Python, JavaScript). Simple strategies count references to each object; others trace everything reachable from the stacks and globals and sweep the rest. Most modern collectors are tuned around the fact that most objects die young.
+
+Languages also decide which data goes where. Python and JavaScript put almost all objects on the heap. Go and Java use **escape analysis**: if the compiler can prove a value never outlives its function, it stays on the cheap stack.
+
+### When you will meet this
+
+- `RecursionError`, "stack overflow" or a segfault in deeply recursive code: the stack limit.
+- A server's memory climbing over days with no obvious leak: fragmentation, arenas or an unbounded cache.
+- Memory use spiking during a background save or snapshot in a forked process: copy-on-write.
+- "Use-after-free" or "double free detected" crashes in C or C++: manual heap management gone wrong; run AddressSanitizer or Valgrind.
+- Tuning garbage collector settings (`GOGC`, JVM collector choice) because of pause times or memory use.
+- Interview questions comparing stack and heap, or asking why `fork` is cheap.
 
 ## Core idea
 
@@ -134,10 +196,6 @@ Manual and ownership alternatives: **RAII** in C++, **ownership and borrowing** 
 | Buffer overflow | Writing past an allocation (heap or stack) | ASan, stack canaries, bounds-checked languages |
 | Uninitialized read | Using memory before writing | MemorySanitizer, Valgrind |
 | Fragmentation bloat | RSS much higher than live data | `malloc_stats`, jemalloc stats, switch allocator |
-
-## Explained simply
-
-The stack is a stack of plates at a buffet: you put a plate on top when you start a task (a function call), and you must remove it before touching the plates beneath. It is fast and tidy, but there is only room for so many plates. The heap is a warehouse: you ask the manager (malloc) for a pallet space of some size, you get an address, and you must hand it back yourself or a janitor (the garbage collector) walks around collecting pallets nobody is pointing to. If lots of small pallets are scattered, a large item will not fit even though there is plenty of free space in total (fragmentation). Copy-on-write is two people sharing one photocopy of a document until one wants to scribble on it, at which point only then is a second copy made.
 
 ## Example
 

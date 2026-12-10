@@ -5,7 +5,7 @@ parent: databases-relational
 order: 60
 level: advanced
 tags: [backend, database, scaling, postgres]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.postgresql.org/docs/current/warm-standby.html
   - https://www.postgresql.org/docs/current/ddl-partitioning.html
@@ -17,6 +17,78 @@ sources:
 ## TL;DR
 
 Scale a database in the cheapest order: fix queries and indexes, add **connection pooling**, scale **vertically** (a bigger machine), add **read replicas** for read-heavy load, **partition** big tables, and only then consider **sharding** (splitting data across independent servers), which is powerful but permanently complicates your application. Replicas are **asynchronous** by default, so reads may be slightly stale (**replication lag**).
+
+## Explained simply
+
+### The problem, before any jargon
+
+Most apps start with one database server, and for a long time that is fine. Then traffic grows. Pages get slower, the database's processor sits near 100%, it starts refusing new connections, or the disk fills up. "Just add another server" sounds obvious, but a database is not like a web server you can copy ten times: every copy must agree on the data, and every change has to land somewhere specific.
+
+**Database scaling** is the set of techniques for growing past one server's limits. They range from cheap and harmless (fix a slow query) to powerful and permanent (split your data across many servers). The skill is knowing which problem you actually have and climbing the ladder only as far as you need.
+
+### The picture to keep in your head
+
+Think of a busy library with one librarian at one desk.
+
+- The librarian and the building are the **database server**. Teaching the librarian to find books faster is **query tuning and indexes**: often the biggest win for free.
+- Each person standing at the desk holds a **connection**. In PostgreSQL each connection costs a whole separate worker process and several megabytes of memory, and there is a hard cap (`max_connections`, default 100). A ticket machine that lets 2,000 people wait while only 20 at a time talk to the librarian is a **connection pooler** (the standard one is **PgBouncer**).
+- Hiring a faster librarian in a bigger building is **vertical scaling** (scale up): more CPU, memory and faster disks on the same machine. No changes to your app, but there is a biggest building, and it is still one building that can fail (a **single point of failure**).
+- Side desks with photocopies of the catalogue are **read replicas**: copies of the main database (the **primary**) that answer read-only questions. All changes still go to the main desk. Adding servers like this is **horizontal scaling** (scale out).
+- The photocopies are refreshed a moment after the master changes. That delay is **replication lag**. Someone at a side desk may not see a book returned five seconds ago.
+- Splitting the archive into rooms by year, inside the same building, is **partitioning**: one big table stored as several smaller pieces on the same server.
+- Opening branch libraries, each owning part of the collection, is **sharding**. Each branch (a **shard**) is its own server. The rule that says which branch holds which book is the **shard key**.
+
+Where the analogy breaks: real replicas copy changes by streaming the primary's **WAL** (write-ahead log, a running list of every change), and they stay within milliseconds most of the time, not minutes.
+
+### Step by step: one shop growing up
+
+A web shop runs on one PostgreSQL server. Follow it through four problems.
+
+1. **Slow pages at 300 orders a day.** CPU is high. The tool `pg_stat_statements` shows one query, "orders for this customer", takes 400 ms because it scans the whole table. Adding an index on `customer_id` brings it to 2 ms. No new hardware needed.
+2. **"Too many clients" errors.** The shop now runs 30 app instances, each keeping a pool of 20 connections: 30 x 20 = **600** connections, against a limit of 100. Raising the limit to 600 would waste memory and slow everything down. Instead, PgBouncer sits in front: the apps open their 600 connections to PgBouncer, and PgBouncer keeps only **20** real ones to the database, lending each to a client for one **transaction** and then taking it back. A server with 16 cores rarely benefits from more than 30 to 50 queries running at once anyway.
+3. **Reads overwhelm the server.** Product pages are 95% reads. The team adds two read replicas and sends product browsing to them. Then a bug report: "I changed my display name and the page still shows the old one." Here is what happened:
+
+| Time | Action | Primary | Replica |
+| --- | --- | --- | --- |
+| 0 ms | user saves name "Ada" | "Ada" | old name |
+| 5 ms | page reloads, read goes to replica | "Ada" | old name (lag) |
+| 40 ms | replica replays the change | "Ada" | "Ada" |
+
+   The fix is **read-your-writes routing**: for a few seconds after a user writes, send that user's reads to the primary. Everyone else keeps reading from replicas.
+
+4. **The orders table hits 2 billion rows.** Deleting old rows takes hours. The team **partitions** the table by month: `orders_2026_11`, `orders_2026_12`, and so on. A query for December only reads December's piece (the planner skips the others, called **partition pruning**), and removing a year of history becomes "drop twelve small tables", which is instant.
+
+Only if writes outgrow the biggest machine would the shop shard.
+
+### How sharding chooses a home for each row
+
+The simplest rule is **hash-based**: shard = hash(key) mod number of shards. Using user ID mod 4 as a stand-in for the hash:
+
+| user_id | mod 4 (4 shards) | mod 5 (after adding a shard) |
+| --- | --- | --- |
+| 17 | shard 1 | shard 2 |
+| 42 | shard 2 | shard 2 |
+| 100 | shard 0 | shard 0 |
+| 7 | shard 3 | shard 2 |
+
+Rows spread evenly, but adding a fifth shard moves most of them: for user IDs 1 to 1,000, **80%** land on a different shard. **Consistent hashing** places keys and servers on a ring so adding a server moves only about 1/N of the keys. **Range-based** sharding (IDs 1 to 1 million on shard A, and so on) keeps neighbours together but sends all new users to the newest shard, a **hot spot**.
+
+A good shard key has many distinct values, spreads load evenly, and matches your most common query so it touches one shard. In a business app serving many companies, `tenant_id` is the classic choice.
+
+### What each step costs you
+
+- **Pooling in transaction mode**: settings made with `SET`, `LISTEN`, and session locks do not survive between transactions, because the next transaction may get a different real connection.
+- **Replicas**: reads may be slightly stale; replicas add read capacity, not write capacity, because each one still replays every write. A replica is not a backup: it copies a mistaken `DROP TABLE` too.
+- **Partitioning**: the partition key must be part of the primary key, and queries that do not filter on it read every piece.
+- **Sharding**: joins and transactions across shards become slow or need special protocols, and moving data between shards later is risky. Tools like **Citus** (PostgreSQL) and **Vitess** (MySQL), or databases that are distributed by design, automate parts of it.
+
+### How you will use this
+
+- When the database is slow, measure first: find the most expensive queries and read their plans before buying hardware.
+- See "too many clients" or memory pressure from connections: add a pooler, do not raise `max_connections` to thousands.
+- Mostly reads: add a cache or replicas, and route recent writers to the primary.
+- Huge, time-ordered tables with slow cleanup: partition by month.
+- Writes or data size beyond the largest affordable server: only now consider sharding, and choose the shard key from your real query patterns.
 
 ## Core idea
 
@@ -152,10 +224,6 @@ Follow a ladder and stop at the first rung that solves the problem:
 9. **Shard** or adopt a distributed SQL database.
 
 Signals that you are near the next rung: sustained CPU above roughly 70 percent at peak, buffer cache hit ratio falling, replication lag growing, disk approaching capacity, vacuum unable to keep up, or the longest maintenance task (backup, migration) no longer fits its window. Load-test before you decide; premature sharding is a common and expensive mistake.
-
-## Explained simply
-
-Think of a busy library with one librarian. First you teach the librarian to find books faster (indexes and query tuning). Then you stop letting 500 people crowd the desk at once and instead make them queue and send a few at a time (connection pooling). You can hire a stronger, faster librarian (vertical scaling). You can set up photocopies of the catalogue at side desks so people can look things up without bothering the librarian (read replicas), though the copies are updated a little later than the master, so someone might not see a book returned five seconds ago (replication lag). When the building is too big, you split the archive into rooms by year (partitioning). And when one building cannot hold everything, you open branch libraries, each with part of the collection (sharding), at the price that borrowing across branches is a hassle.
 
 ## Example
 

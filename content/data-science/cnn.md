@@ -5,7 +5,7 @@ parent: deep-learning
 order: 30
 level: advanced
 tags: [deep-learning, vision]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://cs231n.github.io/convolutional-networks/
   - https://docs.pytorch.org/docs/stable/generated/torch.nn.Conv2d.html
@@ -18,6 +18,85 @@ sources:
 ## TL;DR
 
 A **convolutional neural network (CNN)** processes images by sliding small learnable filters across them. Each filter detects one local pattern (an edge, a texture, later an eye or a wheel) wherever it appears, and stacking layers builds simple patterns into complex ones. **Pooling** shrinks the image as you go deeper, and a small classifier at the end makes the prediction. In practice you rarely train from scratch: you take a network pretrained on millions of images and fine-tune it, which is called **transfer learning**.
+
+## Explained simply
+
+### The problem, before any jargon
+
+To a computer, a photo is just a grid of numbers: one brightness value per pixel, or three (red, green, blue) for colour. A 224 x 224 colour photo is 224 × 224 × 3 = 150,528 numbers. Suppose you feed all of them into an ordinary neural network layer, where every input connects to every neuron. With 1,000 neurons, that single layer needs about 150 million weights. That is slow to train and needs enormous amounts of data.
+
+There is a second, deeper problem. An ordinary layer treats each pixel position as a completely separate input. A cat in the top-left corner and the same cat in the bottom-right light up entirely different inputs, so the network has to learn "cat" separately for every position. But we know something about images that the network does not: what matters is *local patterns* (edges, corners, textures), and a pattern means the same thing wherever it appears.
+
+A **convolutional neural network (CNN)** is built around exactly that knowledge.
+
+### The picture to keep in your head
+
+Imagine searching a "Where's Waldo" page with a small cardboard window.
+
+- You slide the window across the page, and at each spot you ask one question: "Do I see red and white stripes here?" The window is a **filter** (also called a **kernel**): a small grid of weights, typically 3 x 3. Sliding it and scoring every spot is **convolution**.
+- Writing your score at each spot gives you a map of where the stripes are. That map is a **feature map**. It is bright wherever the pattern was found.
+- You use the *same* window everywhere. That is **weight sharing**: one small filter (9 weights for a 3 x 3 grey image) works anywhere in the picture, so a stripe detector learned in one corner works in every corner.
+- Now you have a team. One person looks for stripes, another for round glasses, another for a bobble hat. Each makes their own map. One **convolutional layer** is a team of filters, and each filter produces one output **channel**.
+- A second team looks at the *maps* from the first team, not the original page, and asks "are stripes, glasses and a hat close together?" Stacking layers builds simple patterns into complex ones: edges, then parts like eyes or wheels, then whole objects.
+- Between rounds, you photocopy each map at half size. You lose exact positions, but "there were stripes around here" survives. That shrinking step is **pooling**. **Max pooling** keeps the largest value in each small window.
+
+The part the network actually learns is the numbers inside each filter. Nobody writes "stripe detector" by hand; training adjusts the weights until the filters find whatever patterns help the final prediction.
+
+### Step by step: one filter on a tiny image
+
+Here is a 5 x 6 grayscale image with a dark left half (0) and a bright right half (9), and a 3 x 3 filter that responds to "dark on the left, bright on the right" (a vertical edge):
+
+```text
+image                 filter
+0 0 0 9 9 9           -1 0 1
+0 0 0 9 9 9           -1 0 1
+0 0 0 9 9 9           -1 0 1
+0 0 0 9 9 9
+0 0 0 9 9 9
+```
+
+At each position, lay the filter over a 3 x 3 patch, multiply matching numbers, and add them all up. Every row of this image is identical, so look at one row of the patch and multiply by 3.
+
+1. **Columns 1 to 3** (values 0, 0, 0): (−1×0) + (0×0) + (1×0) = 0 per row, so 0 in total.
+2. **Columns 2 to 4** (values 0, 0, 9): 0 + 0 + 9 = 9 per row, so **27**.
+3. **Columns 3 to 5** (values 0, 9, 9): 0 + 0 + 9 = 9 per row, so **27**.
+4. **Columns 4 to 6** (values 9, 9, 9): −9 + 0 + 9 = 0 per row, so 0.
+5. The filter fits in 3 vertical positions (rows 1 to 3, 2 to 4, 3 to 5), all giving the same answers, so the feature map is 3 rows by 4 columns:
+
+```text
+0 27 27 0
+0 27 27 0
+0 27 27 0
+```
+
+6. Apply **ReLU** (replace negatives with 0; nothing changes here), then 2 x 2 max pooling. The first window covers the top-left 2 x 2 block (0, 27, 0, 27): max 27. The next covers (27, 0, 27, 0): max 27. The odd last row does not fill a window and is dropped. Result: `[27, 27]`.
+
+The map is zero over flat regions and large exactly where the edge is. That is all one filter does.
+
+### Size and padding: why the image shrank
+
+The 5 x 6 input became 3 x 4, because a 3-wide window fits in only (6 − 3) + 1 = 4 positions across. Two settings control this:
+
+- **Padding** adds a border of zeros around the input so the filter can be centred on edge pixels. With a 3 x 3 filter, a padding of 1 keeps the output the same size as the input.
+- **Stride** is how far the window jumps each step. A stride of 2 halves the output.
+
+The general rule for one dimension is: output = floor((input + 2 × padding − kernel) ÷ stride) + 1. For example, a 28-pixel side with a 3-wide kernel, padding 1 and stride 2 gives floor(27 ÷ 2) + 1 = 14.
+
+### Why CNNs need so few weights
+
+A colour filter spans all three input channels, so a 3 x 3 filter on an RGB image has 3 × 3 × 3 = 27 weights plus one **bias** (a single added number). A layer of 16 such filters has 16 × 27 + 16 = 448 weights, and that number does not depend on the image size at all. Compare that with the 150 million of a single ordinary layer. Each output still only "sees" a small patch, but stacking layers and pooling widens the patch of the original image that can affect it (its **receptive field**), so deep layers see large regions.
+
+### Reusing a trained network
+
+Training a big CNN from scratch needs a huge labelled dataset such as **ImageNet** (about 1.28 million images in 1,000 classes). But the early filters it learns, edges and textures, are useful for almost any image task. **Transfer learning** takes such a pretrained network, replaces only the final classifier (the **head**) with one for your classes, and trains that. If you have more data or unusual images (X-rays, satellite photos), you then **fine-tune**: unfreeze some deeper layers and train them gently with a small learning rate.
+
+### When you will meet this
+
+- Any image task: classification, defect detection, medical scans, document photos.
+- Small labelled datasets (hundreds of images): start from a pretrained model rather than training from scratch.
+- Code like `nn.Conv2d(3, 16, kernel_size=3, padding=1)`: read it as "16 filters of size 3 x 3 over 3 input channels, output the same height and width".
+- Shape errors before a final `nn.Linear` layer: work out the sizes with the output formula, or print the shape after each layer.
+- Comparisons with vision transformers, which use attention instead of filters; CNNs remain fast, data-efficient and common on small devices.
 
 ## Core idea
 
@@ -129,14 +208,6 @@ Training a large CNN from scratch needs a huge labelled dataset like **ImageNet*
 You must preprocess images the same way the pretrained model saw them (same resize, crop and per-channel normalisation); torchvision's `weights.transforms()` gives you exactly that.
 
 **Data augmentation** (random crops, flips, colour jitter) creates varied copies of training images on the fly and is one of the most effective ways to fight overfitting in vision.
-
-## Explained simply
-
-Imagine looking for Waldo with a small cardboard window. You slide the window across the page, and at every spot you ask one question: "Do I see red and white stripes here?" Writing down a score at each spot gives you a map of where stripes are. That is one filter producing one feature map.
-
-Now you have a team. One person looks for stripes, another for round glasses, another for a bobble hat. Each makes their own map. A second team then looks at those maps (not the original page) with their own windows and asks, "Are stripes, glasses and a hat close together?" Each layer builds on the summaries of the layer before.
-
-Pooling is like photocopying each map at half size: you lose exact positions, but "there were stripes in this area" survives. Transfer learning is hiring a team that already spent years finding things in photos: you only need to teach them the last step, "now, find *my* product on the shelf".
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: null
 order: 90
 level: beginner
 tags: [coding-agents]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://code.claude.com/docs/en/overview
   - https://code.claude.com/docs/en/quickstart
@@ -22,6 +22,68 @@ sources:
 ## TL;DR
 
 Claude Code is an AI coding **agent**: you describe a task in plain language and it reads your code, edits files, runs commands and tests, and repeats until the job is done, asking permission for risky steps. It runs in your terminal (`claude`), in VS Code and JetBrains, in a desktop app, on the web and in CI. You steer it with a project `CLAUDE.md` file (standing instructions), permission modes and rules (what it may do without asking), and extensions such as skills, MCP servers, hooks and subagents.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A chat assistant can explain code and write snippets, but you still do the work around it: copy code out of the chat, paste it into the right file, run the tests, copy the error back in, and repeat. You become the hands of the model, and most of your time goes into shuttling text back and forth. The model also never sees your actual project, only the pieces you chose to paste.
+
+Claude Code removes that shuttling. It is a program that runs next to your code (in your terminal, editor, desktop app, browser or CI) and lets the model look at files, change them and run commands itself, asking you before risky steps. You describe the goal ("make the failing test pass") and it does the legwork, then shows you the result.
+
+### The picture to keep in your head
+
+Picture hiring a skilled contractor to renovate a room in your house.
+
+- You do not hand them each tool and say "now turn this screw". You give a goal: "turn this into a home office, keep the bookshelf". Software that works towards a goal by choosing its own steps is an **agent**. A tool that only suggests the next lines while you type is an **assistant**.
+- The contractor works in rounds: look around, do some work, check it, and look again if something is off. That repeating cycle is the **agentic loop**: **gather context** (search and read files), **take action** (edit files, run commands), **verify** (run tests, read the output). It repeats until the task is done.
+- The contractor's toolbox (tape measure, drill, saw) is the set of **tools**: reading and editing files, searching, running shell commands, fetching web pages, asking you questions.
+- The contractor can only keep so much in their head at once: what you said, what they saw in each room, what each test told them. That working memory is the **context window**. When it gets full, Claude Code **compacts** it, meaning it replaces the long conversation with a summary. A new session starts with an empty head.
+- The note you tape to the front door ("the fuse box is in the basement, never paint the oak floor") is **`CLAUDE.md`**: a file in your project that is loaded at the start of every session with standing instructions such as how to run tests.
+- How much you trust the contractor to act without phoning you is the **permission mode**. In **Manual** mode they ask before each edit. In **Accept edits** they edit files and run basic file commands freely, but still ask before other commands. In **Plan** mode they may look around and propose a plan, but not touch anything yet.
+- Photos taken before every change, so you can put things back, are **checkpoints**. `Esc` twice or `/rewind` restores your files.
+- When the job needs a specialist, the contractor calls one in: an **MCP server** connects Claude to an outside system (an issue tracker, a database), and a **subagent** is a helper with its own separate context.
+
+Where the analogy breaks: the contractor forgets everything between visits unless it is written down (in `CLAUDE.md` or memory files), and the "photos" only cover files on your machine. A deploy, a pushed commit or a database change is not undone by a rewind.
+
+### Step by step: adding validation to an API endpoint
+
+You are in a Node.js project with Jest tests and a `CLAUDE.md` that lists the command `npx jest path/to/file.test.ts`. You type: "add input validation to POST /orders: quantity must be a positive integer. write a test first, then make it pass."
+
+1. **Gather context.** Claude reads `CLAUDE.md` (already loaded), searches for "orders", and reads `src/handlers/orders.ts` and its test file. Nothing has changed yet.
+2. **Take action: the test.** It proposes a new test that sends `quantity: 0` and expects a 400 error. In Manual mode you see the edit and approve it.
+3. **Verify.** It runs `npx jest src/handlers/orders.test.ts`. The new test fails, which is the expected result: the code has no validation yet.
+4. **Take action: the fix.** It edits the handler to reject anything that is not a positive integer, using the project's `AppError` class because `CLAUDE.md` said so.
+5. **Verify again.** It reruns the same command. All tests pass. It shows you the output.
+6. **Report.** It summarises what it changed. If you dislike the approach, `Esc` `Esc` rewinds both files to before step 2.
+
+| Round | Phase | What Claude did | Test status |
+| --- | --- | --- | --- |
+| 1 | Gather | Read handler and tests | not run |
+| 2 | Act | Wrote failing test | not run |
+| 3 | Verify | Ran Jest | 1 failing |
+| 4 | Act | Edited handler | not run |
+| 5 | Verify | Ran Jest | all passing |
+
+Notice that step 3 and step 5 only work because Claude had a way to check itself. Without the test command it would stop when the code merely *looks* right.
+
+### Why CLAUDE.md matters so much
+
+Every session starts fresh, so anything Claude must know every time goes in `CLAUDE.md`: build and test commands, conventions, and traps it cannot guess from the code. Running `/init` writes a starter version by reading the repo. Keep it short (under about 200 lines) and concrete. A file is only guidance, though: "never read .env" in `CLAUDE.md` can be ignored. Things that must never happen belong in **permission rules** (allow or deny lists in `.claude/settings.json`) or **hooks** (scripts that run automatically on events).
+
+### Keeping a session healthy
+
+- `/context` shows what is filling the context window. `/compact` summarises on demand. `/clear` starts over, which is a good habit between unrelated tasks.
+- Sessions are saved, so `claude -c` continues the latest one and `claude -r` picks an older one.
+- `claude -p "..."` (print mode) runs one task with no conversation, which is how you use it from scripts and CI.
+
+### How you will use this
+
+- Start in a project with `claude`, ask "what does this project do and how do I run its tests?" before asking for changes.
+- Write the test or build command into `CLAUDE.md` early; it is the single most useful line.
+- Use Plan mode to explore unfamiliar code, Manual for sensitive code, Accept edits once you trust the direction (`Shift+Tab` cycles modes).
+- Give specific prompts: which bug, where you saw it, how to know it is fixed.
+- Treat rewinds as local only, and keep `bypassPermissions` for disposable containers.
 
 ## Core idea
 
@@ -105,12 +167,6 @@ Terminal CLI, VS Code and JetBrains extensions, the Claude desktop app, claude.a
 | Hooks | Scripts that run on events, for rules that must always apply | [[claude-code-workflows]] |
 | Subagents (`.claude/agents/`) | Specialised helpers with their own context and tools | [[subagents]] |
 | Plugins | Bundles of the above you can install and share | [[claude-code-workflows]] |
-
-## Explained simply
-
-Imagine hiring a skilled contractor to renovate a room. You do not tell them which screwdriver to use; you say "turn this into a home office, keep the bookshelf, budget is tight". They look around (gather context), do some work (take action), check the light switch works (verify), and come back when done.
-
-`CLAUDE.md` is the note you leave on the door: "the fuse box is in the basement, never paint the oak floor". Permission modes are how much you trust them: early on they ask before knocking down any wall; later you let them do routine jobs without calling you. Checkpoints are photos taken before each change so you can put things back. And if they need a specialist (an electrician), that is an MCP server or a subagent.
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: trading-basics
 order: 30
 level: beginner
 tags: [trading, forex, currencies, leverage]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.bis.org/media-releases/20250930-global-fx-trading-hits-96-trillion-day-april-2025-and-otc-interest-rate-derivatives-surge-79
   - https://www.rbi.org.in/scripts/FS_FAQs.aspx?Id=146
@@ -17,6 +17,76 @@ sources:
 ## TL;DR
 
 The **foreign exchange (forex, FX)** market is where currencies are exchanged; at about **$9.6 trillion a day** (BIS survey, April 2025) it is the largest market in the world. You always trade a **pair**, such as EUR/USD: buying it means buying euros and selling dollars. Price moves are measured in **pips** and position size in **lots**, and retail forex is usually traded with high **leverage**, which is why it is so dangerous. For Indian residents the rules are strict: currency trading is allowed only on recognised Indian exchanges (NSE, BSE, MSE) in permitted pairs, and RBI warns that trading on overseas online forex platforms is illegal.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Every country has its own money, and people constantly need to swap one for another: a company in India paying a supplier in Germany, a tourist landing in Tokyo, a fund buying US shares. Those swaps happen at a price, the **exchange rate**, and that price moves all day. Some people trade currencies only because they need the other money. Others trade purely to profit from the moves. Together they make the **foreign exchange (forex, FX)** market, about $9.6 trillion of trades a day (BIS survey, April 2025), the biggest market there is.
+
+The trouble for a beginner is that currency prices usually move by tiny fractions, like 0.0040 of a dollar in a day. To make those moves feel worth trading, the industry invented special units (pips and lots) and lets retail traders borrow heavily (leverage). Those two inventions are exactly what make forex both confusing and dangerous. This section builds them up one at a time.
+
+### The picture to keep in your head
+
+Picture an airport exchange counter with a board of prices.
+
+- The board says "EUR/USD 1.0850". This is a **currency pair**: two currencies quoted against each other. The first one, EUR, is the **base currency**, the thing being priced. The second one, USD, is the **quote currency**, the money you pay with. So 1 euro costs 1.0850 dollars.
+- If you hand over dollars and take euros, you have **bought the pair** (gone **long**): you win if the euro becomes more expensive. If you do the reverse, you have **sold the pair** (gone **short**).
+- The counter shows two prices: it buys euros from you at 1.0849 (the **bid**) and sells euros to you at 1.0850 (the **ask**). The gap between them is the **spread**, the counter's built-in fee.
+- The smallest move the board normally shows in the fourth decimal place, 0.0001, is called a **pip**. For pairs priced in Japanese yen, where numbers look like 150.00, a pip is 0.01 instead.
+- The counter only deals in fixed bundle sizes, called **lots**: a **standard lot** is 100,000 units of the base currency, a **mini lot** 10,000 and a **micro lot** 1,000.
+
+Now the dangerous part. This counter lets you control a bundle worth $10,850 while only leaving a deposit of $361.67 on the desk. The deposit is the **margin**, and the ratio of the bundle to the deposit is the **leverage** (here 30:1, the retail limit on major pairs in the UK and EU). Your gains and losses are on the whole bundle, not on the deposit.
+
+Finally, if you keep your bundle overnight, the counter pays you or charges you a small interest amount, the **swap** (or **rollover**). It depends on whether the currency you hold earns more interest than the one you borrowed.
+
+Where the picture breaks: a real airport counter hands you actual cash. Most retail forex apps never give you any currency. You hold a position or a **CFD** (contract for difference), which is a private bet with the broker on the price difference, and the broker may be on the other side of your bet.
+
+### Step by step: one mini-lot trade
+
+You think the euro will strengthen against the dollar. You buy 1 mini lot (10,000 euros) of EUR/USD on a 30:1 account.
+
+1. **Entry.** The quote is 1.0849 / 1.0850. You buy at the ask, 1.0850. The position is worth 10,000 × 1.0850 = $10,850.
+2. **Margin locked.** At 30:1, the broker holds 10,850 / 30 = **$361.67** of your money as margin.
+3. **Pip value.** One pip is 0.0001. On 10,000 units, 0.0001 × 10,000 = **$1 per pip**. Profit is counted in the quote currency, dollars here.
+4. **Instant cost.** If you closed at once, you would sell at the bid, 1.0849: a 1-pip loss, $1. That is the spread.
+5. **Price rises.** The next day you sell at 1.0890. Move = 1.0890 − 1.0850 = 0.0040 = **40 pips**. Profit = 40 × $1 = **$40**.
+6. **Compare to margin.** $40 / $361.67 = **about 11%** gain on the money you put down, from a price move of under 0.4%.
+7. **Overnight.** Because you held past the daily cut-off (usually 17:00 New York time), a swap was added or subtracted. It is small for one night but adds up over weeks.
+
+Run it in reverse: a 40-pip fall loses $40, about 11% of the margin. About 362 pips against you (a move of roughly 3.3%) would erase the whole deposit, and in practice the broker closes you out before that.
+
+| Step | Value |
+| --- | --- |
+| Position value | $10,850 |
+| Margin at 30:1 | $361.67 |
+| Pip value (mini lot) | $1 |
+| Move | +40 pips |
+| P&L | +$40 (about +11% of margin) |
+
+### Why the quote currency matters
+
+Your profit always arrives in the second currency of the pair. For EUR/USD that is dollars, which is convenient. For USD/JPY it is yen: a 60-pip move on a standard lot is 0.60 × 100,000 = ¥60,000, which you then convert back to dollars at the current rate. This is why pip values are fixed on some pairs and drift on others.
+
+### The kinds of pairs and when they trade
+
+- **Majors** pair the US dollar with another big currency (EUR/USD, USD/JPY, GBP/USD). They have the tightest spreads.
+- **Minors** or **crosses** pair two big currencies without the dollar (EUR/GBP).
+- **Exotics** pair a major with an emerging-market currency (USD/INR, USD/TRY). Spreads are wide and prices can jump.
+
+There is no central building. Banks and dealers trade with each other electronically, which is called **OTC** (over the counter), so the market follows the sun from Sydney to Tokyo to London to New York, five days a week. The busiest stretch is when London and New York are both open.
+
+### What this means in India
+
+For Indian residents the rules are strict (RBI FAQ, as of 2026). You may trade currency futures and options only on recognised Indian exchanges (NSE, BSE, MSE), through a SEBI-registered broker, in permitted pairs such as USD/INR or EUR/USD. These are **exchange-traded futures**: standard contracts with public prices, guaranteed by a clearing corporation instead of a broker. Overseas forex and CFD apps advertised on social media are unauthorised, and sending money abroad under LRS to fund them is not permitted.
+
+### How to spot it
+
+- A price with four decimals (or two for yen) and a "/" between currency codes: you are looking at a pair, base first.
+- An app quoting "1:500 leverage" or "trade with $100": that is margin trading, and your losses run on the full position size.
+- "Swap" or "rollover" lines in your statement: interest for holding overnight.
+- Two prices side by side: the gap is the spread you pay on every trade.
+- From India, any platform that is not an Indian exchange via a SEBI-registered broker: treat it as off limits.
 
 ## Core idea
 
@@ -118,14 +188,6 @@ Under the Foreign Exchange Management Act (**FEMA**) and RBI rules (RBI FAQ on f
 - Remitting money abroad under the **Liberalised Remittance Scheme (LRS)** for margin or margin calls on overseas exchanges or counterparties is **not permitted**.
 
 NSE's USD/INR futures: lot size **USD 1,000**, tick size **₹0.0025**, trading 09:00 to 17:00 IST, **cash-settled** in INR at the RBI reference rate.
-
-## Explained simply
-
-Imagine you are at an airport exchange counter. The board says "1 EUR = 1.0850 USD". If you think the euro will become more expensive tomorrow, you swap dollars for euros today and swap back tomorrow. That is a long EUR/USD trade.
-
-Now imagine the counter offers to let you "control" €100,000 while only handing over €3,333 as a deposit (30:1 leverage). If the euro moves 1% in your favour you make €1,000, a 30% gain on your deposit. If it moves 1% against you, you lose €1,000, which is 30% of your deposit, and a 3.3% move takes all of it. The counter keeps a small cut on every swap (the spread), and charges or pays you a little interest if you leave the swap open overnight (rollover).
-
-For someone in India, the rule is simple: only use the regulated counter inside the country (an Indian exchange through a SEBI-registered broker), not an app run from overseas.
 
 ## Example
 

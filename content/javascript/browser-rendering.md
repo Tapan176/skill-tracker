@@ -5,7 +5,7 @@ parent: dom-and-events
 order: 10
 level: advanced
 tags: [browser, performance, rendering, web-vitals]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://developer.mozilla.org/en-US/docs/Web/Performance/Guides/Critical_rendering_path
   - https://web.dev/articles/vitals
@@ -18,6 +18,89 @@ sources:
 ## TL;DR
 
 To show a page, the browser parses HTML into the **DOM**, CSS into the **CSSOM**, combines them into a **render tree**, then runs **layout**, **paint** and **composite**. Anything that forces earlier stages to re-run (changing geometry, blocking scripts, late-loading fonts and images) costs frames. **Core Web Vitals** measure the result users feel: LCP (loading), INP (responsiveness) and CLS (visual stability).
+
+## Explained simply
+
+### The problem, before any jargon
+
+A web server does not send a picture of a page. It sends text: HTML that says what is on the page, CSS that says how it should look, and JavaScript that changes things later. The browser has to turn that text into coloured pixels, and it has to do it again, partly or fully, every time something changes. On a 60 Hz screen it gets about 16.7 ms per frame to do so.
+
+Most "this site feels slow" complaints come from a few places in that process: the browser was waiting for a file before it could draw anything, the main thread was busy so a tap got no response, or content jumped because something loaded late. Knowing the steps tells you which change is cheap, which is expensive, and which number to measure.
+
+### The picture to keep in your head
+
+Imagine a print shop making a poster, with one busy designer and a light table at the end.
+
+- The **content list** is the HTML. The designer reads it into a tree of items called the **DOM** (Document Object Model). Reading can start before the whole list arrives.
+- The **style guide** is the CSS. It becomes a second tree, the **CSSOM**. The designer refuses to print anything until the style guide has arrived, otherwise the poster would come out unstyled. That is why CSS is **render-blocking**.
+- **Style** is matching each item with its rules: "this heading is 32px, dark blue".
+- **Layout** (also called **reflow**) is measuring: where does each box go, and how big is it? Move one box and its neighbours may have to be re-measured too.
+- **Paint** is colouring in: text, backgrounds, borders, shadows, drawn onto transparent sheets called **layers**.
+- **Composite** is stacking those transparent sheets on the light table in the right order. Sliding a whole sheet sideways or making it more see-through needs no re-measuring and no repainting. This is done by a helper (the **compositor thread** and the GPU), not by the designer.
+- The designer is the **main thread**. It also runs all your JavaScript. While it is running a long script, it cannot measure, paint or answer the phone (react to a click).
+
+The whole route from first byte to first pixels is the **critical rendering path**.
+
+### Step by step: a tiny page, from bytes to pixels
+
+```html
+<link rel="stylesheet" href="site.css">
+<img src="hero.jpg" width="800" height="400" alt="Hero">
+<h1>Spring sale</h1>
+<p>Everything 20% off.</p>
+```
+
+1. HTML bytes start arriving. The parser begins building the DOM. A **preload scanner** reads ahead in the raw text, spots `site.css` and `hero.jpg`, and starts both downloads early.
+2. The DOM now has `img`, `h1` and `p` nodes, but nothing is drawn: `site.css` has not arrived and CSS blocks rendering.
+3. `site.css` arrives and becomes the CSSOM. **Style** gives each element its computed values.
+4. **Layout** places the boxes. Because the `img` tag says `width="800" height="400"`, the browser reserves a 800 by 400 slot even though the photo is still downloading.
+5. **Paint** and **composite**: the heading and paragraph appear. This moment is **FCP** (first contentful paint).
+6. `hero.jpg` finishes and is painted into its reserved slot. It is the biggest thing on screen, so this moment is **LCP** (Largest Contentful Paint). Nothing moved, because space was reserved.
+
+Now remove `width` and `height` from the image. At step 4 the image takes 0 px, so the text sits at the top. When the photo arrives it suddenly takes 400 px and pushes the text down. That jump is a **layout shift**.
+
+### Step by step: scoring that jump
+
+Browsers score each unexpected shift as **impact fraction times distance fraction**, both measured against the viewport. Say the viewport is 800 px tall, the heading and paragraph together are 200 px tall and start at the top, and the late image pushes them down by its 400 px height:
+
+| Quantity | How it is worked out | Value |
+| --- | --- | --- |
+| Impact fraction | screen area the text covered before or after the move: it spans 0 to 600 px, so 600 / 800 | 0.75 |
+| Distance fraction | distance moved / viewport height: 400 / 800 | 0.5 |
+| Shift score | 0.75 × 0.5 | 0.375 |
+
+The total of these scores over a visit (grouped into short windows) is **CLS** (Cumulative Layout Shift). 0.375 is past the "poor" line of 0.25; "good" is 0.1 or less. Putting `width` and `height` back on the image brings this shift to 0.
+
+### What a change costs
+
+Once the page is up, every change restarts the pipeline from some stage:
+
+- Change **geometry** (`width`, `top`, `margin`, font size, adding nodes): layout, then paint, then composite. Most expensive.
+- Change **appearance only** (`color`, `background`, `box-shadow`): paint and composite.
+- Change **`transform` or `opacity`** on its own layer: composite only. Cheapest, and handled off the main thread, which is why such animations stay smooth even while JavaScript is busy.
+
+A trap: JavaScript that writes a style and then immediately reads a measurement (`offsetWidth`, `getBoundingClientRect()`) forces the designer to measure right now. Doing that in a loop, write, read, write, read, is **layout thrashing**. Read everything first, then write.
+
+### How scripts get in the way
+
+A plain script tag with a `src` stops HTML parsing until it has downloaded and run. Adding `defer` lets parsing continue and runs the script after parsing finishes, in order. Adding `async` runs it as soon as it arrives, in any order. Either way, the code still runs on the main thread, so a 400 ms function means a click during it waits up to 400 ms.
+
+### The three numbers users feel
+
+The **Core Web Vitals** (Google's user-experience metrics, measured on real visits at the 75th percentile) put this into three questions, with thresholds as of 2026:
+
+- **LCP**: how soon did I see the main thing? Good is 2.5 s or less.
+- **INP** (Interaction to Next Paint): when I tap, how long until the screen reacts? Good is 200 ms or less. It replaced FID in March 2024.
+- **CLS**: did things jump while I read? Good is 0.1 or less.
+
+### How to spot it
+
+- Blank screen for a while, then everything at once: render-blocking CSS or synchronous scripts in the head.
+- The hero image appears late: it was lazy-loaded, injected by JavaScript, or not given high priority.
+- Taps feel stuck: long main-thread tasks (over 50 ms); the Performance panel shows wide yellow script blocks.
+- Text jumps when an image, ad, banner or web font arrives: missing size reservations (high CLS).
+- Choppy animation with purple "Layout" slices every frame in DevTools: animating `top`/`left`/`width` instead of `transform`.
+- Lighthouse looks fine but users complain: you are reading lab data; check field data (CrUX or your own monitoring).
 
 ## Core idea
 
@@ -138,14 +221,6 @@ INP replaced **FID** (First Input Delay) as a Core Web Vital in March 2024. FID 
 - **bfcache** (back/forward cache): pages can be frozen and restored instantly on back navigation unless they use `unload` handlers or `Cache-Control: no-store` in some cases. Use `pageshow`/`pagehide` events.
 - **Hydration**: with SSR frameworks the HTML paints early but is not interactive until JavaScript runs; large bundles hurt INP and TBT. See [[react/react-server-components]] for reducing client JS.
 - **Compositing and scrolling**: passive listeners let scroll run on the compositor thread without waiting for JS.
-
-## Explained simply
-
-Think of printing a poster. First you read the content list (HTML) and the style guide (CSS). You cannot print until you have both, otherwise the poster looks wrong. Then you measure where every item goes (layout), color it in (paint), and finally stack transparent sheets in the right order on a light table (composite).
-
-If someone changes the size of one item, you may have to re-measure everything around it (reflow). If they only change its color, you recolor but do not re-measure. If they slide the whole transparent sheet sideways, nothing needs redrawing at all, which is why `transform` animations are cheap.
-
-Core Web Vitals ask three human questions: how soon did I see the main thing (LCP), does the page react when I tap (INP), and did things jump around while I was reading (CLS).
 
 ## Example
 

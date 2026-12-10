@@ -5,7 +5,7 @@ parent: case-studies
 order: 30
 level: advanced
 tags: [system-design, case-study, websocket, cassandra]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://datatracker.ietf.org/doc/html/rfc6455
   - https://cassandra.apache.org/doc/latest/cassandra/data-modeling/intro.html
@@ -18,6 +18,68 @@ sources:
 ## TL;DR
 
 A chat system keeps a **persistent connection** (WebSocket) from each online client to a **gateway** server, routes each message to the recipient's gateway through a **session registry** and a message bus, stores messages durably in a write-optimized partitioned store (Cassandra, ScyllaDB, DynamoDB, HBase), and falls back to **push notifications** when the recipient is offline. The hard parts are ordering, delivery guarantees (at-least-once plus de-duplication), presence at scale, and fanout for big groups.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A normal website only talks when you ask it something: you click, your browser sends a request, the server answers. Chat breaks that pattern. When Bob sends you a message, *the server* has to reach out to *your* phone, right now, without you asking. And it must do this for tens of millions of people at once, never lose a message, never show one twice, and keep each conversation in the right order even when phones lose signal in tunnels and reconnect.
+
+So designing a chat system is mostly about four questions: how does the server keep a line open to every online phone, how does it find the right line for a given person, where does it keep messages so none are lost, and what happens when the person is not online at all.
+
+### The picture to keep in your head
+
+Picture an old-fashioned **post office with a pneumatic tube** running to every customer's house.
+
+- The tube is a **WebSocket**: a connection the phone opens once and keeps open, so either side can send at any time. Asking the server "anything new?" every few seconds (polling) would be like walking to the post office every five minutes.
+- The tube stations the tubes plug into are **gateway servers**. Each one holds open connections for many users (around 100,000 each in the topic's estimate). If a station breaks, customers plug into another station.
+- The big book that says "Bob's tube is connected at station 2" is the **session registry**, usually kept in Redis. Entries vanish automatically if not refreshed, so a dead phone is soon marked as gone.
+- The clerk who checks letters, stamps them with a number and decides where they go is the **chat service**. It holds no state of its own, so you can run as many clerks as you like.
+- The archive room where every letter is filed is the **message store**, a database built for huge numbers of writes (Cassandra, ScyllaDB or similar).
+- The conveyor belt between the clerk and the stations is the **message bus** (for example Kafka), which carries letters reliably to the right station.
+- When a house has no tube connected, the clerk rings the doorbell instead: a **push notification** through Apple's APNs or Google's FCM.
+
+The ticks on a message map onto this too: one tick (**SENT**) means "filed in the archive", two ticks (**DELIVERED**) means "Bob's house said got it", and **READ** means Bob opened the chat.
+
+### Step by step: Alice sends "hi" to Bob
+
+Alice and Bob are both online but connected to different gateways.
+
+1. **Alice's app gives the message a label.** Before sending, the app invents a unique **client_msg_id**, say `c-77`. It sends "hi" with `c-77` down its WebSocket to gateway 1.
+2. **Gateway 1 hands it to the chat service.** The service checks whether it has already seen (Alice, `c-77`). It has not, so this is a new message.
+3. **The service assigns a server message ID**, say 5013, which sorts after every earlier message in the conversation.
+4. **It files the message in the store first.** Only after the write succeeds does it reply to Alice: "SENT, id 5013". Alice sees one tick. This order (store, then acknowledge) is the most important rule: if the server crashed before storing, Alice would never get a tick and her app would simply resend.
+5. **It looks up Bob in the registry.** Answer: gateway 2.
+6. **It routes the message to gateway 2** over the bus, and gateway 2 pushes it down Bob's WebSocket.
+7. **Bob's phone replies "got it"**, the service records delivery and sends a small status message back to Alice. Two ticks.
+
+Now the messy version. Alice's acknowledgement in step 4 is lost in a tunnel, so her app resends "hi" with the same `c-77`. In step 2 the service sees (Alice, `c-77`) again and just returns "SENT, id 5013" without storing a second copy. The network delivered the message **at least once**; checking the label makes the duplicate harmless. Doing an operation twice with the same effect as once is called being **idempotent**.
+
+Next, Bob goes offline. Alice sends three more messages, 5014 to 5016. In step 5 the registry has no entry for Bob, so the service stores them and asks the push service to ring Bob's doorbell (one combined notification, not three). When Bob opens the app, it says "give me everything in this chat after 5013" and receives 5014 to 5016 in order. Each device remembers its own **last synced ID**, which is also how a laptop and a phone stay in step.
+
+### Why storage looks the way it does
+
+Chat is write-heavy: the topic estimates 500 million daily users sending 40 messages each, which is 20 billion messages a day, about 230,000 per second on average. Reads are almost always "the newest 50 messages in this chat" or "the 50 before message X". So messages are stored grouped by conversation and sorted by ID, newest first. A very busy channel would make one group grow forever, so the group is also split by a time window (a **bucket**, such as 10 days), keeping each piece a manageable size.
+
+### Ordering
+
+Phones' clocks are unreliable, so the order comes from IDs the server assigns, never from the sender's timestamp. Either one owner per conversation hands out sequence numbers 1, 2, 3, or the system uses IDs that already sort by time (Snowflake-style IDs or UUIDv7) and accepts that two messages sent within the same millisecond might swap.
+
+### Groups: copies or a notice board
+
+For a 5-person group, the clerk can put a copy (or pointer) into each member's inbox and send it to each member's gateway. This is **fanout on write**. For a channel with 100,000 members, writing 100,000 copies of every message would swamp the system, so the message is stored once and pinned to the channel's **notice board**; online members subscribed to the channel see it immediately and offline members read it when they return. This is **fanout on read**.
+
+### Presence and typing
+
+"Online" and "typing..." change constantly and are worthless a minute later, so they are never written to the archive. Each gateway refreshes a short-lived Redis key every 5 to 30 seconds; if the refreshes stop, the user drops to offline after a grace period so a brief signal loss does not make them flicker. Clients only ask for presence of contacts currently on screen.
+
+### How you will use this
+
+- In an interview, start with requirements and the numbers (messages per second, concurrent connections, storage per day), then draw gateways, registry, chat service, store, bus and push.
+- Say "persist before acknowledging" and "at-least-once plus a client message ID" early; those two sentences answer most "what if" questions.
+- When groups come up, state the size where you switch from copies to a shared channel.
+- When failures come up, describe reconnect with random delays (so millions of phones do not reconnect in the same second) and sync from the last ID.
+- The same blocks reappear in notifications, live comments and multiplayer games.
 
 ## Core idea
 
@@ -186,10 +248,6 @@ The server relays ciphertext it cannot read. Signal protocol: X3DH key agreement
 - **Reconnect storms** after an outage: stagger with jitter, rate-limit handshakes.
 - **Partition/regional outage:** chat service and store replicated across zones; Cassandra with `LOCAL_QUORUM` writes keeps working in the region (see [[consistency-models]]).
 - **Message bus lag:** deliveries are delayed but persisted messages are never lost, since the store is the source of truth.
-
-## Explained simply
-
-Picture a post office with a pneumatic tube to every customer's house (the WebSocket). When Alice sends a letter to Bob, the clerk first files a copy in the archive (persist) and gives Alice a receipt (single tick). The clerk then checks the registry: "Is Bob's tube connected, and at which tube station?" If yes, the letter is shot down Bob's tube, and Bob's house sends back a "got it" (double tick). If Bob's tube is disconnected, the clerk sends a doorbell ring (push notification); when Bob comes home he asks, "everything after letter number 5,012, please." For a town hall with 10,000 people, the clerk pins one copy on a notice board (the channel) instead of mailing 10,000 copies.
 
 ## Example
 

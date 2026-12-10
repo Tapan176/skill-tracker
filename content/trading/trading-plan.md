@@ -5,7 +5,7 @@ parent: null
 order: 75
 level: beginner
 tags: [trading, trading-plan, discipline, risk-management, routine]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.cmegroup.com/education/courses/trade-and-risk-management.html
   - https://www.sebi.gov.in/sebi_data/attachdocs/jul-2025/1751900271726.pdf
@@ -17,6 +17,75 @@ sources:
 ## TL;DR
 
 A **trading plan** is a short written document that decides, in advance and while calm, everything you would otherwise decide in the heat of the moment: what you trade, when, which setups qualify, exactly how you enter, exit and size, how much you may lose per trade, day and month, and when you stop and review. It turns trading from a series of impulses into a repeatable process you can measure and improve. It does not create an edge; it lets you find out whether you have one, and limits the damage while you find out.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Most bad trades are not caused by a lack of information. They are caused by decisions made at the worst possible moment: while a position is open, the price is moving and fear or greed is loud. In that state people buy things they never meant to buy, put far too much money on one idea, refuse to sell a loser, and keep trading after a bad morning to "win it back". Studies by SEBI, India's market regulator, found that about 91% of individual traders in equity futures and options lost money in FY25 and about 88% in FY26.
+
+A **trading plan** fixes the timing problem. It is a short written document where you make every important decision in advance, while calm: what you trade, which patterns you are allowed to act on, how you enter and exit, how big each trade is, how much you may lose before you stop, and when you review. During the session you no longer decide; you only check whether the conditions you wrote down are met.
+
+A plan does not make you profitable by itself. What it does is make your trading **testable**: if every trade follows the same rules, your results measure those rules instead of your mood that day.
+
+### The picture to keep in your head
+
+Think of an airline pilot.
+
+- Before take-off the pilot files a **flight plan**: route, fuel, alternate airports. That is your written **trading plan**.
+- The pre-flight briefing includes "if the weather at the destination is bad, divert to the alternate". In trading these are **if/then scenarios**: conditional plans written before the market opens, such as "if this stock holds above ₹1,520 for 15 minutes, my breakout setup is live; if it opens below ₹1,480, no trade today".
+- Before take-off the pilot runs a **checklist**, item by item. Your **pre-trade checklist** is the same: every item must be ticked or the trade is skipped.
+- A plane must land when fuel reaches the minimum reserve, however the pilot feels. Your **loss limits** (a maximum loss per day, week and month) are that fuel reserve: when you hit one, you stop.
+- After each flight there is a logbook. Your **trading journal** records every trade and whether you followed the plan.
+
+A few more terms you will see:
+
+- A **setup** is one specific, repeatable trade pattern with exact rules (for example "pullback to a rising 20-day average in an uptrend").
+- The **stop** (stop-loss) is the price at which the trade idea is proven wrong and you exit.
+- **Risk per trade** is how much money you lose if the stop is hit, usually written as a percentage of your capital. **1R** means "one unit of that risk", so a 2R target is a profit twice the size of the planned loss.
+- **Process goals** are goals you control ("follow the rules on 95% of trades"), as opposed to money goals that depend on the market.
+
+Where the analogy breaks: a flight plan gets you safely to a destination that is known to exist. A trading plan cannot promise the destination. It keeps you alive and measuring while you find out whether your setups actually make money.
+
+### Step by step: one morning under a plan
+
+Your plan says: capital ₹5,00,000, risk 0.5% per trade, at most 3 trades a day, stop for the day at a 1.5% loss, sizing formula qty = floor(capital × 0.5% ÷ (entry − stop)).
+
+1. **Pre-market check of limits.** Yesterday was flat and the month is fine, so trading is allowed today.
+2. **News and calendar.** No RBI decision or results for your stocks before your planned exit. Nothing on the "do not trade" list applies.
+3. **Write the if/then scenario.** Stock X: "If it opens above ₹1,520 and holds for 15 minutes, buy with a stop at ₹1,495. If it opens below ₹1,480, no trade."
+4. **Work out the size before the open.** Risk per trade = 0.5% of ₹5,00,000 = ₹2,500. Distance from entry to stop = 1,520 − 1,495 = ₹25. Quantity = 2,500 ÷ 25 = **100 shares**, a position of ₹1,52,000. A 2R target is 1,520 + 2 × 25 = **₹1,570**.
+5. **The trigger hits at 10:05.** You run the checklist: setup is in the plan, daily loss limit not reached, under 3 trades today, reward to risk of 2 meets the minimum, not inside the no-trade window after the open. All ticked, so you place the order with the stop already attached.
+6. **Manage only by the written rules.** If price reaches +1R (₹1,545), the plan says move the stop to breakeven. You do not move it anywhere else because of a feeling.
+7. **Suppose it is a bad day.** This trade and two later ones all hit their stops:
+
+| Trade | Result | Running day P&L | Rule check |
+| --- | --- | --- | --- |
+| 1 | −₹2,500 | −₹2,500 (−0.5%) | Continue |
+| 2 | −₹2,500 | −₹5,000 (−1.0%) | Continue |
+| 3 | −₹2,500 | −₹7,500 (−1.5%) | Daily limit and trade count hit: stop |
+
+8. **Post-session.** Journal all three trades with screenshots and mark "followed plan: yes". A day of three full losses was planned for, so nothing needs changing today.
+
+Notice what the numbers show: three full losers equal exactly the 1.5% daily limit. The plan is consistent with itself.
+
+### Checking that the plan does not contradict itself
+
+Before using a plan, multiply. Risk per trade × maximum trades per day should fit inside the daily limit. Here 3 × 0.5% = 1.5%, a perfect fit. The monthly limit of 6% (₹30,000) divided by the worst day (₹7,500) gives **4 days**: four terrible days in one month trigger a full stop and review. That is a sensible tripwire.
+
+Now a broken plan: 2% per trade and 5 trades a day. The worst day is a 10% loss, so any daily limit below that is a rule you will either break or enforce at random.
+
+### Why setups need exact rules
+
+"Buy strong stocks on dips" cannot be followed or tested, because two people would take different trades from it. A usable setup answers five questions: when is it allowed at all (a **context filter**), what exact event triggers it, what order you place, where the stop goes, and how you exit (target, trailing stop or time limit). If any answer needs "feel", the rule is not finished.
+
+### How you will use this
+
+- Pre-market: read your limits, check the calendar, write if/then scenarios and compute sizes before the open.
+- During the session: act only when a written trigger fires and every checklist item is ticked.
+- When a loss limit is hit: stop, even if the next setup looks perfect.
+- After the session: journal every trade, including "followed plan: yes/no". Compliance is the first number to check in every review.
+- Monthly: decide, from a reviewed sample of at least 20 to 30 trades, whether one rule needs to change. Change it outside market hours, one rule at a time, with a dated log entry.
 
 ## Core idea
 
@@ -93,12 +162,6 @@ Plans should evolve, but slowly and from evidence:
 - Change one rule at a time, and only after enough trades with that rule (20–30 at least, more for low-win-rate setups) to judge it. See [[trade-review]].
 - Record every change with a date and reason, so you can compare results before and after.
 - If results are much worse than your backtest or paper results, cut size first, then investigate.
-
-## Explained simply
-
-A pilot does not decide how to land while the plane is shaking in a crosswind. Before take-off they file a flight plan (route, fuel, alternate airports), and during the flight they run checklists. When something unexpected happens, they follow a pre-written procedure. The plane doesn't fly better because of the paperwork; the pilot just makes fewer avoidable mistakes under pressure.
-
-A trading plan is your flight plan. The pre-market prep is your route briefing ("if the weather at the destination is bad, divert to the alternate"), the checklist is your pre-take-off check, and the loss limits are your minimum fuel: when you hit them, you land, whatever you feel.
 
 ## Example
 

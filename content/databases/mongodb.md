@@ -5,7 +5,7 @@ parent: null
 order: 50
 level: intermediate
 tags: [mongodb, nosql, document-database, modelling]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.mongodb.com/docs/manual/core/data-modeling-introduction/
   - https://www.mongodb.com/docs/manual/crud/
@@ -18,6 +18,73 @@ sources:
 ## TL;DR
 
 **MongoDB** is a **document database**: it stores self-describing, JSON-like records (**BSON** documents) grouped into **collections**, instead of rows in fixed-column tables. The central design skill is deciding what to **embed** inside one document and what to **reference** from another, so that the queries your application runs most often read one document. It has secondary indexes, multi-document ACID transactions (since 4.0 on replica sets, 4.2 on sharded clusters), and an aggregation framework for analytics.
+
+## Explained simply
+
+### The problem, before any jargon
+
+In a classic relational (SQL) database, data is split into many flat tables so that each fact is stored once: customers in one table, orders in another, order lines in a third. To show one order on screen, the database glues those tables back together at read time (a **join**). That is excellent for consistency and ad hoc questions, but it means a single screen can need several tables, every new field means changing a fixed table layout, and spreading those joins across many machines is hard.
+
+**MongoDB** takes the opposite starting point: store each "thing your app shows" as one self-contained record, nested however it naturally looks, so that one read returns everything the screen needs. The skill you need is no longer "what are my entities?" but "what does each screen or API call read, and which single record can answer it?"
+
+### The picture to keep in your head
+
+Think of a filing cabinet of paper sheets.
+
+- Each sheet is a **document**: a set of field names and values, where a value can be a number, a piece of text, a list (an **array**), or another nested set of fields. It looks like JSON. On disk and over the network MongoDB uses **BSON** (binary JSON), which adds types JSON lacks, such as dates, exact decimals and `ObjectId`.
+- A drawer of sheets is a **collection** (roughly a table, but sheets in one drawer do not have to share the same fields). The cabinet is the **database**.
+- Every sheet has a unique label in its corner, the `_id` field. If you do not give one, the driver creates an **ObjectId**: 12 bytes that start with a timestamp, so they roughly sort by creation time.
+- A sheet can hold at most **16 MiB**. Usually that is huge; hitting it means the design is wrong.
+- **Embedding** means writing the related data directly on the same sheet (the order lines written on the order). **Referencing** means writing only the label of another sheet ("see customer sheet 42") and fetching it separately, either with a second query or with `$lookup`, MongoDB's join-like step.
+- An **index** is the alphabetical tab system on the drawer: without one, finding sheets means flicking through every sheet (a **collection scan**).
+
+The trade-off in one sentence: embedding makes reads one grab and makes updates to that sheet all-or-nothing (a single-document write is always **atomic**), but copies of data must be kept in sync and sheets must not grow forever.
+
+### Step by step: modelling a blog post page
+
+The page shows a post, its author's name, its tags, the latest 3 comments and a comment count. Old comments load on a separate "show all" page.
+
+Decide piece by piece, using four questions: is it read with the post, is it small and bounded, does it change on its own, can it grow without limit?
+
+| Piece | Read with post? | Bounded? | Decision |
+| --- | --- | --- | --- |
+| Tags | Yes | Yes, a handful | Embed as an array |
+| Author name | Yes | One value | Copy just the name and `_id` (an **extended reference**) |
+| Full comment history | No, separate page | No, grows forever | Separate `comments` collection, each with `postId` |
+| Latest 3 comments | Yes | Yes, exactly 3 | Embed a small copy (the **subset pattern**) |
+| Comment count | Yes | One number | Store it and update on write (the **computed pattern**) |
+
+Now trace adding a comment. The post starts with `commentCount: 1` and `recentComments: [bob]`. Each new comment runs one update that increments the count and pushes the comment, sorted newest first, keeping only 3 (`$inc`, then `$push` with `$sort` and `$slice: 3`):
+
+1. eve comments: count becomes 2, array is `[eve, bob]`.
+2. sam comments: count becomes 3, array is `[sam, eve, bob]`.
+3. kim comments: count becomes 4, array would be `[kim, sam, eve, bob]`, and `$slice: 3` trims it to `[kim, sam, eve]`.
+
+Each update changes one document, so the count and the array can never disagree, with no transaction needed. Each comment is also inserted into the `comments` collection, which has an index on `{ postId: 1, at: -1 }` so the "show all" page reads them newest first without scanning.
+
+The price: if the author changes their name, the copy on old posts stays stale until you update it. Sometimes that is correct (an invoice should keep the name it was issued to); sometimes you run a background update.
+
+### Why unbounded arrays are the classic mistake
+
+If you embedded every comment in the post, a popular post would grow toward the 16 MiB limit, every update would rewrite a large document, and any index on that array would bloat. The rule: embed things that are one-to-one or one-to-few and bounded; reference things that grow without limit or are shared between many parents.
+
+### Indexes and the order of fields
+
+When a query filters and sorts on several fields, a **compound index** covers them in one structure, but field order matters. Follow the **ESR rule**: fields compared with **E**quality first, then the field you **S**ort by, then fields with a **R**ange condition. For "active orders of customer 42, total above 100, newest first", the index is `{ customerId: 1, status: 1, createdAt: -1, total: 1 }`. Check any slow query with `explain("executionStats")`: you want an index scan (`IXSCAN`) and roughly as many documents examined as returned.
+
+### Flexible is not the same as schema-free
+
+MongoDB does not force every document in a collection to share fields, which helps when the shape evolves. But without guard rails you end up with `email`, `Email` and `e_mail` in the same drawer. In production you add **JSON Schema validation** on the collection and a `schemaVersion` field so code can handle old and new shapes.
+
+When a change truly must touch several documents at once (move money from account A to account B), MongoDB has multi-document **transactions** (on replica sets since 4.0, sharded clusters since 4.2). They are slower and limited to 60 seconds by default, so good modelling tries to make most changes single-document.
+
+### How to spot it
+
+- Data looks like nested JSON with arrays inside records, and code calls `insertOne`, `find`, `updateOne` with operators like `$set`, `$inc`, `$push`.
+- A design discussion asks "embed or reference?" rather than "which tables?".
+- Documents carry copied fields (an author name inside a post) and pre-computed counters.
+- A collection has a `schemaVersion` field or a JSON Schema validator.
+- Warning signs: arrays that grow forever, many `$lookup` stages in one query (the model is fighting the engine), or `skip` used for deep pagination.
 
 ## Core idea
 
@@ -131,12 +198,6 @@ Use `explain("executionStats")` to check the plan: you want `IXSCAN` and a ratio
 A single-document write is atomic, including nested documents and arrays, which is why good modelling reduces the need for transactions. For multi-document ACID there are **transactions** via sessions: supported on replica sets since 4.0 and on sharded clusters since 4.2. They use snapshot isolation, have a default lifetime limit of 60 seconds (`transactionLifetimeLimitSeconds`), and cost performance, so keep them short.
 
 Durability is controlled by **write concern** and visibility by **read concern**; these are covered in [[mongodb-aggregation-scaling]]. Since MongoDB 5.0 the default write concern is `majority` in most deployments.
-
-## Explained simply
-
-Imagine a filing cabinet. A relational database keeps a folder for customers, a folder for orders, and a folder for order lines, and you hold three folders open to read one order. MongoDB lets you put the whole order, with its lines and a copy of the customer's name, in a single sheet of paper. Reading is one grab. The price is that if the customer renames themselves, you must update the copies (or decide old orders should keep the old name, which is often correct for invoices).
-
-So the question is never "what are my entities?" but "what are my screens and API calls, and which one document answers each?"
 
 ## Example
 

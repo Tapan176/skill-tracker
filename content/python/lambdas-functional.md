@@ -5,7 +5,7 @@ parent: functions-and-scope
 order: 30
 level: intermediate
 tags: [python, functions, functional-programming, lambda]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://docs.python.org/3/reference/expressions.html#lambda
   - https://docs.python.org/3/howto/functional.html
@@ -18,6 +18,91 @@ sources:
 ## TL;DR
 
 In Python, functions are ordinary values: you can store them in variables, pass them to other functions, and return them. A **lambda** is a tiny unnamed function written as one expression (`lambda x: x * 2`), mostly used as a throwaway **key function** for `sorted`, `min` and `max`. **Higher-order functions** such as `map`, `filter` and `functools.reduce` take functions as arguments, but in Python a [[comprehensions|comprehension]] is usually more readable. Use `functools.partial` to pre-fill arguments of an existing function.
+
+## Explained simply
+
+### The problem, before any jargon
+
+You have a list of people as `(name, age)` pairs and want them sorted oldest first. Python's `sorted` knows how to compare numbers and strings, but it cannot guess that "oldest first" means "look at the second item and reverse it". You need a way to hand `sorted` a small rule: *for each person, here is what to compare*.
+
+The same need shows up everywhere: "apply this to every item", "keep only items that pass this test", "combine all items into one total". In each case one piece of code (sorting, looping) is general, and you want to plug in a small, specific piece of behaviour. Python lets you do this because **functions are values**: you can pass a function to another function just like you pass a number. A **lambda** is the shortest way to write such a small function on the spot.
+
+### The picture to keep in your head
+
+Think of a workshop where tools are not bolted to the wall but lie loose on the bench.
+
+- A **first-class function** is a loose tool: you can put it in a variable, store it in a list or dict, hand it to someone, or get one back. `len` is the tool itself; `len("abc")` is using it. When you hand a tool over, you write it **without parentheses**.
+- A **higher-order function** is a worker who accepts a tool from you (or makes one for you). `sorted`, `map` and `filter` are such workers.
+- A **lambda** is a sticky note with a one-line instruction: `lambda x: x * 2` means "take x, give back x times 2". It has no name, contains a single **expression** (something that produces a value), and returns that value automatically. You write it, hand it over, and throw it away. If you need it again tomorrow, write a proper `def` with a name.
+- `map(f, xs)` is an assembly line: the same instruction applied to every item. `filter(f, xs)` is a quality gate: keep items where the answer is truthy. `functools.reduce(f, xs, start)` is a funnel: squeeze all items into one value, two at a time.
+- A **key function** is the question asked of each item before lining them up: "how old are you?" The sorter orders items by the answers but hands back the original items.
+- **Partial application** (`functools.partial`) is a pre-set tool: lock a drill to a 6 mm bit and you have a "6 mm drill" that needs fewer choices each time.
+
+### Step by step: squares, evens, total
+
+```python
+from functools import reduce
+nums = [1, 2, 3, 4, 5, 6]
+squares = map(lambda x: x * x, nums)
+evens = filter(lambda x: x % 2 == 0, squares)
+total = reduce(lambda acc, x: acc + x, evens, 0)
+print(total)
+```
+
+1. `map` does not compute anything yet. It returns a **lazy iterator**, a promise to produce values one at a time when asked.
+2. `filter` wraps that iterator, also lazily.
+3. `reduce` starts pulling values. Trace it:
+
+| Pulled from nums | After map (square) | Passes filter (even)? | acc |
+| --- | --- | --- | --- |
+| (start) | | | 0 |
+| 1 | 1 | no | 0 |
+| 2 | 4 | yes | 4 |
+| 3 | 9 | no | 4 |
+| 4 | 16 | yes | 20 |
+| 5 | 25 | no | 20 |
+| 6 | 36 | yes | 56 |
+
+4. It prints `56`. The `0` passed to `reduce` is the starting value; without it, an empty list would raise `TypeError`.
+
+The everyday Python way to write the same thing is `sum(x * x for x in nums if x * x % 2 == 0)`: a [[comprehensions|comprehension]]-style expression plus the built-in `sum`. Most Python programmers find that easier to read, which is why `map` and `filter` with lambdas are less common in Python than in other languages. `map` stays nice when you already have a named function: `map(int, parts)`.
+
+### Step by step: sorting with a key
+
+```python
+people = [("Ann", 31), ("bob", 25), ("Cy", 31)]
+sorted(people, key=lambda p: (-p[1], p[0].lower()))
+```
+
+1. Python calls the key once per item (not once per comparison): `("Ann", 31)` becomes `(-31, "ann")`, `("bob", 25)` becomes `(-25, "bob")`, `("Cy", 31)` becomes `(-31, "cy")`.
+2. Tuples compare item by item. `-31` is smaller than `-25`, so both 31-year-olds come first: that is how negating a number reverses one criterion.
+3. Ann and Cy tie on `-31`, so the names break the tie: `"ann"` before `"cy"`. Lowercasing avoids uppercase letters sorting before lowercase ones.
+4. Result: `[('Ann', 31), ('Cy', 31), ('bob', 25)]`, the original tuples, not the keys.
+
+For simple keys, the `operator` module has ready-made versions: `itemgetter(1)` does what `lambda p: p[1]` does.
+
+### The one famous trap: late binding
+
+A function that uses a variable from the code around it is a **closure**. It remembers the *variable*, not the value it had when the function was created, and looks the value up only when called. So:
+
+```python
+funcs = [lambda: i for i in range(3)]
+print([f() for f in funcs])   # [2, 2, 2]
+```
+
+All three lambdas read `i` after the loop finished, when it is 2. This is **late binding**. Fix it by freezing the value as a default argument, `lambda i=i: i`, or with `functools.partial`, which captures values immediately. Both print `[0, 1, 2]`.
+
+### What "functional style" means here
+
+**Imperative** code says *how*: loop, update a variable, append. **Functional** code says *what*: build the result by combining small functions, without changing existing data. The useful ideas to borrow are **pure functions** (same input, same output, no side effects such as printing or changing globals), preferring new values over mutating shared ones, and composing small functions. Python is not a purely functional language: it has no tail-call optimisation (deep recursion stops at about 1000 frames by default), and loops are often the clearest choice.
+
+### How you will use this
+
+- `key=` on `sorted`, `list.sort`, `min` and `max`: the most common place you will write a lambda.
+- A dict of functions as a dispatch table, for example `{"add": add, "mul": mul}`, instead of a long `if`/`elif`.
+- `map(str.strip, lines)` or `map(int, parts)` when a named function already exists.
+- `functools.partial` to pre-fill arguments for callbacks.
+- Spotting smells: a lambda assigned to a name (use `def`), a lambda too long for one line, `reduce` where `sum`, `max` or `any` would do, lambdas built in a loop.
 
 ## Core idea
 
@@ -143,15 +228,6 @@ The central functional ideas worth borrowing in Python are:
 - **Composition**: building bigger functions out of small ones.
 
 Python is a multi-paradigm language, not a purely functional one. It has no tail-call optimisation (deep recursion hits the recursion limit, about 1000 frames by default), and its idiomatic answer to `map`/`filter` is the comprehension. Use functional ideas where they make code shorter and clearer; use loops where they are clearer.
-
-## Explained simply
-
-Think of functions as **tools in a workshop**. In many languages the tools are bolted to the wall: you can use them but not carry them around. In Python the tools are loose on the bench, so you can hand a tool to someone else, put it in a toolbox, or build a new tool from two old ones.
-
-- A **lambda** is a sticky note with a one-line instruction: "double this". You write it, hand it over, and throw it away. If you need the instruction again tomorrow, write it properly (`def`) and give it a name.
-- `map` is an assembly line where a worker applies the same instruction to every item. `filter` is a quality-control gate with a yes/no question. `reduce` is a funnel that squeezes many items into one, like adding up a receipt.
-- A **key function** is the question you ask each item before sorting: "how old are you?" The sorter then lines everyone up by their answers.
-- **Partial application** is a pre-set tool: take a drill, lock it to the right bit size, and you now have a "drill for 6 mm holes" that needs fewer decisions each time.
 
 ## Example
 

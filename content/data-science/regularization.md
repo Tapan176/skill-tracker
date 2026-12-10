@@ -5,7 +5,7 @@ parent: ml-fundamentals
 order: 30
 level: intermediate
 tags: [data-science, ml, regularization, overfitting]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://scikit-learn.org/stable/modules/linear_model.html
   - https://scikit-learn.org/stable/auto_examples/linear_model/plot_lasso_model_selection.html
@@ -17,6 +17,95 @@ sources:
 ## TL;DR
 
 **Regularization** is any technique that deliberately limits how flexible a model can be, so it fits the real pattern instead of the noise in the training set. For linear models you add a **penalty** on the size of the coefficients: **L2 (ridge)** shrinks them smoothly, **L1 (lasso)** shrinks them and pushes many to exactly zero, **elastic net** mixes both. For neural networks the usual tools are **dropout**, **weight decay** (L2 in disguise) and **early stopping**. One knob, the regularization strength, controls how hard you push, and you choose it with validation data.
+
+## Explained simply
+
+### The problem, before any jargon
+
+You train a model to predict house prices. On the houses it learned from, it is almost perfect. On next month's houses, it is badly off. What happened is that the model learned the real pattern (bigger houses cost more) *and* a lot of accidents in that particular data (one odd sale, one typo in a price). Those accidents do not repeat, so the predictions built on them fail. This is **overfitting**: great on the training data, worse on new data.
+
+The opposite failure is **underfitting**: the model is too simple to capture even the real pattern, so it is bad everywhere.
+
+Overfitting is most likely when the model is very flexible (many features, a big neural network) and the dataset is small or noisy. **Regularization** is the family of tricks that deliberately limits how flexible a model is allowed to be, so it keeps the pattern and ignores the accidents.
+
+### The picture to keep in your head
+
+Think of a student revising for an exam from past papers.
+
+- One student memorises every answer word for word, including a typo. On a new paper, they fall apart. That is overfitting.
+- Another barely reads the material. That is underfitting.
+- Regularization is a teacher who says: "You may only bring a limited amount of notes." Now the student has to keep the ideas that keep coming up and drop the odd details that appeared once.
+
+In a model, the "notes" are the **coefficients** (also called **weights**): the numbers that say how strongly each input feature pushes the prediction. In a linear model, `prediction = w1*x1 + w2*x2 + ... + b`. An overfit model often has huge weights that cancel each other out (+5000 on one feature, -4980 on an almost identical one), so a tiny change in the input swings the prediction wildly.
+
+The note limit becomes a **penalty**: an extra cost added to the model's error that grows as the weights grow. The model now minimises:
+
+```text
+objective = data loss + strength * penalty
+```
+
+The **data loss** (for example mean squared error, **MSE**) measures how wrong the predictions are. The **strength** is how strict the teacher is. In scikit-learn's regressors it is called `alpha`.
+
+There are different kinds of note limits:
+
+- **L2, or ridge**: the penalty is the sum of the *squared* weights. Like an ink budget: every note gets thinner, but none disappears entirely.
+- **L1, or lasso**: the penalty is the sum of the *absolute* weights. Like a word limit: weak notes get crossed out completely, set to exactly zero. That makes lasso a built-in **feature selector**.
+- **Elastic net**: a mix of both, controlled by `l1_ratio` (1.0 is pure lasso, 0.0 is pure ridge).
+
+### Step by step: shrinking one weight by hand
+
+Take four points that roughly follow y = 2x: x = 1, 2, 3, 4 and y = 2.1, 3.9, 6.2, 7.8. Fit a line through the origin, `y = w * x`. With a ridge penalty, this simple case has a formula you can do on paper:
+
+```text
+w = sum(x*y) / (sum(x*x) + alpha)
+```
+
+1. sum(x*y) = 1(2.1) + 2(3.9) + 3(6.2) + 4(7.8) = 2.1 + 7.8 + 18.6 + 31.2 = **59.7**
+2. sum(x*x) = 1 + 4 + 9 + 16 = **30**
+3. Now vary the strength:
+
+| alpha | Calculation | w |
+| --- | --- | --- |
+| 0 | 59.7 / 30 | 1.9900 |
+| 1 | 59.7 / 31 | 1.9258 |
+| 10 | 59.7 / 40 | 1.4925 |
+| 100 | 59.7 / 130 | 0.4592 |
+
+With no penalty you get the plain best fit, about 2. As alpha grows, the weight is pulled smoothly towards zero but never reaches it. At alpha = 100 the model barely uses x at all: it is underfitting.
+
+Lasso behaves differently. Its effect on each weight is roughly "subtract a fixed amount from its size, and stop at zero" (**soft-thresholding**). With a threshold of 0.5 and starting weights 3.0, -1.5, 0.4 and 0.05:
+
+| Before | After | Why |
+| --- | --- | --- |
+| 3.0 | 2.5 | shrunk by 0.5 |
+| -1.5 | -1.0 | size shrunk by 0.5 |
+| 0.4 | 0 | smaller than 0.5, snapped to zero |
+| 0.05 | 0 | snapped to zero |
+
+The two small weights are gone. Those features have been removed from the model.
+
+### Why a "worse" fit predicts better
+
+Error on new data comes from three sources: **bias** (wrong assumptions, like fitting a straight line to a curve), **variance** (how much the model would change if trained on a different sample) and **irreducible noise** (randomness no model can predict). Regularization makes a deliberate trade: it adds a little bias, because the weights are pulled away from their unconstrained best values, in exchange for a big drop in variance, because the model can no longer bend to fit noise. When the variance saved is larger than the bias added, total error on new data falls. Too much strength flips the trade and you underfit.
+
+### Two practical rules
+
+- **Scale your features first.** The penalty looks at raw weight sizes, and those depend on units. The same distance in millimetres gets a tiny weight (barely penalised) and in kilometres a huge one (heavily penalised). Standardise with `StandardScaler` inside a `Pipeline`.
+- **Choose the strength with validation data**, never the test set. Try values on a log scale (0.01, 0.1, 1, 10...) and keep the best cross-validated one; `RidgeCV` and `LassoCV` do this for you. Watch the naming: in `LogisticRegression` and SVMs the knob is `C`, the *inverse* of strength, so a smaller `C` means more regularization.
+
+### Neural networks have their own versions
+
+- **Weight decay** shrinks every weight a little at each update step, which is L2 in disguise (use `AdamW` in PyTorch).
+- **Dropout** randomly switches off each neuron with probability `p` on every training step, like a study group where a random member is absent each session, so nobody can lean on one star student. It is turned off at prediction time.
+- **Early stopping** watches the validation loss each epoch and stops once it has not improved for a set number of epochs (the **patience**), then restores the best weights.
+
+### How to spot when you need it
+
+- Training score is much better than validation score: overfitting, so add or increase regularization.
+- Both scores are poor: underfitting, so reduce the strength or use a more flexible model.
+- Some weights are huge with opposite signs on similar features: try ridge.
+- You suspect only a few of many features matter: try lasso or elastic net and see which weights reach zero.
+- A neural network's validation loss starts rising while training loss keeps falling: use early stopping and dropout.
 
 ## Core idea
 
@@ -148,20 +237,6 @@ flowchart LR
   H["High strength"] --> HV["High bias<br/>low variance<br/>underfit"]
   L --> M --> H
 ```
-
-## Explained simply
-
-Imagine you are preparing for an exam by studying past papers. One student memorises every answer word for word, including a typo in one question. On a new paper they fall apart. That is overfitting. Another student only learns "write something sensible" and never reads the material. That is underfitting.
-
-Regularization is a teacher who says: "You may only use a limited amount of notes." The student is forced to keep the ideas that appear again and again and drop the odd details that appear once.
-
-- **Ridge** gives a budget of ink: every note gets thinner, but all notes are kept.
-- **Lasso** gives a limit on the number of words: weak notes are crossed out completely.
-- **Elastic net** does a bit of both.
-- **Dropout** is a study group where a random member is absent each session, so nobody can lean on one star student.
-- **Early stopping** is the teacher telling you to stop revising the moment your mock-exam scores stop improving, before you start memorising typos.
-
-The **strength** is how strict the teacher is. Too lax and you overfit, too strict and you learn nothing.
 
 ## Example
 

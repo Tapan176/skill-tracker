@@ -5,7 +5,7 @@ parent: durable-skills-map
 order: 60
 level: intermediate
 tags: [career, ai, agents, productivity]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://academy.claude.com/courses/ai-fluency-framework-foundations/the-4d-framework
   - https://metr.org/blog/2025-07-10-early-2025-ai-experienced-os-dev-study/
@@ -17,6 +17,65 @@ sources:
 ## TL;DR
 
 **AI leverage** is the ability to get reliably good results from AI tools and agents: choosing what to delegate, specifying it precisely, breaking it into checkable steps, verifying outputs, and measuring whether it actually helped. The evidence on productivity is mixed and depends on the task and the person, so the skill is as much about judgement and verification as about prompting.
+
+## Explained simply
+
+### The problem, before any jargon
+
+AI coding tools can produce a lot of code very quickly. That sounds like pure good news, but it moves the hard part. Typing used to be the slow step. Now the slow steps are knowing what you actually want, explaining it clearly, and checking that what came back is right. If you skip those, you get wrong answers faster than before.
+
+Evidence on whether AI makes engineers faster is mixed. In a 2025 controlled study by METR, 16 experienced open-source developers worked on 246 real tasks in their own large repositories, with and without AI tools. They took about 19% longer with AI, and still believed they had been faster. That study is one setting (experienced people, familiar code, early-2025 models), so it is not a verdict on every team. The lesson is narrower: your feeling of speed is not a measurement, and results depend on the task, the person and the habits around the tool.
+
+**AI leverage** is the skill of getting reliably good results from AI tools: choosing what to hand over, describing it well, splitting it into checkable steps, verifying the result, and measuring whether it helped.
+
+### The picture to keep in your head
+
+Imagine you are a head chef with a very fast, very eager kitchen assistant. The assistant never gets tired, but sometimes misreads a recipe and then says "done!" with total confidence.
+
+- **Delegation** is deciding which dishes the assistant prepares and which you cook yourself. Chopping onions: delegate. A dish for a guest with a serious allergy: you watch closely or do it yourself.
+- **Description** is the recipe card you write. "Make something nice with chicken" gets a random dish. "Roast chicken, no nuts, ready by 7, here is last week's card" gets what you wanted.
+- **Discernment** is tasting before the plate leaves the kitchen. You also check the process: did the assistant skip a step?
+- **Diligence** is that your name is on the restaurant door. If a bad dish goes out, the customer blames you, not the assistant.
+
+Together these are the "4 Ds" of Anthropic's AI Fluency framework. The analogy breaks in one place: a human assistant learns from mistakes over weeks, while an AI tool starts each session with only what you tell it. So your written context matters more.
+
+### Step by step: handing off one real task
+
+Take a ticket: "Clients with 10,000 or more orders time out on `GET /orders`. Add pagination." Here is how the four Ds look on this one task.
+
+1. **Delegate or not?** Ask two questions. Is there a clear, checkable result? Yes: a test can say whether pages come back correctly. What does a silent mistake cost? Medium: wrong pages would confuse clients but not lose money. Decision: delegate, with tight review and small steps. (If the answer to the first question were "no", you would clarify the goal yourself first.)
+2. **Describe it.** Write a short spec with six parts: the goal and why (stop timeouts for big customers), the context (which files, the architecture note on cursors), constraints (keep the response backwards compatible, no new dependencies, do not edit migrations), acceptance criteria (tests pass for first page, last page and invalid cursor), an example of the style you want, and a stopping point ("propose a plan and wait for my approval").
+3. **Decompose.** Ask for a plan first and read it. Then run it as small steps, each with its own test: step 1 adds the cursor field and tests, step 2 changes the query, step 3 updates the API spec. Small steps fail in small, visible ways.
+4. **Verify, cheapest check first.** Run the type checker and linter. Run the tests, and confirm the new tests fail before the change and pass after (a test that never fails proves nothing). Read the whole diff: any unrelated edits, deleted tests, loosened assertions? Start the app and request page one and the last page by hand. Check that the query uses the existing index by looking at its plan.
+5. **Take responsibility.** You merge it, you explain it in the pull request, and you are the one paged if it breaks. If you cannot explain a changed file in one sentence, you are not done reviewing.
+
+The rule behind step 4: never accept a claim without an artefact. "I fixed it" is a claim. A test run, a log or a diff is an artefact.
+
+### Common ways AI output goes wrong
+
+Knowing the usual failures tells you where to look:
+
+- It invents functions, parameters or package names that do not exist.
+- It writes tests that check what the code does instead of what it should do, so they pass while the behaviour is wrong.
+- It swallows errors silently, or changes more files than you asked.
+- It uses an outdated library style, and explains it fluently even when wrong.
+
+Fluent tone is not evidence. A confident explanation costs the model nothing.
+
+### Measuring honestly
+
+Because feelings mislead (as the METR result shows), measure. Compare similar tasks with and without AI: time to a merged pull request, review rounds, bugs found within 14 days. Watch quality alongside speed (rollbacks, incidents), and watch review load: if pull requests double, your reviewers become the bottleneck. Beware counting lines generated or suggestions accepted. When a number becomes the goal, people optimise the number instead of the result (Goodhart's law). A simple experiment is to alternate comparable tickets with and without AI for two weeks and compare medians, treating small samples as hints and not proof.
+
+The 2025 DORA report (Google Cloud) describes AI as an amplifier: it magnifies good engineering practice and also magnifies mess. If your team has no tests and unclear tickets, AI will not fix that.
+
+### How you will use this
+
+- Before delegating, ask: can I tell correct from plausible here? If not, learn the area first.
+- Write the spec as if for a new junior colleague: goal, context, constraints, checkable acceptance criteria. See [[communication-for-engineers]].
+- Ask for a plan before code, and keep steps small enough to review in minutes.
+- Keep a verification checklist and use it on every AI diff.
+- Start building internal tools small: a task done weekly by several people, read-only first, with logging and a human approval step for anything that writes.
+- Keep practising fundamentals yourself. You cannot review what you cannot understand.
 
 ## Core idea
 
@@ -133,10 +192,6 @@ Run small experiments: same type of task, alternating with and without AI for tw
 ### Staying employable with AI
 
 Employers increasingly expect AI fluency, and the people who can point tools at real problems and vouch for the result stay useful. Concrete steps: use agents on real work weekly, keep a log of what worked, write team guidelines, build one internal tool, and be able to explain your verification process in an interview (see [[ai-productivity/ai-interview-prep]]). Keep fundamentals strong: you cannot review what you cannot understand.
-
-## Explained simply
-
-Imagine you are a head chef with a very fast, very eager kitchen assistant who sometimes misreads recipes. Your value is knowing the menu (what to cook), writing clear instructions (description), splitting the work into stations (decomposition), tasting every dish before it leaves (discernment), and being the one the restaurant holds responsible (diligence). If you stop tasting, bad dishes go out faster than before.
 
 ## Example
 

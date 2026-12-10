@@ -5,7 +5,7 @@ parent: sql-fundamentals
 order: 10
 level: beginner
 tags: [dbms, sql, joins, subqueries]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.postgresql.org/docs/current/queries-table-expressions.html
   - https://www.postgresql.org/docs/current/functions-subquery.html
@@ -16,6 +16,88 @@ sources:
 ## TL;DR
 
 A **join** combines rows from two tables on a condition. `INNER JOIN` keeps matches only; `LEFT`/`RIGHT`/`FULL` **outer joins** also keep unmatched rows from one or both sides, padded with NULLs; `CROSS JOIN` pairs every row with every row. **Semi** (`EXISTS`) and **anti** (`NOT EXISTS`) joins test for existence without multiplying rows. **Subqueries** nest a query inside another; **correlated** subqueries reference the outer row and conceptually run once per outer row.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Relational databases deliberately split information into separate tables so each fact is stored once. Employees live in one table, departments in another, and each employee row just holds a department number. That keeps data tidy, but people rarely want a number. They want "Ben works in Eng". To answer almost any real question, you have to put the pieces back together.
+
+A **join** is how SQL puts them back together. The tricky part is not matching rows that fit, it is deciding what to do with rows that *do not* fit: an employee with no department, a department with no employees. Different joins answer that differently, and picking the wrong one silently drops or duplicates rows without any error.
+
+### The picture to keep in your head
+
+Imagine two stacks of index cards on a desk: an **employee stack** and a **department stack**. You are a clerk asked to pair them up.
+
+- The rule you pair by ("the employee's department number equals the department's ID") is the **join condition**, written after `ON`.
+- **INNER JOIN**: you only keep pairs that match. Any card with no partner goes in the bin.
+- **LEFT JOIN** (a kind of **outer join**): every card from the left stack (the one named first) is kept. If it has no partner, you staple a blank card to it. Blank in SQL is **NULL**, which means "unknown or missing".
+- **RIGHT JOIN**: the same, keeping every card from the right stack. People usually rewrite it as a LEFT JOIN with the tables swapped.
+- **FULL JOIN**: nobody goes in the bin. Unpartnered cards from both stacks are kept, with blanks on the missing side.
+- **CROSS JOIN**: you ignore any rule and pair every card with every card. Useful for "every size with every colour", a disaster by accident.
+- **Self join**: you photocopy one stack and pair it with itself, for example each employee with their manager, who is also an employee.
+- **Semi join**: you do not want pairs at all, just the left cards that *have at least one* partner, each kept once. **Anti join**: the left cards that have *no* partner.
+
+A query nested inside another query is a **subquery**. If it looks at the current outer card each time ("the average salary of *this* employee's department"), it is a **correlated subquery**.
+
+### Step by step: pairing four employees with three departments
+
+The cards:
+
+- Departments: 1 Eng, 2 Sales, 3 Legal.
+- Employees: Asha (dept 1), Ben (dept 1), Chen (dept 2), Dev (no dept, NULL).
+
+Run `FROM emp e LEFT JOIN dept d ON d.id = e.dept_id`, one employee at a time:
+
+| Employee card | Looks for dept with id = | Partner found | Output row |
+| --- | --- | --- | --- |
+| Asha | 1 | Eng | Asha, Eng |
+| Ben | 1 | Eng | Ben, Eng |
+| Chen | 2 | Sales | Chen, Sales |
+| Dev | NULL | none (NULL never equals anything) | Dev, NULL |
+
+Four rows. Now compare the other joins on the same cards:
+
+1. **INNER**: drop Dev, since he has no partner. 3 rows. Legal never appears either.
+2. **LEFT** (as traced): 4 rows. Dev kept, Legal still absent, because Legal is on the right side.
+3. **FULL**: Dev kept, and Legal is added with a blank employee: (NULL, Legal). 5 rows.
+4. **CROSS**: every employee with every department, 4 × 3 = 12 rows.
+5. **Anti join** "departments with no employees": only Legal.
+
+Being able to predict those row counts (3, 4, 5, 12) before you run a query is the core skill.
+
+### The NULL trap with NOT IN
+
+A natural way to write "departments with no employees" is:
+
+```sql
+SELECT name FROM dept WHERE id NOT IN (SELECT dept_id FROM emp);
+```
+
+The subquery returns 1, 1, 2, NULL. Check Legal (id 3):
+
+1. Is 3 different from 1? Yes. From 2? Yes.
+2. Is 3 different from NULL? SQL cannot say, because NULL is unknown. The answer is **UNKNOWN**, not true.
+3. "True and true and UNKNOWN" is UNKNOWN, and `WHERE` only keeps rows that are true.
+
+Result: zero rows, with no error. `NOT EXISTS (SELECT 1 FROM emp e WHERE e.dept_id = d.id)` asks a different question ("is there any matching row?"), ignores the NULL and correctly returns Legal. Make `NOT EXISTS` your default for "has no match".
+
+### Where you put a condition matters in outer joins
+
+Say you want all employees, showing the department only if it is Eng. If you write the filter in `WHERE d.name = 'Eng'`, it runs *after* the pairing. Dev's blank card has NULL for the name, `NULL = 'Eng'` is UNKNOWN, and Dev is thrown out; Chen is thrown out too. Your LEFT JOIN has quietly become an INNER JOIN. Put the filter inside the pairing rule instead, `ON d.id = e.dept_id AND d.name = 'Eng'`, and all four employees stay, with only Asha and Ben showing a department. For inner joins this distinction does not matter; for outer joins it changes the answer.
+
+### Why joins can multiply rows
+
+If one department has many employees, joining departments to employees repeats the department once per employee. That is correct, but if you then `SUM` a department column such as its budget, you count it several times. Join a second child table (say, projects) at the same time and the rows multiply again. Aggregate each child table first, or use a semi join (`EXISTS`) when you only need to know a match exists. Reaching for `DISTINCT` to hide unexpected duplicates usually hides a wrong join.
+
+### How you will use this
+
+- Default to INNER JOIN when both sides must exist, LEFT JOIN when the left side must always appear.
+- Before running a join, predict the row count; if the result is much larger, look for a missing or wrong `ON` condition.
+- Use `NOT EXISTS` for "rows with no match", never `NOT IN` on a column that can be NULL.
+- Put filters on the optional side of an outer join in `ON`, not `WHERE`.
+- Join a table to itself with two aliases for hierarchies like employee and manager.
+- Index the columns you join on, especially foreign keys, so the database does not scan whole tables.
 
 ## Core idea
 
@@ -113,12 +195,6 @@ Use `EXISTS`/`NOT EXISTS` as the default for existence checks, especially negati
 - **Anti join** by outer join: `SELECT d.* FROM dept d LEFT JOIN emp e ON e.dept_id = d.id WHERE e.id IS NULL;` (departments with no employees).
 - **Semi join** with `EXISTS` avoids duplicates that an inner join would produce.
 - **Lateral joins** (`LATERAL` in PostgreSQL/MySQL 8, `CROSS APPLY` in SQL Server) let a subquery in `FROM` reference earlier tables: "top 3 orders per customer".
-
-## Explained simply
-
-Picture two guest lists: employees and departments. A **join** is "match each employee to their department's row". An **inner join** only shows employees who have a department and departments that have an employee. A **left join** says "show every employee; if they have no department, leave that part blank". A **full join** shows everyone from both lists with blanks where there is no match. A **cross join** is "pair every employee with every department" which is rarely what you want unless you are generating combinations (sizes x colours).
-
-A **semi join** is the question "does at least one matching row exist?"; you do not care which one or how many. An **anti join** is "does *no* matching row exist?". A **correlated subquery** is a question asked per row: "is this employee paid above the average of *their own* department?".
 
 ## Example
 

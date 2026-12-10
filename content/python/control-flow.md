@@ -5,7 +5,7 @@ parent: python-basics
 order: 20
 level: beginner
 tags: [python]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://docs.python.org/3/tutorial/controlflow.html
   - https://docs.python.org/3/reference/compound_stmts.html
@@ -17,6 +17,88 @@ sources:
 ## TL;DR
 
 **Control flow** is the order in which statements run. Python gives you `if`/`elif`/`else` to choose a branch, `for` to loop over the items of any iterable, `while` to loop until a condition becomes false, `break`/`continue` to steer loops, and `match` (Python 3.10+) to branch on the *shape* of data. **Comprehensions** like `[x * 2 for x in nums if x > 0]` compress a build-a-collection loop into one readable expression.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A Python file runs from top to bottom, one line after another. That is enough for a recipe with fixed steps, but almost every real program needs two more abilities:
+
+- **Choose**: do one thing if the temperature is above 30, something else otherwise.
+- **Repeat**: do the same thing for every item in a list, or keep trying until something succeeds.
+
+**Control flow** is the name for the statements that change the plain top-to-bottom order. Python has only a handful of them: `if`, `for`, `while`, `break`, `continue`, and (since Python 3.10) `match`. Learn how each one moves the "current line", and you can read almost any Python program.
+
+### The picture to keep in your head
+
+Picture a train on tracks. With no control flow, it goes straight ahead, station by station: line 1, line 2, line 3.
+
+- An **`if` statement** is a junction. A signal, the **condition**, decides which track the train takes. `elif` ("else if") adds more tracks checked in order, and `else` is the track for "none of the above". Only the first matching track is used, then the tracks rejoin.
+- A **`for` loop** is a circular track with a list of stops. The train visits each item of a list, string, range or dict once, in order, then leaves the circle. Anything that can hand out items one by one is called an **iterable**.
+- A **`while` loop** is a circle the train keeps going round as long as a light stays green (the condition is true). If nothing inside ever turns the light red, it goes round forever: an **infinite loop**.
+- **`break`** is an emergency exit off the circle. **`continue`** skips the rest of this lap and starts the next one.
+- A loop's **`else`** block is a station the train reaches only if it left the circle normally, without using the emergency exit.
+- **`match`** is a sorting yard: each wagon is checked against signs ("a dict with type click", "a two-item list"), top to bottom, and goes down the first track whose sign fits.
+
+A condition does not have to be exactly `True` or `False`. Python asks whether the value is **truthy**: `0`, `""`, `[]`, `{}` and `None` count as false, almost everything else as true.
+
+### Step by step: tracing a search loop
+
+Here is a function from this page that looks for the first negative number and skips missing values:
+
+```python
+def first_negative(values):
+    for i, v in enumerate(values):
+        if v is None:
+            continue
+        if v < 0:
+            print("found", v, "at index", i)
+            break
+    else:
+        print("no negatives")
+```
+
+`enumerate` hands out pairs of (position, item), so `i` is the index and `v` the value. Call it with `[3, None, 7, -2, -9]`:
+
+| Lap | i | v | What happens |
+| --- | --- | --- | --- |
+| 1 | 0 | 3 | not None, not negative: end of lap |
+| 2 | 1 | None | `continue`: skip to next lap |
+| 3 | 2 | 7 | not None, not negative: end of lap |
+| 4 | 3 | -2 | negative: print `found -2 at index 3`, then `break` |
+| | | | loop exited by `break`, so `else` is skipped |
+
+The `-9` is never looked at: `break` ended the loop. Now call it with `[1, 2, 3]`. Three laps, nothing negative, no `break`, so the loop ends normally and the `else` block prints `no negatives`.
+
+A `while` loop traced the same way. Start with `size = 1000`, `steps = 0`, and repeat `size //= 2` (halve, dropping any remainder) while `size > 100`:
+
+| Check | size before | size > 100? | size after | steps |
+| --- | --- | --- | --- | --- |
+| 1 | 1000 | yes | 500 | 1 |
+| 2 | 500 | yes | 250 | 2 |
+| 3 | 250 | yes | 125 | 3 |
+| 4 | 125 | yes | 62 | 4 |
+| 5 | 62 | no: stop | | |
+
+It prints `62 4`. Notice the condition is checked before every lap, including the one that finally fails.
+
+### Choosing between for and while
+
+Use `for` when you have a collection or a known count: "for each order", "for i in `range(5)`" (which gives 0, 1, 2, 3, 4: the stop value is never included). Use `while` when you do not know how many laps you need: "keep reading until the file ends", "retry until it works". If you find yourself writing `for i in range(len(items))` just to get positions, `enumerate(items)` is clearer.
+
+### match and comprehensions in one paragraph each
+
+`match` (Python 3.10 and later) compares one value against a list of **patterns**. A pattern can be a literal (`case 404:`), a shape (`case [w, h]:` matches any two-item list and stores the items in `w` and `h`), or a dict with certain keys. A bare name in a pattern does not compare against a variable: it **captures** whatever is there, so `case RED:` matches everything. `case _:` is the catch-all at the end.
+
+A **comprehension** is a loop that builds a collection in one expression. `[n * n for n in range(5)]` gives `[0, 1, 4, 9, 16]`. Read it as "this expression, for each item, in this iterable", optionally followed by "if this condition": `[w for w in words if len(w) > 3]` keeps only words longer than three letters. Curly braces build a set or dict instead of a list.
+
+### How to spot it
+
+- `if x == 5 or 6:` is always true, because it means `(x == 5) or 6` and `6` is truthy. Write `if x in (5, 6):`.
+- A `while` loop that never ends: check that something inside changes the condition.
+- Items mysteriously skipped while removing from a list inside a `for` loop: loop over a copy, or build a new list with a comprehension.
+- A loop `else` that runs when you did not expect it: it means "no break happened", not "the loop did not run".
+- A comprehension that needs three lines to read: turn it back into a normal loop.
 
 ## Core idea
 
@@ -114,16 +196,6 @@ Read them left to right as: "*expression* **for** *each item* **in** *iterable* 
 ### The walrus operator
 
 `:=` (the **assignment expression**, 3.8+) assigns and returns a value in one step, handy in `while` conditions and comprehensions: `while (line := f.readline()):` reads until an empty string.
-
-## Explained simply
-
-Picture a train on tracks. Normally it goes straight ahead, station by station: that is your code running top to bottom.
-
-- An `if` is a junction: the signal (condition) decides which track the train takes, and the tracks rejoin afterwards.
-- A `for` loop is a circular track with a list of stops: the train visits each stop once, in order, then leaves the circle.
-- A `while` loop is a circle the train keeps going round as long as a light stays green. If nobody ever turns the light red, it goes round forever.
-- `break` is an emergency exit off the circle. `continue` skips the rest of this lap.
-- `match` is a sorting yard: each incoming wagon is checked against signs ("two-item wagon", "wagon labelled click with an x"), and goes down the first track whose sign fits.
 
 ## Example
 

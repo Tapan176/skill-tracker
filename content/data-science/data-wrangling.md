@@ -5,7 +5,7 @@ parent: null
 order: 40
 level: beginner
 tags: [cleaning]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://pandas.pydata.org/docs/user_guide/missing_data.html
   - https://pandas.pydata.org/docs/user_guide/text.html
@@ -19,6 +19,73 @@ sources:
 ## TL;DR
 
 Real data arrives broken: numbers stored as text, the same customer twice, empty cells, impossible ages, three spellings of "London", dates in two formats. **Data wrangling** is the work of turning that into a clean, **tidy** table (one row per observation, one column per variable) that you can trust. Do it as a repeatable script, never by hand, and record every decision, because each choice (drop or fill, cap or keep) changes your results.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Real data almost never arrives ready to analyse. A customer file exported from three systems will have the same person twice, ages typed as "n/a", a date like 30 February, "London" spelled three ways, and one income with an extra zero. If you compute an average straight away, the computer happily gives you a number, and the number is wrong. Worse, nothing warns you.
+
+**Data wrangling** (also called **munging**) is the work of turning that raw mess into a table you can trust. **Data cleaning** is the part that fixes wrong values; wrangling also includes reshaping and combining tables. It usually takes more time than the analysis itself, and every choice you make along the way (drop this row, fill that gap, keep that extreme value) changes the final answer. That is why it is done as a script you can rerun, with each decision written down.
+
+### The picture to keep in your head
+
+Think of building one wedding guest list from lists sent in by several relatives.
+
+- Some names are written in a phone's notes app, some typed, some with ages scrawled as "about 40" or "n/a". Before you can sort by age, every age must be an actual number. Making sure each column holds the right kind of value (numbers, dates, text) is fixing **types**. In pandas, the type of a column is its **dtype**.
+- Aunt Ana appears on two lists. Exact copies are **duplicates**. If the two entries differ (two different phone numbers for the same person), they are **key duplicates**: same identity, conflicting details, and you need a rule for which one wins.
+- Some entries have no phone number. Those are **missing values**. You can leave the guest off, guess the number, or keep the guest and mark "phone unknown". Filling a gap with an estimate is **imputation**; adding a marker column is a **missing indicator**.
+- One relative wrote a guest's age as 230. That is impossible, an error. Another listed a great-grandmother aged 101: unusual but real. Both are **outliers**, values far from the rest, and only one should be corrected.
+- "lisbon", "LISBON" and " Lisbon " are the same city. Writing them all the same way is **standardising** text.
+- Finally, one relative sent a grid with a column for "bride's side" and a column for "groom's side". You want one row per guest with a "side" column. A table where every row is one observation (one guest) and every column is one variable (name, age, side) is **tidy data**.
+
+### Step by step: cleaning seven customer rows
+
+Here is the raw file from the worked example later on this page:
+
+| id | name | signup_date | age | income | city |
+| --- | --- | --- | --- | --- | --- |
+| 1 | " Ana " | 2026-01-05 | 34 | 52000 | lisbon |
+| 2 | Ben | 2026-01-09 | n/a | 48000 | London |
+| 3 | Cy | 2026-02-30 | 29 | (empty) | london |
+| 4 | Dee | 2026-02-11 | 41 | 61000 | LISBON |
+| 4 | Dee | 2026-02-11 | 41 | 61000 | LISBON |
+| 5 | Eve | 2026-03-01 | 230 | 58000 | Paris |
+| 6 | Finn | (empty) | 38 | 1200000 | paris |
+
+1. **Inspect.** Load it and ask what pandas guessed. `"n/a"` is recognised as missing, so `age` becomes a decimal number column. `signup_date` is still plain text. The missing counts show one gap each in `signup_date`, `age` and `income`.
+2. **Remove duplicates.** The two Dee rows are identical, so one is dropped. 7 rows become 6.
+3. **Standardise text.** Strip spaces from names (`" Ana "` becomes `"Ana"`) and give cities one spelling: strip spaces, then title case, so `lisbon` and `LISBON` both become `Lisbon`.
+4. **Fix types.** Convert `signup_date` to real dates with an explicit format. `2026-02-30` does not exist, so with `errors="coerce"` it becomes missing (shown as `NaT`, "not a time") rather than crashing.
+5. **Check rules.** Ages must be between 0 and 120. Eve's 230 breaks the rule, so it becomes missing.
+6. **Flag statistical outliers.** For income, the middle half of values runs from 52,000 (Q1) to 61,000 (Q3), so the **interquartile range (IQR)** is 9,000. The usual fence is Q3 + 1.5 × IQR = 61,000 + 13,500 = 74,500. Finn's 1,200,000 is above it, so it gets a flag column for a human to check. It is not deleted: it may be real.
+
+After cleaning, the missing counts went **up**: 2 dates, 2 ages, 1 income. That is good news. Problems that were hiding as normal-looking values are now visible.
+
+Notice the order. Types come before range checks (you cannot test "age above 120" on text), and impossible values are removed before any gap filling (otherwise you would fill gaps using an average that includes 230).
+
+### Why the reason a value is missing matters
+
+Before filling gaps, ask *why* they are empty.
+
+- If gaps are pure accident (a sensor glitch at random moments), dropping those rows only loses a little data.
+- If gaps depend on something else you can see (older customers skip the income question more often), dropping them skews the result. Fill them using that other column, for example the median income of the same age group.
+- If gaps depend on the hidden value itself (high earners refuse to say), no simple fix exists. Flag it and be careful with conclusions.
+
+Simple fills are the mean, the **median** (the middle value, less affected by extremes) or, for categories, the most common value. A missing-indicator column is cheap and often useful, because "did not answer" is itself information.
+
+### Reshaping into a tidy table
+
+Spreadsheets often have years as column headers (`2024`, `2025`) or two facts glued into one cell (`S1_Lisbon`). Analysis tools want one row per observation instead. In pandas, `melt` turns header columns into rows (a `year` column), and `.str.split("_", expand=True)` separates the glued values into `store` and `city`. Grouping, plotting and machine learning libraries all expect this shape.
+
+### How you will use this
+
+- Start every new dataset with `df.dtypes`, `df.isna().sum()` and a look at the first rows. Surprise types are the first clue.
+- Write the cleaning as a script, top to bottom, never by editing cells by hand.
+- Turn bad values into missing ones on purpose, then decide how to handle missing values in one place.
+- Flag suspicious values instead of silently deleting them.
+- End the script with checks such as "no duplicate ids" and "no missing sales", so a future file that breaks the rules fails loudly.
+- If the data feeds a model, compute fill values from the training rows only.
 
 ## Core idea
 
@@ -113,12 +180,6 @@ Dates: parse once into `datetime64`, then use the `.dt` accessor (`.dt.year`, `.
 3. Each type of observational unit is a table.
 
 Common untidy patterns: values as column headers (`2024`, `2025` columns), several variables packed into one column (`"S1_Lisbon"`), and one variable spread across rows. `melt` fixes the first, `.str.split(expand=True)` the second, `pivot` the third. Tidy tables are what `groupby`, plotting libraries and scikit-learn expect.
-
-## Explained simply
-
-Imagine someone hands you a shoebox of paper receipts to total by month. Before you can add anything you would: unfold crumpled ones (fix types), throw out photocopies (duplicates), decide what to do about receipts with a torn-off amount (missing values), raise an eyebrow at a coffee that cost 4,000 (outlier: probably 4.000 written European-style, or 40.00 misread), and write all shop names the same way (standardise text). Finally you would copy everything into a ledger with the same columns for every receipt (tidy data).
-
-The important part: write down what you did with the torn receipts. If someone else totals the same box and makes different choices, they get a different answer, and both of you need to be able to explain why.
 
 ## Example
 

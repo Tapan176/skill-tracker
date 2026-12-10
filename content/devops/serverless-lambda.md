@@ -5,7 +5,7 @@ parent: aws-core
 order: 10
 level: intermediate
 tags: [devops, aws, serverless, lambda]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://docs.aws.amazon.com/lambda/latest/dg/welcome.html
   - https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html
@@ -18,6 +18,74 @@ sources:
 ## TL;DR
 
 **Serverless** means you ship code and the cloud provider runs it, scales it and bills you only while it executes. **AWS Lambda** is the core service: you upload a function, attach a **trigger** (an HTTP request, a queue message, a file upload, a schedule), and AWS starts a copy of your code whenever an event arrives. **API Gateway** puts an HTTPS front door on functions, and tools like **SAM**, **CDK** and the **Serverless Framework** deploy everything from a template. It is excellent for spiky, event-driven work and a poor fit for long-running or latency-critical steady load.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Say you build a small service: when a user uploads a photo, make a thumbnail. Traditionally you would rent a server, install an operating system, keep it patched, and leave it running all day. But uploads are bursty: nothing for hours, then 300 in a minute after a marketing email. If the server is small, the burst overwhelms it. If it is big, you pay for an idle machine most of the day. Either way, you spend time looking after a computer instead of writing the thumbnail code.
+
+**Serverless** flips this around. Servers still exist, but the cloud provider owns them entirely. You hand over just your code and say "run this whenever X happens". The provider starts as many copies as needed, stops them when the work dries up, and bills you only for the time your code actually runs. **AWS Lambda** is Amazon's service for this.
+
+### The picture to keep in your head
+
+Think of a catering company instead of your own restaurant kitchen.
+
+- **The recipe card** is your **function**: your code plus a few settings (how much memory it gets, how long it may run, which language). The specific piece of code the caterer calls first is the **handler**, written like `app.handler` (file `app.py`, function `handler`).
+- **The order ticket** is the **event**: a small JSON document describing what happened, such as "photo `cat.jpg` uploaded to bucket `photos`" or "GET request to `/hello?name=Tapan`".
+- **Whatever sends orders in** is a **trigger**: an HTTP request, a file landing in S3 storage, a message in a queue, a timer.
+- **A cook who turns up for an order** is an **execution environment**: a small isolated sandbox where your code runs. Each cook handles **one order at a time**.
+- **The first order after a quiet spell** is slow because the cook has to arrive, put on an apron and fetch ingredients before cooking. That set-up time is a **cold start**. While the cook is still there, the next order is quick (a **warm** start). After a while with no orders, the cook goes home.
+- **How many cooks are working at the same moment** is **concurrency**. Ten simultaneous orders need ten cooks.
+- **The front desk taking phone orders** is **API Gateway**, the service that gives your function an HTTPS web address and passes each web request in as an event.
+- **The caterer's permission slip**, saying which cupboards a cook may open, is the function's **execution role**: an AWS IAM role listing the AWS actions the code is allowed to perform. The code never carries its own long-lived passwords.
+
+Where the analogy breaks: real cooks keep nothing between orders unless you plan for it, but Lambda environments *do* keep whatever your code set up before the handler (loaded libraries, database clients) for as long as they stay warm. That is a feature you should use.
+
+### Step by step: one quiet morning, one burst
+
+A `/hello` function sits behind API Gateway with 256 MB of memory.
+
+1. **09:00:00, request A arrives.** No environment exists. Lambda creates a sandbox, downloads the code, starts Python and runs the top-level code (imports, client setup). This is the **Init** phase: 212 ms. Then the handler runs: 3 ms. The user waits about 215 ms. The log line for this request shows `Init Duration: 212.4 ms`, the sign of a cold start.
+2. **09:00:20, request B arrives.** The environment from A is idle and warm. Lambda skips Init and runs only the handler: about 1.4 ms. No `Init Duration` in the log.
+3. **09:00:21, three requests arrive at the same instant.** One warm environment exists, but it can serve only one request at a time. Lambda creates two more. One request is fast; two pay a cold start. Concurrency is now 3.
+4. **Quiet again.** After several idle minutes, AWS freezes and eventually discards the environments. The next request is cold again.
+
+| Request | Environment | Init | Handler | Cold? |
+| --- | --- | --- | --- | --- |
+| A | new #1 | 212 ms | 3 ms | yes |
+| B | reused #1 | none | 1.4 ms | no |
+| burst 1 | reused #1 | none | ~1.5 ms | no |
+| burst 2 | new #2 | ~210 ms | ~3 ms | yes |
+| burst 3 | new #3 | ~210 ms | ~3 ms | yes |
+
+The lesson: do expensive set-up once, outside the handler, so warm calls skip it. If cold starts hurt, keep the package small, pick a fast-starting language, or pay for **provisioned concurrency** (environments kept initialised and waiting).
+
+### How much concurrency, and what does it cost?
+
+A handy rule: **concurrency ≈ requests per second × average duration in seconds**. 100 requests per second at 200 ms each is 100 × 0.2 = **20** environments busy at once. Every function in an AWS Region shares one pool, 1,000 by default. **Reserved concurrency** gives one function a fixed slice of that pool, which both guarantees it capacity and caps it, for instance so a burst cannot open 1,000 connections to your database. Beyond the limit, web callers get a **throttle** error (HTTP 429).
+
+Billing has two parts: a small charge per request, and a charge for memory multiplied by run time, in **GB-seconds**. One million requests a month at 200 ms with 256 MB (0.25 GB) is 1,000,000 × 0.2 × 0.25 = **50,000 GB-seconds**, well inside the monthly free tier of 400,000 GB-seconds and one million requests (as of December 2026). More memory also gives more CPU, so a bigger setting can finish faster and sometimes cost less.
+
+### Three ways an event can arrive
+
+- **Synchronous**: the caller waits for the answer (API Gateway). If it fails, the caller decides whether to retry.
+- **Asynchronous**: Lambda accepts the event and replies "got it" immediately (S3 uploads, SNS). If your code fails, Lambda retries twice, then can send the event to a **dead-letter queue** for inspection.
+- **Polling**: Lambda reads batches from a queue or stream (SQS, Kinesis) and hands them to your function.
+
+Because retries happen, the same event can arrive twice. Handlers should be **idempotent**: processing an event twice must not, say, charge a customer twice.
+
+### Limits that shape the design
+
+A single run may last at most **15 minutes**. Memory ranges from 128 MB to 10,240 MB. Synchronous requests and responses are capped at 6 MB. Shared libraries can be packaged once as a **layer** and attached to several functions. You describe all of this in code with tools such as **AWS SAM**, **AWS CDK** or the **Serverless Framework**, rather than clicking in the console.
+
+### When you will meet this
+
+- Webhooks, small APIs and prototypes with spiky or low traffic, where paying nothing when idle matters.
+- Reacting to things: a file uploaded, a message queued, a nightly schedule.
+- Log lines starting `REPORT RequestId:`; the `Init Duration` field tells you a cold start happened.
+- A 429 or throttling alarm during a traffic spike: concurrency hit its limit.
+- Design reviews where the job takes longer than 15 minutes, runs at a steady high volume, or needs very predictable latency. Those usually belong on containers or servers instead.
 
 ## Core idea
 
@@ -148,12 +216,6 @@ All three end in **CloudFormation** stacks on AWS, so a failed deploy rolls back
 Good fits: webhooks and APIs with spiky or low traffic, file processing triggered by S3 uploads, scheduled jobs, queue consumers, glue between AWS services, and prototypes where you want zero idle cost.
 
 Poor fits: jobs longer than 15 minutes, steady high-throughput load (a reserved container is often cheaper per request), workloads needing very low and predictable latency, large stateful in-memory workloads, or code that depends on special hardware. Also weigh **vendor lock-in** (event shapes, IAM, gateway features) and the harder **local debugging and observability** story; see [[monitoring-alerting]] and [[logging-stack]].
-
-## Explained simply
-
-Think of a restaurant. Running your own server (EC2) is leasing a kitchen and paying rent all month, even on quiet Tuesdays. Containers are renting a kitchen by the hour but you still decide how many chefs to book. **Lambda is a catering service**: you hand over a recipe (your code) and say "when an order arrives, cook it". If ten orders arrive at once, ten cooks appear; if none arrive, nobody is paid and no kitchen sits idle.
-
-A **cold start** is the first order after a quiet period: the cook has to arrive, put on an apron and fetch the ingredients. Subsequent orders are quick while the cook stays around. **Provisioned concurrency** is paying a few cooks to stand by all day. **Layers** are a shared pantry several recipes can use. The 15-minute **timeout** is the rule that no single dish can take longer than a quarter of an hour, and **API Gateway** is the front desk that takes phone orders and passes tickets to the kitchen.
 
 ## Example
 

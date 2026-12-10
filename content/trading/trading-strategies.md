@@ -5,7 +5,7 @@ parent: null
 order: 80
 level: beginner
 tags: [trading, strategies, edge, trading-plan]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.investor.gov/introduction-investing/investing-basics/glossary/swing-trading
   - https://www.investor.gov/introduction-investing/investing-basics/glossary/day-trading-your-dollars-at-risk
@@ -18,6 +18,86 @@ sources:
 ## TL;DR
 
 A **trading strategy** is a written set of rules that says exactly what you trade, when you enter, when you exit, and how much you risk. Strategies are usually grouped by **holding period**: scalping (seconds to minutes), day trading (within one session), swing trading (days to weeks) and position trading (weeks to months). The shorter the holding period, the more trades you make and the more **costs** eat into any **edge** (a real, repeatable statistical advantage). Most retail traders do not have an edge after costs, so the honest starting point is: write the rules down, test them, size small, and measure.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Most people start trading with an idea rather than a plan: "buy good stocks", "follow the trend", "buy the dip". Then each decision is made in the moment. Buy here? Sell now? Hold a bit longer? Add more? Because every trade is decided differently, there is no way to tell afterwards whether you lost money because the idea is bad, because you broke your own idea, or just because of bad luck. You cannot fix what you cannot measure.
+
+A **trading strategy** solves this. It is a written set of rules precise enough that two people given the same rules and the same chart would place exactly the same trades. Once the rules are fixed, you can test them, count the results and decide honestly whether they work.
+
+### The picture to keep in your head
+
+Think of a strategy as a **recipe**, and trading styles as different kinds of **restaurant**.
+
+A recipe that says "add some spice and cook until done" is useless. A real recipe says what ingredients, how much, at what temperature, for how long, and what to do if it burns. A complete trading strategy has six parts in the same spirit:
+
+1. **Universe** (which ingredients): what you trade, for example Nifty 100 stocks with enough daily trading.
+2. **Setup** (the conditions before you start cooking): what must already be true, for example "price above a rising 50-day average and pulled back for 3 to 6 days".
+3. **Entry trigger** (the moment you turn the stove on): the exact event that makes you act, such as "close above yesterday's high".
+4. **Exit rules** (when to take it off the heat): a **stop** where you admit you are wrong, a profit **target**, and often a **time stop** ("out after 10 days regardless").
+5. **Position sizing** (portion size): how much to buy, usually set so a stopped-out trade loses a fixed slice of the account, such as 1%.
+6. **Filters** (days the kitchen stays closed): when to stand aside, for example just before a company's earnings.
+
+The restaurants are the styles, grouped by how long you hold a trade (the **holding period**):
+
+- **Scalping** is a street-food stall: thousands of tiny sales lasting seconds to minutes. Each earns a sliver, so rent (costs) decides everything.
+- **Day trading** is a lunch café: open in the morning, closed and cleaned by evening, nothing in the fridge overnight.
+- **Swing trading** is a bakery taking orders for a few days ahead. Fewer, bigger sales, but a power cut overnight (a price **gap** between one day's close and the next day's open) can ruin a batch.
+- **Position trading** is a winery: a handful of big decisions held for weeks to months, and you must survive bad seasons.
+
+Finally, the **edge** is whether the restaurant makes more than it spends across a thousand customers. One great night proves nothing.
+
+### Step by step: does this strategy have an edge?
+
+First, one unit. Traders measure everything in **R**, the amount you risk on a trade. Buy at ₹1,000 with a stop at ₹960, and 1R is ₹40 per share. A 2R target is ₹1,080. Measuring in R lets you compare trades of any size.
+
+Now suppose you paper-trade a swing strategy 100 times and record:
+
+- 42 wins, averaging +2.0R
+- 58 losses, averaging −1.0R
+- costs (brokerage, taxes, slippage) averaging 0.1R per trade
+
+The yardstick is **expectancy**: the average result per trade.
+
+| Step | Calculation | Result |
+| --- | --- | --- |
+| 1. What wins contribute | 0.42 × 2.0 | +0.84R |
+| 2. What losses cost | 0.58 × 1.0 | −0.58R |
+| 3. Gross expectancy | 0.84 − 0.58 | +0.26R |
+| 4. Subtract costs | 0.26 − 0.10 | +0.16R per trade |
+| 5. Into money (1R = 1% of ₹5,00,000 = ₹5,000) | 0.16 × 5,000 | about ₹800 per trade |
+| 6. Over a year of 60 trades | 800 × 60 | about ₹48,000 before tax |
+
+Two lessons. The strategy wins less than half the time and is still positive, so win rate alone tells you nothing. And this only holds if the edge is real and continues, which is why you test on many trades before trusting it.
+
+### Why short holding periods are so hard
+
+Every round trip (buy, then sell) pays costs: brokerage, taxes such as India's Securities Transaction Tax (**STT**), exchange fees and the **bid-ask spread** (the gap between the best buying and selling price). Costs scale with the *number* of trades, while the move you capture per trade shrinks as holding time shrinks.
+
+In a made-up comparison, a scalper capturing 0.04% per trade and paying 0.035% in costs loses 88% of the gross edge to costs, so a hair more slippage turns the strategy negative. A position trader capturing 6% per trade and paying 0.12% barely notices. On short charts, most price movement is also random noise, so short-term styles need a higher hit rate or sharper execution just to survive.
+
+### Where an edge can come from
+
+If you cannot name the source, suspect the edge is an accident of testing:
+
+- **Behavioural**: other traders under- or over-react, which trend following and mean reversion try to exploit.
+- **Structural**: someone must trade for reasons other than profit, like index funds rebalancing or hedgers rolling futures.
+- **Risk premia**: being paid to hold a risk others avoid, which can mean rare but large losses.
+- **Speed**: faster data and execution; realistically out of reach for retail traders.
+
+### The honest base rate
+
+India's market regulator SEBI found in September 2024 that 93% of over one crore individual equity futures and options traders lost money between FY22 and FY24, with aggregate losses above ₹1.8 lakh crore. A July 2024 SEBI study found 7 out of 10 individual intraday traders in the cash market lost money in FY23. Losing is the default outcome, so a strategy has to beat both costs and the people on the other side of each trade.
+
+### How you will use this
+
+- Write all six parts down before risking money. If any part says "use judgement", it is not finished.
+- Pick a style that fits your life: day trading NSE equities needs you at a screen from 09:15 to 15:30 IST; with a day job, swing or position trading is realistic.
+- Test with costs included, then paper trade, then trade small with real money, and keep a journal.
+- Judge results in R over 30 to 100 trades, not after three losses.
+- Compare your results with simply buying and holding the index; in a strong bull market almost any buying rule looks clever.
 
 ## Core idea
 
@@ -90,19 +170,6 @@ Regulators have measured how retail traders actually do:
 - The US SEC's investor guidance "Day Trading: Your Dollars at Risk" warns that day traders typically suffer severe financial losses in their first months of trading.
 
 These numbers do not mean trading is impossible. They mean the default outcome is losing, and that a strategy has to beat costs and the other side of every trade, which is often a professional.
-
-## Explained simply
-
-Think of a strategy as a recipe, and trading styles as types of restaurant.
-
-- A **scalper** is a street-food stall selling thousands of cheap snacks. Each sale makes a tiny margin, so rent (costs) and speed decide everything. One bad day of wastage wipes out a week.
-- A **day trader** runs a lunch café: open in the morning, shut and cleaned by evening, nothing left in the fridge overnight.
-- A **swing trader** is a bakery making cakes to order, delivered in a few days. Fewer sales, bigger margin each, but a power cut overnight (a gap) can ruin a batch.
-- A **position trader** is a winery: few big decisions, long waits, and you must survive bad seasons.
-
-Whatever the restaurant, a recipe that says "add some spice and cook until done" fails. The recipe must say how much, how long, at what temperature, and what to do if it burns. Trading rules are the same: exact entry, exact exit, exact size.
-
-And the "edge" is simply this: across a thousand customers, do you make more than you spend? One great night (one big winning trade) proves nothing.
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: null
 order: 90
 level: advanced
 tags: [nodejs]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://nodejs.org/en/learn/getting-started/security-best-practices
   - https://nodejs.org/api/permissions.html
@@ -22,6 +22,79 @@ sources:
 ## TL;DR
 
 Treat every piece of data from outside your program (request bodies, query strings, headers, file names, uploaded files, even data from third-party APIs) as **untrusted** until you have validated it. Most Node breaches come from a short list: **injection** (user text ends up inside an SQL query, a shell command or a file path), weak password storage, leaked **secrets**, vulnerable **dependencies**, and missing limits that let attackers flood or brute-force you. The defences are equally short: validate with a schema, use parameterised queries and argument arrays, hash passwords with a slow algorithm, keep secrets out of code, audit and lock dependencies, set security headers, rate-limit, and never block the event loop on attacker-controlled input.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A web server spends its whole life accepting text from strangers: form fields, URLs, headers, uploaded files, JSON bodies. Most of those strangers are honest. A few will type something carefully designed to make your server do what *they* want: read files it should not, run commands, log in as someone else, or simply stop responding. Most real Node breaches come from a short, well-known list of mistakes, and each one has a short, well-known fix. This topic is that list.
+
+### The picture to keep in your head
+
+Imagine your server is a bank teller. Customers hand over slips of paper (requests).
+
+- Anything a customer hands over is **untrusted input**. The counter where it crosses from their side to yours is a **trust boundary**. The full set of counters, doors and mail slots through which things come in is your **attack surface**. In a server, boundaries include the HTTP request, but also uploaded files, environment settings, message queues and replies from other services.
+- **Validation** is the teller checking that the slip is a proper form, with a number where a number belongs and nothing extra, *before* acting on it. The safest approach is an **allow list**: describe exactly what a valid slip looks like and refuse everything else, instead of trying to list every bad thing (a **deny list**), because attackers are more creative than any list.
+- **Injection** is a customer writing on the amount line: "100, and also open the vault". A careless teller who reads the whole line aloud to the vault keeper causes a disaster. The fix is a form with separate boxes, so whatever is in the amount box can only ever be an amount. In code, that "separate box" is a **parameterised query** or an argument array.
+- **Password hashing** means the bank stores not customers' PINs but a scrambled fingerprint that takes a noticeable moment to compute. A thief who steals the ledger cannot read the PINs and must spend that moment on every single guess.
+- **Secrets** (database passwords, API keys, signing keys) are the vault combination. Committing them to git is taping the combination to the front door.
+- **Dependencies** are the bank's suppliers. If the company that makes your locks is compromised, your vault is too.
+- **Rate limiting** is the guard who stops one person returning to the counter ten thousand times a minute.
+
+Where the analogy breaks: a bank has many tellers. A Node server runs your JavaScript on **one thread**, so one customer who keeps the teller busy for ten seconds (a giant body, a slow regular expression, a password hash computed the slow, blocking way) makes *every* customer wait. In Node, size limits and timeouts are security features.
+
+### Step by step: how SQL injection works
+
+A login route builds its database query by gluing strings together:
+
+```js
+const sql = "SELECT * FROM users WHERE email = '" + email + "'";
+```
+
+1. An honest user types `ana@example.com`. The query becomes `SELECT * FROM users WHERE email = 'ana@example.com'`. One row comes back. Fine.
+2. An attacker types `' OR '1'='1` into the email box.
+3. Glue it in: `WHERE email = '` + `' OR '1'='1` + `'`.
+4. The result is `SELECT * FROM users WHERE email = '' OR '1'='1'`.
+5. The database reads this as two conditions joined by OR. `'1'='1'` is always true, so *every* row matches. The attacker's text has changed the structure of the query, not just a value in it.
+
+Now the parameterised version:
+
+```js
+await pool.query('SELECT * FROM users WHERE email = $1', [email]);
+```
+
+1. The SQL text, with its `$1` placeholder, and the value are sent to the database separately.
+2. The database first decides the shape of the query: "find rows where email equals one value".
+3. Only then does it fill in the value. The attacker's text is compared as an ordinary string, matches no email, and zero rows come back.
+
+The same idea defeats the other injections:
+
+- **Command injection**: `exec('convert ' + filename)` lets a filename containing `;` run extra commands. Use `execFile` or `spawn` with an array of arguments and no shell.
+- **Path traversal**: a file name like `../../etc/passwd` climbs out of your uploads folder. Resolve the full path, then check it is still inside the folder.
+- **NoSQL operator injection**: a JSON body with `{"$ne": null}` as a password tells MongoDB "not equal to nothing", which matches anything. Check that fields really are strings.
+- **Prototype pollution**: merging user JSON that contains a `__proto__` key can add a property, such as `isAdmin: true`, to every object in the process. Validate with a schema that rejects unknown keys.
+- **XSS** (cross-site scripting): user text placed into HTML runs as script in other people's browsers. Use templates that escape text automatically.
+
+### Passwords, tokens and secrets
+
+- Hash passwords with a deliberately slow algorithm plus a random **salt** (unique random bytes per password, so two identical passwords produce different hashes). Node has `crypto.scrypt` built in; Argon2id and bcrypt are also accepted. Fast hashes like SHA-256 can be tried billions of times a second on graphics cards.
+- Compare secrets with `crypto.timingSafeEqual`, not `===`. A normal comparison stops at the first wrong character, and that tiny time difference lets an attacker guess a secret one character at a time (a **timing attack**).
+- Make random tokens with `crypto.randomBytes` or `crypto.randomUUID()`, never `Math.random()`, which is predictable.
+- Read secrets from environment variables or a secret manager. For local work, `node --env-file=.env` loads a `.env` file (Node 20.6+); keep `.env` out of git and never log secrets.
+
+### Dependencies
+
+A typical app pulls in hundreds of packages, most of them dependencies of your dependencies. In a **supply-chain attack**, one of them is hijacked and publishes a malicious version. Commit `package-lock.json` and install with `npm ci` so versions never change by surprise, run `npm audit` in CI, accept automated update pull requests, and consider disabling install scripts. Node's **permission model** (`node --permission --allow-fs-read=/app ...`) can also stop a compromised package from reading files or starting programs you never allowed.
+
+### How to spot it
+
+- A query, shell command or file path built with `+` or a template string containing request data: injection risk. Use placeholders, argument arrays and checked paths.
+- No schema validation on request bodies: add one (Zod, JSON Schema) and reject unknown keys.
+- Passwords hashed with MD5 or SHA-256, or compared with `===`: switch to scrypt, Argon2id or bcrypt, and `timingSafeEqual`.
+- A key or password visible in source code or git history: move it out and rotate it.
+- No body size limit or rate limit on login: one client can stall the server or brute-force accounts.
+- Stack traces or SQL errors in API responses: log them on the server and send clients a generic message.
+- Missing security headers: add `helmet` (Express) or `@fastify/helmet`.
 
 ## Core idea
 
@@ -102,17 +175,6 @@ A typical Node app has hundreds of transitive dependencies (dependencies of depe
 ### The Node permission model
 
 Node's **permission model** restricts what a process may do. Started with `--permission`, the process cannot read or write files, spawn child processes, create worker threads or load native addons unless you grant them, for example `--allow-fs-read=/app`. It was experimental for a while and is stable in current LTS releases (it lost its experimental status in Node 23.5 and 22.13). It is a seatbelt that limits damage if a dependency is malicious, not a full sandbox for running untrusted code.
-
-## Explained simply
-
-Imagine your server is a bank teller. Customers hand over slips of paper (requests).
-
-- **Validation** is the teller checking the slip is a proper withdrawal form, filled in with numbers where numbers belong, before doing anything with it.
-- **Injection** is a customer writing on the amount line: "100, and also open the vault". A careless teller who reads the whole line aloud to the vault keeper causes a disaster. Parameterised queries are like a form with separate boxes: whatever is in the amount box is only ever treated as an amount.
-- **Password hashing** is storing not the customers' PINs but a scrambled fingerprint that takes a second to compute. A thief who steals the ledger would need centuries to try all possibilities.
-- **Secrets in git** is taping the vault combination to the front door.
-- **Dependencies** are the bank's suppliers. If the company that makes your locks is compromised, your vault is too, which is why you check who you buy from and pin exactly which lock model you installed.
-- **Rate limiting** is the security guard who stops one person from coming back to the counter ten thousand times a minute.
 
 ## Example
 

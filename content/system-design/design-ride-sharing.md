@@ -5,7 +5,7 @@ parent: case-studies
 order: 70
 level: advanced
 tags: [system-design, geospatial, case-study, real-time]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://h3geo.org/docs/
   - https://redis.io/docs/latest/commands/geosearch/
@@ -17,6 +17,71 @@ sources:
 ## TL;DR
 
 A ride-sharing service must answer one question very fast: "which available drivers are near this rider?" while millions of drivers stream GPS updates every few seconds. The core ideas are a **spatial index** that turns 2D location into a cheap lookup key (geohash, quadtree, S2 or H3 cells), an in-memory store of driver positions, a **dispatch** service that ranks candidates by ETA, and a **trip state machine** that survives failures. Surge pricing is a per-cell supply/demand ratio.
+
+## Explained simply
+
+### The problem, before any jargon
+
+When you tap "Request ride", an app has a few seconds to answer: which free driver is closest to you by road, and will they take the job? That sounds like a simple search, but the data never stops moving. In this case study's numbers, about 1 million drivers are online at peak, and each phone reports its GPS position every 4 seconds. That is 1,000,000 / 4 = 250,000 location updates every second, while only a few hundred riders per second actually request a ride.
+
+So the system has to do three things at once:
+
+1. Absorb a flood of tiny "I am here now" messages without falling over.
+2. Find the nearby free drivers for a rider without checking all million of them.
+3. Make sure one driver is never given two rides at the same moment, even when two parts of the system try simultaneously.
+
+Everything else in the design (pricing, live tracking, trip records) hangs off those three.
+
+### The picture to keep in your head
+
+Picture the city laid out on **graph paper**.
+
+- Every square has a name. In the design these squares are **cells** of a **spatial index**: a scheme that turns a latitude and longitude into a short ID, so "which drivers are near here?" becomes "which drivers are in these few squares?". The popular schemes are **geohash** (rectangles named by strings like `9q8yy`), **quadtree** (squares that split into four where it is crowded), **S2** (Google's near-squares) and **H3** (Uber's hexagons).
+- Each free driver writes their name in the square they are standing in, and rubs it out when they move to another square. That is the **location service** keeping an in-memory map from cell to the set of available drivers.
+- A rider looks at their own square and the **ring** of squares around it, collects the names, and asks a map app how long each driver would take by road (the **ETA**, estimated time of arrival).
+- They call the best driver. If that driver says no or does not answer, they call the next one. That loop is **dispatch**.
+- Before calling a driver, they put a "reserved" sticker on that driver's name so nobody else can call them at the same time. That sticker is an **atomic lock** with an expiry.
+
+Hexagons (H3) are like graph paper where every square has six neighbours all at the same distance, which makes "search one ring out, then two rings out" even and simple. Rectangles have corner neighbours that are further away than edge neighbours.
+
+### Step by step: one ride request
+
+Suppose a rider in San Francisco requests a ride. The city uses H3 resolution 9 cells (each about 0.1 km2).
+
+1. **Find the rider's cell.** The pickup point 37.7749, -122.4194 is converted to one cell ID.
+2. **Search ring 0 and ring 1.** Ring 0 is that cell alone, ring 1 adds its 6 neighbours: 7 cells. Each lookup is a quick read of a set. Say they hold 4 available drivers. The goal is 10 candidates, so keep going.
+3. **Expand to ring 2.** Ring 2 adds 12 more cells, for 19 in total. Now there are 11 drivers. Stop.
+4. **Rank by road time, not distance.** One driver 400 m away might be across a river with no bridge nearby. The matching service sends all 11 positions to the routing service in one batched call and gets back road ETAs. Driver 42 is best at 3 minutes.
+5. **Claim the driver.** Matching runs `SET driver:42:lock ride:900 NX EX 15` in Redis. `NX` means "only if nobody holds it", `EX 15` means "expire after 15 seconds". It returns OK, so this dispatcher owns driver 42 for now. Another dispatcher trying `SET driver:42:lock ride:901 NX EX 15` gets nothing back and moves on.
+6. **Send the offer.** Driver 42 gets a push over their open connection and has about 10 to 15 seconds to accept.
+7. **Accept or move on.** If they accept, the trip database records it in one transaction (driver becomes `ON_TRIP`, ride becomes `ACCEPTED`). If they decline or time out, the lock is released (or simply expires) and step 5 repeats with the next driver on the list.
+
+If the matching service crashes after step 5, nothing is stuck: the 15-second expiry frees driver 42 automatically.
+
+### Why the location firehose is kept separate
+
+Writing 250,000 updates per second into an ordinary relational database would crush it. The design splits two paths:
+
+- **Hot path:** only the latest position per driver, overwritten in memory. At about 100 bytes per driver, 1 million drivers is about 100 MB, which fits easily.
+- **Cold path:** every ping is also appended to a **log** (Kafka, a durable stream of messages) and later stored cheaply for analytics, disputes and training ETA models.
+
+It also cuts the volume at the source: idle drivers ping every 15 to 30 seconds instead of 4, and phones skip pings when they have barely moved. And because a driver in Mumbai is never matched with a rider in Berlin, the index is split (**sharded**) by city or region, so each machine holds only tens of thousands of drivers.
+
+### Strong where it matters, loose where it does not
+
+The positions on the rider's map can be a few seconds old; nobody is harmed. The assignment of a driver to a ride must be exactly right, so it uses the lock plus a database transaction. Trips move through fixed states (`REQUESTED`, `MATCHING`, `ACCEPTED`, `ARRIVED`, `IN_PROGRESS`, `COMPLETED` or `CANCELLED`), and each change is saved with a version number so a duplicate or out-of-date message cannot push a trip backwards.
+
+### Surge pricing in one paragraph
+
+For each larger cell, count open requests (demand) and available drivers (supply) over the last few minutes. With 40 requests and 10 drivers the ratio is 4.0. A capped, smoothed policy turns the ratio into a multiplier; in this topic's illustrative policy, anything above 3.0 is capped at 2.5x, so a 12.00 base fare becomes 30.00. The quote is locked for a few minutes so the price does not change between the estimate and the confirm button.
+
+### When you will meet this
+
+- System design interviews: "design Uber", "design a food delivery dispatcher", "find nearby restaurants".
+- Any time you store moving points and query "near me": a geo set in Redis (`GEOADD`, `GEOSEARCH`) or a cell-to-set map.
+- Static places such as shops or delivery zones, where a database index like PostGIS fits better than a live cell map.
+- Any "first one wins" race (claiming a driver, a seat, a coupon), where `SET ... NX EX` style locks appear.
+- Estimation questions, where dividing drivers by ping interval shows the system is write-heavy on location and read-light on matching.
 
 ## Core idea
 
@@ -212,10 +277,6 @@ Persist every transition with a version number (optimistic locking). Make each t
 - **Location service crash**: it rebuilds the index from Kafka (replay recent minutes) or from drivers re-pinging within seconds.
 - **Matching service crash mid-offer**: offers carry an expiry; the lock TTL guarantees the driver is released.
 - **GPS spoofing and fraud**: sanity checks on speed and jumps.
-
-## Explained simply
-
-Imagine the city as graph paper. Every square has a name (the cell). Each driver writes their name on the square they are standing in and wipes it off when they move. When you want a ride, you look at your square and the ring of squares around yours, collect the names, and ask a map app how long each of those drivers would take by road. You call the closest one; if they say no, you call the next. Surge pricing is simply counting people waiting versus drivers free in each square: lots of waiters and few drivers means the price goes up and pulls drivers in.
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: null
 order: 90
 level: advanced
 tags: [python]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://docs.python.org/3/library/profile.html
   - https://docs.python.org/3/library/profiling.sampling.html
@@ -20,6 +20,82 @@ sources:
 ## TL;DR
 
 Don't guess where a program is slow: **measure**. Use `timeit` to compare small snippets, a **profiler** (`cProfile`, the new sampling profiler in Python 3.15, or py-spy) to find which functions eat the time, and `tracemalloc` to find memory hogs. Most big wins come from **algorithms and data structures** (a `set` lookup is O(1), a `list` scan is O(n)), from doing less work (caching, generators), and from moving hot loops into compiled code (NumPy, or a C/Rust/Cython extension). Micro-tweaks to syntax rarely matter.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Your Python script works, but it takes 40 seconds and you need it under 5. The natural reaction is to start "optimising": rewriting loops, swapping syntax, adding clever tricks. Most of that effort is wasted, because programs are usually slow in one small place, and people are bad at guessing which place. You can spend a day speeding up a function that only took 2% of the time.
+
+Performance work is a skill of **measuring** first and changing second. This topic gives you the measuring tools (stopwatches for small snippets, profilers for whole programs, memory trackers) and the short list of fixes that actually move the number: better data structures, doing less work, and moving heavy loops into compiled code.
+
+### The picture to keep in your head
+
+Picture a slow supermarket checkout and you are the manager trying to speed it up.
+
+- Before changing anything, you decide what "fast enough" means (every customer served in under two minutes). That is your **target**. Then you time a few customers to get a **baseline**.
+- Next you watch the cashier to find where the time goes. The one activity that eats most of it is the **hotspot**. A tool that records this for a program is a **profiler**.
+- There are two ways to watch. Someone with a stopwatch can time every single movement: exact, but the cashier gets self-conscious and slows down. That is a **tracing profiler** such as `cProfile`, which hooks every function call. Or you glance over every few seconds and jot down what the cashier is doing; after an hour the notes show the pattern, and the cashier barely notices. That is a **sampling profiler** (Python 3.15's `profiling.sampling`, or the third-party py-spy).
+- Suppose you discover the cashier looks up each price by flipping through a paper price list page by page. That is a **list membership test**: checking `x in some_list` compares against items one at a time, so the cost grows with the list's length (**O(n)**). Handing them a barcode scanner that jumps straight to the price is a **set or dict lookup**, which costs about the same however big the list is (**O(1)** on average), because it uses a **hash** of the item to find its slot directly.
+- Faster shoes for the cashier are **micro-optimisations**: they help a little, but never as much as fixing the price lookup.
+- A conveyor belt that weighs a whole basket at once is **vectorisation** with NumPy: one instruction processes a whole array inside compiled C code, instead of the Python interpreter handling each item one by one.
+
+### Step by step: profiling a slow report
+
+A report adds up revenue from VIP customers. There are 20,000 orders and 286 VIP customer ids, stored in a list:
+
+```python
+VIP_IDS = [f"c{i}" for i in range(0, 2000, 7)]   # a list of 286 ids
+
+def is_vip(customer):
+    return customer in VIP_IDS                     # scans the list
+
+def vip_revenue(orders):
+    total = 0
+    for order in orders:
+        if is_vip(order["customer"]):
+            total += order["amount"]
+    return total
+```
+
+1. **Baseline.** Run it under the profiler with `cProfile.Profile()` and print the top rows sorted by cumulative time. Total: 0.052 seconds.
+2. **Read the columns.** `ncalls` says how often a function ran; `tottime` is the time inside the function's own code; `cumtime` also includes everything it called.
+
+   | Function | ncalls | tottime | cumtime |
+   | --- | --- | --- | --- |
+   | vip_revenue | 1 | 0.005 | 0.051 |
+   | is_vip | 20000 | 0.047 | 0.047 |
+
+3. **Find the hotspot.** `is_vip` has 0.047 of the 0.052 seconds, about 90%. `vip_revenue` has a big `cumtime` but a tiny `tottime`: its cost lives in what it calls.
+4. **Explain it.** Each `is_vip` call scans up to 286 strings. Most customers are not VIPs, so most calls scan the whole list. Counting them for this data: about 5.3 million string comparisons for 20,000 orders.
+5. **Fix one line.** `VIP_IDS = frozenset(...)`. Now each check is one hash lookup: 20,000 lookups in total.
+6. **Re-measure.** Same answer (722,903), 0.005 seconds: ten times faster. If the VIP list grew to 2,860 ids, the list version would get about ten times slower and the set version would barely change.
+
+Notice what we did not do: rewrite the loop, inline the function, or reach for C. The data structure was the problem.
+
+### Measuring small things and memory
+
+For comparing two small snippets, `timeit` runs each one many times and reports the total, which smooths out random noise. Run several repeats and take the **minimum**, the run least disturbed by other programs. For timing larger blocks by hand, use `time.perf_counter()`.
+
+Memory has its own tool, `tracemalloc`, which reports the **peak** memory a block used. Summing a million squares with a list comprehension builds the whole list first, about 40 MB at peak; the same sum with a generator expression produces one value at a time and peaks at roughly a kilobyte.
+
+### The fixes, cheapest first
+
+1. **Better algorithm or data structure.** Sets for membership, `collections.deque` for queues (`list.pop(0)` shifts every element), avoiding a loop inside a loop.
+2. **Do less work.** Cache repeated calculations (`functools.lru_cache`), move work out of loops, stop early.
+3. **Batch I/O.** One database query instead of one per item is often the biggest real-world win.
+4. **Compiled code for proven hot loops.** NumPy for numeric arrays, then multiprocessing, Cython, Numba or a Rust extension if still needed.
+
+Re-measure after every change, and stop as soon as you hit the target.
+
+### When you will meet this
+
+- A request, job or notebook cell is too slow: profile before touching code.
+- `if x in some_list` inside a loop: convert the list to a set once, outside the loop.
+- `pop(0)` or `insert(0, x)` on a list used as a queue: switch to `deque`.
+- A loop that makes a database or HTTP call per item: fetch in bulk.
+- A Python loop over numbers in a NumPy array: express it as whole-array arithmetic.
+- Memory errors on large data: replace lists with generators, or numbers with NumPy arrays.
 
 ## Core idea
 
@@ -100,12 +176,6 @@ flowchart TD
   F -->|yes| G[NumPy vectorisation]
   F -->|no| H["Multiprocessing or compiled extension"]
 ```
-
-## Explained simply
-
-Imagine a slow supermarket checkout. You could buy the cashier faster shoes (micro-optimisation), but first stand and **watch** for ten minutes (profile). You might discover the cashier walks to the back room to check the price of every item, because the price list is a stack of paper they flip through page by page (a list scan, O(n)). Giving them a barcode scanner (a set/dict lookup, O(1)) fixes it far better than any shoes.
-
-A sampling profiler is a manager glancing at the cashier every few seconds and writing down what they're doing; after an hour the notes show where the time goes, without slowing the cashier down. A tracing profiler is someone timing every single movement with a stopwatch: exact, but the cashier gets self-conscious and slower. NumPy is replacing "scan each item by hand" with a conveyor belt that weighs the whole basket at once.
 
 ## Example
 

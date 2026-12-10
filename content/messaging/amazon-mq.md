@@ -19,6 +19,56 @@ sources:
 
 **Amazon MQ** is a managed service that runs real **Apache ActiveMQ** or **RabbitMQ** brokers for you: AWS handles provisioning, patching, backups and failover, while your applications keep using the standard protocols and client libraries (JMS, AMQP, MQTT, STOMP, OpenWire). Choose it to **lift and shift** existing broker-based applications to AWS without rewriting them; choose **SQS/SNS** (or Kafka/MSK) for new cloud-native designs that do not need broker protocols.
 
+## Explained simply
+
+### The problem, before any jargon
+
+A **message broker** is a server that sits between programs and passes messages from senders to receivers, holding them safely until the receiver is ready. Many companies already run applications built around a particular broker such as Apache ActiveMQ or RabbitMQ. Those applications speak the broker's standard "language" (a **protocol** such as JMS, AMQP, MQTT or STOMP) through ready-made client libraries.
+
+Now the company wants to move to AWS. There are two awkward choices. Rewrite every application to use AWS's own queue service (SQS), which is expensive and risky. Or install the broker yourself on virtual machines, which means you must handle disk, patching, backups and what happens when a machine dies. **Amazon MQ** is the third option: AWS runs the real ActiveMQ or RabbitMQ for you. Your applications keep their libraries and their code, and only the address changes.
+
+### The picture to keep in your head
+
+Think of a company with its own internal mail system and staff who know exactly how to use it.
+
+- Moving offices to a new city is easy if you rent **the same mail system**, installed and maintained by a facilities company. Staff change nothing except the address on the envelope. That is Amazon MQ.
+- The **postal service of the new city** (SQS and SNS) is cheaper to run and can handle any volume, but everyone must learn new procedures, and some special services (detailed sorting rules, transactions) are not offered.
+- The facilities company handles repairs, backups and replacing broken equipment (patching, failover). You cannot walk into the machine room (no shell access), and you can only install the add-ons they list.
+
+Where the analogy breaks: a rented mail room has a fixed size. With Amazon MQ you choose a **broker instance size** and storage, and you scale it on purpose. SQS gives you no such sizing decisions.
+
+### Step by step: moving an existing Java app
+
+Scenario: an order system uses ActiveMQ on-premises. A Java app publishes to a queue named `ORDERS` with standard **JMS** (Java Message Service, Java's broker API).
+
+1. **List what you use.** Which protocol (OpenWire over JMS), which engine version, which features (selectors, transactions, durable subscriptions), how many messages per second, and how large the backlog gets at peak.
+2. **Create a matching broker.** Choose the ActiveMQ engine with the nearest supported version. For production, pick **active/standby**: two brokers in two availability zones (AZs, separate data centres in one region) sharing storage. Put it in your private network (VPC), not on the public internet.
+3. **Change only the connection string.** The code stays standard JMS. The URL becomes a **failover URL** that lists both broker endpoints, so the client switches to the standby when the active broker fails: `failover:(ssl://<endpoint-1>:61617,ssl://<endpoint-2>:61617)`. The username and password come from environment variables or a secrets manager.
+4. **Run old and new in parallel.** Connect the brokers with a bridge, or publish to both, while you check that the new one behaves correctly.
+5. **Cut over.** Let the old broker drain its backlog, switch the consumers first, then the producers.
+6. **Load-test** before relying on it: a managed broker has connection and throughput limits that depend on the instance size you chose.
+
+### Keeping it available
+
+- **Single-instance broker**: one broker in one AZ. Cheapest, for development and testing only. If the zone fails, the broker is down.
+- **ActiveMQ active/standby**: only the active broker serves clients, and on failure the standby takes over, typically within minutes. Clients must use the failover URL and reconnect.
+- **RabbitMQ cluster**: three nodes across three AZs behind one load-balanced endpoint, with **quorum queues** (queues replicated across nodes) so data survives a node failure.
+- AWS patches brokers in a weekly maintenance window, and a patch or failover drops connections. Whatever the setup, clients must retry and reconnect.
+- High availability is not a backup. A standby copies a deleted queue just as faithfully as it copies a healthy one.
+
+### Security, in brief
+
+Clients log in with broker-level usernames and passwords (ActiveMQ can also use LDAP), not with AWS IAM. IAM only controls who may create, reboot or change brokers through the AWS API. So keep passwords in a secrets manager and rotate them. Traffic is encrypted with TLS, data at rest with KMS keys, and brokers should be private, with security groups allowing only the ports and clients that need them.
+
+### How to spot when to use it
+
+- You already have JMS, AMQP, MQTT, STOMP or OpenWire clients and want minimal code change: Amazon MQ.
+- You need broker-specific features such as selectors, JMS transactions, exchanges or virtual topics: Amazon MQ.
+- You are building something new on AWS and only need a queue or simple fan-out: use SQS and SNS ([[amazon-sqs]], [[sns-eventbridge]]). They cost less to operate and scale without capacity planning.
+- You need replay or high-throughput streaming: look at Kafka or MSK instead ([[choosing-a-broker]]).
+- You need unsupported plugins or an unlisted version: run the broker yourself.
+- Remember that pricing is hourly per broker plus storage (not per request as in SQS). Compare against the current AWS pricing page for your volume.
+
 ## Core idea
 
 ### The problem it solves
@@ -124,10 +174,6 @@ Amazon MQ runs **ActiveMQ Classic** (not Artemis, the newer sibling engine, whic
 | Topic | All live subscribers | Not safely (duplicates) | Broadcast, ephemeral |
 | Durable topic subscription | All, including offline ones | Single subscriber per name | Must not miss events |
 | Virtual topic | One queue per application | Consumers per queue | Fan-out to multiple apps |
-
-## Explained simply
-
-Think of a company with its own mail system and staff who know exactly how to use it. Moving offices to a new city is easy if you rent the same system, installed and maintained by a facilities company: staff change nothing except the address. That is **Amazon MQ**. SQS/SNS is like switching to the city postal service: cheaper to run and endlessly scalable, but everyone must learn new procedures, and some special services (precise sorting rules, transactions) are not on offer.
 
 ## Example
 

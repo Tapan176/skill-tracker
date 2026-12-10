@@ -5,7 +5,7 @@ parent: graphs-basics
 order: 40
 level: advanced
 tags: [dsa, graph, mst, kruskal, prim]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://mitpress.mit.edu/9780262046305/introduction-to-algorithms/
   - https://algs4.cs.princeton.edu/43mst/
@@ -17,6 +17,80 @@ sources:
 ## TL;DR
 
 A **spanning tree** of a connected undirected graph is a subset of edges that connects all V nodes with no cycle, so it has exactly V - 1 edges. A **minimum spanning tree (MST)** is one with the smallest total weight. **Kruskal** sorts edges and adds each one that does not make a cycle (using Union-Find), O(E log E). **Prim** grows one tree outward from a start node using a heap, O(E log V). Both are greedy and correct because of the **cut property**.
+
+## Explained simply
+
+### The problem, before any jargon
+
+You must connect several villages with roads so that every village can reach every other one, either directly or through other villages. Each possible road has a building cost. You want the cheapest set of roads that still connects everyone.
+
+Two observations shape the answer. First, you never want a loop: if roads A to B, B to C and C to A all exist, one of them is wasted money because the other two already link all three villages. Second, among all loop-free networks that reach every village, some are cheaper than others. Finding the cheapest is the **minimum spanning tree** problem. It shows up in cable and pipeline layout, clustering, maze generation and many interview questions.
+
+### The picture to keep in your head
+
+Keep the villages-and-roads picture and attach the real terms to it.
+
+- A **graph** is the map: villages are **nodes** (V of them) and possible roads are **edges** (E of them), each with a **weight** (its cost). Roads work both ways, so the graph is **undirected**.
+- A **tree** is a connected network with no loops (**cycles**). With V nodes, a tree always has exactly **V - 1** edges. Add one more edge and you create exactly one cycle.
+- A **spanning tree** is a tree that reaches every node of the graph. A **minimum spanning tree (MST)** is a spanning tree with the smallest total weight.
+- A **cut** is any way of splitting the villages into two groups. A **crossing edge** is a road with one end in each group.
+
+Two facts make the problem easy enough for a simple greedy method (always take the best-looking option now):
+
+- **Cut property**: for any split into two groups, the cheapest road crossing between them is always safe to build; some cheapest network uses it.
+- **Cycle property**: in any loop, the most expensive road (if it is the unique most expensive) is never needed.
+
+Two classic algorithms use these facts:
+
+- **Kruskal**: list every road from cheapest to most expensive. Build each road unless its two villages are already connected by roads you built (then it would close a loop). Stop after V - 1 roads.
+- **Prim**: start from one village, call it "the network". Repeatedly build the cheapest road from the network to a village outside it, and that village joins. Stop when everyone has joined.
+
+### Step by step: Kruskal by hand
+
+Four villages A, B, C, D. Possible roads: A-B costs 1, B-C 2, C-D 3, A-C 4, B-D 5.
+
+Kruskal needs to know quickly whether two villages are already connected. It keeps groups of connected villages, and the structure that does this efficiently is called **Union-Find** (find which group a village is in; merge, or union, two groups).
+
+| Step | Road (cost) | Groups before | Same group? | Action | Total |
+| --- | --- | --- | --- | --- | --- |
+| 1 | A-B (1) | {A} {B} {C} {D} | No | Build, merge | 1 |
+| 2 | B-C (2) | {A,B} {C} {D} | No | Build, merge | 3 |
+| 3 | C-D (3) | {A,B,C} {D} | No | Build, merge | 6 |
+| 4 | Stop | {A,B,C,D} | | 3 = V - 1 roads built | 6 |
+
+Had we continued, A-C (4) would be skipped because A and C are already in the same group: building it would close the loop A-B-C. B-D (5) would be skipped for the same reason. The MST is A-B, B-C, C-D with total **6**.
+
+### Step by step: Prim by hand on the same map
+
+Prim keeps a **min-heap** (a priority queue that always hands back the smallest item) of candidate roads as pairs (cost, village). If a popped village has already joined, the entry is out of date and is skipped.
+
+1. Start at A with entry (0, A). Pop it. A joins. Total 0. Push A's roads: (1, B), (4, C).
+2. Pop (1, B). B joins. Total 1. Push B's roads to outsiders: (2, C), (5, D). Heap now holds (2, C), (4, C), (5, D).
+3. Pop (2, C). C joins. Total 3. Push (3, D). Heap holds (3, D), (4, C), (5, D).
+4. Pop (3, D). D joins. Total 6. All four villages are in, so stop. The leftover (4, C) and (5, D) would have been skipped as stale.
+
+Same tree, same total of 6. That is no coincidence: at every step both algorithms build the cheapest road that links two separate groups, which the cut property says is safe.
+
+### Choosing between them
+
+- **Kruskal** costs O(E log E), dominated by sorting the edges. It is the simplest to write when you are given a list of edges, and it handles a disconnected map naturally (you end up with fewer than V - 1 edges, which tells you some villages cannot be reached).
+- **Prim with a heap** costs O(E log V) and suits maps stored as a list of neighbours per node.
+- **Prim with plain arrays** costs O(V^2) and wins on **dense** graphs where almost every pair is connected. The classic example is "Min Cost to Connect All Points": every point can connect to every other, so there are about V^2 / 2 edges and you should not even build the edge list.
+
+### Mistakes that look right
+
+- **Prim is not Dijkstra.** Both use a heap, but Dijkstra's shortest-path algorithm ranks a village by its total distance from the start (`dist[u] + w`), while Prim ranks it only by the single road joining it to the network (`w`). Using Dijkstra's key gives a shortest-path tree, which can cost more in total.
+- **The MST does not give shortest routes.** The route between two villages inside the cheapest network may be long.
+- **Ties allow several MSTs.** With equal weights there can be different trees, but they all have the same total.
+- **Direction matters.** Kruskal and Prim only work on undirected graphs. One-way roads need a different algorithm (Chu-Liu/Edmonds).
+
+### How to spot it
+
+- "Connect all the points, cities or computers at minimum total cost."
+- The answer must use exactly V - 1 links and contain no loops.
+- "Group items into k clusters so the clusters are as far apart as possible": run Kruskal and stop when k groups remain.
+- "What is the smallest possible largest edge on a path between two nodes?": the path inside an MST answers it.
+- A graph problem mentions Union-Find together with sorted edges: Kruskal is likely the intended solution.
 
 ## Core idea
 
@@ -105,12 +179,6 @@ Faster randomised and near-linear algorithms exist (Karger-Klein-Tarjan expected
 - **Single-linkage clustering**: run Kruskal and stop at k components; the skipped heaviest edges separate the clusters.
 - Approximation algorithm for the metric travelling salesman problem (2-approximation by MST plus tree walk).
 - Image segmentation, maze generation (randomised Kruskal or Prim), and circuit layout.
-
-## Explained simply
-
-You must connect several villages with roads at the lowest total cost, and every village must be reachable from every other. Kruskal's way: list all possible roads from cheapest to most expensive, and build each one unless the two villages are already linked by existing roads (a second road would be wasted). Keep going until everyone is connected.
-
-Prim's way: pick a village and call it "the network". Look at all roads from the network to outside villages, build the cheapest one, and the new village joins the network. Repeat. Both give the same total cost because at any moment the cheapest road that links two currently separate groups is always worth building.
 
 ## Example
 

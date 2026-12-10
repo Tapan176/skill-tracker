@@ -5,7 +5,7 @@ parent: null
 order: 110
 level: advanced
 tags: [nodejs, deployment, docker, devops]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://nodejs.org/en/learn/getting-started/nodejs-the-difference-between-development-and-production
   - https://pm2.keymetrics.io/docs/usage/cluster-mode/
@@ -20,6 +20,76 @@ sources:
 ## TL;DR
 
 Running `node server.js` in a terminal is not deployment. In production you need: `NODE_ENV=production` and only production dependencies; something that **restarts** the process when it crashes (systemd, pm2, or a container orchestrator); **graceful shutdown** so a deploy finishes in-flight requests instead of cutting them off; **health checks** so the platform knows when your app is alive and ready; and a rollout strategy that starts the new version before stopping the old one. You can run all of that yourself on a server, in Docker, or hand most of it to a PaaS or serverless platform.
+
+## Explained simply
+
+### The problem, before any jargon
+
+On your laptop you type `node server.js`, open the browser, and it works. Now imagine the same app serving real users for months. Your SSH session closes and the app dies with it. An unexpected error crashes it at night and nobody restarts it. You ship a new version by stopping the old one, and for a few seconds every user gets an error, including someone halfway through paying. The server has 8 CPU cores, but Node runs your JavaScript on one of them.
+
+"Deploying" means solving all of that: something keeps the app running, the app shuts down politely when asked, the platform can tell whether it is healthy, and new versions replace old ones without anyone noticing.
+
+### The picture to keep in your head
+
+Think of your app as a food truck business.
+
+- **`NODE_ENV=production`** is switching from rehearsal to opening day. It is just an environment variable, but many libraries read it: Express, for example, caches templates and shows shorter error messages. You also stop carrying rehearsal equipment: `npm ci --omit=dev` installs only the packages the app needs at runtime.
+- A **process manager** (or **supervisor**) is the manager who puts a new cook at the grill the moment the current one faints, and opens the truck every morning. On a Linux server that is usually **systemd**; **pm2** is a Node-specific alternative; in containers, Docker or Kubernetes plays this role.
+- A **Docker image** is a pre-packed truck: the same kitchen, same Node version and same dependencies, which you can park on any server. A running copy of the image is a **container**.
+- **SIGTERM** is the boss saying "closing time, please wrap up". **SIGKILL** is cutting the power. Platforms send SIGTERM first and, after a **grace period** (10 seconds for `docker stop`, 30 seconds in Kubernetes by default), SIGKILL.
+- **Graceful shutdown** is closing time done properly: flip the sign to "closed", finish the orders already on the grill, wash up, lock the door.
+- A **health check** is an inspector who keeps asking two questions. **Liveness** (`/healthz`): "is anyone in the truck at all?" If not, tow it and bring a new one (restart). **Readiness** (`/readyz`): "can you take orders right now?" If not, customers are sent elsewhere, but the truck stays.
+- A **zero-downtime deploy** is parking the new truck beside the old one, waiting until its grill is hot, sending customers to it, and only then letting the old truck finish its queue and leave.
+- **Serverless** is a pop-up stand that appears only when a customer arrives. You pay only while serving, but the first customer waits while it sets up (a **cold start**).
+
+### Step by step: a deploy that drops nobody
+
+Three copies of version 1 (v1) run behind a **load balancer**, the piece that spreads incoming requests across copies. A user has just started a slow request that takes 3 seconds.
+
+1. **t = 0 s.** The platform starts one copy of v2. While it connects to the database, its `/readyz` returns 503, so the load balancer sends it nothing.
+2. **t = 2 s.** v2's server is listening; `/readyz` now returns 200. The load balancer adds it to the rotation.
+3. **t = 2 s.** The platform sends SIGTERM to one v1 copy, the one handling the slow request.
+4. That copy's `shutdown` handler sets `shuttingDown = true`. Its `/readyz` now returns 503, so the load balancer stops sending it new requests.
+5. It calls `server.close()`: no new connections are accepted, but requests already running continue. `server.closeIdleConnections()` drops idle keep-alive connections so the close can finish.
+6. It also starts a **force timer** of 10 seconds. That is below the platform's grace period, so the app gives up on its own terms if draining hangs.
+7. **t = 3 s.** The slow request finishes and the user gets `slow done`.
+8. No connections are left, so the `server.close` callback runs: close the database pool, flush logs, `process.exit(0)`. The platform sees a clean exit and never needs SIGKILL.
+9. Steps 1 to 8 repeat until all three copies run v2.
+
+| Time | v1 copy A | v2 copy | User |
+| --- | --- | --- | --- |
+| 0 s | ready, serving slow request | starting, not ready | waiting |
+| 2 s | SIGTERM, not ready, draining | ready, gets new traffic | waiting |
+| 3 s | request done, exits with 0 | serving | gets the full reply |
+
+Without step 4 the load balancer would keep sending traffic to a dying copy. Without steps 5 to 7, SIGTERM would kill the process and the user would see an error.
+
+### Why the container command matters
+
+In Docker, the first process in the container gets process ID 1 and receives the signal. If your command is `npm start` or a shell line, then npm or the shell is process 1, and they often do not pass SIGTERM on to Node. Your shutdown handler never runs and the platform kills the app after the grace period. So use the exec form, `CMD ["node", "server.js"]`, and add a tiny init (`docker run --init`, or `init: true` in Compose) that forwards signals properly.
+
+### Using every CPU core
+
+One Node process runs JavaScript on one core. To use eight cores you run eight processes. pm2's **cluster mode** (`instances: 'max'`) starts one worker per core sharing one port, and `pm2 reload` replaces them one at a time (`pm2 restart` stops them all at once). In Kubernetes you instead run one process per container and several **replicas**.
+
+### Two versions at once
+
+Every zero-downtime method means old and new code run side by side for a while. So a database change must work with both: add a new column first, and remove the old one only in a later release. WebSocket connections to old copies will drop, so clients must reconnect.
+
+### Where you can run it
+
+- **A VM with systemd**: full control, but you patch, scale and monitor it yourself.
+- **A PaaS** (Render, Railway, Fly.io and similar): push code, and the platform builds it, gives you HTTPS and does rolling deploys. Your app must listen on the port in `PORT`.
+- **Serverless containers** (Cloud Run and similar): a normal HTTP server in an image that can scale to zero.
+- **Functions** (AWS Lambda and similar): just a handler, no server or shutdown code of your own. Watch for cold starts and for many instances opening database connections at once.
+
+### How you will use this
+
+- Your Dockerfile ends with `CMD ["node", ...]`, runs as `USER node`, and installs with `npm ci`.
+- Your app handles SIGTERM (and SIGINT, which pm2 sends first): mark not ready, `server.close()`, close the pool, exit, with a force timer.
+- You expose a cheap `/healthz` that does not touch the database, and a `/readyz` that does.
+- Users see 502 errors during every deploy: shutdown or readiness is missing.
+- Every instance restarts when the database blips: the liveness check depends on the database.
 
 ## Core idea
 
@@ -124,18 +194,6 @@ You do not have to run servers at all.
 | **VM or bare metal with systemd** | Any cloud VM | Everything | Full control, predictable cost | You own patching, scaling and monitoring |
 
 In serverless, there is no process manager, no graceful shutdown of your own, and no long-lived state: the platform starts and stops instances for you. Keep the handler stateless, reuse expensive objects (database client) by creating them outside the handler so warm invocations share them, and keep dependencies small to reduce cold-start time.
-
-## Explained simply
-
-Think of your app as a food truck.
-
-- **`NODE_ENV=production`** is switching from rehearsal mode to opening day: the chalkboard scribbles are gone, the menu is fixed.
-- **A process manager** is a manager who, when the cook faints, immediately puts a new cook at the grill, and unlocks the truck every morning.
-- **Docker** is a pre-packed truck: the same kitchen, same stove, same ingredients, parked anywhere.
-- **Graceful shutdown** is closing time done properly: you flip the sign to "closed" (not ready), finish the orders already on the grill, wash up (close the database), then lock the door. A forced shutdown is cutting power mid-order.
-- **A health check** is the inspector asking "open for business?" The truck says yes only when the grill is hot (ready), and is towed away only if it does not answer at all (liveness).
-- **Zero-downtime deploy** is parking a fresh truck next to the old one, waiting until its grill is hot, pointing customers to it, then letting the old truck finish its queue and drive away.
-- **Serverless** is a pop-up stand that appears when a customer shows up, so you pay only while serving, but the first customer waits for setup (a cold start).
 
 ## Example
 

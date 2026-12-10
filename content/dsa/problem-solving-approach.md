@@ -5,7 +5,7 @@ parent: null
 order: 10
 level: beginner
 tags: [dsa, interviews, problem-solving, complexity]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.techinterviewhandbook.org/coding-interview/
   - https://leetcode.com/explore/interview/card/leetcodes-interview-crash-course-data-structures-and-algorithms/
@@ -16,6 +16,86 @@ sources:
 ## TL;DR
 
 Interviewers grade your **process** as much as your final code. Use the same loop every time: clarify the problem, work through examples, state a brute force, find the bottleneck, optimise using a known pattern, code it cleanly, then test by hand. The input size in the constraints tells you which time complexity is acceptable, and that narrows the candidate patterns quickly.
+
+## Explained simply
+
+### The problem, before any jargon
+
+In a coding interview you get a problem you have probably never seen, a blank editor and about 45 minutes, while someone watches. The most common way to fail is not a lack of knowledge. It is starting to type too early, getting stuck halfway, and going silent. The interviewer then has nothing to grade: no reasoning, no working code, no sign of how you would behave on a real team.
+
+The fix is to follow the same routine for every problem, so you always know what to do next, even when you do not yet know the answer. Interviewers grade that **process** (how you clarify, reason, recover and test) almost as much as the final code.
+
+### The picture to keep in your head
+
+Think of a coding problem as a locked door.
+
+- **Clarify**: read the sign on the door before touching it. In code terms you pin down the **contract**: the exact inputs, outputs and rules. Can the array be empty? Return an index or a value? What if there is no answer?
+- **Examples**: try keys you already own on doors like this one. You write small inputs and their correct outputs, including an **edge case**: an unusual input such as an empty list, one element, or all values equal. Solving one example by hand often shows you the algorithm.
+- **Brute force**: try every key on the ring. It is slow, but it proves the door can be opened and gives you a fallback. A **brute force** solution is the simplest correct approach, however slow.
+- **Optimise**: ask "why did that take so long?" The step that wastes the most time is the **bottleneck**. Here you realise you could sort the keys by shape first. In code you remove the bottleneck with a known **pattern**, a standard technique such as a hash map, two pointers or a sliding window.
+- **Code**: turn the agreed plan into clean code, explaining as you go.
+- **Test**: try the handle before walking away. You **dry run** your code: follow it line by line on a small input, tracking every variable.
+
+Running time is described with **Big-O notation**, which says how the work grows with the input size `n`. O(n) means work grows in step with `n`; O(n^2) means doubling the input roughly quadruples the work.
+
+### Step by step: a pair that sums to a target
+
+Problem: given an array of integers and a target, return the indices of two numbers that add up to the target. Use `nums = [3, 8, 4, 6]`, `target = 10`.
+
+1. **Clarify.** Is there always exactly one answer? (Say yes.) Can I use the same element twice? (No.) Return indices, not values.
+2. **Examples.** `[3, 8, 4, 6]`, 10 gives `[2, 3]` (4 + 6). Tiny: `[5, 5]`, 10 gives `[0, 1]`. Edge: negatives, `[-1, 11]`, 10 gives `[0, 1]`.
+3. **Brute force.** Check every pair:
+
+| Pair checked | Sum | Match? |
+| --- | --- | --- |
+| 3 + 8 | 11 | no |
+| 3 + 4 | 7 | no |
+| 3 + 6 | 9 | no |
+| 8 + 4 | 12 | no |
+| 8 + 6 | 14 | no |
+| 4 + 6 | 10 | yes, return `[2, 3]` |
+
+   With `n` numbers there are about n^2 / 2 pairs, so this is O(n^2). Say that out loud.
+4. **Find the bottleneck.** "For each number, I search the rest of the array for its partner." The partner is always `target - number`, so the real question is "have I already seen this value?"
+5. **Optimise.** Keep a hash map from value to index. For each number, check whether its partner is already in the map; if not, store the number.
+
+| i | nums[i] | Partner needed | Map before | Found? |
+| --- | --- | --- | --- | --- |
+| 0 | 3 | 7 | {} | no, store 3:0 |
+| 1 | 8 | 2 | {3:0} | no, store 8:1 |
+| 2 | 4 | 6 | {3:0, 8:1} | no, store 4:2 |
+| 3 | 6 | 4 | {3:0, 8:1, 4:2} | yes, return `[2, 3]` |
+
+   One pass, each lookup O(1) on average, so O(n) time and O(n) extra space. You traded memory for speed.
+6. **Code** it only after the interviewer agrees with this plan and its complexity.
+7. **Test** by dry running the table above on your code, then the `[5, 5]` case: at i = 1 the partner 5 is already stored at index 0, so it returns `[0, 1]` and does not reuse the same element.
+
+### Let the input size tell you the target speed
+
+Problems state limits on `n`, and those limits hint at how fast the solution must be. A common rule of thumb is about 10^8 simple operations per second in a compiled language (fewer in Python). So:
+
+- n up to about 20: exponential ideas such as trying all subsets (O(2^n)) can work.
+- n up to about 5,000: O(n^2), such as a double loop, is fine.
+- n up to 10^5 or 10^6: you need O(n log n) (sorting, heaps, binary search) or O(n). An O(n^2) solution would be about 10^10 steps, far too slow.
+- n up to 10^9 or more: only O(log n) or O(1) work, such as binary search or a formula.
+
+If a problem says "up to 100,000 numbers", you already know the double loop is out, before you have thought about anything else.
+
+### Clues in the wording
+
+The problem text often names the tool. "Sorted array, find a pair" suggests two pointers or binary search. "Longest contiguous subarray" suggests a sliding window. "Count occurrences" or "seen before" suggests a hash map. "Top k" suggests a heap. "All combinations" suggests backtracking. "Prerequisites" suggests topological sort. Treat these as hints to test, not rules.
+
+### When you get stuck
+
+Say so, and narrate the checklist: "My brute force is O(n^2) because I rescan the rest for each element. Am I recomputing something I could cache? Is there structure I have not used, like sorted input? Could I remember what I have already seen?" This turns silence into visible reasoning, and interviewers often give a nudge when they can see where you are.
+
+### How you will use this
+
+- Every practice problem: run all six steps, even on easy ones, until the routine is automatic.
+- Before coding: always state the brute force and its Big-O, then the bottleneck.
+- Reading constraints: map `n` to a target complexity first, then pick patterns that fit it.
+- Before saying "done": dry run on your smallest example and one edge case, watching for off-by-one errors in loop bounds and for empty input.
+- In mock interviews: practise talking continuously; silence is the most common way to lose points.
 
 ## Core idea
 
@@ -105,12 +185,6 @@ The wording of a problem often names the tool. Treat these as hints, not rules; 
 | Connected groups, merging sets | [[union-find]] |
 | Intervals, schedules | [[intervals]] |
 | Minimise or maximise answer, monotonic yes/no check | [[binary-search]] on answer |
-
-## Explained simply
-
-Think of a coding problem as a locked door. Clarifying is reading the sign on the door. Examples are trying keys you already own on similar doors. Brute force is "try every key on the ring" and shows the door can be opened at all. Optimising is asking "why did that take so long?" and realising you could sort the keys by shape first.
-
-The interviewer is not only judging whether you eventually open the door. They are watching how you search: do you think out loud, do you notice patterns, do you recover from a wrong turn. A calm, repeatable loop makes you look and feel like someone who has solved this kind of thing before.
 
 ## Example
 

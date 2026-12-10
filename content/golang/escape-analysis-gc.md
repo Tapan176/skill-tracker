@@ -5,7 +5,7 @@ parent: pointers-memory
 order: 10
 level: advanced
 tags: [golang, memory, gc, performance, escape-analysis]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://go.dev/doc/gc-guide
   - https://go.dev/doc/faq#stack_or_heap
@@ -18,6 +18,84 @@ sources:
 ## TL;DR
 
 Go puts a value on the cheap, self-cleaning **stack** when the compiler can prove it does not outlive its function, and on the garbage-collected **heap** when it **escapes**. You can see each decision with `go build -gcflags=-m`. The **garbage collector** (GC) is a concurrent, non-moving, tri-colour mark-sweep collector that runs alongside your program; `GOGC` controls how much the heap may grow before a cycle and `GOMEMLIMIT` sets a soft memory cap. The best tuning is allocating less: preallocate, avoid needless pointers and interface boxing, and reuse short-lived buffers with `sync.Pool`, always after measuring with benchmarks and profiles.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Every value your Go program creates needs some memory, and that memory must be given back when the value is no longer needed. In C you do this by hand, and forgetting (or freeing too early) causes leaks and crashes. Go does it for you, but "for you" has a price. Some memory is free to clean up; other memory needs a background cleaner that costs CPU time and makes the program use more RAM.
+
+Most of the time you do not care. But in a hot loop, a busy web handler or a container with a memory limit, those costs show up as higher latency, more CPU and out-of-memory kills. Knowing where Go puts your values, and how the cleaner works, tells you which code changes actually help.
+
+### The picture to keep in your head
+
+Picture a restaurant with waiters and tables.
+
+- Each waiter carries a **tray**. That is the **stack**: every goroutine has its own, and each function call gets a section of it. Putting a plate on the tray is instant, and when the trip ends (the function returns) the tray is wiped clean automatically. Nobody has to think about it.
+- The **tables** are the **heap**: shared memory where a plate can stay as long as someone is still using it. Placing a plate on a table takes more work, and someone must later clear it.
+- Before service, the manager checks each plate: "will anyone still need this after the waiter's trip ends?" That check is **escape analysis**, done by the compiler. If the answer is provably no, the plate rides the tray. If the plate might be kept (returned to the caller, stored somewhere long-lived, handed to an unknown customer), it **escapes** and goes on a table.
+- The busboy is the **garbage collector** (GC). He walks the room with a clipboard, marks every table that is still in use (**mark**), then clears the unmarked ones (**sweep**), all while the restaurant keeps serving. Two very short pauses at the start and end of a round are the only times service stops.
+- **`GOGC`** decides how messy the room may get before the busboy starts a round. **`GOMEMLIMIT`** is the capacity sign on the wall: as the room gets close to it, the busboy works harder.
+- **`sync.Pool`** is a stack of clean plates by the kitchen door: take one, use it, put it back, so new plates are not made every time. Staff may clear that stack during cleanup rounds, so never rely on a particular plate still being there.
+
+Where the picture breaks: Go has no keyword that chooses tray or table. `new(T)`, `&T{}` and `make` do not mean "heap". Only the compiler's analysis decides.
+
+### Step by step: four small functions, four decisions
+
+Take this file, `escape.go`, with `type Point struct{ X, Y int }`:
+
+```go
+func byValue() Point    { p := Point{1, 2}; return p }
+func byPointer() *Point { p := Point{3, 4}; return &p }
+func localOnly() int    { p := &Point{5, 6}; return p.X + p.Y }
+func boxed(n int)       { fmt.Println(n) }
+```
+
+Ask the compiler to explain itself with `go build -gcflags=-m escape.go`. Walk each one as the manager would:
+
+1. **`byValue`** returns a copy of `p`. The original never leaves the function, so it stays on the stack. No message, no allocation.
+2. **`byPointer`** returns `&p`, the address of a local. The caller will use it after the function has returned, so `p` cannot live on the tray. Output: `moved to heap: p`.
+3. **`localOnly`** takes an address with `&Point{5, 6}`, which looks like a heap allocation, but the pointer is only used inside the function. Output: `&Point{...} does not escape`. Taking an address is not the same as escaping.
+4. **`boxed`** passes `n` to `fmt.Println`, which accepts `any` (an interface). Converting to an interface and calling into code the compiler cannot see through makes it play safe. Output: `n escapes to heap`.
+
+| Function | Where the value lives | Allocations per call |
+| --- | --- | --- |
+| `byValue` | stack | 0 |
+| `byPointer` | heap | 1 |
+| `localOnly` | stack | 0 |
+| `boxed` | heap (the boxed `n`) | depends on the value |
+
+A benchmark run with `go test -bench . -benchmem` confirms this: `byPointer` shows `1 allocs/op`. That column, not guessing, is how you check.
+
+### How the cleaner decides when to run
+
+The GC's work is proportional to the **live heap**: the data still reachable from your variables, which must all be scanned. Garbage itself costs nothing to skip. So a program with 50 MB live and gigabytes of short-lived garbage still scans only about 50 MB per cycle.
+
+`GOGC` (default 100) is a percentage of growth allowed over the live heap left after the last cycle:
+
+1. After a cycle, 100 MB is still live.
+2. With `GOGC=100`, the next cycle aims to start when the heap reaches 100 + 100% of 100 = 200 MB.
+3. With `GOGC=200`, it waits until 300 MB: fewer cycles, less CPU, more memory.
+4. With `GOGC=50`, it starts at 150 MB: more cycles, less memory.
+
+`GOMEMLIMIT` adds a soft ceiling. In a container limited to 1 GiB, setting it to about 90 to 95 percent (for example `GOMEMLIMIT=900MiB`) makes the GC run more often as memory approaches that line, instead of the kernel killing the process. It cannot save you if the live data itself is too big.
+
+### Why fewer allocations beats tuning
+
+Every heap allocation is work for the allocator now and for the GC later. So the cheapest fix is usually to allocate less, after measuring:
+
+- Preallocate with `make([]T, 0, n)` when you know the size.
+- Use values instead of pointers for small structs: a `[]Point` is one allocation, a `[]*Point` is one per element.
+- Avoid passing values as `any` in hot paths.
+- Reuse buffers (`Reset`, `strings.Builder`, or `sync.Pool`). In the topic's benchmark, a pooled `bytes.Buffer` went from 1 allocation per call to 0.
+
+### When you will meet this
+
+- A benchmark shows `allocs/op` above zero in a function you expected to be free: run `-gcflags=-m` and look for `moved to heap` or `escapes to heap`.
+- A profile shows a lot of CPU in `runtime.mallocgc` or GC workers: reduce allocations first, tune second.
+- A Go service in a container gets OOM-killed: set `GOMEMLIMIT` a little below the container limit.
+- Memory stays high after a big request: a small sub-slice may be keeping a huge backing array alive, so copy what you need.
+- Someone proposes `sync.Pool` for database connections: wrong tool, because pooled items can vanish at any GC.
 
 ## Core idea
 
@@ -118,12 +196,6 @@ Measure first (`-benchmem`, heap profiles). Then, in order of payoff:
 - Items may be **dropped at any time**: the pool is cleared across GC cycles (with a one-cycle "victim cache" since Go 1.13). Never use it for state that must persist, such as a connection pool.
 - You must **reset** objects before `Put` (or after `Get`) since they hold old data.
 - It pays off for objects that are **frequently allocated, medium-sized and short-lived**, like `bytes.Buffer`, encoders and scratch slices. The standard library uses it in `fmt` and `encoding/json`. For tiny objects the overhead is not worth it.
-
-## Explained simply
-
-Picture a restaurant. The **stack** is the waiter's tray: grab plates when you start the trip, and when you walk back they are cleared without further thought. It is quick and tidy, but whatever is on the tray must be delivered during that trip. If a customer wants to keep a plate on their table long after the waiter left, it must go on a table instead. The tables are the **heap**.
-
-Escape analysis is the restaurant manager checking in advance: "will anyone keep this plate after the trip?" If the answer is "no", it rides the tray. If the manager cannot prove it, say it is passed to a mystery customer (an interface) or stored in the long-term counter (a global), it goes on a table. The **garbage collector** is the busboy who walks the room with a clipboard, marks which tables are still in use (mark), then clears the rest (sweep) while the restaurant keeps serving. A bigger restaurant (higher `GOGC`) lets plates pile up longer between sweeps but needs more floor space; `GOMEMLIMIT` is the fire marshal's maximum capacity sign. `sync.Pool` is a stack of clean plates by the kitchen door so you don't bake new ones each time, though staff may remove them overnight.
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: caching-patterns
 order: 10
 level: advanced
 tags: [redis, caching, reliability, performance]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://redis.io/docs/latest/develop/use/patterns/
   - https://redis.io/docs/latest/develop/data-types/probabilistic/bloom-filter/
@@ -18,6 +18,64 @@ sources:
 ## TL;DR
 
 A cache is a second copy of your data, so it can be wrong (**invalidation**) and it can fail in four classic ways under load: **stampede** (one hot key expires and everyone hits the database), **penetration** (requests for keys that never exist bypass the cache), **avalanche** (many keys expire or the cache dies at once) and **hot keys** (one key overloads one cache node). Each has a standard fix: single-flight locks or probabilistic early recompute, Bloom filters and negative caching, TTL jitter plus redundancy, and key replication or local caching.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A cache such as Redis keeps a fast copy of data that really lives somewhere slower, usually a database. Most of the time that is a pure win: thousands of reads per second are answered from memory and the database barely notices. But a copy brings two kinds of trouble.
+
+First, the copy can be **wrong**. Someone changes a price in the database, and the cache keeps serving the old price. Getting rid of stale copies is called **invalidation**, and it is famously hard because the database and the cache are two separate systems with no shared transaction.
+
+Second, the cache can stop protecting the database at the worst possible moment. Your database may be sized for 50 queries a second because the cache normally absorbs the other 5,000. If the cache suddenly stops absorbing them, even for half a second, the database is flooded, slows down, and the outage spreads. This page names the four classic ways that happens and the standard fix for each.
+
+### The picture to keep in your head
+
+Picture a busy bakery.
+
+- The display shelf by the till is the **cache**. The kitchen at the back is the **database**: it has the truth but is slow and has limited staff.
+- Each tray on the shelf has a "best before" label. That is the **TTL** (time to live): how many seconds a cached value is kept before Redis deletes it on its own. When the label runs out, the tray is gone and the next customer is a **miss**: someone has to ask the kitchen.
+- When the recipe changes, someone must pull the old tray off the shelf. That is **invalidation**. The simplest version is "change the recipe, then throw away the tray" (update the database, then `DEL` the key).
+
+Now the four ways the bakery gets overwhelmed:
+
+- **Stampede**: the croissant tray empties, and all 200 customers in the queue walk into the kitchen at once to ask for croissants. One popular key expires and every concurrent request misses together. (Also called a *thundering herd* or *dog-piling*.)
+- **Penetration**: customers keep asking for a cake the bakery has never made. The shelf can never stock it, so every request goes to the kitchen. In software: requests for IDs that do not exist, often from a bug, a scanner or an attacker.
+- **Avalanche**: every tray was baked at 6 am with the same 12-hour label, so at 6 pm the whole shelf spoils at once. Or the shelf collapses (the cache restarts empty). Either way, everything goes to the kitchen.
+- **Hot key**: one item is so popular that the single counter selling it is swamped, even though the other counters are idle. In Redis a key lives on one server, so adding servers does not help.
+
+### Step by step: a stampede, then the fix
+
+Suppose the product page for a flash sale reads the key `product:42`. It gets **500 requests per second**, and rebuilding the value from the database takes **200 ms**.
+
+1. **Normal state.** All 500 requests per second hit the cache. The database sees nothing for this key.
+2. **The TTL ends at 12:00:00.** Redis deletes the key.
+3. **Without protection.** The first request misses and starts a 200 ms database query. While it runs, the key is still empty, so every request that arrives in those 200 ms also misses and starts its *own* identical query: 500 × 0.2 = **100 duplicate queries** for one value. If the database slows down under that load, the window gets longer and even more requests pile in.
+4. **With a lock.** The first request that misses runs `SET lock:product:42 <token> NX PX 5000`. `NX` means "only set it if it does not exist", so exactly one request wins. `PX 5000` makes the lock expire after 5 seconds in case the winner crashes.
+5. **The winner** queries the database once and writes the new value back to the cache.
+6. **The losers** either wait briefly and read the cache again, or, better, are served the slightly old value that was kept for exactly this purpose. Result: **1 database query instead of 100**, and nobody waits.
+
+That "serve the old value while one worker refreshes it" idea is **stale-while-revalidate**. It needs two expiry times: a **soft TTL** stored inside the value ("after this, it should be refreshed") and a longer **hard TTL** on the Redis key ("after this, it is really gone").
+
+### The other fixes in plain words
+
+- **Early refresh (XFetch).** Instead of everyone waiting for the label to run out, each request rolls a die that makes refreshing slightly more likely as expiry approaches, and more likely still if the value is slow to rebuild. In practice one request refreshes a little before expiry, with no lock at all.
+- **Negative caching** for penetration: remember "this ID does not exist" for 30 to 60 seconds, so repeats stop at the cache.
+- **Bloom filter** for penetration: a compact set of every valid ID that can answer "definitely not here" or "probably here", and never wrongly says "not here" for an ID you added. Requests for "definitely not" IDs get a 404 without touching the cache or the database. Redis 8 includes these commands (`BF.ADD`, `BF.EXISTS`).
+- **TTL jitter** for avalanche: add a random extra to each TTL. If 10,000 keys are loaded together with a base TTL of 3,600 seconds plus a random 0 to 20% extra, their expiries spread across 720 seconds, about 14 a second instead of 10,000 in the same instant. Add replicas, persistence and warm-up so a restart does not start cold.
+- **Hot keys**: keep a tiny in-process copy for 1 to 5 seconds, or store several copies of the key and read a random one.
+
+### Keeping the copy correct
+
+Deleting the key after writing the database is the usual default, with a TTL as a safety net in case a delete is ever missed. Bigger systems use **change data capture (CDC)**: a tool such as Debezium reads the database's own change log and emits an event for every changed row, and a consumer deletes the matching cache keys. That covers every writer, including batch jobs that forgot about the cache. **Versioned keys** (`product:42:v17`) avoid races by giving each new value a new name.
+
+### How to spot it
+
+- Database load spikes at regular intervals, matching your TTLs: likely an avalanche from equal TTLs.
+- A spike of identical slow queries right after one popular key expires: a stampede.
+- A high miss rate on IDs that return 404: penetration.
+- One Redis node at 100% CPU while others idle: a hot key.
+- Users see old data after an update until some minutes pass: an invalidation gap, bounded by your TTL.
 
 ## Core idea
 
@@ -178,14 +236,6 @@ A **hot key** is one key (or slot) receiving disproportionate traffic. Since a k
 | Soft TTL / SWR | Light (one refresher) | Yes | Complexity | User-facing latency matters |
 | XFetch | No | No | Needs recompute time `delta` stored | Many instances, no lock infra |
 | Refresh-ahead job | No | No | Background jobs | Known small hot set |
-
-## Explained simply
-
-Imagine a popular bakery with a display shelf (the cache) and a kitchen (the database). Everyone wants the croissant that is on the shelf. When the tray is empty, the first customer asks the kitchen; if all 200 customers in line ask the kitchen at once, the kitchen is buried. That is a **stampede**. The fix is one baker making a fresh tray while everyone else waits or takes yesterday's croissants (**lock** or **stale-while-revalidate**). Or the baker starts a new tray a little before the old one runs out (**early recompute**).
-
-**Penetration** is customers asking for a product the bakery never makes: the shelf can never have it, so every request bothers the kitchen. A list at the door of everything the bakery makes (the **Bloom filter**) saves the trip.
-
-**Avalanche** is every tray baked at 6 am with the same freshness time, so at 6 pm they all spoil at once. Baking at slightly different times (**jitter**) avoids it. A **hot key** is one item everyone wants; you put several trays at several counters.
 
 ## Example
 

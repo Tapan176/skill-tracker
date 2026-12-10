@@ -5,7 +5,7 @@ parent: null
 order: 10
 level: beginner
 tags: [backend]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://developer.mozilla.org/en-US/docs/Learn_web_development/Getting_started/Web_standards/How_the_web_works
   - https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Overview
@@ -19,6 +19,73 @@ sources:
 ## TL;DR
 
 When you type `https://example.com/page` and press Enter, your computer first asks **DNS** for the server's IP address, then opens a **TCP** (or, for HTTP/3, **QUIC**) connection to it, sets up encryption with **TLS**, and finally sends an **HTTP request**. The server replies with an **HTTP response** (status code, headers, body), and the browser parses the HTML, fetches more resources, and paints the page. Every backend you will ever build sits at the far end of this chain, so knowing each hop tells you where latency and failures come from.
+
+## Explained simply
+
+### The problem, before any jargon
+
+You type `https://example.com/page` and a page appears. It feels like one action, but it is a chain of separate conversations with machines you have never heard of. If you do not know the links in that chain, every problem looks the same: "the site is slow" or "the site is down". A backend developer needs to know which link is slow or broken, because each one has a different fix. This topic names the links, in the order they happen.
+
+### The picture to keep in your head
+
+Imagine you want a catalogue, by post, from a shop you only know by name.
+
+- **The client and the server.** You are the **client**: the one asking. The shop is the **server**: a program that waits for requests and answers them. Your browser, `curl` and a mobile app are all clients. Your backend is a server.
+- **The address book: DNS.** Post needs a street address, not a shop name. Computers likewise route by **IP address** (a number such as `93.184.215.14`), not by names like `example.com`. The **Domain Name System (DNS)** is the directory service that turns a name into an IP address. You keep the answer in your address book (a **cache**) for a while; how long you may keep it is the answer's **TTL** (time to live, in seconds).
+- **The postal system: IP.** The **Internet Protocol (IP)** moves envelopes (called **packets**, small chunks of up to about 1,500 bytes) between sorting offices (**routers**). It does its best, but envelopes can be lost or arrive out of order.
+- **The careful clerk: TCP.** **TCP** numbers every page, waits for receipts and resends anything missing, so the shop receives your letter complete and in order. Before writing, the clerk makes a quick check that the shop is open: the **three-way handshake** (`SYN`, `SYN-ACK`, `ACK`). The time for one message to go there and back is a **round trip**, or **RTT**.
+- **The locked box: TLS.** **TLS** puts your letter in a box only you and the shop can open, and the shop shows a passport (a **certificate**) stamped by a trusted office (a **certificate authority**, or CA), so you know it really is Example Shop. **HTTPS** just means HTTP sent inside TLS.
+- **The letter itself: HTTP.** **HTTP** is the actual message: a **request** ("GET me /page") and a **response** with a **status code** (`200 OK`, `404 Not Found`), some labels (**headers**) and the content (the **body**).
+- **Reading the catalogue: the browser.** The browser reads the HTML, notices it mentions stylesheets, images and scripts, and sends more letters to fetch them. Then it lays everything out and paints pixels.
+
+Where the analogy breaks: real "letters" take milliseconds, not days. But the order (look up, connect, secure, ask, read) is exactly right.
+
+### Step by step: one request, timed
+
+Run `curl https://example.com/` on a cold start (nothing cached, no open connection). The numbers come from `curl -w` timing output, measured from the start.
+
+1. **Parse the URL.** `https` means "HTTP over TLS", and with no port written the default for `https` is 443. The host is `example.com`, the path is `/`.
+2. **DNS.** Your computer checks its caches, finds nothing, and asks a **recursive resolver** (for example `1.1.1.1`). The resolver asks a root server, then the `.com` server, then `example.com`'s own server, and returns an address such as `23.192.228.80`. Elapsed: 0.012 s.
+3. **TCP.** curl sends `SYN` to `23.192.228.80` port 443, gets `SYN-ACK`, sends `ACK`. That is one round trip. Elapsed: 0.031 s, so the handshake took about 19 ms.
+4. **TLS.** curl says hello and offers keys; the server replies with its own keys and its certificate. curl checks that a trusted CA signed it, that it has not expired and that the name matches `example.com`. TLS 1.3 needs one round trip. Elapsed: 0.058 s, so about 27 ms.
+5. **HTTP request and wait.** curl sends `GET / HTTP/2` with a `Host: example.com` header. The server runs its code and starts replying. Elapsed at the first byte of the answer: 0.081 s, so the server needed about 23 ms.
+6. **Response.** `HTTP/2 200`, `content-type: text/html`, 1,256 bytes of body. Total: 0.082 s.
+
+| Phase | Elapsed at end | Time for this phase |
+| --- | --- | --- |
+| DNS | 0.012 s | 12 ms |
+| TCP handshake | 0.031 s | 19 ms |
+| TLS handshake | 0.058 s | 27 ms |
+| Server work (first byte) | 0.081 s | 23 ms |
+| Download body | 0.082 s | 1 ms |
+
+Reading the table is the practical skill. If "first byte" had been 2 seconds while the other phases stayed small, the problem would be in the backend code or database, not the network.
+
+### Why there are so many layers
+
+Each layer solves one problem and relies on the one below it. IP only knows how to reach a machine, not which program on it, and it may lose packets. TCP adds **ports** (which program: 443 for HTTPS, 80 for plain HTTP) and reliability. TLS adds privacy and proof of identity. HTTP adds meaning: which resource, which action, what happened. Each layer follows a published standard (a **protocol**), so programs written by strangers understand each other.
+
+**UDP** is post without the careful clerk. **QUIC** builds its own clerk on top of UDP and merges the TCP and TLS handshakes; **HTTP/3** uses it to save a round trip.
+
+### Why round trips are the real cost
+
+Most waiting is messages crossing distance, not computing. If a server is 100 ms away, a cold request needs DNS, TCP, TLS and HTTP round trips, roughly 300 to 400 ms before your code even matters. That is why the common speed-ups all remove round trips:
+
+- **Caching DNS** answers (until their TTL expires).
+- **Reusing connections** (keep-alive, connection pools, HTTP/2 multiplexing) so you pay TCP and TLS once, not per request.
+- **CDNs** (Content Delivery Networks): copies of your files on servers close to users, so each round trip is shorter.
+
+### What stands in front of your code
+
+In production the request rarely reaches your app directly. It often hits a CDN first, then a **load balancer** that spreads requests over several identical app servers, and often a **reverse proxy** (such as Nginx) that **terminates TLS**, meaning it opens the locked box and passes plain HTTP to your app on a private network. Your app may then call a database.
+
+### How you will use this
+
+- A user says "the site is slow": run `curl -w` and see which phase is large before touching any code.
+- You move a site to a new server: lower the DNS TTL a day before, because old answers live in caches until their TTL runs out.
+- A browser shows a certificate warning: that is the TLS step failing (expired, wrong name, or untrusted CA).
+- Your app logs the load balancer's IP for every user: the real client IP is in a header such as `X-Forwarded-For`, set by your proxy.
+- A URL contains `#section`: the part after `#` never reaches your server.
 
 ## Core idea
 
@@ -148,19 +215,6 @@ flowchart LR
 - A **reverse proxy** (such as Nginx, Caddy or Envoy) receives requests on behalf of your app. It often **terminates TLS** (decrypts it) so your app speaks plain HTTP on a private network.
 - A **load balancer** spreads requests across several identical app servers.
 - The **app server** runs your code, which may call a **database**, a cache or other services.
-
-## Explained simply
-
-Imagine sending a letter to a shop you only know by name.
-
-1. **DNS** is directory enquiries: you ask "what is the street address of Example Shop?" and get back "93 Main Street". You write it in your address book (cache) so you do not have to ask again for a while (TTL).
-2. **IP** is the postal system: it moves envelopes between sorting offices. Envelopes can get lost or arrive in a different order.
-3. **TCP** is a careful clerk who numbers every page, waits for receipts, and resends anything missing, so the shop gets your letter complete and in order. Before writing, the clerk phones the shop once to check it is open (the handshake).
-4. **TLS** is a locked box. You and the shop agree on a key nobody else can learn, and the shop shows a passport stamped by a trusted office (the certificate) so you know it is really Example Shop.
-5. **HTTP** is the letter itself: "Please send me your catalogue, page 3." The shop writes back "OK, here it is" (`200`) or "We have no page 3" (`404`).
-6. **The browser** is you reading the catalogue, noticing it refers to some photos, and writing more letters to get them.
-
-Every arrow in that story takes time. A backend developer's job includes making sure as few slow trips as possible are needed.
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: file-systems
 order: 10
 level: intermediate
 tags: [os, storage, raid, ssd]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://nvmexpress.org/specifications/
   - https://docs.kernel.org/block/index.html
@@ -17,6 +17,73 @@ sources:
 ## TL;DR
 
 Storage speed is described by three numbers: **latency** (time for one operation), **IOPS** (operations per second) and **throughput** (bytes per second). An HDD is limited by mechanical seeks (about 100 to 200 IOPS), an SSD by flash and controller behaviour (tens of thousands to millions of IOPS), and NVMe removes the SATA bottleneck with many parallel queues. **RAID** combines disks for speed (striping), safety (mirroring or parity), or both, but it is not a backup.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Memory (RAM) is fast but forgets everything when the power goes off. Anything you want to keep (files, databases, photos) must live on a **storage device**: a spinning hard disk or a flash-based SSD. These devices are thousands to hundreds of thousands of times slower than RAM, and, more surprisingly, their speed depends heavily on *how* you use them. The same disk can deliver 200 MB per second when you read a big file from start to finish, and less than 1 MB per second when you read small pieces scattered all over it.
+
+Disks also fail. In a fleet of a few hundred drives, one dying every few weeks is normal. So two questions run through this whole topic: how do I get the speed I need, and how do I avoid losing data when a drive dies?
+
+### The picture to keep in your head
+
+- A **hard disk drive (HDD)** is a record player. Data sits on spinning **platters**, and an arm with a head moves across them. To read a spot, the arm must move to the right track (**seek time**, about 3 to 10 ms) and then wait for the spot to spin underneath (**rotational latency**, on average half a turn: 4.2 ms at 7,200 RPM). Playing one album straight through (**sequential** access) is fast. Jumping between songs (**random** access) is slow, because every jump pays the arm and spin cost again.
+- A **solid-state drive (SSD)** is a huge grid of tiny memory cells (**NAND flash**) with no moving parts, so any cell can be read in tens of microseconds. The catch: you can only write into blank cells, and you can only blank a whole row (a **block**, a few MB) at a time, not a single cell. So the drive's built-in controller constantly shuffles data in the background to make blank space. That shuffling is **garbage collection**, and the extra writing it causes is **write amplification**.
+- **NVMe** is a faster doorway into an SSD. The older **SATA** doorway has one queue holding 32 requests and tops out around 550 MB/s. NVMe connects through PCIe and allows thousands of queues, so many CPU cores can send requests in parallel.
+- **RAID** (Redundant Array of Independent Disks) is like keeping your homework in several folders. Spread the pages across folders so several people can fetch them at once (**striping**). Keep photocopies (**mirroring**). Or keep one summary page from which any single lost page can be rebuilt (**parity**).
+
+The operating system hides all of this behind one simple view: a **block device**, a long numbered list of fixed-size blocks (often 4,096 bytes) that can be read or written by number. On Linux these appear as `/dev/sda` or `/dev/nvme0n1`.
+
+### Three numbers that describe speed
+
+- **Latency**: how long one request takes.
+- **IOPS** (input/output operations per second): how many requests complete per second, usually measured with small 4 KB random reads.
+- **Throughput**: how many bytes per second move, usually measured with big sequential reads.
+
+Two formulas tie them together: throughput = IOPS x block size, and IOPS = **queue depth** / latency, where queue depth is how many requests are in flight at once.
+
+### Step by step: reading 1,000 scattered 4 KB blocks
+
+Your program reads 1,000 small blocks from random places, one at a time (queue depth 1). That is 1,000 x 4 KB = 4 MB in total.
+
+1. **HDD.** Each read pays a seek plus rotational wait, about 10 ms. IOPS = 1 / 0.010 s = 100. Time = 1,000 x 10 ms = **10 seconds**. Throughput = 100 x 4 KB = 400 KB/s, even though the same disk streams 150 MB/s sequentially.
+2. **SATA SSD.** Each read takes about 100 microseconds. IOPS = 1 / 0.0001 s = 10,000. Time = **0.1 seconds**. A hundred times faster, with no change to the program.
+3. **NVMe SSD, still one request at a time.** Latency about 20 microseconds, so 50,000 IOPS and **0.02 seconds**.
+4. **Same NVMe drive, 32 requests in flight.** The drive works on many requests in parallel. Even if each now takes 100 microseconds, IOPS = 32 / 0.0001 s = 320,000, until the drive saturates. Time for 1,000 reads drops to about 3 ms.
+
+| Device | Latency per read | Queue depth | IOPS | Time for 1,000 reads |
+| --- | --- | --- | --- | --- |
+| 7,200 RPM HDD | 10 ms | 1 | 100 | 10 s |
+| SATA SSD | 100 µs | 1 | 10,000 | 0.1 s |
+| NVMe SSD | 20 µs | 1 | 50,000 | 0.02 s |
+| NVMe SSD | 100 µs | 32 | 320,000 | about 0.003 s |
+
+Two lessons. Random access on an HDD is brutal, which is why databases write logs sequentially. And a fast SSD only shows its speed when the program keeps many requests in flight, using several threads or asynchronous I/O.
+
+### Why SSDs slow down and wear out
+
+Because flash cannot overwrite in place, rewriting a page means writing a fresh copy elsewhere and marking the old one invalid. Later, garbage collection copies the still-valid pages out of a mostly-invalid block and erases it. If the drive is nearly full, there is little blank space, so it copies more and slows down, sometimes with sudden latency spikes. Each cell also survives only a limited number of erase cycles, quoted as **TBW** (terabytes written). Two things help: hidden spare capacity (**over-provisioning**), and **TRIM**, where the operating system tells the drive which blocks are no longer used so it does not bother copying them.
+
+### RAID levels in one sentence each
+
+- **RAID 0**: stripes only. Fast, but one dead disk loses everything.
+- **RAID 1**: mirror. Every disk holds a full copy; usable space is one disk.
+- **RAID 5**: stripes plus one parity chunk per stripe. Survives one failure; usable space is (n - 1) disks.
+- **RAID 6**: two parity chunks. Survives two failures; usable space is (n - 2) disks.
+- **RAID 10**: a stripe across mirrored pairs. Fast for writes and the usual choice for databases; usable space is half.
+
+Parity uses XOR, a bit operation where matching bits give 0 and different bits give 1. With chunks A = `1010` and B = `0110`, the parity is P = A XOR B = `1100`. If the disk holding B dies, B = A XOR P = `1010` XOR `1100` = `0110`. Three 4 TB disks in RAID 5 give (3 - 1) x 4 = 8 TB usable.
+
+RAID protects against a disk dying. It does not protect against deleting a file, ransomware or a fire, because the mistake is copied to every disk instantly. You still need separate backups.
+
+### How you will use this
+
+- A database feels slow: check whether its disk is an HDD or a network volume with low provisioned IOPS, and measure with `fio`.
+- An app does not get faster on NVMe: it probably issues one request at a time; add concurrency.
+- An SSD's write speed drops over time: check how full it is and whether TRIM runs (`fstrim`).
+- Choosing a RAID level: RAID 10 for write-heavy databases, RAID 6 for large arrays of big disks, never RAID 0 for data you care about.
+- Health checks: `smartctl -a /dev/sda` or `nvme smart-log` for wear and errors, `cat /proc/mdstat` for Linux software RAID status.
 
 ## Core idea
 
@@ -149,10 +216,6 @@ flowchart TB
 - **MTBF** and **AFR** (annualised failure rate; real-world fleet data from Backblaze and academic studies show roughly 1 to 2 percent per year for HDDs, higher in the early and late life) are statistical, so a large fleet fails daily.
 - **SMART** attributes (`smartctl -a /dev/sda`, `nvme smart-log`) expose reallocated sectors, wear level and temperature as early warnings.
 - Most arrays plan for **hot spares** and monitoring (`/proc/mdstat`, `mdadm --detail`).
-
-## Explained simply
-
-An HDD is a record player: to read a track the arm has to move and the platter has to rotate to the right spot, so jumping between songs (random reads) is slow while playing one album (sequential) is fast. An SSD is a huge grid of tiny cells you can read instantly, but you can only write to blank cells and you can only blank a whole row at a time, so the drive constantly shuffles data in the background to make space. RAID is like keeping your homework in several folders: spread pages over folders for speed (striping), keep photocopies (mirroring), or keep a summary page that lets you reconstruct any one lost page (parity).
 
 ## Example
 

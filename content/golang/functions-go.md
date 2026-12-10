@@ -5,7 +5,7 @@ parent: go-basics
 order: 40
 level: beginner
 tags: [golang]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://go.dev/ref/spec#Function_declarations
   - https://go.dev/tour/moretypes/24
@@ -17,6 +17,107 @@ sources:
 ## TL;DR
 
 Go functions take typed parameters, can return **several values** (the usual pattern is `result, err`), and always receive **copies** of their arguments. Functions are ordinary values: you can store them in variables, pass them to other functions and return them. An **anonymous function** that uses variables from the surrounding scope is a **closure**, and it keeps those variables alive and shared for as long as the closure exists.
+
+## Explained simply
+
+### The problem, before any jargon
+
+As soon as a program does the same job in two places, you want to write that job once, give it a name, and reuse it. That named, reusable piece of code is a **function**. Every language has them, but each language has its own rules about three things that trip up beginners: what happens to the values you hand in (can the function change your variables?), how a function reports both a result and a failure, and what happens when a function remembers something between calls.
+
+Go's answers are simple once you see them, but they differ from Python, Java or JavaScript in small ways that cause real bugs. This section walks through them with one picture and one traced program.
+
+### The picture to keep in your head
+
+Think of a function as a vending machine.
+
+- The coin slots are the **parameters**: named inputs, each with a fixed type. The actual coins you drop in on a particular call are the **arguments**. In `add(2, 3)`, the parameters might be `a` and `b`, and the arguments are 2 and 3.
+- The tray where items come out holds the **results** (return values). A Go machine can drop out several items at once. The usual pair is "the thing you asked for" plus an **error** value that is `nil` (meaning "nothing went wrong") when all is well.
+- The machine never works on your original coin. It works on a **photocopy**. This is called **pass by value**: the function receives a copy of every argument, so changing a plain number or string inside the function does not change yours.
+- But some things you hand over are keys rather than objects. A **pointer** (the address of a variable), a **slice** (a view onto a shared list), or a **map** are small handles to shared data. The machine gets a photocopy of the key, but a copied key still opens the same locker, so the function *can* change the data behind it.
+- Machines themselves can be carried around. In Go a function is a **value**: you can store it in a variable, pass it to another function, or return it from one.
+- A machine built on the spot, without a name, is an **anonymous function** (a **function literal**). If it uses a variable from the place where it was built, it becomes a **closure**: a machine with a sealed-in counter. It does not copy that variable; it holds on to the variable itself, keeps it alive, and sees every change to it.
+
+### Step by step: copies, keys and a remembering machine
+
+```go
+package main
+
+import "fmt"
+
+func double(n int) { n = n * 2 }
+
+func addOne(nums []int) { nums[0]++ }
+
+func makeCounter() func() int {
+	count := 0
+	return func() int {
+		count++
+		return count
+	}
+}
+
+func main() {
+	x := 5
+	double(x)
+	fmt.Println("x:", x)
+
+	s := []int{10, 20}
+	addOne(s)
+	fmt.Println("s:", s)
+
+	next := makeCounter()
+	other := makeCounter()
+	fmt.Println(next(), next(), other(), next())
+}
+```
+
+Trace it line by line.
+
+1. `x := 5`. `double(x)` gets its own copy, `n = 5`. It sets `n` to 10, then returns. The copy disappears; `x` was never touched. Prints `x: 5`.
+2. `s := []int{10, 20}`. `addOne(s)` gets a copy of the slice, but a slice is a key: both copies point at the same two numbers. `nums[0]++` changes the shared first element from 10 to 11. Prints `s: [11 20]`.
+3. `next := makeCounter()`. Inside, `count := 0` is created, then the anonymous function that uses `count` is returned. `makeCounter` has finished, but `count` survives because the closure still holds it.
+4. `other := makeCounter()`. A *second* call creates a *second*, separate `count`, also 0, sealed inside `other`.
+5. The `Println` arguments are evaluated left to right:
+
+| Call | Which `count` | Value after the call | Returned |
+| --- | --- | --- | --- |
+| `next()` | next's | 1 | 1 |
+| `next()` | next's | 2 | 2 |
+| `other()` | other's | 1 | 1 |
+| `next()` | next's | 3 | 3 |
+
+Output:
+
+```text
+x: 5
+s: [11 20]
+1 2 1 3
+```
+
+The key lesson of step 5: each call to the outer function builds a new machine with its own sealed counter, and each machine keeps its state between calls without any global variable.
+
+### Several results, and why `err` is everywhere
+
+A Go function can return more than one value, and the caller must take all of them, using `_` (the blank identifier) for any it wants to ignore. The standard shape for anything that can fail is `func parse(s string) (int, error)`: the caller writes `n, err := parse(s)` and immediately checks `if err != nil`. Go has no exceptions for ordinary failures, so this pattern replaces try/catch. Results can also be given names, such as `(n int, err error)`; named results start at their zero value and allow a bare `return`, which is handy only in very short functions.
+
+### A few rules that surprise newcomers
+
+- There are no default parameter values, no named arguments and no **overloading** (two functions with the same name but different parameters). Use different names, or pass a struct of options.
+- A **variadic** parameter, written `nums ...int`, accepts any number of arguments and arrives inside the function as a slice. To pass an existing slice into it, spread it: `sum(scores...)`.
+- A function variable that was never assigned is `nil`, and calling it crashes the program (a **panic**).
+- Since Go 1.22, each loop iteration gets its own loop variable, so closures created inside a loop capture the value you expect. Older code contains `v := v` lines as a workaround; they are no longer needed when `go.mod` says `go 1.22` or later.
+
+### Where closures earn their keep
+
+Because functions are values, you can write a function that takes a function and returns a new, wrapped one. That is **middleware**: a wrapper that logs, times or retries a call before passing it on, exactly how Go web servers add logging to every handler. Another pattern is **functional options**: a constructor such as `NewServer(":8080", WithTimeout(5*time.Second))`, where each option is a small closure that sets one field.
+
+### How you will use this
+
+- Every call that can fail: `value, err := f()` followed by `if err != nil { ... }`.
+- Deciding whether to pass a pointer: if the function must change the caller's struct, pass `*T`; otherwise a copy is fine.
+- Sorting and searching with a callback, for example `slices.SortFunc(items, func(a, b Item) int { ... })`.
+- Wrapping HTTP handlers with logging, authentication or timing middleware.
+- Generators and counters that keep private state, such as an ID maker built from a closure.
 
 ## Core idea
 
@@ -127,14 +228,6 @@ sequenceDiagram
 ### Recursion
 
 A function can call itself; this is **recursion**. Go has no tail-call optimisation, but goroutine stacks grow dynamically (up to 1 GB by default on 64-bit), so ordinary recursion depth is fine. Very deep recursion still ends in a fatal "stack overflow".
-
-## Explained simply
-
-A function is a vending machine: you put in specific coins (parameters of fixed types) and it gives you one or more items (results). Go machines always give you a **photocopy** of what you put in back to work on; if you put in a key to a locker (a pointer, map or slice), the machine can open the same locker you can.
-
-A **closure** is a vending machine that remembers. Imagine a ticket machine that was built with a little counter inside: every time you press the button, it prints the next number. The counter is not a global sign on the wall; it is sealed inside that particular machine. Build a second machine and it has its own counter starting from zero.
-
-**Middleware** is a vending machine placed in front of another one: it takes your coins, writes "customer arrived at 10:02" in a log book, passes the coins through to the real machine, then writes "served in 3 seconds" before handing you your item.
 
 ## Example
 

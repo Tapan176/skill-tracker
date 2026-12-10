@@ -5,7 +5,7 @@ parent: null
 order: 110
 level: intermediate
 tags: [backend]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://docs.pytest.org/en/stable/how-to/fixtures.html
   - https://fastapi.tiangolo.com/tutorial/testing/
@@ -19,6 +19,69 @@ sources:
 ## TL;DR
 
 Automated tests let you change a service without fear. Write many fast **unit tests** for business logic, a solid layer of **integration tests** that hit a real database and real HTTP routes, **contract tests** so services that call each other agree on the API, a few **end-to-end tests** for the critical user journeys, and **load tests** before big launches. Keep tests deterministic and independent, test behaviour rather than implementation details, and run them all in CI on every change.
+
+## Explained simply
+
+### The problem, before any jargon
+
+You change one line in a backend service: a discount now rounds differently. You click around, it looks fine, you deploy. Two days later the finance team reports that refunds are off by a cent, and a partner team says their app crashed because a field in your response changed name. Nobody touched those parts on purpose. They broke because everything in a service is connected.
+
+Checking all of that by hand after every change is impossible. **Automated tests** are small programs that run your code with known inputs and check the results, hundreds of times a day, in seconds. They let you change code without fear, catch **regressions** (things that used to work and broke), and describe the rules of the system in a form that cannot go stale: a test called `test_refund_rejected_after_30_days` is documentation that fails loudly if it stops being true.
+
+The hard part is not writing a test. It is deciding **what kind** of test to write for each risk, because each kind trades speed against realism.
+
+### The picture to keep in your head
+
+Think of building a car.
+
+- **Unit tests** check each part on its own bench: does this brake pad stop a spinning disc? In code, a **unit** is one function or class, tested in milliseconds with its dependencies replaced.
+- The bench uses stand-ins for the rest of the car. In code these are **test doubles**: a **stub** returns fixed answers ("the exchange rate is always 0.5"), a **fake** is a simple working version (an in-memory list instead of a database), a **mock** checks it was called in an expected way ("charge the card exactly once"). You use them for things that are slow, random, costly or not yours, like a payment provider or the clock.
+- **Integration tests** bolt the brakes onto a real wheel and axle: does your code work with a **real database**, real SQL, real HTTP routing? Tools like **Testcontainers** start a throwaway copy of the real database in Docker for each test run.
+- **Contract tests** are the written spec between the brake supplier and the car maker: "the mounting holes are 12 mm apart". Each side checks against the spec separately, so they never need to meet in a garage to discover the parts do not fit. In code, the service that calls (the **consumer**) records what it expects, and the service that answers (the **provider**) proves it still delivers that. **Pact** is the best-known tool.
+- **End-to-end (E2E) tests** are a test driver taking the finished car around the track: the deployed system, used from the outside like a real user would.
+- **Load tests** drive the car fully loaded up a mountain for hours to see what overheats: does the service stay fast at expected and peak traffic?
+
+You do thousands of bench checks because they are quick and cheap, and only a few test drives because they are slow and expensive. That ratio is the **test pyramid**: many unit tests at the bottom, fewer integration tests, very few E2E tests at the top.
+
+### Step by step: one feature, four kinds of test
+
+You add a `TENOFF` coupon (10% off) to a shop's pricing service, which converts US cents to other currencies through an exchange-rate client.
+
+1. **Unit test the rule.** Inject a stub rate provider that says USD = 1.0 and EUR = 0.5. Check four cases, each following **Arrange-Act-Assert** (set up, run, check):
+
+   | Input cents | Currency | Coupon | Expected |
+   | --- | --- | --- | --- |
+   | 1000 | USD | none | 1000 |
+   | 1000 | EUR | none | 500 |
+   | 1000 | EUR | TENOFF | 450 (1000 × 0.9 × 0.5) |
+   | 0 | USD | TENOFF | 0 |
+
+   Plus one more test: a price of −1 must raise an error. Five tests, about 0.02 seconds, same result every run, no internet needed. If someone later breaks the rounding, one of these goes red immediately.
+2. **Integration test the endpoint.** Start the web app against a fresh, empty test database, send a real HTTP `POST` that creates an order with the coupon, then `GET` it back and compare. This catches the bugs the unit test cannot see: a typo in the SQL, a missing database column, a field that serialises with the wrong name, input validation returning 422 for a missing field. Each test gets its own fresh database, so no test depends on leftovers from another.
+3. **Contract test the partner.** The mobile team's app reads `price` and `currency` from your response. Their tests publish a contract saying so. Your CI replays their requests against your real service. If you rename `price` to `amount`, your build fails before you deploy, not after their app crashes.
+4. **Load test before the sale.** Run a k6 script that ramps up to 20 virtual users for a minute and has **thresholds**: fewer than 1% errors and 95% of requests under 300 ms. If either fails, the run exits with an error and blocks the release.
+
+Each layer caught a different kind of bug, at the cheapest level that could catch it.
+
+### What makes a test good
+
+- **Fast**, so people run it constantly.
+- **Deterministic**: the same result every run. No real clock, unseeded randomness or live network calls. A test that fails at random is **flaky**, and flaky tests teach people to ignore red builds.
+- **Isolated**: it creates its own data and does not depend on test order.
+- **About behaviour**: it checks what the code does (responses, stored data), not how it does it internally, so it survives refactoring.
+
+### Why backend teams lean on integration tests
+
+Much backend code is glue between an API and a database, and most bugs live at those boundaries: wrong SQL, a missing migration, a mismatched field name. Heavily mocked unit tests can all pass while the real system is broken. That is why many backend teams use a shape with a fatter middle (sometimes called a **testing trophy**), and why testing against the same database engine as production (not SQLite standing in for PostgreSQL) matters. The guiding rule: push each test down to the lowest level that can catch the bug, but always have some tests that use the real database and the real HTTP stack.
+
+### How you will use this
+
+- New business rule: write unit tests with doubles for anything external.
+- New endpoint or query: add an integration test that hits real routing and a real database.
+- Another team calls your API: set up a contract or a shared schema check.
+- A few critical journeys (sign up, checkout): a small E2E suite, plus a smoke test after every deploy.
+- Before a launch or a sale: a load test with thresholds tied to your latency and error targets.
+- In CI: run all of it on every pull request, and treat coverage as a hint for gaps, not a score.
 
 ## Core idea
 
@@ -124,12 +187,6 @@ Tools include **k6** (Grafana k6, scripted in JavaScript; version 1.0 shipped in
 ### Tests in CI
 
 Run unit and integration tests on every pull request, contract verification on provider changes, and smoke tests after each deploy. Measure **code coverage** (the share of lines or branches executed by tests) as a hint for untested areas, not as a target: 100% coverage with weak assertions proves little.
-
-## Explained simply
-
-Think of building a car. **Unit tests** check each part on its own bench: does this brake pad stop a spinning disc? **Integration tests** fit the brakes onto a real wheel and axle: do the parts work together? **Contract tests** are the agreed spec between the brake supplier and the car maker: "the mounting holes are 12 mm apart", checked separately by each side so they never need to meet in a garage to find out the parts do not fit. **End-to-end tests** are a test driver taking the finished car around the track. **Load tests** drive it fully loaded up a mountain for six hours to see what overheats.
-
-You do thousands of bench checks because they are quick and cheap, and only a few test drives because they are expensive, but you would never ship a car that had not had at least one test drive.
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: mlops
 order: 10
 level: advanced
 tags: [mlops, api]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://fastapi.tiangolo.com/
   - https://fastapi.tiangolo.com/advanced/events/
@@ -18,6 +18,68 @@ sources:
 ## TL;DR
 
 **Model serving** means making a trained model's predictions available to other systems. With **batch inference**, a scheduled job scores many rows at once and stores the results. With **online inference**, the model sits behind an **HTTP API** and answers one request at a time in milliseconds. The common Python recipe is: save the whole preprocessing-and-model **pipeline** to a file, load it once inside a **FastAPI** app, validate inputs with **Pydantic**, expose `/predict` and `/health` endpoints, and package everything in a **Docker** image so it runs the same everywhere.
+
+## Explained simply
+
+### The problem, before any jargon
+
+You trained a model in a notebook that predicts whether a loan applicant will default. It scores well on your test set. Now the loan team asks: "Great, how do we use it?" The model lives in your notebook's memory. When you close the laptop it is gone, and nobody else's software can talk to it.
+
+**Model serving** is everything between "the model works in my notebook" and "other systems get predictions from it every day". That means saving the model to a file, deciding *when* predictions are made, wrapping the model in something other programs can call, checking the inputs they send, and packaging it so it runs the same on a server as on your laptop. Most failures at this stage are not bugs in the model, but differences between how it was trained and how it is called.
+
+### The picture to keep in your head
+
+Think of the trained model as a chef's recipe, and serving as opening a food business with it.
+
+- **Inference** is cooking with the recipe (making predictions), as opposed to inventing it (training).
+- **Batch inference** is a **bakery** that bakes all of tomorrow's bread overnight. A scheduled job scores a whole table of rows at once and stores the answers in a database. If something breaks at 2 a.m., you simply bake again.
+- **Online inference** is a **restaurant kitchen** cooking each order as it arrives. The model sits behind an **API** (a web address other programs send requests to) and answers one request in milliseconds, while a customer waits.
+- The **pipeline** is the *whole* recipe, including the prep steps: "sift the flour, preheat to 180 degrees". For a model, that means the exact scaling, category encoding and missing-value filling used in training, bundled with the model and saved as one file. If the kitchen improvises the prep steps instead, the dish comes out different. That mismatch is called **training-serving skew**.
+- **FastAPI** is the **waiter**. It takes the order, checks it makes sense, passes it to the kitchen and brings back the dish. The checking is done by **Pydantic**, a library that compares incoming data to a typed description (a **schema**): "income must be a positive number; employment must be one of three words". Orders that fail the check are sent back with a clear error and never reach the kitchen.
+- The **health check** is the manager asking "is the kitchen open and is the recipe on the counter?" every few seconds. It is a tiny `/health` address that a load balancer polls.
+- **Docker** is a **food truck** containing the entire kitchen: the same Python version, the same library versions and the model file. Park it on any cloud and it cooks exactly the same. The truck design is the **image**; a running truck is a **container**.
+
+### Step by step: one loan request through an online service
+
+Assume the pipeline was saved as `model.joblib` and a FastAPI app serves it on port 8000.
+
+1. **Startup.** When the server starts, it loads `model.joblib` from disk into memory **once**. This can take seconds, which is why it must not happen per request. The `/health` endpoint now reports `model_loaded: true`, and the load balancer starts sending traffic.
+2. **A request arrives.** The loan website sends a POST to `/predict` with JSON: `{"income": 22000, "loan_amount": 18000, "employment": "unemployed"}`.
+3. **Validation.** Pydantic checks it: income is a number greater than 0, loan amount likewise, employment is one of `salaried`, `self_employed`, `unemployed`. All good.
+4. **Shape the input.** The app turns the JSON into a one-row table with the **same column names** used in training.
+5. **Predict.** The saved pipeline scales the two numbers using the averages it learned in training, encodes `unemployed` the same way as in training, and the model outputs a probability of default, say 0.93.
+6. **Decide and reply.** The app applies a business rule (0.5 or more means "review"), and returns `{"default_prob": 0.93, "decision": "review", "model_version": "1.0.0"}` with status 200. Including the version means any answer can later be traced to the exact model that produced it.
+7. **A bad request.** Another caller sends `{"income": -5, "loan_amount": 18000, "employment": "student"}`. Pydantic rejects it at step 3 with status **422** and a list naming both bad fields. The model is never called, so it cannot produce a silent nonsense answer.
+
+| Step | Where | Result |
+| --- | --- | --- |
+| Load model | server startup | model in memory |
+| Validate | Pydantic | pass, or 422 with reasons |
+| Preprocess | saved pipeline | same transforms as training |
+| Predict | model | probability 0.93 |
+| Respond | FastAPI | JSON with score, decision, version |
+
+The batch version of the same model is just a script: load the pipeline, read tonight's applicants from a table, call `predict_proba` on all of them at once, write the scores back. Run it on a schedule and that *is* a serving system.
+
+### Which one do you need?
+
+Use **batch unless the prediction must happen during a live interaction**, or its inputs only exist at that moment (the contents of a basket at checkout). Batch is simpler, cheaper and easier to debug: no always-on server, no millisecond deadline. Online serving is needed for fraud checks at checkout, search ranking, or recommendations on page load. Many systems mix both: heavy work precomputed in batch, a fast online step on top.
+
+### What keeps an online service healthy
+
+- **Speed is measured in percentiles.** **p50** is the response time half of requests beat; **p99** is the time 99% beat. Users feel the slow tail, so watch p99, not the average.
+- **More traffic means more copies.** You run several identical containers (**replicas**) behind a **load balancer** that spreads requests among them, and add more when CPU or request rate rises.
+- **Do not block the waiter.** In FastAPI, write the predict function with plain `def` (not `async def`) when the model does heavy CPU work, so it runs in a pool of threads and other requests are not stuck behind it.
+- **Pin library versions.** A model file saved with one scikit-learn version may fail or behave differently under another. The Docker image locks them in.
+- **Only load model files you trust.** The common `pickle`/`joblib` format can run code when loaded.
+
+### How you will use this
+
+- Deciding between a nightly scoring job and a live API for a new model: ask "is the prediction needed while someone waits?"
+- Saving a model: save the fitted pipeline (preprocessing plus model), never just the estimator.
+- Writing an API: one schema per request, load at startup, `/predict`, `/health`, and the model version in every response.
+- Packaging: a Dockerfile that installs pinned requirements, copies the app and model, and runs as a non-root user.
+- Debugging odd live predictions: first compare serving inputs and library versions with training before blaming the model.
 
 ## Core idea
 
@@ -118,12 +180,6 @@ flowchart LR
 - **Versioning**: put the model version in the URL (`/v1/predict`) or response, and deploy new versions with canary or shadow traffic.
 - **Logging**: log inputs (minus personal data), predictions, model version and latency; these logs feed drift monitoring and future training data.
 - **Security**: require authentication, enforce input size limits, and rate-limit public endpoints (see [[backend/api-security]]).
-
-## Explained simply
-
-Think of a trained model as a chef's secret recipe. **Batch inference** is a bakery that bakes all of tomorrow's bread overnight: efficient, predictable, and if something goes wrong at 2 a.m. you just bake again. **Online inference** is a restaurant kitchen cooking each order as it arrives: customers wait at the table, so it must be fast and always open.
-
-Saving the pipeline is writing down the *whole* recipe, including "sift the flour and preheat to 180 degrees", not just "bake". The FastAPI app is the waiter: it checks the order makes sense (Pydantic validation: "we don't serve negative portions"), passes it to the kitchen, and brings back the dish. The health check is the manager asking "is the kitchen open?" every few seconds. Docker is a food truck that contains the full kitchen, so you can park it anywhere and it cooks exactly the same.
 
 ## Example
 

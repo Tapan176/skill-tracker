@@ -5,7 +5,7 @@ parent: case-studies
 order: 90
 level: advanced
 tags: [system-design, crawler, case-study, distributed]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.rfc-editor.org/rfc/rfc9309
   - https://nlp.stanford.edu/IR-book/html/htmledition/web-crawling-and-indexes-1.html
@@ -17,6 +17,72 @@ sources:
 ## TL;DR
 
 A **web crawler** repeatedly takes a URL from a queue, downloads the page, extracts links and content, and adds new URLs back to the queue. At scale the hard parts are the **URL frontier** (what to fetch next, balancing priority and **politeness** per host), **deduplication** of URLs and content, obeying **robots.txt**, avoiding crawler traps, and distributing the work across many workers by hashing hostnames.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A search engine, a price tracker or a web archive needs copies of web pages, and nobody hands it a list of all of them. The only way to find pages is to start from a few known ones, read them, follow their links, and repeat. A program that does this is a **web crawler**.
+
+For ten pages this is a ten-line script. For a billion pages a month (about 385 pages every second, around the clock) three new problems appear. First, you will hammer some websites so hard you knock them over, which is rude and gets you blocked. Second, the web is full of repetition: the same page under many addresses, and copies of the same text on many sites, so you waste most of your effort refetching things. Third, some sites accidentally contain endless pages (a calendar with a "next month" link forever) that can swallow your whole crawler. A crawler design is mostly about these three problems, plus splitting the work over many machines.
+
+### The picture to keep in your head
+
+Imagine a team of librarians copying every book in a huge city.
+
+- They share a to-do list of book addresses. That list is the **URL frontier**: every URL (web address) still waiting to be fetched. It starts with a few **seed URLs**.
+- A librarian takes an address, goes there, copies the book (**fetches** the page), and writes down every other address mentioned in it (**link extraction**). New addresses go back onto the to-do list.
+- Each building has a front desk with a sign saying which rooms visitors may enter. That sign is **robots.txt**, a file at `/robots.txt` on every website listing what crawlers may and may not fetch. Librarians read it before touching anything else in the building.
+- Librarians never send two people into the same building at once, and they wait between visits. That courtesy is **politeness**: a limit of one connection per host (website) and a delay between requests, for example a couple of seconds.
+- They keep a quick checklist of addresses already visited so they never go twice. That is **URL deduplication**. Before checking, they write each address in one standard form, because `HTTPS://Example.com:443/a/../b#top` and `https://example.com/b` are the same place. This clean-up is **URL normalization**.
+- They notice when two books are nearly identical (a printable version, a mirror site) and keep only one. That is **content deduplication**.
+- To work faster, the city is split into districts, and each librarian is responsible for a fixed set of buildings. That is **sharding by host**: each worker machine owns certain websites, so two workers never visit the same site at once.
+
+Where the analogy breaks: real "buildings" can be infinite. A librarian could walk forever through a calendar site, so the team also needs hard limits per site.
+
+### Step by step: a tiny crawl with politeness
+
+Say the politeness delay is 2 seconds per host, and the frontier starts with three URLs on two hosts: `a.com/1`, `a.com/2` and `b.com/1`.
+
+The frontier keeps one small queue per host (a **back queue**) and remembers the earliest time each host may be visited again. A worker always picks the host whose time has come.
+
+| Time (s) | Host allowed now | Fetched | Links found | Action |
+| --- | --- | --- | --- | --- |
+| 0 | a.com, b.com | `a.com/1` | `a.com/3`, `b.com/1` | `a.com/3` is new: add. `b.com/1` already seen: skip. a.com next allowed at 2 |
+| 0 | b.com | `b.com/1` | `c.com/1`, `a.com/1#top` | `c.com/1` new: add, new host. `a.com/1#top` normalizes to `a.com/1`, already seen: skip. b.com next at 2 |
+| 0 | c.com | `c.com/1` | `c.com/cal?m=2027-01` | New: add. c.com next at 2 |
+| 0 | none | (wait) | | a.com, b.com and c.com all wait until 2 |
+| 2 | a.com, c.com | `a.com/2` | none | a.com next at 4 |
+| 2 | c.com | `c.com/cal?m=2027-01` | `c.com/cal?m=2027-02` | Calendar link! Add, but count pages for this path pattern |
+| 4 | a.com, c.com | `a.com/3` ... | | |
+
+Notice three things. The crawler never hit one host twice within 2 seconds. Two of the four discovered links were thrown away by the seen check. And the calendar has started producing a new month every visit; without a per-host or per-pattern page limit it would never stop. That is a **crawler trap**.
+
+### Why the frontier has two layers
+
+A plain first-in first-out queue fails twice: it treats a junk page and a homepage as equally important, and if one site's links fill the queue, every worker hammers that site. So the classic design splits it:
+
+- **Front queues** sort URLs by **priority**: how important the page is, how often it changes, how deep it sits.
+- **Back queues** hold one queue per host, with a "next allowed fetch time" kept in a min-heap (a structure that always gives you the smallest value first). This enforces politeness.
+
+### Remembering billions of URLs cheaply
+
+An exact list of 50 billion URLs at about 100 bytes each is about 5 TB. A **Bloom filter** is a compact bit array that answers "definitely not seen" or "probably seen". With about 10 bits per URL it is wrong about 1% of the time, which shrinks the same set to about 60 GB. Being wrong here only means skipping a page we never actually fetched, which a crawler can live with.
+
+For near-duplicate pages, a **SimHash** turns a page's words into a 64-bit fingerprint where similar pages get similar fingerprints. If two fingerprints differ in 3 bits or fewer, treat the pages as duplicates.
+
+### Keeping pages fresh
+
+Pages change at different speeds. The crawler learns each page's change rate from past visits and comes back accordingly: a news homepage every few minutes, a product page daily, an old article rarely. On a revisit it sends a **conditional request** ("only send it if it changed since this date"), and an unchanged page costs almost nothing.
+
+### How you will use this
+
+- In a system design interview, start with the estimate (1 billion pages a month is about 385 per second), then draw: frontier, fetchers, DNS cache, robots.txt cache, parser, dedupe checks, content storage.
+- Always mention politeness and robots.txt early; interviewers treat it as a must.
+- When asked how to scale, answer "shard by hostname", which keeps politeness state on one machine.
+- When asked about memory, answer "Bloom filter for seen URLs, SimHash for near-duplicate content".
+- When asked about failure, answer "persist the frontier, lease fetch tasks with a timeout, refetching is harmless".
+- If you ever write a scraper yourself: identify your bot in the User-Agent, read robots.txt, and back off on 429 and 503 responses.
 
 ## Core idea
 
@@ -186,10 +252,6 @@ Row key trick: store URLs with the hostname reversed (`com.example.www/path`) so
 - **Politeness vs throughput**: more parallel hosts, not more connections per host.
 - **Exact vs probabilistic dedupe**: Bloom filter cuts memory 10x at the cost of rarely skipping a new URL.
 - **Rendering JS**: better content, much higher cost.
-
-## Explained simply
-
-Imagine a librarian with a huge to-do list of book addresses. She visits an address, copies the book, notes every other address mentioned inside it, and adds new ones to the list. Rules keep her out of trouble: she asks each building's front desk (robots.txt) what she may copy, she never sends more than one person into a building at once, and she waits between visits. She keeps a quick checklist of addresses already visited so she does not repeat, and she notices when two books are nearly identical so she stores only one. To work faster, many librarians split the city: each one is responsible for particular buildings, so they never bump into each other.
 
 ## Example
 

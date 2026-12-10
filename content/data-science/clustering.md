@@ -5,7 +5,7 @@ parent: unsupervised-learning
 order: 10
 level: intermediate
 tags: [ml]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://scikit-learn.org/stable/modules/clustering.html
   - https://scikit-learn.org/stable/modules/generated/sklearn.cluster.KMeans.html
@@ -17,6 +17,65 @@ sources:
 ## TL;DR
 
 **Clustering** splits unlabeled data into groups (**clusters**) whose members are more similar to each other than to members of other groups. **k-means** is fast and finds round, similar-sized clusters but needs you to choose k. **Hierarchical clustering** builds a tree of merges you can cut at any level. **DBSCAN** and **HDBSCAN** find clusters of any shape as dense regions and label sparse points as noise. Judge results with the **silhouette score**, stability checks and, above all, whether the clusters make sense to someone who knows the domain.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Imagine a spreadsheet of 50,000 customers with columns like age, visits per month and average basket size. Nobody has told you which customers are "bargain hunters" or "loyal regulars". There is no answer column to learn from. You still want to know: do these rows fall into natural groups, and what are they?
+
+Doing it by eye works for two columns and a few hundred rows. It fails for ten columns and thousands of rows. **Clustering** is the family of methods that does this grouping automatically: it splits **unlabeled** rows (rows with no answer column) into **clusters**, groups whose members are more alike than members of other groups. The catch is that a computer only understands "alike" if you define it, usually as **distance** between rows treated as points in space. Two customers with similar numbers are close; very different ones are far apart.
+
+### The picture to keep in your head
+
+Picture a school playground seen from above at break time, with every child standing on a spot. Each child is a **row**, and their position is their feature values.
+
+- **k-means** is a teacher who decides in advance "there are k groups" (k is a number you choose). She plants k flags, tells every child to walk to the nearest flag, then moves each flag to the middle of the children around it. She repeats until nobody switches flag. Each flag is a **centroid** (the average position of its group). The total of each child's squared distance to their own flag is called **inertia**: smaller means tighter groups.
+- **Hierarchical (agglomerative) clustering** starts with every child alone, then keeps joining the two closest children or groups, writing down each merge. The record of merges is a tree called a **dendrogram**. You decide afterwards whether you want 2 big groups or 10 small ones by "cutting" the tree at some height.
+- **DBSCAN** says: a group is a place where many children stand close together. You set a radius (`eps`) and a head count (`min_samples`). A child with enough others inside the radius is a **core point**; groups grow by chaining core points together. Children standing alone by the fence belong to no group: they are **noise**. **HDBSCAN** is a smarter version that tries many radii and keeps the groups that last.
+- A **Gaussian mixture** imagines each group as a fuzzy oval cloud and says "this child is 80% likely in cloud A, 20% in cloud B". That is a **soft** assignment, as opposed to the **hard** one-group-per-child answer of the others.
+
+Where the analogy breaks: real data often has dozens of features, not two, so you cannot just look. And the computer will always draw groups, even on children scattered completely at random.
+
+### Step by step: k-means on six numbers
+
+Take one feature only, so distances are just gaps on a number line: `1, 2, 4, 10, 11, 14`. Choose k = 2, and start the flags at 1 and 4.
+
+1. **Assign.** Each point goes to the nearer flag. 1 and 2 go to flag A (at 1). 4, 10, 11, 14 go to flag B (at 4).
+2. **Update.** Move each flag to the mean of its points. A = (1 + 2) / 2 = 1.5. B = (4 + 10 + 11 + 14) / 4 = 9.75. Inertia is now 53.25.
+3. **Assign again.** Point 4 is 2.5 from A and 5.75 from B, so it switches to A. Now A = {1, 2, 4}, B = {10, 11, 14}.
+4. **Update again.** A = 7 / 3 ≈ 2.33. B = 35 / 3 ≈ 11.67. Inertia drops to about 13.33.
+5. **Assign again.** Nobody switches. The algorithm has **converged** and stops.
+
+| Round | Flag A | Flag B | Group A | Inertia |
+| --- | --- | --- | --- | --- |
+| 1 | 1.5 | 9.75 | 1, 2 | 53.25 |
+| 2 | 2.33 | 11.67 | 1, 2, 4 | 13.33 |
+| 3 | 2.33 | 11.67 | 1, 2, 4 | 13.33 (no change) |
+
+Notice that inertia can only go down or stay the same each round, which is why k-means always stops. But a bad starting position can leave it stuck in a worse answer, which is why libraries spread the starting flags out (**k-means++**) and can run several starts.
+
+### How do you know the groups are any good?
+
+There is no answer key, so you use scores computed from the data itself. The most common is the **silhouette**. For one point, let `a` be its average distance to its own group and `b` its average distance to the nearest other group. Silhouette = `(b - a) / max(a, b)`, between -1 and 1.
+
+For point 4 above: `a` = average of 3 and 2 = 2.5. `b` = average of 6, 7 and 10 ≈ 7.67. Silhouette ≈ (7.67 - 2.5) / 7.67 ≈ 0.67, so it sits comfortably in its group. Near 0 means it is on a border; negative means it is probably in the wrong group. Averaging over all points lets you compare k = 2, 3, 4 and pick the best.
+
+Another quick check is the **elbow method**: plot inertia against k. Inertia always falls as you add flags, so you look for the point where it stops falling much.
+
+### Why the choice of algorithm matters
+
+k-means only knows "nearest flag", so it always draws straight boundaries between groups. It works well for round groups of similar size, and badly for long curved shapes (two crescent moons get cut in half) or when outliers pull a flag away. Density methods like DBSCAN and HDBSCAN follow a chain of close points, so they can trace curved shapes and set outliers aside as noise. Hierarchical clustering is handy when you want to see structure at several levels, but it gets slow beyond tens of thousands of rows.
+
+One rule applies to all of them: **scale your features first**. If income runs into the tens of thousands and age runs to 90, income alone decides every distance.
+
+### When you will meet this
+
+- **Customer segmentation**: grouping shoppers by behaviour to tailor offers.
+- **Exploring a new dataset**: finding natural groups before any modelling.
+- **Grouping documents or images** by their embeddings (numeric fingerprints of meaning).
+- **Finding anomalies**: points DBSCAN or HDBSCAN label as noise are candidates for a closer look.
+- **Any time someone says "how many kinds of X do we have?"** and there is no label column to answer it.
 
 ## Core idea
 
@@ -110,14 +169,6 @@ flowchart TD
   Q3 -->|yes| HD["HDBSCAN"]
   Q3 -->|"no, want hierarchy"| AG["Agglomerative + dendrogram"]
 ```
-
-## Explained simply
-
-Picture a school playground seen from above at break time. Children naturally form groups.
-
-- **k-means** is a teacher who decides "there are 4 groups", plants 4 flags at random, tells every child to walk to the nearest flag, then moves each flag to the middle of the children gathered around it, and repeats until nobody changes flag. Quick and tidy, but if one "group" is actually a long line of children playing tag, the flags split it awkwardly.
-- **Hierarchical clustering** starts with every child alone, then repeatedly joins the two closest children or groups, writing down each merge. At the end you have a family tree of friendships and can decide afterwards whether you want 2 big groups or 10 small ones.
-- **DBSCAN** says: a group is a place where lots of children stand close together. Children standing alone by the fence belong to no group: they are noise. It finds the long line of tag players as one group because each child is near the next.
 
 ## Example
 

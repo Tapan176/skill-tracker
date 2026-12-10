@@ -5,7 +5,7 @@ parent: null
 order: 100
 level: advanced
 tags: [nodejs]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://nodejs.org/en/learn/getting-started/profiling
   - https://nodejs.org/en/learn/diagnostics/memory
@@ -21,6 +21,63 @@ sources:
 ## TL;DR
 
 Do not guess why Node is slow: **measure**. First reproduce the problem under realistic load (for example with `autocannon`). Then check **event loop lag**: if it is high, something synchronous is hogging the main thread, and a **CPU profile** (`node --cpu-prof` or Chrome DevTools via `node --inspect`) shown as a **flame graph** will point at the exact function. If memory keeps climbing, take two or three **heap snapshots** some time apart and compare them to see which objects are piling up and who is holding on to them. Most real fixes are boring: a better algorithm, fewer database round trips, caching with a size limit, streaming instead of buffering, and moving CPU-heavy work off the main thread.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Users say the app "feels slow sometimes", or the server's memory climbs all day until it crashes at night. The natural reaction is to guess: "it must be the database", "JSON is slow", "let's add a cache". Guessing usually means rewriting code that was not the problem while the real cause stays put. Performance work is detective work: first prove where the time or memory goes, then fix that one thing, then check that it helped.
+
+Node adds a twist. All your JavaScript runs on **one main thread**, the same thread that accepts new requests. If one piece of code keeps that thread busy for 300 milliseconds, every other request that arrives during those 300 ms simply waits. One slow function can make the whole server look slow.
+
+### The picture to keep in your head
+
+Picture a restaurant with one waiter (the main thread) and a fast kitchen (the database, the network, the disk).
+
+- The waiter takes an order, passes it to the kitchen, and serves other tables while the food cooks. That is how Node handles I/O: it does not wait, it moves on. As long as the waiter is free, the restaurant feels quick.
+- Sometimes the waiter disappears for minutes to fold napkins one by one. While he is gone, nobody is served, however fast the kitchen is. How late the waiter is in getting back to his routine is the **event loop lag** (or delay): the gap between when a timer should have fired and when it actually did. High lag means JavaScript was hogging the thread.
+- To find out what he does all day, you install a camera that photographs him many times per second. That camera is a **sampling profiler**, and the result is a **CPU profile**. Counting photos tells you that, say, 60% show napkin folding. The activity that dominates the photos is the **hot spot**.
+- A **flame graph** arranges those photos as stacked bars: each bar is a function, and its width is the share of photos in which it was running. The widest bars are where the time goes.
+- The coat room is the **heap**, the memory where JavaScript objects live. An attendant, the **garbage collector**, removes coats nobody holds a ticket for any more. A **memory leak** is coats whose tickets are still held by someone who will never come back: a cache that only grows, or a listener never removed. The room fills until the process runs out of memory. A **heap snapshot** is a photo of the coat room; comparing two photos taken an hour apart shows which kind of coat keeps piling up, and the **retainers** view shows who is still holding the tickets.
+
+### First, measure the right number
+
+Suppose ten requests take these times in milliseconds: 20, 22, 21, 19, 23, 25, 20, 24, 21 and 800. The **average** is 99.5 ms, which describes no real request. The **median** (p50, the middle value) is 21.5 ms, which is what most users get. The slowest one, 800 ms, is what the unlucky user felt. That is why performance is reported as **percentiles**: **p95** and **p99** are the times that 95% and 99% of requests finish within. Next to **latency** (how long one request takes) you track **throughput** (requests per second).
+
+### Step by step: chasing a slow endpoint
+
+A report endpoint computes how much each of 500 customers spent, from 200,000 orders.
+
+1. **Reproduce.** You hit the endpoint repeatedly with a load generator such as `autocannon`, and p99 latency is far too high. Every endpoint gets slower while the report runs, not just the report itself.
+2. **Check the event loop.** You record lag with `monitorEventLoopDelay()` from `node:perf_hooks`. The median stays around 10 ms, but p99 jumps to around 300 ms. Something synchronous is blocking the waiter, so this is a CPU problem, not a slow database.
+3. **Profile.** You run the code with `node --cpu-prof`, which writes a `.cpuprofile` file when the process exits, and open it in Chrome DevTools or VS Code.
+4. **Read the flame graph.** About 61% of samples are in one callback and about 33% in another, both inside the report function. The code loops over the 500 customers and, for each one, filters the full list of 200,000 orders. That is 500 × 200,000 = 100,000,000 checks.
+5. **Fix the hot spot.** You replace the nested scan with one pass that adds each order's total into a `Map` keyed by customer: 200,000 steps instead of 100,000,000.
+6. **Re-measure.** The same work drops from about 823 ms to about 27 ms, roughly 30 times faster. The event loop lag returns to normal, so other endpoints recover too.
+
+| Step | What you learned |
+| --- | --- |
+| load test | the problem is real and reproducible |
+| event loop lag high | JavaScript is blocking the thread |
+| CPU profile | over 90% of time in one nested loop |
+| fix and re-measure | 823 ms to 27 ms |
+
+Notice what did not happen: no guessing, and no micro-tweaks. The profile pointed at the algorithm.
+
+### The three kinds of slow
+
+- **CPU-bound**: high CPU and high event loop lag, all requests slow together. Use a CPU profile.
+- **Waiting on I/O**: low CPU and low lag, but responses are still slow. The time is spent waiting for the database or another service (for example a query run once per row, or too few database connections). Look at query logs and tracing, not JavaScript.
+- **Memory growth**: memory rises steadily even after garbage collection, and the process eventually crashes with "heap out of memory" or is killed by its container. Take two or three heap snapshots some time apart and compare them. Raising the heap limit with `--max-old-space-size` only delays the crash.
+
+### How you will use this
+
+- Export event loop p99 delay and `process.memoryUsage().heapUsed` to your monitoring, so you see trouble before users do.
+- Before optimising anything, collect a profile and change only what it points at; then re-measure under the same load.
+- Warm the app up before measuring, because V8 optimises code only after it has run many times.
+- Put a size limit (and an expiry time) on every in-memory cache, and remove event listeners and timers when the thing they belong to closes.
+- Keep `node --inspect` bound to localhost: anyone who can reach that port can run code in your process.
+- Move genuinely heavy computation to a worker thread, and process big files or responses as streams instead of loading them whole.
 
 ## Core idea
 
@@ -114,15 +171,6 @@ Tools:
 ### Load testing
 
 To reproduce problems, generate load with a tool like **autocannon** (written in Node) or k6, wrk, or Grafana's tools. Run it from a separate machine or at least a separate process, warm up the app first (V8's JIT compiler optimises hot code after it has run a while), and compare p99 latency and throughput before and after each change.
-
-## Explained simply
-
-Imagine a restaurant where meals are slow.
-
-- **Measuring** is timing each order from when it is placed to when it arrives, and counting how many meals go out per hour, instead of the owner guessing "the chef is slow".
-- **Event loop lag** is noticing that the single waiter sometimes disappears for minutes at a time. While he is gone, nobody gets served, no matter how fast the kitchen is.
-- A **CPU profile** is a camera that photographs the waiter every second. Afterwards you count photos: 60% show him folding napkins one by one. That is your hot spot. A **flame graph** is those photos arranged so the most common activities are the widest bars.
-- A **memory leak** is a coat room where the attendant takes coats but never gives any back because the tickets were lost. The room fills until there is no space left. A **heap snapshot** is a photo of the coat room; comparing two photos an hour apart shows exactly which kind of coat keeps piling up, and the ticket stubs (retainers) show who is still claiming them.
 
 ## Example
 

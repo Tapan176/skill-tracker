@@ -5,7 +5,7 @@ parent: graphs-basics
 order: 30
 level: intermediate
 tags: [dsa, graph, union-find, disjoint-set]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://mitpress.mit.edu/9780262046305/introduction-to-algorithms/
   - https://algs4.cs.princeton.edu/15uf/
@@ -17,6 +17,73 @@ sources:
 ## TL;DR
 
 **Union-Find**, also called **disjoint set union (DSU)**, tracks a collection of non-overlapping groups and supports two operations: `find(x)` (which group is x in?) and `union(a, b)` (merge two groups). With **path compression** and **union by rank or size**, each operation costs O(alpha(n)) amortised, where alpha is the inverse Ackermann function, below 5 for any input that fits in the universe. Use it when connectivity only grows: components, cycle detection in undirected graphs, Kruskal's MST and grouping equivalent items.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Suppose a social app receives a stream of facts: "Ana is friends with Ben", "Cy is friends with Dee", "Ben is friends with Dee". Between facts, someone asks: "Are Ana and Cy in the same friend circle?" or "How many separate circles are there right now?"
+
+You could store the friendships as a graph and run a search from Ana every time someone asks. That works, but each search may visit every person and every friendship, and with millions of questions it is far too slow. What you really need is a structure that remembers *which group everyone belongs to* and can merge two groups quickly. That structure is **Union-Find**, also called **disjoint set union (DSU)**. "Disjoint" means every person is in exactly one group, never two.
+
+It has one limit worth knowing up front: groups only ever merge. If a friendship is removed, Union-Find cannot split a group apart.
+
+### The picture to keep in your head
+
+Think of clubs in a school.
+
+- At the start every student is a one-person club and is their own president. Each club is a **set** (also called a **component**).
+- Every student carries a note saying "my boss is ...". That note is the **parent** pointer, stored in an array called `parent`. A president's note points to themselves.
+- The president at the top of a chain of notes is the club's **representative**, or **root**. Two students are in the same club exactly when following their notes upward ends at the same president. Doing that walk is the operation **`find(x)`**.
+- Merging two clubs is **`union(a, b)`**: find both presidents, and if they differ, the president of one club writes "my boss is the other president" on their note. Now there is one club with one president.
+
+Two habits keep the chains of notes short, which is what makes everything fast:
+
+- **Union by size**: when merging, the president of the *smaller* club bows to the president of the *larger* one. Keep a `size` count for each president.
+- **Path compression**: whenever you walk a chain during `find`, rewrite the notes you passed so they point closer to the president. Next time the walk is shorter. The version used here, **path halving**, makes each visited student point to their grandparent.
+
+### Step by step: six students, six merges
+
+Students 0 to 5. Start: `parent = [0,1,2,3,4,5]`, every size is 1, and there are 6 clubs. Only the sizes of presidents matter.
+
+| Step | Call | What happens | parent after | Clubs |
+| --- | --- | --- | --- | --- |
+| 1 | union(0, 1) | Presidents 0 and 1, sizes tie, so 1 points to 0. Size of 0 becomes 2. | [0,0,2,3,4,5] | 5 |
+| 2 | union(2, 3) | Presidents 2 and 3, tie, so 3 points to 2. Size of 2 becomes 2. | [0,0,2,2,4,5] | 4 |
+| 3 | union(1, 3) | find(1) = 0, find(3) = 2. Both have size 2, so 2 points to 0. Size of 0 becomes 4. | [0,0,0,2,4,5] | 3 |
+| 4 | union(4, 5) | 5 points to 4. | [0,0,0,2,4,4] | 2 |
+| 5 | union(3, 1) | find(3) walks 3 to 2 to 0, and on the way rewrites 3 to point at its grandparent 0. find(1) = 0. Same president, so nothing merges and the call returns False. | [0,0,0,0,4,4] | 2 |
+| 6 | union(5, 0) | find(5) = 4 (size 2), find(0) = 0 (size 4). The smaller club's president 4 points to 0. | [0,0,0,0,0,4] | 1 |
+
+Things to notice:
+
+1. In step 3 student 3 was two hops from the president. In step 5 the `find` shortened that to one hop, without anyone asking. That is path compression at work.
+2. Step 5 returned False because 3 and 1 were already in the same club. In a graph, that edge would close a **cycle**. This is exactly how the classic "Redundant Connection" problem finds the extra edge.
+3. The club count started at 6 and went down by one only on successful merges. After step 6 everyone is in one club.
+4. Student 5 still points at 4, not 0. That is fine: `find(5)` goes 5 to 4 to 0 and would shorten itself the next time.
+
+### Why both habits matter
+
+Without either habit, merging in an unlucky order builds a long chain (0 to 1 to 2 to ... to n), so one `find` can take n steps. Union by size alone keeps trees at most about log n tall. Path compression alone also gets you to about log n on average. With both, each operation costs O(alpha(n)) on average over many calls, where alpha is the inverse Ackermann function, a number below 5 for any input you could ever store. In practice and in interviews, call it "effectively constant time".
+
+One catch: if you need to undo merges (a "rollback" DSU), you must give up path compression, because rewritten notes are hard to restore. Union by size alone then gives O(log n).
+
+### What you can build on top
+
+- **Are a and b connected?** Compare `find(a)` with `find(b)`. Never compare `parent[a]` with `parent[b]` directly.
+- **How many groups?** Start at n, subtract one on each successful union.
+- **How big is a's group?** Read `size[find(a)]`.
+- **Does this undirected edge close a cycle?** It does if both ends already share a root.
+- **Minimum spanning tree (Kruskal)**: sort edges by weight and keep an edge only if `union` succeeds.
+- **Grouping by shared items**: accounts that share an email, strings that are equivalent, use a dictionary instead of an array when keys are not small integers.
+
+### How to spot it
+
+- The problem says "connected", "same group", "merge", "friend circles", "provinces" or "equivalent".
+- Connections arrive over time and questions are mixed in between.
+- You need to count components or detect a cycle in an **undirected** graph.
+- Connections are only added, never removed (or removals can be processed in reverse as additions).
+- You do *not* need the actual path or distance between nodes; for that, use BFS or DFS instead.
 
 ## Core idea
 
@@ -109,12 +176,6 @@ Here B (size 1) is attached under A (size 3), so the tree height does not grow.
 | Edges are removed | No (unless offline reverse trick) | Recompute |
 | Cycle detection, undirected | Excellent | Fine |
 | Cycle detection, directed | Wrong tool | Use [[topological-sort]] methods |
-
-## Explained simply
-
-Picture a school where every student starts as their own one-person club with themselves as president. When two clubs merge, the president of the smaller club bows to the president of the bigger one, so the merged club has one president. To check whether two students are in the same club, ask each "who is your president?" by walking up the chain of "my president is ..." notes. If the answer is the same person, they are together.
-
-The walk could be long, so after you find the top president, you update everyone along the path: "your president is now this person directly". Next time the walk is one step. Smaller-under-larger keeps chains short in the first place. Together these make questions nearly instant.
 
 ## Example
 

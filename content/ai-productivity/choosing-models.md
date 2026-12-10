@@ -5,7 +5,7 @@ parent: ai-tools-landscape
 order: 10
 level: beginner
 tags: [models, claude, cost]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://platform.claude.com/docs/en/about-claude/models/overview
   - https://platform.claude.com/docs/en/build-with-claude/adaptive-thinking
@@ -16,6 +16,70 @@ sources:
 ## TL;DR
 
 Models come in **tiers**: large and smart but slower and pricier, balanced mid-tier, and small and fast. Modes such as **thinking** (letting the model reason before answering) trade time and tokens for accuracy on hard problems. Start with the balanced model, move up when quality fails, move down when the task is simple and repeated, and decide with a small test on your own tasks rather than leaderboards. As of December 2026 the Claude family is Fable 5.2, Opus 5.5, Sonnet 5.5 and Haiku 5.5.
+
+## Explained simply
+
+### The problem, before any jargon
+
+AI companies do not offer one model. They offer several, at different sizes, and the choice changes how good, how fast and how expensive your results are. Pick the biggest every time and you wait longer, burn through your usage limit or your budget, and often get no better answer. Pick the smallest every time and you get shallow answers on hard problems. There is also a mode switch ("thinking") that makes a model slower and costlier but better at hard reasoning.
+
+So you need a way to decide that does not depend on memorising product names, because the names and prices change every few months. The durable part is the trade-off, and it fits in four dials.
+
+### The picture to keep in your head
+
+Choosing a model is like choosing transport. A **bicycle** (the small, fast model) is perfect for the corner shop. A **car** (the balanced mid-tier) covers most trips. A **plane** (the largest model, often with thinking turned on) is right for crossing a continent, but silly for the corner shop, and you pay for the airport time. If the bicycle fails on a task, do not buy a plane before checking that you gave it the right address (the prompt and its context).
+
+The four dials behind the analogy:
+
+1. **Quality**: correctness on hard reasoning, long code, subtle writing.
+2. **Speed (latency)**: time to first word and total time.
+3. **Cost**: usually billed per **token**, a chunk of text of roughly three-quarters of an English word. Input tokens and output tokens are priced separately, and output costs more. On subscription plans, cost shows up as usage limits instead of dollars.
+4. **Context**: the **context window** is how many tokens the model can consider at once: your prompt, attached files, the conversation so far and its own reply.
+
+The three tiers sit on those dials. The **largest** models have the best quality and cost the most. The **balanced** tier has the best ratio of speed to quality. The **small** models are cheap and fast and good for narrow, well-defined jobs such as classification, extraction and routing.
+
+**Thinking** (also called reasoning) means the model produces intermediate steps before the final answer. It helps with multi-step math, planning and debugging, and it costs extra output tokens and time. In the current Claude models thinking is adaptive, and an **effort** setting tells the model how hard to try. Check the docs for the exact levels per model.
+
+### Step by step: cost of one task on two models
+
+Take an illustrative task: 20,000 input tokens (say a long document) and 2,000 output tokens (the summary). Using list prices as of December 2026, in dollars per million tokens (MTok): Sonnet 5.5 is $2 in and $10 out; Haiku 5.5 is from $0.10 in and from $0.50 out.
+
+1. Sonnet input: 20,000 / 1,000,000 x $2 = $0.040.
+2. Sonnet output: 2,000 / 1,000,000 x $10 = $0.020.
+3. Sonnet total: $0.060 per run, so 1,000 runs cost $60.
+4. Haiku input: 20,000 / 1,000,000 x $0.10 = $0.002. Output: 2,000 / 1,000,000 x $0.50 = $0.001. Total about $0.003 per run.
+5. $0.060 / $0.003 = 20, so Haiku is roughly 20 times cheaper here.
+
+That is arithmetic on list prices, not a measured result, and batch or cache discounts change it. It shows why small models win at volume: 10,000 tickets to classify at $0.003 each is $30, against $600. But a cheap wrong answer is not cheap, so the next section shows how to check.
+
+### How to decide with a 30-minute test
+
+1. Collect 5 to 10 real tasks you did recently (a bug description, an email to rewrite, a design question).
+2. For each, write a short checklist of what a good answer needs.
+3. Run each task on two or three models or modes, with the identical prompt.
+4. Score pass or fail on each checklist item. Note time and, if visible, token use.
+5. Choose the cheapest option that passes nearly all items. Keep a stronger one for the failures.
+
+Do this instead of trusting leaderboards, which may not match your domain. This is a tiny version of the discipline builders call evals ([[ai-engineering/evals]]).
+
+### The order of moves when an answer is poor
+
+Fix the prompt and context before paying for a bigger model: add the goal, constraints, relevant files, examples and a definition of done. Most "the model is dumb" problems are missing information. Then try thinking or higher effort. Move up a tier last. In the other direction, if the output is good and the task repeats a lot, try a smaller model and compare on your checklist.
+
+### Context and thinking in practice
+
+- A large window lets you attach a whole module or long document, but accuracy is not uniform across it. Details buried in the middle of a very long input can be missed, so put the key question clearly and quote the part you care about.
+- Long chats cost more on every turn, because the history is re-sent. Start a new chat for a new task ([[context-projects-memory]]).
+- Use more thinking when a wrong answer is expensive or the problem has many dependent steps (debugging a race condition, planning a database migration). Use less for formatting, rewriting and lookups.
+
+### How you will use this
+
+- Renaming and reformatting hundreds of log lines: small model, no thinking.
+- Drafting an email or polishing tone: balanced model.
+- Debugging across five files: large model, high effort.
+- Classifying 10,000 tickets through the API: small model, batch.
+- Summarising a long PDF: balanced model with a large window.
+- As of December 2026 the Claude family is Fable 5.2, Opus 5.5, Sonnet 5.5 and Haiku 5.5 (all with a 1M-token window and 128K max output per the models overview). Treat the tier logic as durable and the names and prices as perishable, and always check the current overview page, since the options in a chat app also depend on your plan.
 
 ## Core idea
 
@@ -98,10 +162,6 @@ A mini evaluation takes 30 minutes:
 5. Choose the cheapest option that passes nearly all items; keep a stronger one for the failures.
 
 This is a tiny version of the **evals** discipline builders use: [[ai-engineering/evals]].
-
-## Explained simply
-
-Choosing a model is like choosing transport. A bicycle (small model) is perfect for the corner shop. A car (balanced) covers most trips. A plane (frontier with thinking) is right for crossing a continent but silly for the corner shop, and you pay for the airport time. If the bicycle fails on a task, do not buy a plane before checking you gave it the right address (the prompt and context).
 
 ## Example
 

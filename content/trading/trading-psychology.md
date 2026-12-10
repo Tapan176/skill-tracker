@@ -5,7 +5,7 @@ parent: null
 order: 70
 level: beginner
 tags: [trading, psychology, behavioural-finance, discipline]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.econometricsociety.org/publications/econometrica/1979/03/01/prospect-theory-analysis-decision-under-risk
   - https://ideas.repec.org/a/bla/jfinan/v55y2000i2p773-806.html
@@ -17,6 +17,79 @@ sources:
 ## TL;DR
 
 Most trading mistakes are not analysis mistakes; they are behaviour mistakes: entering late because of **FOMO**, holding losers and cutting winners because of **loss aversion**, doubling size to "win it back" (**revenge trading**), or trading too much after a few wins (**overconfidence**). You cannot switch emotions off, so the practical fix is structural: a written **trading plan**, rules decided in advance (risk per trade, daily loss limit, max trades), a routine before and after each session, and a journal that makes your behaviour visible. Psychology cannot create an edge, but poor psychology reliably destroys one.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Most people who lose money trading do not lose it because they misread a chart. They lose it because of what they *do* after reading the chart: they jump into a move that already happened, they hold a losing position hoping it comes back, they take profits too early, or they make a big bet to win back a loss. The analysis was fine; the behaviour was not.
+
+Trading is almost a perfect trap for the human brain. It mixes real money, uncertainty, fast feedback and a lot of pure luck. A string of three wins can feel like skill and a string of three losses can feel like the market is against you, when both are often just randomness. **Trading psychology** is the study of these behaviour mistakes and, more usefully, the practical habits that stop them from steering your account.
+
+The odds make it worth taking seriously. SEBI's July 2024 study found about 7 in 10 individual intraday traders in India's equity cash segment lost money in FY23. In Barber and Odean's study of over 60,000 US households (1991 to 1996), the 20% who traded most earned about 10.0% a year against 17.1% for the market.
+
+### The picture to keep in your head
+
+Think of learning to drive in heavy traffic. Knowing the rules of the road (charts, indicators, risk formulas) is the easy part. The hard part is staying calm when someone cuts you off.
+
+- **FOMO** (fear of missing out) is speeding up to squeeze through an amber light because the car in front made it. In trading: buying a stock that is already up 8% because everyone else seems to be making money.
+- **Revenge trading** is chasing the car that cut you off. In trading: jumping straight back in after a loss, usually with a bigger position, to "get it back".
+- **Overconfidence** is driving faster after a few smooth trips, just before the rainy day. In trading: raising your size or trying new setups after a winning streak.
+- **Loss aversion** is the finding (from **prospect theory**, Kahneman and Tversky, 1979) that a loss hurts roughly 2 to 2.25 times as much as an equal gain feels good. Its trading form is the **disposition effect**: selling winners too soon "to lock it in" and holding losers too long "until they get back to even".
+- **Tilt** (a poker word) is the state where frustration takes over completely and you stop following any rules. It is the driver who, furious, starts weaving through lanes.
+
+Good drivers still have emotions. What they also have is equipment and habits that keep emotions from steering: a seat belt (a **stop-loss**, an order that closes a trade automatically at a set loss), a speed limit (a fixed **risk per trade**), a rule to pull over when furious (a **daily loss limit**), and a route planned before leaving home (a written **trading plan**).
+
+### A unit you need: R
+
+Traders measure results in **R**, where 1R is the amount you planned to risk on one trade. If your rule is to risk ₹5,000 per trade, a loss at your stop is −1R (−₹5,000) and a profit of ₹10,000 is +2R. Thinking in R instead of rupees keeps attention on whether you followed the plan rather than on the money flashing on the screen.
+
+### Step by step: one bad afternoon
+
+Account: ₹5,00,000. Plan: risk 1% (₹5,000, so 1R) per trade, stop for the day after losing 3% (₹15,000).
+
+**Day A, rules followed.** Three trades: lose 1R, lose 1R, win 2R, then stop.
+
+| Trade | Result | Day P&L |
+| --- | --- | --- |
+| 1 | −₹5,000 | −₹5,000 |
+| 2 | −₹5,000 | −₹10,000 |
+| 3 | +₹10,000 | ₹0 |
+
+A normal day: two losses, one good winner, finished flat.
+
+**Day B, tilt.** Same first trade, different reaction.
+
+1. Trade 1 hits its stop: −₹5,000. Normal.
+2. The trader feels the market "took" the money. Doubles size and re-enters without a real setup. It fails: −₹10,000. Day P&L −₹15,000. The daily limit is now hit, but nothing forces the stop.
+3. Frustrated, triples size "to get it all back in one go". The price gaps through the stop, so the loss is ₹18,000 instead of ₹15,000.
+4. Day P&L: −₹5,000 − ₹10,000 − ₹18,000 = **−₹33,000**, which is 6.6% of the account.
+
+To recover, the trader now needs a 7.1% gain on the smaller balance (0.066 divided by 0.934). At 1% risk and a modest strategy that earns +0.25R per trade on average, that is around 28 trades of work, lost in one afternoon. The analysis was never the problem; step 2 was.
+
+The lesson of the trace: in step 2 the trader was already upset, and upset people do not choose to stop. The stop has to be decided earlier and, ideally, enforced by something outside the trader.
+
+### Why winning more often can still lose money
+
+The disposition effect produces exactly the wrong shape. Say a trader risks $200 per trade, but cuts winners at +$100 and lets losers run to −$300. Even winning 60% of trades: 0.6 × 100 − 0.4 × 300 = −$60 per trade on average. With planned exits (+$400 target, −$200 stop) and only 40% winners: 0.4 × 400 − 0.6 × 200 = +$40 per trade. Feeling right often is not the same as making money.
+
+### The fixes, in one line each
+
+- **Written trading plan**: which setups, where the stop goes, how size is calculated, when you stop for the day.
+- **Pre-commitment**: set limits before the session, when calm, and use broker tools (stop orders, bracket orders, loss limits) so rules execute without you.
+- **Checklist** before each trade: is the setup in the plan, is the stop placed, is the size from the formula, am I calm?
+- **Small size while learning**: trade small enough that a loss is boring.
+- **Journal**: write down each trade and your state of mind, so patterns become visible. See [[trading-journal]].
+- **Process goals**: "follow my rules on every trade", not "make ₹5,000 today".
+
+### How to spot it in yourself
+
+- You enter because a stock "is running" and you have no written setup for it.
+- Your next position after a loss is larger than the one before.
+- You move a stop further away so the trade "has room".
+- Your average win is smaller than your average loss even though you win often.
+- You are checking P&L every few seconds, or you cannot stop thinking about a trade after hours.
+- You change strategy after three or four losses in a row.
 
 ## Core idea
 
@@ -80,17 +153,6 @@ The point of the diagram: the only reliable exits from the spiral are rules that
 5. **Process goals, not money goals**: "follow my rules on every trade" is controllable; "make ₹5,000 today" is not, and pushes you to force trades.
 6. **Small size while learning**: emotions scale with money. Trade at a size where a loss is genuinely boring; increase only after a rule-following track record.
 7. **Physical basics**: sleep, breaks and not trading when ill or upset have measurable effects on decision quality.
-
-## Explained simply
-
-Imagine you're learning to drive in heavy traffic. Knowing the rules of the road (technical analysis, risk formulas) is the easy part. The hard part is staying calm when someone cuts you off.
-
-- **FOMO** is speeding up to squeeze through an amber light because the car in front made it.
-- **Revenge trading** is chasing the car that cut you off.
-- **Overconfidence** is driving faster after a few smooth trips, just before the rainy day.
-- **Loss aversion** is refusing to take the exit you missed because "I've already driven so far in the wrong direction", and continuing further the wrong way.
-
-Good drivers don't have no emotions. They have habits that keep emotions from steering: seat belt (stop-loss), speed limit (risk per trade), a rule to pull over when furious (daily loss limit), and a route planned before leaving home (trading plan).
 
 ## Example
 

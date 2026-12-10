@@ -5,7 +5,7 @@ parent: null
 order: 120
 level: intermediate
 tags: [system-design, storage, s3, object-storage]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://docs.aws.amazon.com/AmazonS3/latest/userguide/Welcome.html
   - https://docs.aws.amazon.com/AmazonS3/latest/userguide/PresignedUrlUploadObject.html
@@ -18,6 +18,61 @@ sources:
 ## TL;DR
 
 There are three storage models. **Block storage** is a raw disk volume attached to one machine (databases, boot disks). **File storage** is a shared hierarchical file system accessed over a network (NFS, SMB). **Object (blob) storage** is a flat key-to-object store accessed over HTTP (S3), cheap, enormously scalable and durable, the default home for images, videos, backups and data lakes. Apps usually upload and download objects directly with **presigned URLs** and **multipart uploads**, not through the app server.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Every app eventually has to keep bytes somewhere: the database's own files, a folder of shared documents, millions of user photos, nightly backups, years of logs. These jobs want very different things. A database wants to change a few bytes in the middle of a file thousands of times a second, with tiny delays. A team of servers wants to open the same folder at once. A photo app wants to keep billions of files cheaply, never lose one, and serve them to phones all over the world.
+
+No single kind of storage is good at all of that. So the cloud offers three, and picking the wrong one is a classic design mistake: putting user uploads on a disk attached to one server (it fills up, and other servers cannot see it), or trying to run a database on top of a photo warehouse (far too slow for small edits).
+
+### The picture to keep in your head
+
+Think of three ways to keep your belongings.
+
+- **Block storage** is your own workbench drawer set, bolted to your desk. The space is divided into numbered, equal-size drawers called **blocks**. Your computer's operating system decides what goes in which drawer and lays a file system on top. It is the fastest option and you can change one drawer without touching the rest, but it is attached to one machine. A cloud disk such as AWS EBS is block storage. Databases and boot disks live here.
+- **File storage** is a shared office filing cabinet with drawers, folders and files inside folders. Many people (servers) can open it over the network at the same time, rename folders, and lock a file while editing it. It speaks protocols like **NFS** or **SMB**, and the cabinet appears on each server as an ordinary folder path. Good for shared content and older apps that expect a folder.
+- **Object storage** (also called **blob storage**) is a vast warehouse with a counter. You hand over a box, the **object**, together with a label, the **key**, such as `photos/2026/cat.jpg`. The label is just a string: there are no real folders, only labels that happen to share a beginning, called a **prefix**. Boxes are kept in a large named area called a **bucket**. You talk to the counter over the web (HTTP) with a handful of verbs: put a box, get a box, delete a box, list labels. You cannot open a box and change one page: to change it you hand in a whole new box with the same label. In exchange, the warehouse is practically unlimited, cheap per gigabyte, and keeps spare copies in other buildings. Amazon S3, Google Cloud Storage and Azure Blob Storage are object stores.
+
+### Step by step: a user uploads a 2 GiB video
+
+The naive approach sends the video to your app server, which then forwards it to the warehouse. That means 2 GiB passes through your server twice and keeps a worker busy for minutes. Instead:
+
+1. **Ask for permission.** The phone tells your app server "I want to upload `holiday.mp4`, 2 GiB, type video". The server checks the user is allowed and invents the key itself, for example `uploads/u42/7f3c...` (a random ID, so users cannot overwrite each other).
+2. **Get a pass.** The server returns a **presigned URL**: a web address with a signature baked in, made using the server's credentials, that allows exactly one action (upload to that key) and expires in a few minutes. Whoever holds it can use it, so it is kept short-lived.
+3. **Split the file.** A single upload can fail halfway and restart from zero, and S3 caps a single upload at 5 GB anyway. So the phone uses **multipart upload**: it cuts the video into parts. With 64 MiB parts, 2 GiB becomes 2048 / 64 = **32 parts**.
+4. **Upload the parts.** The phone starts the upload and gets an upload ID, then sends parts in parallel, straight to the warehouse. Each accepted part returns a receipt called an **ETag**. Part 17 times out on a train, so only part 17 is resent, not the whole file.
+5. **Assemble.** The phone sends "complete" with the list of 32 part numbers and ETags. The warehouse stitches them into one object.
+6. **Get told.** The warehouse emits an event ("new object at this key"). Your backend marks the upload as done in its database, scans it and makes a thumbnail.
+7. **Clean up.** A **lifecycle rule** on the bucket deletes unfinished multipart uploads after 7 days, because abandoned parts are still billed.
+
+| Step | Who talks to whom | Bytes through your app server |
+| --- | --- | --- |
+| 1 to 2 | Phone to app server | A few hundred bytes |
+| 3 to 5 | Phone to object store | 0 |
+| 6 | Object store to backend | A small event message |
+
+### How the warehouse avoids losing your box
+
+Object stores advertise very high **durability**, the chance of never losing data (S3 Standard: 99.999999999%, "eleven nines"). They get it with redundancy:
+
+- **Replication**: keep 3 full copies. Storing 1 GB costs 3 GB.
+- **Erasure coding**: cut the object into data pieces plus extra "repair" pieces computed from them. With 10 data pieces and 4 repair pieces, any 10 of the 14 rebuild the object. A 1 GB object then takes 1.4 GB (40% extra) and survives losing any 4 pieces. It costs more computing to rebuild, so it suits colder data.
+
+### The pieces that fit around it
+
+- **Metadata lives in your database.** Who owns a file, its size, its status: keep those in a database. Listing millions of keys in a bucket is slow and costly.
+- **Storage classes** trade price against speed of retrieval: frequently read data in a standard class, old logs moved automatically to cheaper archive classes by lifecycle rules.
+- **Downloads** use a presigned GET URL, or a CDN in front of the bucket for public files.
+- **Data lakes** keep large analytics datasets as objects in columnar formats such as Parquet, which query engines read directly.
+
+### How to choose
+
+- A database, or anything that edits small pieces of large files at high speed: **block**.
+- Several servers that need the same folder, or an app that insists on a file path: **file**.
+- User uploads, images, video, backups, logs, static website files, analytics data: **object**.
+- Red flags: user files saved to one server's local disk; large uploads streamed through the API; no lifecycle rule for incomplete uploads; code that uses `LIST` on a bucket as if it were a database query.
 
 ## Core idea
 
@@ -104,10 +159,6 @@ Other layers: **distributed file systems** (HDFS, with a NameNode for metadata a
 | Analytics over huge datasets | Object + Parquet/Iceberg |
 | Cold archive for compliance | Object archive class |
 | High-throughput scratch for HPC and ML training | Parallel file system (FSx for Lustre) |
-
-## Explained simply
-
-Block storage is a hard drive you plug into one computer: fast, but yours alone. File storage is a shared office filing cabinet with drawers and folders everyone on the network can open, with rules about who edits what. Object storage is a huge warehouse with a coat-check: hand over any item with a label (the key) and get a ticket; to change it, hand in a new item with the same label. The warehouse never lets you scribble on part of it, but it can hold unlimited items and keeps spare copies in other buildings. A presigned URL is a one-time pass the front desk gives you to walk straight to the warehouse door without carrying the box through the office.
 
 ## Example
 

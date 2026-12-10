@@ -5,7 +5,7 @@ parent: null
 order: 50
 level: intermediate
 tags: [security]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html
   - https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html
@@ -21,6 +21,78 @@ sources:
 ## TL;DR
 
 **Authentication** (authn) answers "who are you?"; **authorization** (authz) answers "what are you allowed to do?". Store passwords only as slow, salted hashes (Argon2id or bcrypt). After login, the server remembers the user either with a **session** (random id in a cookie, state on the server) or a **token** such as a JWT (signed, self-contained). For "Log in with Google" and for letting apps call APIs on a user's behalf, use **OAuth 2.0** with **OpenID Connect**, the authorization code flow and PKCE. Then check permissions on every request, typically with roles (RBAC).
+
+## Explained simply
+
+### The problem, before any jargon
+
+Any app with accounts has to answer two different questions, over and over:
+
+1. **Who is this?** Is the person sending this request really Maya, or someone pretending to be her?
+2. **Are they allowed to do this?** Maya is logged in, fine, but may she delete this post? It might belong to someone else.
+
+The first question is **authentication** (often shortened to **authn**). The second is **authorization** (**authz**). They sound alike and are constantly mixed up, but they fail in different ways. Weak authentication lets strangers in. Missing authorization lets real, logged-in users reach things that are not theirs, and that is the more common bug in real systems.
+
+There is a second difficulty: the web's protocol, HTTP, is **stateless**. Each request arrives on its own, with no memory of the last one. So after Maya logs in once, every later request must carry some proof that it is still her.
+
+### The picture to keep in your head
+
+Think of a hotel.
+
+- At check-in the receptionist checks your passport. That is **authentication**: proving who you are with a **credential** (a password, a code from your phone, a fingerprint).
+- You receive a key card. That card is what you show from now on instead of your passport. In web terms it is a **session** or a **token**.
+- Your card opens your room and the gym, but not other guests' rooms or the staff office. That is **authorization**: rules about what each identity may do.
+- Guests, cleaners and managers get different cards with different access. Grouping permissions by job is **role-based access control** (**RBAC**). Each group is a **role**.
+
+There are two styles of key card:
+
+- A **session**: the card holds only a random number. Every door phones the front desk to look it up. The desk can cancel a card instantly, but every door depends on the desk's records (a shared database or Redis).
+- A **JWT** (JSON Web Token): a wristband with your room number and an expiry time printed on it, sealed with a tamper-proof seal (a cryptographic **signature**). Any door can check the seal on its own, no phone call. But if you check out early, the wristband still works until the printed expiry. And anyone can read what is printed: the seal stops changes, not reading.
+
+Finally, the hotel never keeps a copy of your passport photo in a form a thief could reuse. Likewise, a server never stores your password. It stores a **hash**: the result of a one-way scrambling function that cannot be reversed. At login it scrambles what you typed the same way and compares.
+
+### Step by step: Maya logs in and edits posts
+
+Maya is user 7 with role `editor`. Post 1 was written by her; post 2 by user 9. Editors may read and update posts; only admins may delete.
+
+1. **Sign-up, earlier.** Maya chose a password. The server added a random **salt** (a unique random value per password, so two people with the same password get different hashes) and ran a deliberately slow password hash, **Argon2id**, with settings of 19 MiB memory and 2 iterations. It stored only the result, a string starting `$argon2id$v=19$m=19456,t=2,p=1$...`.
+2. **Login.** Maya submits her password. The server reads the salt and settings from the stored string, hashes her input the same way, and compares. They match: she is authenticated.
+3. **Issue a token.** The server creates a JWT with **claims** (statements) `sub: "7"` (the user id), `role: "editor"` and `exp` 15 minutes from now, and signs it with a secret key. The token looks like `header.payload.signature`, three parts separated by two dots.
+4. **Request: edit post 1.** Her browser sends the token. The server checks the signature (not tampered) and the expiry (still valid). Authentication passes.
+5. **Role check.** Does `editor` have `post:update`? Yes.
+6. **Ownership check.** Is post 1's author 7? Yes. The edit succeeds.
+7. **Request: edit post 2.** Signature fine, role fine, but post 2's author is 9. The server answers **403 Forbidden**.
+8. **A visitor with no token tries the same.** The server answers **401 Unauthorized**, which really means "not authenticated".
+
+| Request | Token valid? | Role allows? | Owns post? | Result |
+| --- | --- | --- | --- | --- |
+| editor 7 edits post 1 | yes | yes | yes | 200 OK |
+| editor 7 edits post 2 | yes | yes | no | 403 |
+| viewer 7 edits post 1 | yes | no | (not checked) | 403 |
+| no token | no | | | 401 |
+
+Steps 5 and 6 are both authorization. Skipping step 6 is the classic bug: checking "is an editor" but not "is this your post".
+
+### Why password hashing must be slow
+
+General-purpose hashes like SHA-256 are built to be fast. If a database of SHA-256 password hashes leaks, an attacker with a graphics card can try billions of guesses per second. Argon2id, scrypt and bcrypt are made slow and memory-hungry on purpose, so each guess costs real time. The salt means the attacker must attack each password separately.
+
+### Logging in with Google: OAuth and OpenID Connect
+
+"Sign in with Google" uses two standards. **OAuth 2.0** lets you give an app limited access to your data elsewhere without handing over your password, like giving a valet a key that starts the car but cannot open the trunk. The limits are called **scopes** (for example `calendar.read`). **OpenID Connect** (**OIDC**) sits on top and adds an **ID token** that tells the app who you are. The recommended way to run it is the **authorization code flow with PKCE**: the app makes up a random secret, sends only a scrambled version at the start, and must show the original later, so a stolen one-time code is useless to an attacker.
+
+### Stronger logins
+
+**MFA** (multi-factor authentication) asks for two kinds of proof, such as a password plus a six-digit code from an authenticator app. **Passkeys** replace the password with a key pair stored on your device; the secret half never leaves it, and the browser ties each passkey to the real site's domain, so a fake lookalike site cannot use it.
+
+### How you will use this
+
+- Storing passwords: always Argon2id (or bcrypt/scrypt) through a library, never MD5 or SHA-256.
+- A response of 401 means "log in"; 403 means "you are logged in but not allowed".
+- Classic web app with one backend: sessions in `HttpOnly`, `Secure`, `SameSite` cookies.
+- APIs and many services: short-lived JWT access tokens (5 to 15 minutes) plus revocable refresh tokens.
+- Every handler that touches a specific record: check that the record belongs to the caller.
+- Third-party login: use an OIDC library or provider with the code flow and PKCE, never build it yourself.
 
 ## Core idea
 
@@ -123,14 +195,6 @@ PKCE works like this: the client invents a random secret (`code_verifier`), send
 - **ReBAC (relationship-based)**: permissions follow relationships in a graph ("can view if member of a team that owns the folder"), as in Google's Zanzibar paper and tools like OpenFGA and SpiceDB.
 
 Whatever the model, enforce it on the server for every request, including checks that the specific object belongs to the user. Skipping that ownership check is the most common API vulnerability (see [[api-security]]).
-
-## Explained simply
-
-Think of a hotel. At check-in, the receptionist checks your passport: that is **authentication**. You get a key card: that is your **session** or **token**. The key card opens your room and the gym but not other guests' rooms or the staff office: that is **authorization**.
-
-A session is like a key card whose number the front desk looks up in its system every time; they can cancel it instantly. A JWT is like a wristband with your room number printed on it and a tamper-proof seal: any door can check the seal without calling the front desk, but if you check out early, the wristband still works until its printed expiry time.
-
-OAuth is like giving a valet a special valet key: it can start the car and drive a short distance but cannot open the trunk. You never handed over your full key (your password), and you can take the valet key back.
 
 ## Example
 

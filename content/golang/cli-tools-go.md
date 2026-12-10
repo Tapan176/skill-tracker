@@ -5,7 +5,7 @@ parent: null
 order: 85
 level: intermediate
 tags: [golang, cli, tooling]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://pkg.go.dev/flag
   - https://pkg.go.dev/os#Args
@@ -18,6 +18,105 @@ sources:
 ## TL;DR
 
 A Go **CLI** (command-line interface) program reads its input from **arguments** (`os.Args`), **flags** (the `flag` package), **environment variables** and **standard input**, writes results to standard output and errors to standard error, and reports success or failure through its **exit code**. For a handful of options the standard `flag` package is enough; use `flag.FlagSet` for subcommands. For big tools with many subcommands, help text and config files use **Cobra** (commands) with **Viper** (configuration). Go compiles to one static binary, and **GoReleaser** automates building it for every OS and publishing it.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A lot of useful software has no window and no buttons. You type a command into a terminal, such as `git commit -m "fix"`, and the program does its job and finishes. Building one of these **command-line interface (CLI)** programs means solving the same small problems every time: how does the program find out what the user typed, how does it accept data piped in from another program, where does it print results versus complaints, and how does it tell a script whether it worked?
+
+If you get these wrong, the tool still "works" when you try it by hand but breaks the moment someone uses it in a script: a progress message pollutes the output, an error returns "success", or `-v` is silently ignored. Go is popular for CLI tools because it compiles to one self-contained file you can copy to any machine, and its standard library already covers most of these problems.
+
+### The picture to keep in your head
+
+Think of a CLI program as a vending machine.
+
+- The **program name** is which machine you walk up to (`git`).
+- A **subcommand** is the category button: drinks or snacks (`commit`, `add`). Each category has its own options.
+- **Flags** are modifiers: "cold", "no sugar". In text they look like `-v` or `--output=file`. They are named and optional.
+- **Positional arguments** are plain values whose meaning comes from their place, like the item number (`file.go`).
+- **Standard input (stdin)** is a slot where another machine can feed things in (`cat log.txt | mytool`).
+- **Standard output (stdout)** is the tray where the product drops: your real results.
+- **Standard error (stderr)** is the small display that says "sold out": messages for humans.
+- The **exit code** is a light when you are done: `0` (green) means success, any other number (red) means failure. Scripts read it from `$?`.
+
+The shell splits what you typed into a list of words and hands it to Go as `os.Args`. Element 0 is the program name, the rest are the words. Go's standard **`flag` package** reads that list for you: you declare which flags exist, their types and defaults, and it fills in the values and prints help.
+
+Where the analogy breaks: a real vending machine does not care in what order you press buttons. Go's `flag` package does, as the walkthrough shows.
+
+### Step by step: a tiny greeter
+
+```go
+package main
+
+import (
+	"flag"
+	"fmt"
+	"os"
+)
+
+func main() {
+	n := flag.Int("n", 1, "number of repeats")
+	name := flag.String("name", "world", "who to greet")
+	flag.Parse()
+	if *n < 1 {
+		fmt.Fprintln(os.Stderr, "error: -n must be at least 1")
+		os.Exit(1)
+	}
+	for i := 0; i < *n; i++ {
+		fmt.Printf("hello, %s\n", *name)
+	}
+	fmt.Println("leftover:", flag.Args())
+}
+```
+
+`flag.Int` returns a pointer, which is why the code reads `*n`. Nothing is filled in until `flag.Parse()` runs. Now try four command lines after `go build -o hello .`:
+
+| You type | What `flag.Parse` sees | Output | Exit code |
+| --- | --- | --- | --- |
+| `./hello -n 2 -name Ada notes.txt` | n=2, name=Ada, leftover `[notes.txt]` | `hello, Ada` twice, then `leftover: [notes.txt]` | 0 |
+| `./hello notes.txt -n 2` | stops at `notes.txt` (not a flag) | `hello, world` once, `leftover: [notes.txt -n 2]` | 0 |
+| `./hello -n 0` | n=0 | `error: -n must be at least 1` on stderr | 1 |
+| `./hello -n x` | cannot parse `x` as a number | `invalid value "x" for flag -n: parse error`, then usage | 2 |
+
+What each row teaches:
+
+1. Flags set values; whatever is left becomes positional arguments, available from `flag.Args()`.
+2. The standard parser **stops at the first word that is not a flag**. Everything after it, including `-n 2`, is treated as a plain argument. Users must put flags first. (The third-party library Cobra lifts this rule.)
+3. Your own validation decides the exit code. Printing the complaint to stderr keeps stdout clean for pipes.
+4. A malformed flag is a usage mistake, and the `flag` package exits with code **2** by itself.
+
+### Subcommands and bigger tools
+
+For several verbs (`tasks add`, `tasks list`), look at `os.Args[1]` to pick the verb, then give each verb its own **`flag.FlagSet`**, an independent set of flags, and parse the remaining words with it.
+
+When a tool grows to dozens of commands, people reach for two libraries:
+
+- **Cobra** builds a tree of commands with generated help, shell completion, flags allowed anywhere on the line, and short/long forms like `-v` and `--verbose`. Tools like kubectl and the GitHub CLI use it.
+- **Viper** collects settings from several places and decides who wins. From highest to lowest: flags, **environment variables** (settings inherited from the shell, like `GREET_GREETING=Hola`), a **config file** (YAML, JSON, TOML), then defaults.
+
+For a small tool, `flag` plus `os.Getenv` is enough.
+
+### Why the work should live outside main
+
+`os.Exit` ends the program instantly and **skips deferred cleanup** (`defer` statements that close files or flush buffers). `log.Fatal` does the same. The common pattern is a function like `run(args, stdout, stderr) int` that does all the work, uses `defer` freely, and returns a code. `main` then does one thing: `os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))`. Because `run` writes to whatever it is given, a test can pass in memory buffers and check the output without starting a process.
+
+### Reading piped input
+
+To read data that another program pipes in, wrap `os.Stdin` in `bufio.NewScanner` and loop over lines. Two details matter: the scanner gives up on lines over 64 KiB unless you raise its buffer, and it reports that only through `sc.Err()`, so always check it after the loop.
+
+### Shipping it
+
+`go build` produces one binary for your machine. Setting two environment variables builds for another one: `GOOS=windows GOARCH=amd64 go build` gives a Windows file from a Linux laptop. `CGO_ENABLED=0` avoids depending on C libraries so the binary runs almost anywhere. `-ldflags "-X main.version=1.2.3"` stamps a version string into the binary. **GoReleaser** automates all of this for every platform when you push a git tag, and publishes the files as a release.
+
+### How to spot it
+
+- A flag "does nothing": check whether it came after a positional argument.
+- A script continues after a failure: the tool returned 0 on an error.
+- `tool | grep x` shows stray text: messages went to stdout instead of stderr.
+- Temp files left behind on errors: `os.Exit` or `log.Fatal` skipped a `defer`.
+- Very long input lines silently vanish: an unchecked `sc.Err()`.
+- Never pass secrets as flags: other users can see command lines with `ps`, and shells save them in history.
 
 ## Core idea
 
@@ -159,10 +258,6 @@ flowchart TD
   AR --> GH["GitHub release"]
   AR --> HB["Homebrew tap, deb, rpm, Docker"]
 ```
-
-## Explained simply
-
-Think of a CLI program as a vending machine with a keypad. The **program name** is which machine you walk to. The **subcommand** is the category button (drinks or snacks). **Flags** are modifiers: "cold", "no sugar". **Positional arguments** are the item number. Stdin is a slot where you can feed in coins; stdout is the tray where the product drops; stderr is the little display saying "sold out". The **exit code** is a green or red light: green (0) means you got what you asked for, red (non-zero) tells a script that something went wrong. `flag` is a basic keypad. Cobra is the full machine with a help screen, categories and a manual, and Viper lets the machine read its settings from a card (config file) or its power socket (environment) as well as the keypad.
 
 ## Example
 

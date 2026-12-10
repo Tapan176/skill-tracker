@@ -5,7 +5,7 @@ parent: go-basics
 order: 30
 level: beginner
 tags: [golang]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://go.dev/ref/spec#Slice_types
   - https://go.dev/blog/slices-intro
@@ -20,6 +20,91 @@ sources:
 ## TL;DR
 
 An **array** has a fixed length that is part of its type and is copied when assigned. A **slice** is a small descriptor (pointer, length, capacity) that views part of an array; slices are what you use 99% of the time, and `append` grows them, sometimes in place and sometimes by copying to a bigger array. A **map** is a hash table from keys to values: reading a missing key returns the zero value, writing to a `nil` map panics, and iteration order is random.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Almost every program needs to keep a bunch of values together: a list of scores, the lines of a file, a word count per word. Go gives you three tools for this, and the confusing part is that two of them look almost the same. An **array** and a **slice** both hold numbered elements, but they behave very differently when you copy them, pass them to a function, or add an element. If you do not know what a slice really is, you will eventually change one variable and see a different variable change too, or add an element and see it "disappear". The third tool, the **map**, finds a value by a key (like a word) instead of a position, and it has its own surprises: a missing key does not cause an error, and writing to an uninitialised map crashes the program.
+
+### The picture to keep in your head
+
+Think of egg cartons and sticky notes.
+
+- An **array** is a printed egg carton with a fixed number of slots, say `[3]int` has exactly 3. The size is part of its type, so a 3-slot carton and a 4-slot carton are different types. When you hand someone your carton (assign it or pass it to a function), they get a photocopy with their own eggs. Changes to the copy do not touch yours.
+- A **slice** is a sticky note that points at a carton. It says three things: where to start (a **pointer**), how many eggs you are using now (the **length**, `len(s)`), and how many slots there are from your start to the end of the carton (the **capacity**, `cap(s)`). The carton it points at is the **backing array**. Passing a slice copies only the sticky note, which is cheap, but two notes can point at the same carton and see each other's changes.
+- **`append`** adds an egg. If the carton has a free slot after your last egg, the egg goes there, in the same carton. If it is full, Go fetches a bigger carton, moves all the eggs over, adds the new one and gives you a **new** sticky note. Anyone still holding the old note keeps looking at the old carton.
+- A **map** is a coat check. You hand in a ticket (the **key**) and get your coat (the **value**). Ask for a ticket nobody handed in and you get an empty hanger: the **zero value** for the type, such as 0 for `int` or `""` for `string`. To tell "no such ticket" from "a ticket for an empty hanger", you ask with the **comma-ok** form: `v, ok := m[key]`, where `ok` is false if the key is missing.
+- A **nil map** (declared with `var m map[string]int` but never created) is a coat check with nobody at the desk. You can ask questions and always hear "nothing here", but handing in a coat stops everything: the program **panics** (crashes with an error).
+
+### Step by step: watching append and sharing
+
+Trace this by hand:
+
+```go
+s := []int{10, 20, 30, 40, 50}
+t := s[1:3]
+t[0] = 21
+```
+
+1. `s` is a slice literal. Go creates a 5-slot backing array and a note with length 5, capacity 5.
+2. `s[1:3]` **slices** it: start at index 1, stop before index 3. So `t` sees `[20 30]`, length 2. Its capacity runs from index 1 to the end of the carton: 4.
+3. `t[0] = 21` writes into slot 1 of the shared carton. Printing `s` now shows `[10 21 30 40 50]`. Nothing was copied, so `s` changed too.
+
+Now grow a slice from nothing:
+
+```go
+var nums []int
+for i := range 5 {
+    nums = append(nums, i)
+}
+```
+
+`var nums []int` is a **nil slice**: length 0, capacity 0. It is safe to append to. Each `append` either fits or moves to a bigger carton:
+
+| After appending | len | cap | What happened |
+| --- | --- | --- | --- |
+| 0 | 1 | 1 | new carton of 1 |
+| 1 | 2 | 2 | full, moved to a carton of 2 |
+| 2 | 3 | 4 | full, moved to a carton of 4 |
+| 3 | 4 | 4 | fit in the free slot |
+| 4 | 5 | 8 | full, moved to a carton of 8 |
+
+(These capacities are what current Go prints; the growth rule is an internal detail, so never rely on exact numbers.)
+
+This is why you must always write `nums = append(nums, i)`: when `append` moves to a new carton, only the returned note points at it.
+
+### The sharing trap in one example
+
+```go
+base := make([]int, 3, 10)
+a := append(base, 1)
+b := append(base, 2)
+```
+
+`base` has length 3 but capacity 10, so there are free slots. The first `append` writes 1 into slot 3 of the shared carton. The second `append` also starts from `base`, sees the same free slot 3, and writes 2 there, overwriting the 1. Both `a` and `b` print `[0 0 0 2]`. When you need an independent copy, use `slices.Clone(base)` first.
+
+### Maps in practice
+
+Counting words shows the useful side of the zero value:
+
+```go
+counts := make(map[string]int)
+for _, w := range strings.Fields("the cat and the hat") {
+    counts[w]++
+}
+```
+
+The first time `"the"` appears, `counts["the"]` reads as 0 (missing key), and `++` stores 1. The second time it becomes 2. No "does the key exist?" check is needed. Three more rules: keys must be comparable with `==` (strings, numbers, arrays and structs work; slices and maps do not), the order of a `for range` loop over a map is deliberately random, and maps are not safe to write from several goroutines at once without a lock.
+
+### How to spot it
+
+- "I changed one slice and another one changed": they share a backing array. Clone it if they must be independent.
+- "My appended value vanished": the result of `append` was not assigned back, or a function appended to its own copy of the header and did not return it.
+- `panic: assignment to entry in nil map`: the map (often a struct field) was never created with `make` or a literal.
+- Test output that changes order between runs: you ranged over a map. Sort the keys first, for example with `slices.Sorted(maps.Keys(m))`.
+- `fatal error: concurrent map writes`: several goroutines wrote to one map; guard it with a mutex.
+- Arrays show up when the size is truly fixed, such as `[2]int` as a grid coordinate used as a map key. Everywhere else, use slices.
 
 ## Core idea
 
@@ -123,14 +208,6 @@ Since Go 1.21 the standard library has generic helpers that replace many hand-wr
 | `maps.Clone(m)`, `maps.Copy(dst, src)` | copy maps |
 
 Built-in `min`, `max` (Go 1.21) also work on numbers and strings.
-
-## Explained simply
-
-An **array** is a printed egg carton: it always has exactly 12 slots, and if you hand someone "your carton", you hand them a photocopy with its own eggs.
-
-A **slice** is a sticky note that says "eggs 3 to 6 of carton #42, and there is room up to slot 12". The note is tiny, so passing it around is cheap, but two people holding notes about the same carton are touching the same eggs. When you `append` and the carton is full, Go fetches a bigger carton, moves the eggs over, and gives you a new sticky note. Anyone still holding the old note is looking at the old carton.
-
-A **map** is a coat check: you hand over a ticket (key) and get your coat (value). Ask for a ticket that does not exist and you get an empty hanger (zero value) unless you ask "is there a coat?" (comma-ok). A `nil` map is a coat check desk with nobody behind it: you can ask questions and get "nothing here", but try to hand in a coat and everything stops (panic).
 
 ## Example
 

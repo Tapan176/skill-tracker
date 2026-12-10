@@ -5,7 +5,7 @@ parent: null
 order: 100
 level: advanced
 tags: [time-series]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://otexts.com/fpp3/
   - https://www.statsmodels.org/stable/tsa.html
@@ -17,6 +17,69 @@ sources:
 ## TL;DR
 
 A **time series** is a sequence of measurements in time order, and that order is the whole point: today depends on yesterday. Analysis means separating **trend**, **seasonality** and noise, checking **stationarity** and **autocorrelation**, and then forecasting with either classical statistical models (**ARIMA**, **exponential smoothing**) or machine-learning models fed with **lag features**. Always evaluate by **backtesting**: train on the past, test on the future, repeatedly, and compare against a **naive baseline** like "same as last week".
+
+## Explained simply
+
+### The problem, before any jargon
+
+Most data science methods treat rows as independent: you can shuffle a table of customers and nothing changes. Some data does not work like that. Daily sales, hourly website visits, monthly electricity use: each value is tied to a moment, and the order carries meaning. Today's sales are close to yesterday's, Saturdays look like other Saturdays, and the whole series may be slowly rising. If you ignore that order, two things go wrong. You miss the most useful information (the recent past), and, worse, you can accidentally let a model learn from the future and then report an accuracy you will never see in real life.
+
+A **time series** is a sequence of measurements in time order. **Time series analysis** is the craft of describing such a series and **forecasting** it: predicting future values, honestly.
+
+### The picture to keep in your head
+
+Think of a café that wants to know how many coffees it will sell tomorrow.
+
+- The café has been growing slowly for two years. That long-run drift up or down is the **trend**.
+- Saturdays are always busy and Mondays quiet. A pattern that repeats with a fixed period is **seasonality** (here weekly; summer versus winter would be yearly seasonality). The length of the repeat is the **period**: 7 for daily data with a weekly pattern.
+- Some days are just odd: a nearby bus broke down. What is left after trend and seasonality is **noise** (or the **residual**).
+- How far ahead you need to predict (tomorrow, the next 28 days) is the **horizon**.
+- The **lag** is how far back you look. Lag 1 means "yesterday", lag 7 means "the same weekday last week". **Autocorrelation** measures how strongly the series resembles a shifted copy of itself: a high value at lag 7 is the signature of weekly seasonality.
+
+Where the analogy is incomplete: real series also contain events (holidays, promotions) and outside drivers (weather, price), which forecasting models can take as extra inputs.
+
+### Step by step: three weeks of coffee and two simple forecasts
+
+Here are three weeks of daily sales, Monday to Sunday:
+
+| Week | Mon | Tue | Wed | Thu | Fri | Sat | Sun | Total |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 80 | 85 | 90 | 95 | 110 | 150 | 120 | 730 |
+| 2 | 84 | 88 | 93 | 99 | 115 | 158 | 126 | 763 |
+| 3 | 86 | 90 | 97 | 101 | 118 | 163 | 129 | 784 |
+
+Pretend it is the end of week 2 and you must forecast week 3. You are only allowed to use weeks 1 and 2.
+
+1. **Look at the shape.** Every week, Saturday is highest and Monday lowest: weekly seasonality. Weekly totals rise from 730 to 763: an upward trend.
+2. **Forecast A, naive.** "Every day will be like the last day we saw", so all seven days are forecast as 126 (week 2's Sunday).
+3. **Forecast B, seasonal naive.** "Each day will be like the same weekday last week", so Monday is 84, Tuesday 88, and so on through Saturday at 158.
+4. **Wait for week 3, then score.** The **error** each day is the gap between forecast and actual. The **MAE** (mean absolute error) is the average size of those gaps, ignoring sign.
+   - Naive errors: 40, 36, 29, 25, 8, 37, 3. MAE = 178 / 7, about **25.4** coffees.
+   - Seasonal naive errors: 2, 2, 4, 2, 3, 5, 3. MAE = 21 / 7 = **3.0** coffees.
+5. **Read the result.** Simply respecting the weekly pattern cut the error by a factor of about 8. Seasonal naive also always guesses a little low here, because it ignores the trend. A better model would add a small upward nudge.
+
+This tiny exercise contains the whole discipline: understand the components, start with a **baseline** (a deliberately simple forecast), and judge every cleverer model by whether it beats that baseline.
+
+### Why "stationary" keeps coming up
+
+Many classical models assume the series is **stationary**: its average level, its spread and its autocorrelation stay the same over time. The café series is not stationary, because its average keeps rising and its days follow a weekly cycle. The standard fix is **differencing**: instead of modelling sales, model the change. Subtracting the same weekday last week (`y[t] - y[t-7]`) gives 4, 3, 3, 4, 5, 8, 6 for week 2, small numbers that no longer have the weekly shape. A statistical test such as the **ADF test** helps confirm the result.
+
+### Two families of forecasting models
+
+- **Classical statistical models** describe the series directly. **Exponential smoothing** forecasts with a weighted average in which recent days count more, with separate parts for level, trend and season. **ARIMA** predicts from recent values and recent forecast errors after differencing; **SARIMA** adds seasonal terms with a period, such as 7. These models also give **prediction intervals**: a range that should contain the actual value with a stated probability, which gets wider the further ahead you look.
+- **Machine-learning models** turn the series into an ordinary table. Each row is one day, the target is that day's sales, and the columns are things known beforehand: **lag features** (sales 1, 7 and 14 days earlier), a rolling average of the previous 7 days, the day of the week, a holiday flag. Any regression model can then learn from it. This works especially well with many related series, like thousands of products in one shop.
+
+### Testing a forecast honestly
+
+You cannot shuffle rows into random training and test sets, because the model would then train on days that come after the days it is tested on. Instead you **backtest**: train on everything up to the end of June and forecast July; then train up to July and forecast August; and so on. Averaging the scores over several windows shows how the model would really have performed, and how much its accuracy varies.
+
+### How you will use this
+
+- Before modelling, plot the series and look for trend, seasonality, gaps and odd spikes.
+- Always compute a naive or seasonal naive forecast first. If your model does not beat it in backtests, do not ship the model.
+- For every feature, ask "would I know this value at the moment I make the forecast?". A rolling average that includes today, or tomorrow's actual weather, leaks the answer.
+- Make sure the features match the horizon: a model that uses yesterday's sales cannot forecast 28 days ahead.
+- Report a range, not just a single number, when the forecast feeds planning decisions such as staffing or stock.
 
 ## Core idea
 
@@ -130,18 +193,6 @@ sequenceDiagram
 - Training always ends before the test window starts. scikit-learn's `TimeSeriesSplit` does this (with `test_size` and an optional `gap` between train and test).
 - Use metrics that suit the business: **MAE** (average absolute error, robust and in original units), **RMSE** (punishes large misses), **MAPE** (percentage; breaks down near zero), **MASE** (error relative to a naive forecast; below 1 means you beat naive).
 - Always include the naive or seasonal naive baseline in the comparison.
-
-## Explained simply
-
-Think of predicting how many coffees a café will sell tomorrow.
-
-- The café has been growing slowly over two years: that is the **trend**.
-- Saturdays are always busy and Mondays quiet: that is **weekly seasonality**. Summer is quieter than winter: **yearly seasonality**.
-- Some days are random: a bus broke down nearby. That is **noise**.
-
-A very simple forecast is "same as last Saturday" (seasonal naive). It already captures the weekly pattern. A smarter forecast also nudges for the growth trend and the time of year. ARIMA does this by looking at how today relates to recent days and to recent surprises. An ML model does it by learning from a table where each row says "yesterday sold X, last week same day sold Y, it's a Saturday in December" and the answer is today's sales.
-
-To check whether your method works, you pretend to be back in September, forecast October using only data up to September, and see how wrong you were. Then you pretend it's October and forecast November, and so on. You never peek at the future: that is backtesting.
 
 ## Example
 

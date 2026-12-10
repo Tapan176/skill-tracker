@@ -5,7 +5,7 @@ parent: ml-fundamentals
 order: 50
 level: intermediate
 tags: [data-science, ml, interpretability, shap, fairness]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://scikit-learn.org/stable/modules/permutation_importance.html
   - https://scikit-learn.org/stable/modules/partial_dependence.html
@@ -17,6 +17,87 @@ sources:
 ## TL;DR
 
 **Interpretability** is the ability to understand why a model makes its predictions. **Global** explanations describe the model's overall behaviour (which features matter most, how the prediction changes with a feature), while **local** explanations describe one single prediction. Practical tools: permutation importance and partial dependence for global views, SHAP and LIME for local ones, and simple models (linear, small trees) that are readable by design. Explanations show what the model does, not what is causally true, and they should be paired with fairness checks across groups.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A bank trains a model that says yes or no to loan applications. On test data it is right 92% of the time. Then three questions arrive that accuracy cannot answer:
+
+- A rejected customer asks, "Why me?" The law in many places says they are owed a reason.
+- A data scientist notices the model is suspiciously good and wonders whether it is secretly using a column it should never see, such as an internal ID that leaks the answer.
+- A manager asks whether the model treats younger and older applicants equally well.
+
+Many accurate models (big tree ensembles, neural networks) are **black boxes**: you can feed them inputs and read outputs, but you cannot read their logic like a formula. **Interpretability** is the toolkit for opening them up enough to answer those questions. The key idea is that there are two kinds of question: "what does the model rely on in general?" and "why did it give *this* answer to *this* row?"
+
+### The picture to keep in your head
+
+Think of the model as a chef who cooks a dish (the **prediction**) from ingredients (the **features**, the input columns such as income or age).
+
+- **Global explanations** answer "which ingredients does this chef rely on overall?"
+- **Local explanations** answer "why did *this* plate taste the way it did?"
+- **Permutation importance** is a global test: secretly swap one ingredient for a random one across all dishes and see how much worse the food gets. A big drop means an important ingredient.
+- A **partial dependence plot (PDP)** asks "if I slowly add more salt to every dish, how does the average taste change?" An **ICE plot** draws one line per dish, because some dishes may get worse with salt even if the average gets better.
+- **SHAP** explains one plate as a sum: start from the average dish (the **base value**), then each ingredient adds or subtracts points, and the pieces add up exactly to this plate's score.
+- **LIME** tastes many small variations of this one plate and writes a simple recipe that is only valid near it.
+- **Fairness checks** ask whether guests at different tables (groups of people) get equally good service.
+
+Where the picture breaks: the explanation tells you how the chef cooks, not whether the recipe matches reality. If the model leans on a feature, that is a fact about the model, not proof that the feature *causes* the outcome.
+
+### Step by step: SHAP values by hand
+
+SHAP comes from **Shapley values**, a game theory rule for splitting a team's payout fairly among players. Here the players are features and the payout is the prediction. A feature's share is its average extra contribution over every order in which the features could join.
+
+Take a tiny model `g(a, b) = a*b + a`. We explain the row `a = 3, b = 2`. A feature that has "not joined yet" uses a baseline value, here `a = 1, b = 1`.
+
+1. **Nobody joined**: `g(1, 1) = 1*1 + 1 = 2`. That is the base value.
+2. **Only a joined**: `g(3, 1) = 3 + 3 = 6`.
+3. **Only b joined**: `g(1, 2) = 2 + 1 = 3`.
+4. **Both joined**: `g(3, 2) = 6 + 3 = 9`. That is the actual prediction.
+
+With two features there are two orders. Record what each feature adds when it arrives:
+
+| Order | a adds | b adds |
+| --- | --- | --- |
+| a first, then b | 6 - 2 = 4 | 9 - 6 = 3 |
+| b first, then a | 9 - 3 = 6 | 3 - 2 = 1 |
+| Average | **5** | **2** |
+
+5. Check: base value 2, plus 5, plus 2, equals 9, the real prediction. This exact "adds up" property is why SHAP is called additive. Feature a pushed the prediction up by 5, b by 2.
+
+Real models have dozens of features, so the number of orders explodes. The `shap` library's `TreeExplainer` computes the same quantity exactly and quickly for tree models; other explainers approximate it by sampling.
+
+### Step by step: permutation importance in words
+
+Use the same idea on a whole validation set (data the model did not train on):
+
+1. Measure the model's error on that data. Call it the baseline.
+2. Shuffle one column, so its values no longer match their rows. Measure the error again.
+3. Importance = shuffled error minus baseline. Repeat a few times and average.
+
+In this topic's toy example the model is `2*a + 0.5*b`. Scrambling `a` raises the mean squared error by about 31, scrambling `b` by about 1.5, which matches `a` carrying four times the weight.
+
+### Why some shortcuts mislead
+
+- **Built-in tree importance** (`feature_importances_`) is free but measured on training data, and it favours columns with many distinct values. Use it as a hint only.
+- **Correlated features** fool both permutation importance and PDPs. If income and salary say the same thing, shuffling one leaves the other to carry the signal, so both look unimportant. Group them or drop one first.
+- **Units matter.** For tree classifiers SHAP often explains **log-odds** (the raw score before it becomes a probability), so "+0.8" is not "+80%".
+- **LIME is unstable.** Its random variations can produce different top features each run.
+
+### Readable models and fairness
+
+Sometimes the best explanation is a model you can read directly: a **linear or logistic regression** (each feature has one coefficient), a **shallow decision tree** (a few if/else rules), or a **GAM** (one learned curve per feature, added up). If such a model is nearly as accurate, prefer it for high-stakes decisions.
+
+For fairness, pick the **sensitive attribute** (for example age band) and compute metrics per group: how often each group gets a positive prediction, and the **true positive rate** (of people who truly qualify, what share the model approves). Deleting the sensitive column does not fix bias, because other columns such as postcode can act as **proxies** for it.
+
+### How you will use this
+
+- Before trusting a surprisingly accurate model, check permutation importance for leaked or ID-like columns.
+- When someone asks "why this decision?", show the SHAP breakdown for that one row (a waterfall plot).
+- When you need to see the direction and shape of an effect, draw a PDP with ICE lines.
+- When a **counterfactual** helps ("approved if income were 3,000 higher"), make sure the suggested change is actually possible.
+- Before shipping a model that affects people, put per-group metrics side by side.
+- In reports, write "the model associates X with Y", never "X causes Y".
 
 ## Core idea
 
@@ -132,18 +213,6 @@ flowchart TD
   CMP -->|yes| OK["Document and monitor"]
   CMP -->|no| FIX["Investigate features and data,<br/>mitigate, retest"]
 ```
-
-## Explained simply
-
-Picture a bank's credit model as a chef who cooks a dish (the prediction) from many ingredients (features).
-
-- **Global importance** asks, "which ingredients does this chef use the most?" **Permutation importance** tests it by secretly swapping one ingredient for a random one and tasting how much worse the dish gets. Big drop, important ingredient.
-- **Partial dependence** asks, "if I slowly add more salt to every dish, how does the average taste change?" **ICE** looks at each dish separately; some people hate salt even if the average loves it.
-- **SHAP** explains one plate: "Starting from the average dish, the saffron added +8 points, the chilli subtracted 3, the salt added 1, and that is why this plate scored 6 points above average." The pieces add up exactly.
-- **LIME** is asking the chef for a few variations of this exact plate, tasting them, and writing a simple recipe that explains that small neighbourhood.
-- **Fairness** checking is asking whether guests from different tables receive equally good service.
-
-An explanation tells you how the chef cooks, not whether the chef's method is right in the real world. That is the difference between model behaviour and causation.
 
 ## Example
 

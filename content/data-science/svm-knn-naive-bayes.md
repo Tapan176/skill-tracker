@@ -5,7 +5,7 @@ parent: supervised-learning
 order: 30
 level: intermediate
 tags: [ml]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://scikit-learn.org/stable/modules/neighbors.html
   - https://scikit-learn.org/stable/modules/svm.html
@@ -17,6 +17,65 @@ sources:
 ## TL;DR
 
 **k-nearest neighbours (k-NN)** classifies a new point by a vote among the k most similar training points, so it depends entirely on how you measure distance and on feature scaling. A **support vector machine (SVM)** finds the boundary with the widest margin between classes, and the **kernel trick** lets it draw curved boundaries cheaply. **Naive Bayes** applies Bayes' rule while assuming features are independent given the class; the assumption is usually wrong, yet the model is fast and very good for text. All three are worth knowing as baselines and as building blocks for intuition.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A **classifier** is a program that looks at an example (a customer, an email, a photo) and puts it into a category: "will buy" or "won't buy", "spam" or "normal". It learns how to do this from **training data**: past examples whose correct category, the **label**, is already known.
+
+There are many ways to turn past examples into a rule. This topic covers three classic ones with completely different ideas. **k-nearest neighbours** copies what similar past examples did. A **support vector machine** draws the safest possible dividing line between the categories. **Naive Bayes** adds up simple probability clues. Knowing the idea behind each one tells you when it will work, when it will fail, and which settings matter.
+
+### The picture to keep in your head
+
+Imagine a map of a region where every past customer is a house. Two numbers place each house on the map; these numbers are the **features** (say age and income). Houses of buyers are painted blue and non-buyers red.
+
+- **k-NN** (k-nearest neighbours) handles a newcomer by asking the k closest houses on the map and going with the majority colour. Nothing is learned in advance; the map itself is the model. "Closest" is measured by a **distance**, usually the straight-line (**Euclidean**) distance.
+- An **SVM** (support vector machine) builds a road between the blue village and the red village, as wide as possible without running over any house. The road's centre line is the **decision boundary**, and its width is the **margin**. Only the houses touching the road's edges decide where it goes; they are the **support vectors**. When the villages are tangled together, the SVM imagines lifting one village into a third dimension so a flat sheet can slide between them. That shortcut is the **kernel trick**.
+- **Naive Bayes** ignores the map and acts like a detective with a list of clues. For each clue separately it asks "how much more common is this clue among buyers than non-buyers?", then multiplies all those answers together with how common each category is to begin with. It is **naive** because it treats every clue as independent, even when clues tend to come in pairs.
+
+### Step by step: why k-NN needs scaling
+
+Six past customers, given as (age in years, income in dollars) and whether they bought the premium plan:
+
+| # | Age | Income | Bought? |
+| --- | --- | --- | --- |
+| 0 | 25 | 40,000 | no |
+| 1 | 30 | 42,000 | no |
+| 2 | 35 | 41,000 | no |
+| 3 | 50 | 80,000 | yes |
+| 4 | 55 | 82,000 | yes |
+| 5 | 60 | 79,000 | yes |
+
+The newcomer is 57 years old with an income of 47,000. Use k = 3.
+
+1. **Raw distances.** Distance to customer 1 is sqrt((57 - 30)² + (47,000 - 42,000)²). The age part is 27² = 729; the income part is 5,000² = 25,000,000. Age barely registers. The distances come out at roughly 7,000, 5,000, 6,000, 33,000, 35,000, 32,000.
+2. The three nearest are customers 1, 2 and 0, all "no". Prediction: **no**. The age of 57, close to the buyers, was ignored because dollars are bigger numbers than years.
+3. **Standardise** each feature: subtract its average and divide by its spread (standard deviation). Age has mean 42.5 and spread about 13.15; income has mean about 60,667 and spread about 19,695. Now one unit means "one typical spread" for both features.
+4. The newcomer becomes about (1.10, -0.69): older than average, poorer than average.
+5. New distances: customer 5 is 1.64, customer 2 is 1.70, customer 3 is 1.76, the rest are further.
+6. Votes: yes, no, yes. Prediction: **yes**.
+
+Same data, same k, opposite answer. Neither answer is automatically right, but only the scaled one uses both features as intended. The same applies to SVMs, which also measure distances.
+
+### The settings that matter
+
+- **k in k-NN.** k = 1 copies every noisy point; a very large k blurs everything into the most common class. Choose it by **cross-validation** (testing on held-out slices of the training data). With hundreds of raw features, all points end up roughly equally far apart, so "nearest" stops meaning much; this is the **curse of dimensionality**.
+- **C in an SVM.** Real villages overlap, so a few houses are allowed on the road or the wrong side, at a cost. A large C makes those mistakes expensive, so the road narrows to fit the training data tightly (risk of **overfitting**, memorising noise). A small C allows a wider, more tolerant road.
+- **The kernel and gamma.** A `linear` kernel gives a straight road. The default `rbf` kernel allows smooth curved boundaries; its **gamma** sets how far each house's influence reaches. High gamma gives wiggly boundaries that overfit; low gamma gives smooth, almost straight ones. Tune C and gamma together on values like 0.01, 0.1, 1, 10, 100. On two interleaving half-moon shapes, the topic's example gets about 85% accuracy with a straight boundary and about 93% with RBF.
+- **Smoothing in Naive Bayes.** If the word "lunch" never appeared in a spam email during training, its spam probability would be zero, and one zero multiplied in vetoes the whole category. **Laplace smoothing** (`alpha=1.0`) adds a small pretend count to every word to prevent that.
+
+### Naive Bayes on an email, in words
+
+Train on three spam emails ("win a free prize now", and similar) and three normal ones ("meeting moved to monday", and similar). For "free lunch with the team", the word "free" is a strong spam clue, but "lunch", "with", "the" and "team" all point to normal mail. Multiplying the clues gives about 18% spam, so it is classified as normal. Its probabilities tend to be too extreme, because the clues are not really independent, but its decisions are often good and it trains in a single pass over the data.
+
+### When you will meet this
+
+- **k-NN**: small, low-dimensional data, or "find similar items" over embeddings. Always scale first.
+- **SVM**: medium-size data with many features, such as text or genomics. Kernel SVMs become impractical beyond tens of thousands of rows; switch to a linear SVM.
+- **Naive Bayes**: text classification and spam filtering, very large or streaming data, and as a quick baseline to beat.
+- A model's predictions change completely after you rescale a feature: it is distance-based, so put the scaler inside the pipeline.
+- Need trustworthy probabilities from an SVM or Naive Bayes: calibrate them separately.
 
 ## Core idea
 
@@ -120,14 +179,6 @@ The independence assumption is rarely true ("free" and "prize" co-occur in spam)
 | Handles non-linearity | Yes, naturally | Yes, via kernels | Limited |
 | Probabilities | Vote shares | Not native | Native but often miscalibrated |
 | Sweet spot | Small, low-dimensional data; recommendation by similarity | Medium-size, high-dimensional data (text, genomics) | Text, very large or streaming data, quick baselines |
-
-## Explained simply
-
-**k-NN** is how you might guess a stranger's favourite music: find the five people most similar to them (age, city, hobbies) and go with what most of those five like. If you measure similarity badly, say, mostly by shoe size, the guesses are nonsense. That is why the distance and the scaling matter.
-
-**SVM** is like building a road between two villages on a map so that the road is as wide as possible without running over any house. Only the houses right at the edges of the road decide where it goes; houses deep inside a village don't matter. If the villages are tangled together on a flat map, you imagine lifting one village up into a third dimension, where a flat sheet can slide between them. Seen from above, that flat sheet looks like a curved border. That is the kernel trick.
-
-**Naive Bayes** is a quick detective. To decide if an email is spam, it asks for each word separately: "how much more often does this word appear in spam than in normal mail?" and multiplies those clues together, ignoring that some clues come in pairs. Like a detective who treats every clue as independent, it can be overconfident, but it is fast and usually points at the right suspect.
 
 ## Example
 

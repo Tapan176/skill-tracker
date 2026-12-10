@@ -5,7 +5,7 @@ parent: http-servers-go
 order: 40
 level: intermediate
 tags: [golang, grpc, protobuf, backend]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://grpc.io/docs/languages/go/quickstart/
   - https://grpc.io/docs/guides/status-codes/
@@ -18,6 +18,82 @@ sources:
 ## TL;DR
 
 **gRPC** is a framework for calling functions on another machine as if they were local. You describe the API once in a `.proto` file using **Protocol Buffers**, generate Go client and server code with `buf generate` (or `protoc`), then implement the generated interface. It runs over HTTP/2, supports four call shapes (unary and three kinds of streaming), carries **deadlines** and rich **status codes**, and lets you add cross-cutting logic with **interceptors**. Use **grpc-gateway** when you also need a REST and JSON front.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Two services in your system need to talk: an orders service wants to ask a users service "who is user 7?". With a typical JSON-over-HTTP API, each team writes its own idea of the URL, the JSON field names and the client code by hand. Then someone renames `userName` to `name`, the other side keeps sending the old field, and nothing complains until production breaks. On top of that, JSON is bulky text, and a new connection or request setup for every call adds up when services make thousands of calls a second.
+
+**gRPC** fixes this by making a remote call look like calling an ordinary Go function. Both sides agree on one schema file, the computer generates the client and server code from it, and a mismatch becomes a compile error instead of an outage.
+
+### The picture to keep in your head
+
+Picture two companies that trade using a **standard printed order form**.
+
+- The template for the form is the **`.proto` file**, written in **Protocol Buffers** (protobuf), a schema language. A **message** is one form layout, such as `SayHelloRequest` with a field `name`. A **service** is the list of things you can order, and each item on that list is an **RPC** (remote procedure call), such as `SayHello`.
+- Every box on the form has a number printed next to it, the **field number** (`string name = 1;`). On the wire only the number is sent, never the name. So you may rename a box freely, but you must never give an old number a new meaning, or old and new forms will be misread.
+- Both companies print their forms from the same template. That is **code generation**: a tool (**buf**, or Google's older **protoc**) reads the `.proto` and writes Go files for you. One file holds the message structs; the other holds a **client stub** (a Go object whose methods send the call) and a **server interface** (the methods you must implement).
+- Filled-in forms travel in a compact shorthand, the protobuf **binary format**, much smaller than JSON.
+- The companies keep one phone line open instead of redialling for every order: gRPC runs on **HTTP/2**, which carries many calls at once over a single connection and supports **streaming** (a running conversation instead of one letter and one reply).
+- Each form says "I need an answer by 3 p.m.": the **deadline**. If the supplier has to ask its own suppliers, it passes that same time along.
+- Replies come back with a standard stamp, a **status code** such as `OK`, `NotFound`, `InvalidArgument` or `Unavailable` (gRPC's own list, not HTTP numbers).
+- The mailroom staff who log, check identity and time every form passing through are **interceptors**: gRPC's version of middleware.
+
+### Step by step: one call, with and without enough time
+
+The service has one method, `SayHello`. The server rejects an empty name with `InvalidArgument`, and otherwise takes about 200 ms before answering with "Hello, " plus the name. A logging interceptor prints every call.
+
+1. **Write the schema.** In `greeter.proto`: a `SayHelloRequest` with `string name = 1`, a `SayHelloResponse` with `string message = 1`, and `service GreeterService { rpc SayHello(...) returns (...); }`.
+2. **Generate code.** Run `buf generate`. You get `greeter.pb.go` (structs with getters like `GetName()`) and `greeter_grpc.pb.go` (the `GreeterServiceClient` and `GreeterServiceServer` interfaces, plus an `UnimplementedGreeterServiceServer` to embed so that adding methods later does not break your server).
+3. **Implement and start the server.** Your `server` struct gets a `SayHello(ctx, req)` method. You register it and listen on `localhost:50051`, with the logging interceptor chained in.
+4. **Create a client once.** `grpc.NewClient("localhost:50051", ...)` returns a connection that actually connects on the first call and is safe to share across goroutines.
+5. **Call with a 1-second deadline.** You create a `context.Context` with a 1 s timeout and call `c.SayHello(ctx, &SayHelloRequest{Name: "Ada"})`. Here is what happens:
+
+| moment | client | server |
+| --- | --- | --- |
+| 0 ms | sends request, "time left: 1 s" travels in a header | interceptor starts a timer, handler begins |
+| 200 ms | | handler returns "Hello, Ada" |
+| ~201 ms | receives `Hello, Ada`, error is `nil` | interceptor logs `code=OK took=201ms` |
+
+6. **Call with a 50 ms deadline.** Same request, but the context times out after 50 ms.
+
+| moment | client | server |
+| --- | --- | --- |
+| 0 ms | sends request, "time left: 50 ms" | handler begins its 200 ms of work |
+| 50 ms | gives up, error code `DeadlineExceeded` | its `ctx` is cancelled; the handler notices `ctx.Done()` and stops |
+| ~51 ms | | interceptor logs `code=Canceled took=51ms` |
+
+   Note the two sides see different codes: the client says "I ran out of time", the server says "the caller went away". Both mean the same thing.
+7. **Call with an empty name.** The handler returns `status.Error(codes.InvalidArgument, "name must not be empty")`. The client reads it with `status.FromError(err)` and gets the code and message back. Had the handler returned a plain `errors.New`, the client would only see `Unknown`.
+
+### The four call shapes
+
+- **Unary**: one request, one response. Most calls.
+- **Server streaming**: one request, many responses (a countdown, a large download). The server sends messages and returns `nil` to finish.
+- **Client streaming**: many requests, one response (uploading numbers 1, 2, 3, 4 and getting back a total of 10). The client calls `CloseAndRecv()` to say "that is all".
+- **Bidirectional streaming**: both sides send whenever they like (chat). The receiver knows the other side is done when `Recv()` returns `io.EOF`.
+
+### Rules that keep you out of trouble
+
+- Always set a deadline on client calls; the default is to wait forever.
+- Pass the incoming `ctx` into any calls the server makes, so the deadline flows through the whole chain.
+- Convert errors to status codes, ideally in one interceptor.
+- Never reuse or renumber a field; add new numbers and mark removed ones `reserved`. `buf breaking` checks this for you.
+- In proto3, a plain number or string field cannot tell "not set" from zero or empty. Mark it `optional` when that difference matters.
+- Create one client connection at startup and reuse it.
+
+### Where gRPC does not fit on its own
+
+Browsers cannot call gRPC directly, and you cannot poke it with plain `curl`. When you also need a REST and JSON front door, **grpc-gateway** generates a proxy from annotations in the same `.proto`, so one service serves both internal gRPC callers and outside REST callers.
+
+### When you will meet this
+
+- Service-to-service calls inside a backend, especially in Go and Kubernetes-heavy shops.
+- Any repo with a `proto/` folder, `buf.yaml`, or files ending in `.pb.go`.
+- Streaming needs: live updates, uploads, long-running feeds.
+- Error dashboards that group by codes like `Unavailable` or `DeadlineExceeded`.
+- Interview questions on schema evolution, deadlines and retries.
 
 ## Core idea
 
@@ -139,10 +215,6 @@ flowchart LR
   G2 --> SV["your server implements<br/>GreeterServiceServer"]
   G2 --> CL["your client calls<br/>GreeterServiceClient"]
 ```
-
-## Explained simply
-
-Imagine two companies that agree on a standard **order form** (the `.proto`). Each prints the form from the same template (code generation), so a typo is caught at printing time. They exchange filled-in forms in a tiny shorthand (binary protobuf), and they keep one phone line open (HTTP/2) rather than redialling for every order. A **deadline** is writing "I need an answer by 3 p.m." on the form, and the supplier passes that on to their own suppliers. **Status codes** are the standard stamps on the reply: "approved", "form invalid", "out of stock, try later". **Streaming** is a conversation on the phone instead of passing letters. **Interceptors** are the mailroom staff who log, stamp and check every form that passes through.
 
 ## Example
 

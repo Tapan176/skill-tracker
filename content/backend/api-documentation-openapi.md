@@ -5,7 +5,7 @@ parent: rest-api-design
 order: 30
 level: intermediate
 tags: [backend, api, openapi, documentation]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://spec.openapis.org/oas/v3.1.1.html
   - https://learn.openapis.org/
@@ -18,6 +18,71 @@ sources:
 ## TL;DR
 
 The **OpenAPI Specification** (OAS) is a standard, language-neutral way to describe an HTTP API in a YAML or JSON file: paths, parameters, request and response bodies, schemas, auth and errors. From that one file you get interactive docs (Swagger UI, Redoc), generated client SDKs and server stubs, request validation, mocks and contract tests. You can write the file first (**design-first**) or have your framework produce it from code (**code-first**).
+
+## Explained simply
+
+### The problem, before any jargon
+
+A backend team builds an API: a set of URLs other programs call to read and change data. Other people need to know how to call it. Which URLs exist? What must I send? What comes back? What happens when something goes wrong? Traditionally this lived in a wiki page that went stale within weeks: someone renamed a field, nobody updated the page, and the mobile app broke in production.
+
+Worse, prose can only be read by humans. A tool cannot check a wiki page against the real server or warn you that today's change will break yesterday's callers. The fix is to describe the API in a strict, structured file that both people and programs can read. The standard format for HTTP APIs is **OpenAPI**.
+
+### The picture to keep in your head
+
+Think of a **restaurant menu** printed in a format every delivery app understands.
+
+- The **OpenAPI document** is the menu: one YAML or JSON file (usually `openapi.yaml`) that lists everything the kitchen serves. Because it is the agreement between the people who build the API and the people who call it, it is often called the **contract**.
+- Each dish is an **operation**: an HTTP method on a URL **path**, such as `GET /books/{id}`. Each operation gets a short unique name, the **operationId** (for example `getBook`), which tools turn into function names.
+- What you must say when ordering are the **parameters** (bits of the URL, query string, headers or cookies) and the **request body** (the data you send, such as the new book's title).
+- What arrives on the plate are the **responses**, listed by status code: `200` for the book, `404` when it does not exist, `422` when your order was invalid. A good menu also lists what happens when the kitchen cannot serve you.
+- The ingredient definitions are **schemas**: precise descriptions of data shapes ("a Book has a required `id` that is a UUID and a required `title` that is a non-empty string"). Schemas use the vocabulary of **JSON Schema**.
+- Definitions you reuse sit in a shared section called **components**, and other places point at them with **`$ref`** (a reference such as `#/components/schemas/Book`), so each shape is written once.
+
+Because the menu follows a standard format, many machines can read it: a display screen that shows it nicely (**Swagger UI** or **Redoc**, interactive docs), an app that places orders correctly (a generated **client SDK**, code that calls the API for you), a kitchen inspector who rejects orders not on the menu (**request validation**), and a fake kitchen that serves sample dishes before the real one is built (a **mock server**).
+
+**Swagger** was the specification's original name; today it names a family of tools around OpenAPI.
+
+### Step by step: one endpoint, from file to tools
+
+Your team is adding "get one book by ID" to a Library API, and a frontend developer wants to start using it today.
+
+1. **Describe the operation.** In `openapi.yaml`, under `paths`, you add `/books/{id}` with a `get` operation, `operationId: getBook`, and one path parameter `id` of type string with format `uuid`. Path parameters are always required.
+2. **Describe the responses.** `200` returns a `Book` (via `$ref` to the shared schema). `404` means not found.
+3. **Describe the data once.** In `components/schemas`, `NewBook` has a required `title` (at least 1 character) and an optional `subtitle` that may be a string or null. `Book` reuses `NewBook` and adds a required `id`. Writing it this way means the "create" request and the "get" response cannot drift apart.
+4. **Lint it.** A linter such as Redocly CLI or Spectral checks the file for mistakes and house rules. It reports each problem with a line number, for example a missing license.
+5. **Publish docs.** Swagger UI renders the file as a web page where you can expand `getBook` and press **Try it out** to send a real request. Redoc renders a cleaner read-only reference.
+6. **Unblock the frontend.** A mock server reads the examples in the file and answers `GET /books/{id}` with a sample book, so the frontend developer builds the screen before the backend is finished.
+7. **Generate types.** A generator such as openapi-typescript reads the file and produces TypeScript types for every path. Now if the frontend passes the wrong shape to `getBook`, the code fails to compile instead of failing in production.
+8. **Catch a breaking change.** A month later someone removes the `id` field from the `Book` response. A spec diff tool (such as oasdiff) compares the new file with the one on the main branch and fails the pull request with a "required property removed" error. The break is caught in review, not by users.
+
+Write the description once, let tools do the rest.
+
+### Design-first or code-first
+
+There are two ways to keep the file and the server in agreement.
+
+- **Design-first**: write and review the file before writing code, then build the server to match. Good when many teams or outside customers depend on the API, because everyone agrees on the contract first and can work against mocks.
+- **Code-first**: write the server, and let the framework produce the file from your code and type annotations. FastAPI, for example, serves the generated document at `/openapi.json` and Swagger UI at `/docs` with no extra work. Good for internal APIs and small teams.
+
+Either way, one thing must be the single source of truth, and automated checks should confirm code and file still agree.
+
+### Versions, of the spec and of your API
+
+Two different version numbers appear, and beginners mix them up. The `openapi` field (such as `3.1.0`) is the version of the OpenAPI format itself. As of December 2026 you will meet 3.0 (still common), 3.1 (aligned with JSON Schema, used on this page) and 3.2 (published 2025). The `info.version` field is the version of *your* API.
+
+Your API needs versioning when you must make a **breaking change**: removing or renaming a field, changing a type, or adding a new required input. Adding an optional field or a new endpoint is **non-breaking**. Prefer non-breaking changes; when you must break, publish a new major version (such as `/v2/books`), keep the old one running for a stated period, and mark the old operations `deprecated: true`.
+
+### Checking that the server keeps its promise
+
+A **contract test** checks the real server against the agreement without a full end-to-end setup. Tools like Schemathesis read the file, invent many requests (including awkward edge cases) and verify every response matches the declared schemas and status codes. Pact approaches it from the other side: each consumer records what it actually relies on, and the provider must pass those recordings.
+
+### How you will use this
+
+- New codebase: look for `openapi.yaml` or `/openapi.json` first; it is the fastest map.
+- Calling someone else's API: generate a typed client instead of hand-writing requests.
+- Designing an endpoint: give it a verb-first `operationId`, describe error responses, and put shared shapes in `components`.
+- Reviewing a pull request: run a spec diff to spot breaking changes.
+- Before going public: check that internal endpoints are not listed and that Try it out cannot touch real data.
 
 ## Core idea
 
@@ -102,10 +167,6 @@ A **contract test** checks that provider and consumer still agree on the API's s
 - **Spec-based (provider) testing**: tools like **Schemathesis** and **Dredd** read the OpenAPI file, generate requests (including edge cases) and verify the real server's responses match the declared schemas and status codes.
 - **Consumer-driven contracts**: with **Pact**, each consumer records the requests it makes and responses it relies on; the provider verifies them in CI, so a change that would break a real consumer fails before release.
 - Run both against a staging or ephemeral instance in CI. See [[testing-backend]] for where this sits in the test pyramid.
-
-## Explained simply
-
-Think of a restaurant menu. The menu is the contract: it lists every dish (endpoint), what you must say to order it (parameters and request body), and what arrives on the plate (response). Because the menu is printed in a standard format, a food-delivery app can read it, a waiter can take orders from it, and a kitchen can check that every order is valid before cooking. If the chef starts serving different dishes without updating the menu, customers are surprised. Design-first means writing the menu before building the kitchen; code-first means the menu is printed automatically from what the kitchen can really cook. Versioning is printing a new menu while the old one stays valid for regulars for a while.
 
 ## Example
 

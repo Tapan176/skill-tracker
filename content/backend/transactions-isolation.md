@@ -5,7 +5,7 @@ parent: databases-relational
 order: 20
 level: advanced
 tags: [database]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://www.postgresql.org/docs/current/transaction-iso.html
   - https://www.postgresql.org/docs/current/mvcc-intro.html
@@ -19,6 +19,80 @@ sources:
 ## TL;DR
 
 When many transactions run at once, they can see or overwrite each other's work in surprising ways: **dirty reads**, **non-repeatable reads**, **phantoms**, **lost updates** and **write skew**. The **isolation level** decides which of these the database prevents. PostgreSQL defaults to **Read Committed**, where each statement sees a fresh snapshot, so read-then-write logic can silently lose updates. You protect it with atomic `UPDATE ... SET x = x - 1`, row locks (`SELECT ... FOR UPDATE`), optimistic **version columns**, or the stronger **Repeatable Read** and **Serializable** levels, which abort conflicting transactions with error `40001` that your code must **retry**.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A database serves many users at once. If it ran their transactions strictly one after another, every result would be correct, but throughput would be terrible: one slow report would block every checkout. So databases run transactions **at the same time** and interleave their reads and writes. Interleaving is fast but can produce results no one-at-a-time order would give. Each kind of wrong result has a name, and together they are called **anomalies**.
+
+An **isolation level** is a setting that says which anomalies you will tolerate in exchange for speed. Higher levels make more transactions wait or fail so that fewer anomalies are possible. **Serializable**, the strongest, promises the result is the same as *some* one-at-a-time order.
+
+### The picture to keep in your head
+
+Imagine a shared whiteboard of numbers and several people, each doing their own task, walking up to read and write on it.
+
+- **Dirty read**: you copy a number someone has just written, but they wipe it off because they changed their mind. You acted on a value that officially never existed.
+- **Non-repeatable read**: you read a balance, think for a minute, read it again, and someone changed it in between. Same row, two answers within one transaction.
+- **Phantom**: you count the sticky notes on the "pending orders" shelf, count again, and there is a new note. No existing row changed; the *set* of matching rows did.
+- **Lost update**: you and a colleague both read "balance 100", each subtract something in your heads, and each write your own answer. The second answer wipes out the first.
+- **Read skew**: you read account A, someone moves money from A to B and commits, then you read B. Your two numbers come from different moments, so money seems to vanish.
+- **Write skew**: two people each check "at least two doctors are on call", each sees two, and each goes home. They changed different lines, so nobody saw a clash, yet the rule "at least one on call" is now broken.
+
+A **snapshot** is a photo of the whiteboard: which changes had been committed at a certain moment. PostgreSQL keeps old row versions so anyone with an older photo can still read them (this is **MVCC**, multi-version concurrency control), so readers and writers do not block each other. A **lock** is holding the marker pen: others who want to write that line wait until you hand it back.
+
+### Step by step: a lost update happening
+
+Table `accounts`, row 1 with `balance = 100`. Two requests run at the same time under **Read Committed** (PostgreSQL's default) and both use "read, compute in the app, write back". One debits 30, the other debits 20.
+
+| Time | Transaction T1 | Transaction T2 | balance in the table |
+| --- | --- | --- | --- |
+| 1 | `SELECT balance` returns 100 | | 100 |
+| 2 | | `SELECT balance` returns 100 | 100 |
+| 3 | app computes 100 - 30, `UPDATE ... SET balance = 70` | | 70 (uncommitted) |
+| 4 | `COMMIT` | | 70 |
+| 5 | | app computes 100 - 20, `UPDATE ... SET balance = 80` | 80 |
+| 6 | | `COMMIT` | 80 |
+
+Both debits "succeeded", so the right answer is 50, but the table says 80. No error appeared, which makes this bug dangerous. Three cures:
+
+1. Do the arithmetic inside the database: `SET balance = balance - 20`. When T2's update has to wait for T1, PostgreSQL re-reads the latest row (70) and applies the change to that, giving 50.
+2. Lock the row when reading: `SELECT ... FOR UPDATE`. T2 waits at time 2, then reads 70.
+3. Use **Repeatable Read** or Serializable. T2 is not allowed to overwrite a change it never saw: it gets an error and must start again.
+
+### Step by step: write skew, the one that surprises people
+
+Rule: at least one doctor must be on call. Alice and Bob are both on call. Both click "go off call" at the same moment under Repeatable Read, where each transaction reads from one snapshot taken at its first statement.
+
+1. T1 (Alice) counts on-call doctors in its snapshot: 2. Safe to leave.
+2. T2 (Bob) counts in its own snapshot: also 2. Safe to leave.
+3. T1 updates Alice's row to off call. T2 updates Bob's row to off call.
+4. Repeatable Read only rejects a transaction when two of them write **the same row**. These are different rows, so both commit.
+5. Zero doctors are on call.
+
+Each transaction was correct alone; the combination is wrong. Only Serializable catches this automatically: PostgreSQL tracks who read and wrote what, notices the pattern, and rejects one of the two. Otherwise you must create a real conflict, for example by locking the rows that encode the rule.
+
+### The levels as a ladder
+
+1. **Read Uncommitted**: in the SQL standard you may see other people's unfinished writes. PostgreSQL accepts the name but treats it as Read Committed.
+2. **Read Committed**: you only see committed data, but each statement takes a fresh snapshot, so two reads in one transaction can disagree. The default in PostgreSQL.
+3. **Repeatable Read**: the whole transaction reads from one snapshot. Values do not change under you, and a second writer to the same row is rejected. Still allows write skew. (MySQL InnoDB uses this as its default, with different locking rules.)
+4. **Serializable**: the outcome matches a one-at-a-time order. PostgreSQL rejects one transaction when it detects a dangerous pattern.
+
+When PostgreSQL rejects a transaction at the two upper levels, it raises error code **40001** ("could not serialize access"). It means "start the whole transaction again", so code that uses these levels needs a **retry loop**.
+
+### Locks, deadlocks and the optimistic alternative
+
+Locking first and asking questions later is called **pessimistic** concurrency. It works well for short transactions on busy rows such as stock or seats. Its danger is the **deadlock**: T1 holds row 1 and waits for row 2 while T2 holds row 2 and waits for row 1. PostgreSQL notices after about a second, aborts one with error 40P01, and lets the other finish. Locking rows in a fixed order (lowest ID first) prevents it.
+
+**Optimistic** concurrency assumes clashes are rare. Each row carries a `version` number; you update `WHERE id = 1 AND version = 7`. If zero rows change, someone else saved first, so you reload and try again. This suits a user editing a form for minutes, where holding a lock that long would hurt everyone.
+
+### How to spot it
+
+- Code that reads a value, decides or computes in the application, then writes it back: ask what happens if another request runs between the read and the write.
+- Totals occasionally slightly off under load, with no errors logged.
+- A business rule that spans several rows ("at least one", "no overlapping bookings") checked by a `SELECT` before an `INSERT` or `UPDATE`.
+- Errors mentioning 40001, "could not serialize access", or 40P01 "deadlock detected": your code needs a retry, or a consistent lock order.
 
 ## Core idea
 
@@ -140,18 +214,6 @@ flowchart TD
 ```
 
 Whichever you choose: keep transactions short, never wait for user input or slow HTTP calls inside one, and set timeouts (`lock_timeout`, `statement_timeout`, `idle_in_transaction_session_timeout`) so one stuck session cannot freeze the system.
-
-## Explained simply
-
-Picture a shared whiteboard showing "Tickets left: 10" in a busy office.
-
-- **Read Committed** is glancing at the whiteboard each time you need a number. Between two glances someone may have changed it, so you might see 10, then 8.
-- **Repeatable Read** is taking a photo of the whiteboard when you start and working only from your photo. Your view never changes; but when you go to write your new number, if someone else changed it since your photo, the office manager stops you: "your photo is out of date, start again".
-- **Lost update** is two people both reading 10, both selling tickets on paper, and both writing their own result on the board: the second overwrites the first and a sale disappears.
-- **Atomic update** is saying "subtract 2 from whatever is on the board right now" instead of "write 8".
-- **Pessimistic locking** is taking the marker pen before reading; nobody else can write until you hand it back.
-- **Optimistic locking** is writing "version 7" next to the number. You only update if it still says version 7; otherwise you re-read.
-- **Write skew** is two doctors each checking the rota, seeing two people on call, and each going home: the rule "at least one on call" was checked by both, but each changed a different line. **Serializable** is a manager who notices the pattern and sends one doctor back.
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: null
 order: 90
 level: intermediate
 tags: [ml]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://scikit-learn.org/stable/unsupervised_learning.html
   - https://scikit-learn.org/stable/modules/outlier_detection.html
@@ -17,6 +17,66 @@ sources:
 ## TL;DR
 
 **Unsupervised learning** looks for patterns in data that has no labels: nobody tells the algorithm the right answer. The three workhorse tasks are **clustering** (group similar rows, e.g. customer segments), **dimensionality reduction** (squeeze many columns into a few that keep most of the information, e.g. for plotting or speed) and **anomaly detection** (flag rows that don't fit, e.g. fraud). Because there is no answer key, evaluation is harder and human judgement about whether the structure is *useful* matters as much as any metric.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Most machine learning you hear about learns from examples with answers attached: emails marked "spam" or "not spam", houses with their sale prices. Those answers are called **labels**, and learning from them is **supervised learning**.
+
+Often you have no labels at all. A shop has a table of 50,000 customers and what they bought, but nobody has written "bargain hunter" or "loyal regular" next to each row. A bank has 10 million transactions, and nobody has checked which are fraud. Labelling them by hand is too slow or simply impossible, and sometimes you do not even know what the categories should be.
+
+**Unsupervised learning** is the set of methods that find structure in a table using only the columns you have (the **features**), with no answer key. It answers three kinds of question: which rows are alike, can many columns be summarised by a few, and which rows are odd.
+
+### The picture to keep in your head
+
+You are handed a box of 1,000 old photographs with no captions.
+
+- **Clustering** is sorting them into piles of similar photos: beaches, birthdays, city streets. Each pile is a **cluster**. You decide what "similar" means, and two people might sort the same box differently.
+- **Dimensionality reduction** is describing each photo with two or three words ("outdoor, sunny, crowd") instead of every detail. Each word stands in for many details at once. You lose some information but can lay all photos on a table by those few properties and see the overall landscape. The best-known method is **PCA** (principal component analysis), which finds the few combined directions along which the data varies most.
+- **Anomaly detection** is pulling out the weird ones: the blank photo, the upside-down one. An **anomaly** (or outlier) is a row unlike the bulk of the data.
+
+Underneath all three is one idea: **distance**. Two rows are "similar" if their numbers are close. That sounds harmless, but it means the algorithm's idea of similarity is entirely shaped by which columns you give it and what units they are in.
+
+### Step by step: k-means on six points
+
+**k-means** is the most common clustering method. You choose **k**, the number of clusters, and it repeats two moves: assign each point to its nearest **centre**, then move each centre to the average of its points. It stops when nothing changes.
+
+Six customers, each described by two numbers (say, visits per month and spend in hundreds): A (1,1), B (1,2), C (2,1), D (8,8), E (8,9), F (9,8). Ask for k = 2, and suppose the starting centres are, unluckily, A's and B's positions: (1,1) and (1,2).
+
+1. **Assign.** A and C are closest to centre 1. B is closest to centre 2 (it sits on it). D, E and F are far from both, but a bit closer to (1,2) than to (1,1), so they also join centre 2. Groups: {A, C} and {B, D, E, F}.
+2. **Update.** Centre 1 = average of A and C = (1.5, 1). Centre 2 = average of B, D, E, F = (6.5, 6.75).
+3. **Assign again.** B is now about 1.1 from centre 1 and much farther from centre 2, so it switches. Groups: {A, B, C} and {D, E, F}.
+4. **Update.** Centre 1 = (1.33, 1.33). Centre 2 = (8.33, 8.33).
+5. **Assign again.** Nobody switches. Done: two clusters, a "light" group and a "heavy" group.
+
+| Round | Centre 1 | Centre 2 | Groups |
+| --- | --- | --- | --- |
+| start | (1, 1) | (1, 2) | {A, C} {B, D, E, F} |
+| 1 | (1.5, 1) | (6.5, 6.75) | {A, B, C} {D, E, F} |
+| 2 | (1.33, 1.33) | (8.33, 8.33) | no change: stop |
+
+Notice that the cluster numbers mean nothing by themselves. The useful step comes after: describe each group in plain words, using the original columns, so a person can act on it. The page's wine example does exactly that, turning "cluster 0" into "high-alcohol, high-proline wines".
+
+### Why scaling decides everything
+
+Suppose two columns are age (in years) and income (in dollars). Customer 1 is 30 years old earning $50,000. Customer 2 is 60 and earns $51,000. Customer 3 is 31 and earns $60,000. By plain distance, customer 1 is about 1,000 away from customer 2 but 10,000 away from customer 3, so the algorithm considers the 30-year-old and the 60-year-old near twins, because a $1,000 gap outweighs a 30-year gap. The fix is **scaling**: rescale each column so its values have comparable spread (standardising: subtract the mean, divide by the standard deviation) before measuring distance.
+
+### How anomaly detection decides what is odd
+
+**Isolation Forest**, used in the page's fraud example, builds many random trees that keep splitting the data on random columns at random values. A normal transaction sits among thousands of similar ones and takes many splits to separate. A 3 a.m. purchase of 1,500, 600 km from home, is alone in an empty region and gets isolated in very few splits. Few splits means a high anomaly score. You set the **contamination** parameter, the fraction of rows you expect to be anomalies, and it decides how many rows get flagged.
+
+### Judging results without an answer key
+
+There is no accuracy to compute, so you check from several angles: a score computed from the data itself (such as the **silhouette score**, which is high when points sit close to their own cluster and far from others), whether the same groups appear with a different random seed or sample, whether the groups differ in real outcomes such as churn or revenue, and whether an expert can describe each group in one sentence. Be warned: clustering always returns clusters, even on random noise, because that is what it was asked to do.
+
+### When you will meet this
+
+- Customer segments for marketing: scale the features, cluster, then profile each cluster.
+- Hundreds of sensor or survey columns: PCA to a handful before plotting or modelling.
+- Fraud, faulty machines, bad data rows: an anomaly detector whose flagged rows go to a human reviewer.
+- Reviewers' verdicts on flagged rows later become labels for a supervised model.
+- A pretty 2-D t-SNE or UMAP picture with neat blobs: treat it as a hint, and confirm with a real clustering method.
 
 ## Core idea
 
@@ -98,16 +158,6 @@ flowchart LR
   I --> U["Use: targeting, alerts, features"]
   E -->|"not useful"| P
 ```
-
-## Explained simply
-
-Imagine you are handed a box of 1,000 old photographs with no captions. Nobody tells you what is in them. You could:
-
-- **Sort them into piles** of similar photos: beaches, birthdays, city streets. You decide what "similar" means, and two people might sort differently. That is clustering.
-- **Describe each photo with just two or three words** instead of every detail ("outdoor, sunny, crowd"). You lose detail but can lay all photos out on a table by those few properties and see the overall landscape. That is dimensionality reduction.
-- **Pull out the weird ones**: the blank photo, the one upside down, the one of a document. That is anomaly detection.
-
-None of these tasks has a single correct answer. Whether your piles are good depends on why you are sorting: a wedding planner and a geographer would sort the same box differently.
 
 ## Example
 

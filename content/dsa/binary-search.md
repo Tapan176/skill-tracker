@@ -5,7 +5,7 @@ parent: null
 order: 70
 level: intermediate
 tags: [dsa, binary-search, searching]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://docs.python.org/3/library/bisect.html
   - https://en.cppreference.com/w/cpp/algorithm/lower_bound
@@ -17,6 +17,73 @@ sources:
 ## TL;DR
 
 **Binary search** finds a target in a **sorted** collection, or the boundary where a yes/no condition flips, by repeatedly discarding half of the remaining candidates. It runs in O(log n). The hard part is not the idea but the details: use a clear **invariant**, one consistent template (`lo`, `hi` with a defined meaning), and prefer the "first index where a predicate is true" formulation, which also solves lower/upper bound and "search on the answer space" problems.
+
+## Explained simply
+
+### The problem, before any jargon
+
+You have a sorted list of a million numbers and want to know where 734,019 is, or whether it is there at all. Checking from the start, one by one, can take a million comparisons. That is called **linear search** and it ignores the most useful fact you have: the list is sorted.
+
+Sorted order means that a single look in the middle tells you which half to throw away. Keep doing that and a million items need about 20 looks; a billion need about 30. That is **binary search**, and it costs **O(log n)**: the work grows with the number of times you can halve n, not with n itself.
+
+The idea is simple. What trips people up are the details: whether to stop at `lo < hi` or `lo <= hi`, whether to move to `mid` or `mid + 1`. Those small choices cause most off-by-one bugs and infinite loops. The fix is to understand what the two boundary variables *mean* and keep that meaning true at every step.
+
+### The picture to keep in your head
+
+Think of looking up a word in a thick paper dictionary.
+
+- The dictionary is sorted, so you open it near the middle. That page is **`mid`**.
+- If the word you want comes later in the alphabet, every page before `mid`, and `mid` itself, can be ignored. If it comes earlier, ignore everything after. One look discards half the book.
+- Your left thumb marks the first page still in play (**`lo`**) and your right thumb marks the end of the pages still in play (**`hi`**). The pages between your thumbs are the remaining **candidates**.
+- What you keep true at every step is the **invariant**. Here: "if the word is in the book, it is between my thumbs".
+
+Now a more useful way to see the same thing. Ask of every page: "is this page at or after my word?". The answers along the book look like `no no no no yes yes yes`. All the "no" answers come first, then all the "yes" answers. A yes/no question with that shape is a **monotonic predicate**, and binary search really finds the **first "yes"**: the exact boundary where the answer flips. Finding a value is just one case. "What is the smallest speed that is fast enough?" has the same shape (too slow, too slow, fast enough, fast enough) and is solved the same way.
+
+### Step by step: first position of 2
+
+List: `a = [1, 2, 2, 2, 5, 8]` (indices 0 to 5). Question: what is the first index where `a[i] >= 2`? This is called the **lower bound**. The template uses the **half-open** range `[lo, hi)`: `lo` is included, `hi` is not, and `hi = 6` (the length) means "no yes found".
+
+Rules: compute `mid = lo + (hi - lo) // 2`. If the predicate is true at `mid`, `mid` might be the answer, so keep it: `hi = mid`. If false, `mid` and everything left of it are out: `lo = mid + 1`. Stop when `lo == hi`.
+
+| Step | lo | hi | mid | a[mid] | a[mid] >= 2? | Action |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 0 | 6 | 3 | 2 | yes | hi = 3 |
+| 2 | 0 | 3 | 1 | 2 | yes | hi = 1 |
+| 3 | 0 | 1 | 0 | 1 | no | lo = 1 |
+| end | 1 | 1 | | | | return 1 |
+
+The answer is index 1. Running the same search with the predicate `a[i] > 2` returns 4 (the **upper bound**), so the number of 2s is 4 − 1 = 3. Searching for 3 with `>= 3` returns 4, which is where 3 would be inserted to keep the list sorted.
+
+Why it never loops forever: `mid` is always strictly less than `hi`, so `hi = mid` shrinks the range, and `lo = mid + 1` shrinks it too. Why it is correct: everything left of `lo` is known "no", everything from `hi` onward is known "yes", and when the thumbs meet, that meeting point is the boundary.
+
+### Searching for an answer instead of an item
+
+Often there is no list to search at all. Example from the topic: Koko has banana piles `[3, 6, 7, 11]` and 8 hours. Each hour she eats up to `k` bananas from one pile. What is the slowest speed `k` that finishes in time?
+
+A pile of `p` takes `ceil(p / k)` hours. Speeds from 1 to 11 (the biggest pile) are possible, and faster is never worse, so "can she finish at speed k?" goes `no ... no yes ... yes`. Write a small checking function, often called **`can(k)`** (a **feasibility check**), and look for the first yes:
+
+1. `lo = 1`, `hi = 11`. `mid = 6`: hours = 1 + 1 + 2 + 2 = 6, which is at most 8, so yes. `hi = 6`.
+2. `mid = 3`: hours = 1 + 2 + 3 + 4 = 10, too many. `lo = 4`.
+3. `mid = 5`: hours = 1 + 2 + 2 + 3 = 8, yes. `hi = 5`.
+4. `mid = 4`: hours = 1 + 2 + 2 + 3 = 8, yes. `hi = 4`.
+5. `lo == hi == 4`. Answer: 4 bananas per hour.
+
+This pattern is called **search on the answer space**. The cost is one check per step, about log2 of the range of answers.
+
+### The small details that matter
+
+- Compute `mid` as `lo + (hi - lo) // 2`. In languages with fixed-size integers, `(lo + hi)` can overflow for huge arrays.
+- Pick one template and keep it. The "first true" form above (`while lo < hi`, `hi = mid`, `lo = mid + 1`) handles exact search, lower and upper bounds, and answer-space problems. Mixing it with the classic `while lo <= hi` form is where bugs come from.
+- If you ever write `lo = mid`, round `mid` up instead, or the range can stop shrinking.
+- The predicate must really be monotonic. If the yes/no answers can go back and forth, binary search gives a wrong answer silently.
+
+### How to spot it
+
+- The input is sorted, or nearly sorted (sorted and then rotated around a point).
+- The question asks for "first", "last", "minimum that works" or "maximum that works".
+- The answer is a number in a known range, and checking a guess is easy while computing the answer directly is hard.
+- The required time is O(log n), or O(n log n) with n up to about 100,000.
+- Outside interviews: Python's `bisect`, database index lookups, and `git bisect` (finding which commit broke something by halving the history).
 
 ## Core idea
 
@@ -130,12 +197,6 @@ To find the **minimum** of a rotated array (no duplicates), use the first-true t
 | Search on answer | O(n log R) with R the answer range | O(1) |
 | Rotated, no duplicates | O(log n) | O(1) |
 | Rotated, with duplicates | O(n) worst case | O(1) |
-
-## Explained simply
-
-Guess a number between 1 and 100 and a friend tells you "higher" or "lower". The best first guess is 50, because whichever answer you get, half the numbers vanish. Next guess 25 or 75, and so on: about seven guesses suffice for 100 numbers, 20 for a million.
-
-For "search on the answer", the friend's feedback is "that speed is too slow" or "that speed is fast enough". You are not looking up a number in a list; you are finding the exact line between "too slow" and "fast enough". Everything below the line fails, everything above passes, so you can halve the range each time. That line is the first true in a row of `F F F T T T`.
 
 ## Example
 

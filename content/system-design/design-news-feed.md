@@ -5,7 +5,7 @@ parent: case-studies
 order: 40
 level: advanced
 tags: [system-design, case-study, fanout, ranking]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.infoq.com/presentations/Twitter-Timeline-Scalability/
   - https://engineering.fb.com/2013/06/25/core-data/tao-the-power-of-the-graph/
@@ -16,6 +16,67 @@ sources:
 ## TL;DR
 
 A **news feed** shows each user a ranked list of recent posts from the people they follow. The core design question is **when to do the work**: **fanout-on-write** (push each new post into every follower's precomputed feed) makes reads cheap but writes explode for celebrities; **fanout-on-read** (assemble the feed at request time) keeps writes cheap but makes reads slow. Real systems use a **hybrid**: push for normal users, pull for celebrities, then merge and **rank** the result.
+
+## Explained simply
+
+### The problem, before any jargon
+
+When you open a social app, the home screen shows recent posts from the people you follow, newest or most interesting first, within a fraction of a second. That sounds simple: "find my follows, get their posts, sort". At small scale it is. At 300 million daily users who open the app 10 times a day, it means about 3 billion feed loads a day, roughly 35,000 every second on average. If each load has to look up 200 accounts and sort their posts, the database melts.
+
+So the real design question is **when to do the work** of building each person's feed: when someone posts, or when someone reads. Each answer breaks in a different place, and the famous breaking point is the account with 50 million followers.
+
+### The picture to keep in your head
+
+Think of a newspaper delivery service with reporters (people who post) and subscribers (people who follow them).
+
+- The list of who follows whom is the **social graph**: one row per "follower follows followee" pair.
+- **Push** (**fanout-on-write**): every time a reporter files a story, delivery staff immediately put a copy in every subscriber's mailbox. Your mailbox is your **precomputed feed**, a short list of post ids already waiting for you. Opening it is instant. "Fanout" means one action spreading out to many places.
+- **Pull** (**fanout-on-read**): nothing is delivered. When you wake up, you walk to each of your 200 favourite reporters' desks and collect their latest pieces. No wasted deliveries, but every morning is slow.
+- The superstar columnist with 50 million subscribers is the **celebrity problem**. Under push, one story means 50 million mailbox drops at once, and everyone else's deliveries queue behind them.
+- The **hybrid**: staff deliver stories from ordinary reporters to your mailbox, but for the handful of superstars you follow, you pick up their pieces at the newsstand when you open the paper, and merge the two piles.
+- The mailbox holds only **slips with story numbers** (post ids), not full copies. When you open it, the service fetches the actual stories, author names and like counts in one batch. That step is **hydration**. It keeps mailboxes small and means an edited or deleted post is correct the moment you read.
+
+Where the analogy stretches: real feeds are usually not purely newest-first. A **ranking** step scores each candidate post (how recent, how close you are to the author, how much engagement it is getting) and orders by that score.
+
+### Step by step: one post, two kinds of author
+
+A tiny network. Alice has 3 followers: Bob, Cara and Dan. Star has 50 million followers, including Bob. The celebrity threshold is 10,000 followers: authors above it are not pushed.
+
+1. **Alice posts** (post id 901 at time 10:00). The post service saves it once, then drops a "post created" event on a **queue**, a waiting line that background **fanout workers** read from, so Alice is not kept waiting.
+2. **A worker fans it out.** It asks the graph service for Alice's followers (3, below the threshold), checks each is recently active, and adds `901` to each mailbox.
+
+| Mailbox (feed) | Before | After Alice's post |
+| --- | --- | --- |
+| Bob | 850, 777 | 901, 850, 777 |
+| Cara | 640 | 901, 640 |
+| Dan (inactive for a month) | (empty) | skipped, built on demand when he returns |
+
+3. **Star posts** (post id 905 at 10:05). Star has 50 million followers, above the threshold, so nothing is pushed. The post is stored once in Star's own "recent posts" list.
+4. **Bob opens the app at 10:06.** The feed service reads Bob's mailbox (`901, 850, 777`) and, in parallel, pulls recent posts from the celebrities Bob follows (`905`).
+5. **Merge and rank.** Sorting by time gives `905, 901, 850, 777`. A ranked feed would score them instead.
+6. **Hydrate and return a page.** Fetch the four posts and their authors in one batch, drop any that were deleted or are from blocked accounts, return the first 20, plus a **cursor**: a bookmark meaning "older than post 777", so the next page starts exactly there.
+
+What push would have cost for Star: 50 million insertions. Even at 100,000 insertions per second, that is 500 seconds of backlog for one post. What the hybrid cost Bob instead: one extra small read.
+
+### Why neither pure approach survives
+
+- **Pure pull**: every feed load queries all the accounts you follow (200 on average), merges and sorts, at 35,000 loads per second average and about 100,000 at peak. Writes are cheap, reads are crushing.
+- **Pure push**: 100 million posts a day times 200 followers each is 20 billion mailbox insertions a day (about 230,000 per second), plus bursts of tens of millions from celebrities, plus wasted deliveries to people who never open the app.
+- **Hybrid**: push for ordinary authors to active followers, pull for celebrities, rebuild feeds on demand for inactive users.
+
+### The pieces that make it work
+
+- **Feed storage**: each mailbox is often a Redis **sorted set** (a list kept ordered by a score such as the timestamp), capped at the newest 500 to 1,000 ids, which is all anyone scrolls.
+- **Paging with cursors, not page numbers**: "skip 20, give me 20" breaks when new posts arrive at the top, causing duplicates. A cursor ("older than this score and id") stays stable.
+- **Deletes and privacy at read time**: rather than chasing a deleted post through millions of mailboxes, hydration simply filters it out.
+- **Ranking funnel**: gather candidates (your mailbox, celebrity pulls, recommendations), score quickly with a light model, score the top ones with a heavier model, then filter, mix in variety and insert ads.
+
+### When you will meet this
+
+- Any "design Twitter, Instagram, Facebook or LinkedIn feed" interview question: lead with push versus pull and the celebrity threshold.
+- Notification systems and group chats, which face the same "one event, many recipients" trade-off.
+- Any per-user list that is read far more than it is written (activity streams, dashboards): precompute it on write.
+- Warning signs in a design: offset-based paging on a live feed, storing full post bodies in every feed, pushing to inactive users, or a single fixed celebrity threshold that never adapts to queue lag.
 
 ## Core idea
 
@@ -169,10 +230,6 @@ Features (affinity between users, post engagement velocity) are computed in stre
 - **Counters** (likes, views): high write rate on hot posts; use sharded counters or batch increments via a queue and eventually consistent aggregation, not a single row lock.
 - **Consistency of the graph**: after "unfollow", the old posts may remain in the cache; filter by checking follow status at hydration for sensitive cases.
 - **Backpressure**: the fanout queue is partitioned by author or follower shard; workers scale horizontally; priority lanes let near-active users be filled first.
-
-## Explained simply
-
-A newspaper has two ways to get you your morning paper. Method one (push): every time a reporter files a story, a delivery person immediately drops a copy in every subscriber's mailbox. Opening your mailbox is instant, but if the most famous columnist writes a story and has 50 million subscribers, the delivery fleet is swamped. Method two (pull): when you wake up you visit each of your 200 favourite reporters' desks and collect their latest pieces: no wasted deliveries, but your morning takes forever. The hybrid: the delivery person drops copies for ordinary reporters in your mailbox, but for the superstar columnists you pick up their pieces at the newsstand when you wake up.
 
 ## Example
 

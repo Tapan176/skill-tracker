@@ -18,6 +18,68 @@ sources:
 
 On a local network, devices deliver **Ethernet frames** to each other using **MAC addresses**. A host uses **ARP** to find the MAC that owns an IP on its subnet. A **switch** learns which MAC lives behind which port and forwards frames only where needed, while a **router** connects separate subnets and forwards by IP. A **broadcast domain** is the set of devices that receive each other's broadcasts; **VLANs** split one physical switch into several isolated broadcast domains.
 
+## Explained simply
+
+### The problem, before any jargon
+
+Your laptop wants to send data to the printer down the hall. It knows the printer's IP address, say `192.168.1.30`, because you typed it or a name lookup supplied it. But an IP address is a logical address that can be reassigned at any time. The cable and the network card do not deliver by IP. On a local network, data is carried in chunks called **frames**, and each frame is addressed to a hardware address burned into the receiving network card.
+
+So three questions arise. How does your laptop find out which hardware address belongs to `192.168.1.30`? Once a frame is on the wire, how does the box in the middle know which cable to send it down, without copying it to everyone? And how do you stop one big office network from drowning in messages meant for everybody? Those are answered by **ARP**, **switching** and **VLANs**.
+
+### The picture to keep in your head
+
+Picture an office floor with a mailroom.
+
+- Every desk is a **host** (a computer, printer or phone). Each desk has a badge number printed at the factory that never changes: the **MAC address**, 48 bits written as six hex pairs like `08:00:27:aa:bb:cc`. The desk's phone extension, which can be reassigned, is its **IP address**.
+- Notes passed between desks are **Ethernet frames**. Each frame carries a destination badge, a source badge and the content. A normal frame holds up to 1,500 bytes of content, a limit called the **MTU**.
+- To learn a badge number, you shout down the corridor: "Who has extension 30? Tell extension 20." That is an **ARP request** (Address Resolution Protocol). It goes to the special **broadcast** address `ff:ff:ff:ff:ff:ff`, which means "everyone". Only the owner answers, directly to you: an **ARP reply**. You jot the answer in your notebook, the **ARP cache**, so you do not have to shout next time.
+- The mail clerk in the middle is the **switch**. Every time a note passes through, the clerk writes down "badge X came in through door N". That list is the **MAC address table**. When a note arrives for a badge the clerk knows, it goes out one door only. For an unknown badge, or a broadcast, the clerk copies it to every door except the one it came from. That copying is **flooding**.
+- Everyone who can hear the same shout is in one **broadcast domain**.
+- To reach another building, you never shout across. You hand the note to the doorman, the **router**, whose job is to forward by IP address between separate networks. From your desk, that doorman is your **default gateway**.
+- **VLANs** (virtual LANs) are coloured corridors in the same building. Red-corridor desks never hear blue-corridor shouting, even though one clerk serves both. Crossing between colours needs the doorman.
+
+Where the analogy breaks: a switch works in hardware in microseconds, and nobody "hears" a frame the switch did not send down their cable.
+
+### Step by step: the first ping on a fresh network
+
+A switch has 4 ports. Host A (`192.168.1.20`, MAC `aa:..:01`) is on port 1, host B (`192.168.1.30`, MAC `08:..:cc`) on port 2, host C on port 3, and the router on port 4. Everything has just been powered on: A's ARP cache and the switch's table are empty. A pings B.
+
+1. **A checks its subnet.** B's IP is in the same subnet as A's, so B is reachable directly, not through the router.
+2. **A checks its ARP cache.** Empty. It cannot build a frame yet.
+3. **A sends an ARP request** to `ff:ff:ff:ff:ff:ff`: "Who has 192.168.1.30? Tell 192.168.1.20."
+4. **The switch learns** that `aa:..:01` is on port 1. The destination is broadcast, so it floods out ports 2, 3 and 4.
+5. **B recognises its own IP** and sends an ARP reply addressed straight to `aa:..:01`: "192.168.1.30 is at `08:..:cc`." C and the router ignore the request.
+6. **The switch learns** that `08:..:cc` is on port 2. It already knows `aa:..:01` is on port 1, so the reply goes out port 1 only.
+7. **A caches** "192.168.1.30 is at `08:..:cc`" and sends the ping inside a frame addressed to B's MAC.
+8. **The switch** knows B is on port 2 and sends it out port 2 only. C never sees it.
+
+| Step | Frame | Switch learns | Sent out of |
+| --- | --- | --- | --- |
+| 4 | ARP request, A to broadcast | A is on port 1 | ports 2, 3, 4 (flood) |
+| 6 | ARP reply, B to A | B is on port 2 | port 1 only |
+| 8 | Ping, A to B | (nothing new) | port 2 only |
+
+The second ping skips steps 2 to 6 entirely. Entries do not last forever: switch table entries typically expire after about 300 seconds of silence, and ARP cache entries after seconds to minutes.
+
+### What changes when the target is elsewhere
+
+If A pings `8.8.8.8`, which is outside its subnet, A does **not** ARP for `8.8.8.8`. It ARPs for its default gateway's IP and sends the frame to the **router's MAC**, with `8.8.8.8` still written as the destination IP inside. The router strips the frame, decides where the packet goes next by IP, and wraps it in a brand-new frame for the next link. MAC addresses only mean something on their own local link. That is why a packet capture showing your gateway's MAC as the destination for a remote server is normal.
+
+### Switch versus router, and why networks get split
+
+A switch forwards by MAC address within one broadcast domain and leaves frames unchanged. A router forwards by IP address between networks, does not pass broadcasts along, and rewrites the frame at each hop. On a flat network with thousands of hosts, every ARP request and other broadcast reaches every machine, and one fault can affect everyone. Splitting the network with routers or VLANs limits how far each shout travels. A VLAN usually maps to one IP subnet, and a cable carrying several VLANs between switches (a **trunk**) marks each frame with a small **802.1Q tag** holding its VLAN number.
+
+Wiring switches in a loop is a classic disaster: frames have no expiry counter, so a broadcast circles forever and multiplies, a **broadcast storm**. The **Spanning Tree Protocol (STP)** prevents this by blocking redundant links until they are needed.
+
+### How to spot it
+
+- `ip neigh show` on Linux (or `arp -a`) lists the ARP cache: IP, MAC and state such as REACHABLE or STALE.
+- In `tcpdump -e arp`, requests go to `ff:ff:ff:ff:ff:ff` and replies are unicast.
+- Traffic works for a moment after a server failover and then breaks: neighbours still hold the old MAC in their ARP caches.
+- The whole network crawls and switch lights blink constantly: possibly a loop and a broadcast storm.
+- Two devices on different VLANs cannot talk without a router: that is VLANs working as intended.
+- ARP has no authentication, so a hostile device can answer for someone else's IP (**ARP spoofing**). Managed switches can inspect ARP to block this.
+
 ## Core idea
 
 ### Ethernet frames and MAC addresses
@@ -146,17 +208,6 @@ Switches also differ in how they forward:
 Loop prevention has several flavours: classic **STP (802.1D)** converges in 30 to 50 seconds, **RSTP (802.1w)** in about a second, **MSTP (802.1s)** maps groups of VLANs to separate trees, and Cisco's **PVST+** runs one tree per VLAN. Alternatives avoid blocked links: **LACP** bundles, **MLAG** across two switches, and routed leaf-spine fabrics with ECMP.
 
 VLAN-related variants: **access** vs **trunk** ports (above), **voice VLANs** for IP phones, **private VLANs** to isolate hosts inside one subnet, and **QinQ (802.1ad)** stacking two tags for service providers.
-
-## Explained simply
-
-Picture an office building with a mailroom.
-
-- Every desk (**host**) has a permanent employee badge number printed at the factory: the **MAC address**. Desk phone numbers (IP addresses) can be reassigned.
-- To send a note to Desk 30's phone number, you shout through the corridor "Who has phone number 30?" (**ARP request**). Only the owner answers "me, my badge is 7f".
-- The **switch** is a clever mail clerk: whenever any note passes through with a sender badge, he writes "badge 7f sits at the third door". Next time he walks straight to that door instead of carrying copies to every office.
-- If the clerk has never seen a badge, he makes copies for all doors (**flooding**) and learns from whoever replies.
-- The **router** is the door to another building. You do not shout across buildings: you give the note to the doorman (default gateway), who has his own list of what is in other buildings.
-- **VLANs** are coloured corridors: red-corridor desks never hear the shouting of blue-corridor desks, even though they share the same clerk.
 
 ## Example
 

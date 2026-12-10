@@ -5,7 +5,7 @@ parent: null
 order: 75
 level: intermediate
 tags: [backend, search, elasticsearch, postgres]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.elastic.co/docs/solutions/search/full-text
   - https://opensearch.org/docs/latest/
@@ -18,6 +18,100 @@ sources:
 ## TL;DR
 
 Full-text search finds documents by the words inside them and ranks them by relevance. It works by building an **inverted index** (word to list of documents) after **analysing** text into normalised **tokens**, then scoring matches with a formula such as **BM25**. You can use Postgres full-text search for modest needs, or a dedicated engine (Elasticsearch, OpenSearch, Meilisearch, Typesense) for scale and features, as long as you design how the index stays in sync with your database.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A shop has a million product descriptions and a search box. The obvious SQL, `WHERE description LIKE '%running shoes%'`, has four problems. It reads every row, every time, because an ordinary index cannot help with a pattern that starts with a wildcard. It only finds that exact phrase, so "shoes for running" and "runner's shoe" are missed. One typo ("runing") finds nothing. And the results come back in no useful order, when the whole point of search is to put the best match first.
+
+**Full-text search** solves all four. It prepares the text in advance so lookups are fast, treats word variants as the same word, and gives every match a **relevance score** so results can be ranked.
+
+### The picture to keep in your head
+
+Think of the index at the back of a textbook.
+
+- Instead of reading the whole book to find "photosynthesis", you look the word up and see "pages 12, 45, 88". A list from word to places is an **inverted index** (inverted because the book itself goes from pages to words). Each word in it is a **term**, and the list of places is its **postings list**.
+- Before writing the index, the editor tidies the words: "Photosynthesising" and "photosynthesis" share one entry, capital letters do not matter, and words like "the" are left out. That tidying pipeline is the **analyser**. It splits text into **tokens** (roughly, words), **lowercases** them, removes **stop words** ("the", "a", "of") and **stems** them (cuts them to a root, so "running" and "runs" become "run").
+- When a reader looks something up, they tidy their query the same way. Using the same analyser on both sides is what makes "Running" find "run".
+- Deciding which page to read first is **ranking**. The standard formula, **BM25**, asks: how often does the word appear on this page, how rare is it in the whole book, and is the page short and focused?
+
+Where the analogy breaks: a book index is written once, but a search engine's index must be updated every time your data changes, and keeping it in step is half the work.
+
+### Step by step: index three documents and rank a query
+
+Three documents:
+
+1. "The quick brown fox"
+2. "Quick brown dogs run quickly"
+3. "The lazy dog"
+
+**Analyse them.** Lowercase, drop "the", stem ("dogs" to "dog", "quickly" to "quick", "lazy" to "lazi"; a stemmer's output does not have to be a real word):
+
+| Doc | Tokens | Length |
+| --- | --- | --- |
+| 1 | quick, brown, fox | 3 |
+| 2 | quick, brown, dog, run, quick | 5 |
+| 3 | lazi, dog | 2 |
+
+**Build the inverted index.**
+
+| Term | Postings |
+| --- | --- |
+| quick | doc 1 (once), doc 2 (twice) |
+| brown | doc 1, doc 2 |
+| fox | doc 1 |
+| dog | doc 2, doc 3 |
+| run | doc 2 |
+| lazi | doc 3 |
+
+**Search for "quick brown".**
+
+1. Analyse the query: `quick`, `brown`.
+2. Look up both postings lists. Docs 1 and 2 contain both words; doc 3 contains neither. Only two short lists were read, not every document, which is why search stays fast with millions of documents.
+3. Score each match with BM25. Three ingredients:
+   - **Term frequency (TF)**: more occurrences help, with diminishing returns.
+   - **Inverse document frequency (IDF)**: rare words count more. Here "quick" and "brown" each appear in 2 of 3 documents, so both get a modest IDF of about **0.47**. "fox" appears in only one, so it would get about **0.98**.
+   - **Length normalisation**: a match in a short document counts more than in a long one. The average length is 10 / 3 ≈ 3.3 tokens.
+4. Results (using the usual defaults k1 = 1.2 and b = 0.75):
+
+| Doc | quick | brown | Total |
+| --- | --- | --- | --- |
+| 1 (3 tokens) | 0.490 | 0.490 | **0.980** |
+| 2 (5 tokens) | 0.567 (appears twice) | 0.390 | **0.957** |
+
+Doc 2 mentions "quick" twice, but doc 1 is shorter and more focused, so it edges ahead. That is BM25 in miniature. Because the index also stored word positions, a **phrase query** like "brown fox" (words next to each other) can be checked too.
+
+### Exact fields versus text fields
+
+Not everything should be analysed. An email address, a product ID or a category like `sport` must match exactly, and is used for filtering, sorting and counting. Engines call this a **keyword** field. Descriptions and titles are **text** fields, run through the analyser. Filters on keyword fields are not scored, so they are cheap and cacheable. Counting results per category (for those "Sport (12), Home (4)" sidebars) is called **faceting**.
+
+### The main options
+
+- **Postgres full-text search**: built into PostgreSQL. A `tsvector` column holds the analysed tokens, a **GIN index** makes matching fast, and a generated column keeps it in step with the row automatically. Simple and always consistent, with basic ranking (not BM25) and limited typo handling (the `pg_trgm` extension helps).
+- **Elasticsearch** and **OpenSearch** (an open-source fork of it): distributed engines for large data, complex queries and analytics. Powerful but operationally heavy. New documents become searchable after a **refresh** (every second by default), so search is **near real-time**.
+- **Meilisearch** and **Typesense**: lighter engines tuned for instant, typo-tolerant search-as-you-type.
+
+A sensible order: start with Postgres if the data is already there and search is a side feature; move to a dedicated engine when you need typo tolerance, facets or scale.
+
+### Keeping the index in step
+
+A separate engine holds a second copy of your data, so it can fall behind or drift. Writing to the database and the engine in the same request (a **dual write**) breaks silently when one write fails. Safer patterns:
+
+- **Transactional outbox**: in the same database transaction as the change, add a row to an `outbox` table; a worker reads it and updates the index, retrying until it succeeds. Updates must be safe to apply twice (keyed by document ID).
+- **Change data capture**: a tool reads the database's change log and streams every change to the index.
+- **Periodic full reindex** into a fresh index, then switch an **alias** (a stable name) to it, as a safety net.
+
+Remember deletes and permissions: a deleted or private document showing up in results is a security bug.
+
+### How you will use this
+
+- Replace `LIKE '%word%'` with full-text search as soon as users type free text.
+- When a word does not match, inspect the analyser output; the engines have an "analyse this text" call.
+- Boost important fields (a title match worth 3x a body match) rather than tweaking BM25's parameters.
+- Use keyword fields and unscored filters for IDs, categories, dates and permissions.
+- Keep the database as the source of truth and make the index rebuildable.
+- Keep a list of real queries with expected top results, and check it after every relevance change.
 
 ## Core idea
 
@@ -143,12 +237,6 @@ flowchart LR
 5. **Postgres only**: a generated `tsvector` column plus GIN index is **always** consistent with the row, within the same transaction.
 
 Decide how stale search results may be (seconds is typical), handle deletes (an easily forgotten event), include permissions or tenant ids in the index so users cannot see documents they should not, and monitor lag with a metric such as "newest indexed update time vs now". See [[caching]] for the same staleness trade-offs.
-
-## Explained simply
-
-Think of the index at the back of a textbook. Instead of reading the whole book to find "photosynthesis", you open the index, find the word, and see "pages 12, 45, 88". That is an inverted index: from word to places. A search engine builds such an index for every word in every document, after tidying the words so "Photosynthesising" and "photosynthesis" count as the same entry.
-
-When you search for two words, the engine opens both entries and looks at pages listed in both. To decide the order, it asks: how often does the word appear on this page, how rare is the word in the whole book, and is the page short and focused? A page that mentions an unusual word four times in a short paragraph beats a long chapter that mentions a common word once. That is BM25 in plain language.
 
 ## Example
 

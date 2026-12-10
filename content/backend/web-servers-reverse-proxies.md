@@ -5,7 +5,7 @@ parent: how-the-web-works
 order: 30
 level: intermediate
 tags: [backend, nginx, proxy, load-balancing]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://nginx.org/en/docs/http/ngx_http_proxy_module.html
   - https://nginx.org/en/docs/http/ngx_http_upstream_module.html
@@ -17,6 +17,89 @@ sources:
 ## TL;DR
 
 Your application rarely faces the internet directly. A **reverse proxy** (nginx, Caddy, HAProxy) sits in front, terminates TLS, serves static files, enforces limits and forwards requests to one or many **app servers**. When there are several backends, a **load balancer** spreads requests using an algorithm such as round robin or least connections. A **forward proxy** is the mirror image: it sits in front of clients, not servers.
+
+## Explained simply
+
+### The problem, before any jargon
+
+You have written a web app and it runs on one machine. Now real users arrive. Someone has to handle HTTPS certificates. Images and CSS files are being served by your Python or Node code, which is slow at that job. One slow or hostile client can hold connections open and starve everyone else. Traffic grows, so you start a second and third copy of the app, and now something has to decide which copy gets each request, and stop sending requests to a copy that has crashed.
+
+You could build all of that into every app. Instead, almost every production setup puts a dedicated program in front of the app to do these jobs once, in one place. That program is a **reverse proxy**, and when it spreads traffic across several copies of your app it is also acting as a **load balancer**.
+
+### The picture to keep in your head
+
+Picture a restaurant.
+
+- Customers never walk into the kitchen. A host at the front door greets them, checks they are allowed in, and decides where each order goes. The host is the **reverse proxy** (nginx, Caddy and HAProxy are the common ones). Customers only ever see the front door's address, not the kitchen's.
+- The chefs in the kitchen are your **app servers**: the programs running your code (Gunicorn or Uvicorn for Python, a Node.js process, a Go binary). In proxy language they are the **upstreams** or **backends**.
+- Bottled drinks from the fridge by the door are handed out by the host without bothering the kitchen. That is **serving static files** (images, CSS, JavaScript) straight from disk, and **caching** responses.
+- The host sends each order to a chef according to a rule: take turns, or pick whoever has the fewest orders in progress. The rule is the **load balancing algorithm**.
+- Every few seconds the host glances into the kitchen to see which chefs are still working. A chef who has gone home stops getting orders. That is a **health check**.
+- The sealed envelope a customer hands over (an encrypted HTTPS request) is opened at the front desk, and the order is passed to the kitchen in plain writing. Opening the envelope at the door is **TLS termination**: the proxy holds the certificate and decrypts, so the apps do not have to.
+- Because the kitchen now only sees the host, the host writes the customer's details on the order slip: `X-Forwarded-For` (the client's real IP address) and `X-Forwarded-Proto` (whether they came in over `https`).
+
+The mirror image is a **forward proxy**: a company mail room that sends every employee's letters out under the company's name. It sits in front of *clients* and hides them from servers, while a reverse proxy sits in front of *servers* and hides them from clients.
+
+### Step by step: six requests through nginx
+
+The Example section sets up nginx on port 8080 with this upstream group:
+
+```nginx
+upstream app {
+  server 127.0.0.1:9001 weight=2;
+  server 127.0.0.1:9002;
+  server 127.0.0.1:9003 backup;
+}
+```
+
+With no algorithm named, nginx uses **weighted round robin**: servers take turns, but a server with `weight=2` gets two turns for every one the others get. `backup` means "only use this one if the others are down". Six requests with `curl http://127.0.0.1:8080/`:
+
+1. nginx receives each request, picks a backend, and opens (or reuses) a connection to it.
+2. It adds headers so the backend knows about the real client: `Host`, `X-Forwarded-For`, `X-Forwarded-Proto`.
+3. It forwards the request and relays the answer back.
+
+nginx's version of weighted round robin keeps a running score per server: each turn it adds each server's weight to its score, picks the highest, then subtracts the total weight (3) from the winner. Tracing it:
+
+| Request | Scores after adding weights (9001, 9002) | Picked | Scores after subtracting 3 |
+| --- | --- | --- | --- |
+| 1 | 2, 1 | 9001 | −1, 1 |
+| 2 | 1, 2 | 9002 | 1, −1 |
+| 3 | 3, 0 | 9001 | 0, 0 |
+| 4 | 2, 1 | 9001 | −1, 1 |
+| 5 | 1, 2 | 9002 | 1, −1 |
+| 6 | 3, 0 | 9001 | 0, 0 |
+
+Output: 9001, 9002, 9001, 9001, 9002, 9001. Four to 9001 and two to 9002, a 2 to 1 split, spread out instead of bunched. 9003 never appears.
+
+4. Now stop the 9001 backend. The next request sent there fails to connect within `proxy_connect_timeout` (2 seconds), nginx marks 9001 as failed for a while and retries on 9002. Every request now goes to 9002.
+5. Stop 9002 as well, and nginx finally falls back to the backup, 9003.
+
+The client saw the same address, `127.0.0.1:8080`, the whole time.
+
+### The common load balancing rules in one sentence each
+
+- **Round robin**: each backend in turn; good when all servers and requests are similar.
+- **Weighted round robin**: the same, with bigger servers getting more turns.
+- **Least connections**: send to whichever backend has the fewest open connections; good when some requests are long (uploads, WebSockets).
+- **IP hash**: the client's IP address always maps to the same backend; a crude way to keep a user on one server.
+- **Consistent hashing**: a key (like a URL) maps to a backend in a way that moves few keys when servers are added or removed; used for caches.
+
+### Sticky sessions, and why to avoid needing them
+
+If an app keeps a user's login in its own memory, the user's next request must reach the same server. Making the balancer do that is a **sticky session** (or **session affinity**), usually via a cookie the balancer sets. It works, but a restart logs those users out and load becomes uneven. The cleaner design is **stateless** app servers that keep sessions in a shared store such as Redis, so any backend can serve any request.
+
+### Layer 4 versus layer 7
+
+A proxy can work at two depths. At **layer 7** it reads the HTTP request, so it can route by path (`/api` to one service, `/` to another), by hostname or by header. At **layer 4** it just forwards raw TCP connections without reading them: faster and usable for databases or other protocols, but blind to URLs.
+
+### How you will use this
+
+- Deploying almost any web app: nginx or Caddy in front, terminating HTTPS and serving static files.
+- Getting a free certificate: Caddy obtains and renews Let's Encrypt certificates on its own; with nginx you use `certbot`.
+- Scaling out: run several app instances and let the proxy balance them, with a `/healthz` endpoint for health checks.
+- Debugging: a **502 Bad Gateway** means the proxy could not get a valid answer from the backend; a **504 Gateway Timeout** means the backend was too slow.
+- Your app logs every visitor as `127.0.0.1` or generates `http://` links behind HTTPS: configure it to trust `X-Forwarded-For` and `X-Forwarded-Proto`, but only from the proxy.
+- In Kubernetes, an Ingress controller is this same reverse proxy, configured by cluster objects.
 
 ## Core idea
 
@@ -117,12 +200,6 @@ A quick rule: the forward proxy **hides clients** from servers; the reverse prox
 ### Sticky sessions
 
 A **session** remembers who a user is across requests. If the backend stores it in its own memory, request two must reach the same server as request one. **Sticky sessions** (**session affinity**) make the balancer do that, by IP hash or by a cookie the balancer sets (for example `SERVERID`). Drawbacks: load becomes uneven, a server restart logs its users out, and scaling down is awkward. The cleaner design is **stateless** app servers that keep sessions in a shared store such as Redis or in a signed token, so any backend can serve any request (see [[auth]] and [[caching]]). Sticky routing is still justified for WebSockets that reconnect to server-local state and for legacy apps you cannot change; see [[websockets-realtime]].
-
-## Explained simply
-
-Picture a restaurant. Customers do not walk into the kitchen. A host at the front door (the reverse proxy) greets them, checks they are allowed in, takes them to the right section (routing), and brings out cold drinks from the fridge right away (static files, caching). The kitchen has several chefs (app servers). The host sends each order to a free chef (load balancing) and stops using a chef who has gone home sick (health check). If a regular customer always wants the same waiter who remembers their preferences, the host will remember that (sticky session), but it works better if every waiter can look up the customer's notes on a shared tablet (shared session store).
-
-A forward proxy is the opposite: a company's mail room that sends all employees' letters out under the company's name, so recipients never see individual desks.
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: algo-trading-python
 order: 10
 level: intermediate
 tags: [trading, python, pandas, data, indicators]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://github.com/ranaroussi/yfinance
   - https://ranaroussi.github.io/yfinance/
@@ -18,6 +18,73 @@ sources:
 ## TL;DR
 
 Price data usually arrives as **OHLCV** bars: open, high, low, close and volume per time period. In Python you load it into a pandas `DataFrame` indexed by timestamp (for learning, `yfinance` is the quickest source), then **clean** it (sort, de-duplicate, drop bad rows, check adjustments), **resample** it to the timeframe you need, compute **returns**, and add **indicators**. SMA, EMA, RSI and ATR are each only a few lines of pandas; writing them yourself once removes the mystery and lets you check library output.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Every trading idea you want to test starts with a table of past prices. That sounds simple, but the table you download is rarely ready to use. Rows can come in the wrong order or twice, a price can be missing, a stock split can make the price look like it crashed by half overnight, and you often need weekly numbers when you only have daily ones. Then, to test any idea, you need to turn raw prices into things like "how much did it move today" (returns) and "what is the recent trend" (indicators).
+
+If you skip these steps or use a library you do not understand, a backtest can look brilliant for reasons that have nothing to do with your idea. This topic is the plumbing: get the prices into pandas, clean them, reshape them, and compute returns and four common indicators yourself so you know exactly what each number means.
+
+### The picture to keep in your head
+
+Think of a shop's sales ledger, one page per day.
+
+- Each page records five things: the price of the first sale (**Open**), the highest and lowest sale prices (**High** and **Low**), the price of the last sale (**Close**), and how many items were sold (**Volume**). One such page is a **bar** (or **candle**), and the five fields together are called **OHLCV**.
+- In Python the whole ledger becomes a pandas **DataFrame**: one row per day, the date as the row label (a **DatetimeIndex**), and one column per field.
+- **Cleaning** is tidying the ledger: put pages in date order, throw out photocopied duplicates, cross out pages where something impossible is written (a High lower than the Close).
+- **Resampling** is writing a weekly summary page from the daily pages. You cannot just average everything: the week's open is Monday's open, the week's high is the highest of the daily highs, and so on.
+- A **return** is the percentage change from one page to the next.
+- An **indicator** is a recipe applied to the ledger, such as "the average of the last 20 closes".
+
+For learning, the quickest way to fill the ledger is **yfinance**, a free open-source library that downloads data from Yahoo Finance. It is fine for research, but it is unofficial, its data quality varies, and it is not a production feed. In the current version (yfinance 1.x as of late 2026), prices are **adjusted** for splits and dividends by default (`auto_adjust=True`), which means past prices are rescaled so a 2-for-1 split does not show up as a fake 50% crash.
+
+### Step by step: one week of made-up bars
+
+Take five days of an imaginary stock:
+
+| Day | Open | High | Low | Close | Volume |
+| --- | --- | --- | --- | --- | --- |
+| Mon | 99 | 101 | 98 | 100 | 1,000 |
+| Tue | 100 | 103 | 99.5 | 102 | 1,200 |
+| Wed | 102 | 102.5 | 100 | 101 | 900 |
+| Thu | 101.5 | 105 | 101 | 104 | 1,500 |
+| Fri | 104 | 104.5 | 102 | 103 | 1,100 |
+
+1. **Resample to one weekly bar.** Open = first open (99). High = highest high (105). Low = lowest low (98). Close = last close (103). Volume = sum (5,700). In pandas: `df.resample("W-FRI").agg({"Open": "first", "High": "max", "Low": "min", "Close": "last", "Volume": "sum"})`, where `"W-FRI"` means "weeks ending on Friday".
+
+2. **Simple returns.** Today's close divided by yesterday's, minus 1. Tue: 102 / 100 − 1 = +2.00%. Wed: 101 / 102 − 1 = −0.98%. Thu: 104 / 101 − 1 = +2.97%. Fri: 103 / 104 − 1 = −0.96%. In pandas: `close.pct_change()`.
+
+3. **Log returns.** The natural log of the same ratio: +1.98%, −0.99%, +2.93%, −0.97%. Add them up: about 2.956%. Now the week's simple return is 103 / 100 − 1 = 3%, and ln(1.03) is also 2.956%. That is the useful property: **log returns add up over time**, while simple returns have to be multiplied (compounded). For small moves the two are almost the same; for big ones they differ a lot (−50% simple is −69.3% in log terms).
+
+4. **A 3-day simple moving average (SMA).** The average of the last three closes. Wed: (100 + 102 + 101) / 3 = 101.00. Thu: (102 + 101 + 104) / 3 = 102.33. Fri: (101 + 104 + 103) / 3 = 102.67. Mon and Tue have no value yet because there are not three closes; pandas shows NaN there. This start-up gap is called the **warm-up** period.
+
+5. **A rough RSI.** Over Tue to Fri the price rose by 2 and 3 and fell by 1 and 1. Average gain over the four days = 5 / 4 = 1.25; average loss = 2 / 4 = 0.5. Their ratio RS = 2.5, and RSI = 100 − 100 / (1 + 2.5) = 71.4. A reading above 50 means recent gains were bigger than recent losses. (The real RSI uses 14 days and a special smoothing, explained below, but the arithmetic is the same.)
+
+6. **True range** on Thursday: the biggest of High − Low (105 − 101 = 4), High minus the previous close (105 − 101 = 4) and Low minus the previous close (101 − 101 = 0), so 4. The extra two comparisons matter when a stock gaps: if yesterday closed at 100 and today trades only between 106 and 108, High − Low is 2, but the real move you lived through is 108 − 100 = 8.
+
+### The four indicators in one sentence each
+
+- **SMA(n)**: the plain average of the last n closes, `close.rolling(n).mean()`.
+- **EMA(n)**: an average that weights recent closes more, with weight 2 / (n + 1) on the newest one, `close.ewm(span=n, adjust=False).mean()`. It reacts faster than the SMA.
+- **RSI(n)**: compares the size of recent up-moves with recent down-moves on a 0 to 100 scale; around 30 or below suggests heavy recent selling, around 70 or above heavy buying.
+- **ATR(n)**: the average true range, roughly "how far does this price typically move in a day, gaps included". It is often used to set stop distances.
+
+RSI and ATR use **Wilder smoothing**, an exponential average with weight 1 / n (not 2 / (n + 1)), which is why the code uses `ewm(alpha=1/n)` rather than `span=n`. Use the wrong one and your numbers will not match charting platforms.
+
+### Cleaning traps that quietly ruin results
+
+- Filling a missing price with a *later* price (`bfill`) lets the future leak into the past, so a backtest "knows" things it could not have known.
+- Forward-filling (`ffill`) is safer but invents zero-return days. Dropping the bad row is often cleaner.
+- Mixing adjusted and unadjusted prices breaks everything around split and dividend dates. Know which one your `Close` column is.
+
+### How you will use this
+
+- Every backtest you write starts with a load, clean, resample pipeline like this one, and you should save the cleaned data (for example to Parquet) so results are reproducible.
+- When your RSI or ATR differs from a broker chart, you can check the definition and smoothing instead of guessing.
+- Returns are the input for risk numbers (volatility, drawdown) and for position sizing.
+- A quick plot of the cleaned close catches split errors and bad ticks before they reach your strategy.
 
 ## Core idea
 
@@ -95,14 +162,6 @@ flowchart LR
   F --> H["Backtest or signal"]
   G --> H
 ```
-
-## Explained simply
-
-Imagine a shop's sales ledger. Each day's page records the first sale's price, the highest and lowest sale, the last sale and how many items were sold. That is one OHLCV bar.
-
-Before analysing the ledger you tidy it: put the pages in date order, remove photocopied duplicates, and cross out pages where someone wrote the "highest sale" lower than the last sale (impossible). To get a weekly summary you do not average everything; you take Monday's first price, the week's highest high, the week's lowest low, Friday's last price, and add up all the items sold.
-
-Indicators are just recipes over the ledger: the SMA is "average of the last 20 closing prices"; the RSI compares the size of recent up-days with recent down-days; the ATR measures how much the price typically moves in a day, including overnight jumps.
 
 ## Example
 

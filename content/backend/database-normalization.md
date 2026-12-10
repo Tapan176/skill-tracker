@@ -5,7 +5,7 @@ parent: databases-relational
 order: 50
 level: intermediate
 tags: [backend, database, sql, schema-design]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.postgresql.org/docs/current/ddl-constraints.html
   - https://www.postgresql.org/docs/current/queries-table-expressions.html
@@ -17,6 +17,81 @@ sources:
 ## TL;DR
 
 **Normalization** is the process of organising tables so every fact is stored in exactly one place, which prevents the **anomalies** (inconsistent, missing or unremovable data) that come from duplication. You get there by finding **functional dependencies** and applying the normal forms 1NF, 2NF, 3NF and BCNF. Normalise by default, **denormalise** deliberately for read speed, and watch for the **N+1 query problem**, the most common way a well-designed schema still gets slow.
+
+## Explained simply
+
+### The problem, before any jargon
+
+The first database most people design looks like a spreadsheet: one wide table with everything about an order on each row, including the customer's name and email and the product's price. It works on day one. Then a customer changes their email, and you discover it is written in forty rows. Update thirty-nine and the database now holds two different emails for the same person, and nobody can tell which is right.
+
+The root cause is that the same fact is stored in many places. **Normalization** is the discipline of arranging tables so every fact is stored exactly once, and everything else refers to it. It is the default way relational databases (PostgreSQL, MySQL and friends) are designed.
+
+### The picture to keep in your head
+
+Think of an address book and a pile of party invitations.
+
+- The careless way: write Ada's full name and phone number on every invitation she is on. Change her number and you must find every invitation. Miss one and your records disagree.
+- The tidy way: keep **one contact card** per person in the address book, and on each invitation just write "see card 7". Each card is a **row** in a **table**. The number that identifies a card, and never repeats, is its **primary key**. The "see card 7" written elsewhere is a **foreign key**: a column that points at another table's primary key.
+- Some facts decide other facts. Knowing the card number tells you the person's name; knowing a product tells you its price. "If two rows agree on A, they must agree on B" is a **functional dependency**, written `A -> B`. Normalization is mostly about putting each fact in the table whose key determines it.
+- Reading an invitation now means flipping to the contact card to see the phone number. Combining rows from two tables like that is a **join**. It is the price you pay for tidiness, and databases are very good at it.
+
+The analogy holds up well. The one thing it hides is that sometimes you *want* a copy: an invoice should keep the price that was actually charged, even if the product's price changes later. That is a different fact, not duplication.
+
+### Step by step: splitting one messy table
+
+A shop stores orders like this:
+
+| order_id | customer_name | customer_email | product | unit_price | qty |
+| --- | --- | --- | --- | --- | --- |
+| 1 | Ada | ada@example.com | Keyboard | 50 | 1 |
+| 1 | Ada | ada@example.com | Mouse | 20 | 2 |
+| 2 | Ada | ada@example.com | Mouse | 20 | 1 |
+| 3 | Linus | linus@example.com | Keyboard | 50 | 1 |
+
+1. **Spot the repeats.** Ada's email appears 3 times, the keyboard price 2 times, the mouse price 2 times.
+2. **List the three things that go wrong**, called **anomalies**:
+   - **Update anomaly**: changing Ada's email needs 3 edits; miss one and the data contradicts itself.
+   - **Insert anomaly**: you cannot add a new product, a Monitor at 150, until someone orders it, because every row is an order line.
+   - **Delete anomaly**: delete order 3 and Linus disappears from the database entirely.
+3. **Find what determines what.** `customer_email -> customer_name` (one person per email). `product -> unit_price`. `order_id -> customer` (each order belongs to one customer). The quantity depends on the pair (order, product).
+4. **Give each fact its own table**, keyed by whatever determines it:
+
+| Table | Columns | Rows |
+| --- | --- | --- |
+| customers | customer_id (key), name, email | Ada, Linus: 2 rows |
+| products | product_id (key), name, unit_price | Keyboard 50, Mouse 20: 2 rows |
+| orders | order_id (key), customer_id | orders 1, 2 (Ada) and 3 (Linus): 3 rows |
+| order_items | order_id, product_id (together the key), qty, price_paid | 4 rows |
+
+5. **Re-check the anomalies.** Ada's email lives in 1 row: one edit. A Monitor can be added to `products` with no order. Deleting order 3 removes one row from `orders` and one from `order_items`; Linus stays in `customers`.
+6. **Note the deliberate copy.** `price_paid` in `order_items` records what was charged at the time. If the keyboard goes up to 55 tomorrow, past orders must still show 50.
+
+To rebuild the original view, a query joins the four tables back together.
+
+### The normal forms in one sentence each
+
+Database textbooks name the stages of this tidying as **normal forms**. Each one includes the rules before it.
+
+- **1NF (first normal form)**: every cell holds one value (no "Keyboard, Mouse" in one cell, no `phone1, phone2, phone3` columns), and every row can be identified by a key.
+- **2NF**: when the key has several columns, no other column depends on only part of it. In the messy table, `unit_price` depended on `product` alone, not on the whole (order, product) pair.
+- **3NF**: no column depends on another non-key column. `customer_name` depended on `customer_email`, not directly on the order. The mnemonic: every column must depend on "the key, the whole key, and nothing but the key".
+- **BCNF** (Boyce-Codd normal form): a stricter 3NF that only differs in unusual tables with overlapping keys. 3NF or BCNF is the usual target for application databases.
+
+### When duplication is the right call
+
+Normalize first, then add copies on purpose where measurements show reads are too slow. This is **denormalization**: for example, storing a `comment_count` on each post instead of counting comments on every page view, or keeping summary tables for reports. The cost is that you are now responsible for keeping the copies in sync.
+
+### The N+1 query trap
+
+Tidy tables mean related data lives in different tables, and code can fetch it clumsily. A page lists 100 posts. The code runs 1 query to get the posts, then, inside a loop, 1 query per post to get its comments: 1 + 100 = 101 trips to the database. Each is quick, but together they add up. This is the **N+1 query problem**. It hides easily in ORMs (libraries that map tables to objects), where `post.comments` looks like reading a field but quietly runs a query. The fix is to fetch all comments for the 100 posts at once, with a join or with `WHERE post_id IN (...)`, for 1 or 2 queries total.
+
+### How to spot it
+
+- The same piece of information (an email, an address, a price) is typed into many rows: a normalization candidate.
+- Columns named `item1, item2, item3`, or a cell holding a comma-separated list: not even 1NF.
+- Deleting one record makes unrelated information vanish: a delete anomaly.
+- A query log shows the same `SELECT` repeated with a different id each time for one page: N+1.
+- Reports are slow because they join and count millions of rows on every request: a reason to denormalize deliberately.
 
 ## Core idea
 
@@ -164,12 +239,6 @@ Each query is fast, but 101 round trips add network latency and database load, a
 - **DataLoader pattern** in GraphQL: collect keys within one tick and batch them (see [[graphql-grpc]]).
 
 Detect it by logging queries per request (Django Debug Toolbar, `pg_stat_statements`, APM traces) and looking for the same statement repeated with different parameters. A good habit is a test that asserts the number of queries for an endpoint. Indexes on the foreign key column also matter; see [[sql-indexes-queries]].
-
-## Explained simply
-
-Think of a phone contact list. If you write Ada's number on a sticky note for every event she is invited to, changing her number means hunting down every note, and you will miss one. Normalization is keeping one contact card for Ada and writing only "see Ada's card" on the event notes. A foreign key is that "see card" pointer.
-
-But there is a cost: to read an event note you must flip to the contact card. That is a join. Denormalisation means copying the number onto a few busy notes for speed, accepting that you must remember to update them too. And N+1 is the clumsy way of reading the notes: reading event 1, walking to the card index to look up the host, back to event 2, walking to the index again, 100 times, when you could have grabbed all the cards you needed in one trip.
 
 ## Example
 

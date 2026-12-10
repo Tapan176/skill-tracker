@@ -5,7 +5,7 @@ parent: kafka
 order: 20
 level: advanced
 tags: [kafka, exactly-once, transactions, streaming]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://kafka.apache.org/documentation/#semantics
   - https://kafka.apache.org/documentation/#producerconfigs_transactional.id
@@ -17,6 +17,81 @@ sources:
 ## TL;DR
 
 Kafka offers three layers of "exactly once". The **idempotent producer** removes duplicates caused by producer retries within one partition. **Transactions** make a batch of writes to several partitions, plus the consumer offsets that produced them, commit or abort atomically. A consumer with `isolation.level=read_committed` then sees only committed data. This is true exactly-once only for the loop *read from Kafka, process, write to Kafka*. The moment a side effect leaves Kafka (a database write, an HTTP call, an email) you are back to at-least-once plus idempotency.
+
+## Explained simply
+
+### The problem, before any jargon
+
+**Kafka** is a system that stores streams of messages (called **records**) in append-only logs. Programs that write records are **producers**; programs that read them are **consumers**; the servers that store them are **brokers**. A stream is a **topic**, split into **partitions** so many machines can share the load. Each record in a partition gets a position number called its **offset** (0, 1, 2, ...). A consumer remembers how far it has read by **committing** an offset: "next time, start at 43".
+
+Now picture a payments pipeline: read each order, add tax, write the result to another topic. Money is involved, so every order must produce exactly one result. Never zero (lost), never two (double-charged). Networks and machines make that hard in three places:
+
+1. A producer sends a record, the broker stores it, but the "got it" reply is lost. The producer retries and the broker stores it **again**.
+2. A consumer processes records 40 to 42, writes the results, then crashes **before** committing "next is 43". On restart it reads from 40 again and writes the results a second time.
+3. A worker freezes for 30 seconds (a long garbage-collection pause, a network hiccup). The system assumes it is dead and starts a replacement. Then the old one wakes up and keeps writing. Two workers now produce the same output. The frozen-then-revived one is called a **zombie**.
+
+Kafka's **exactly-once** features fix each of these, as long as both the input and the output are Kafka topics.
+
+### The picture to keep in your head
+
+Think of a clerk copying lines from an inbox ledger into an outbox ledger, with a bookmark in the inbox saying "done up to here".
+
+- **Numbered lines stop retry duplicates.** The clerk numbers every line they send to each ledger: 0, 1, 2. If the ledger keeper receives line 3 twice, they notice the number and keep one copy. This is the **idempotent producer**: the broker gives the producer an ID (the **PID**) and tracks a **sequence number** per partition, so a resent batch is recognised and dropped. "Idempotent" means doing it twice has the same effect as doing it once.
+- **One sealed envelope stops half-done work.** Instead of writing directly in the ledgers, the clerk writes the copied lines *and* the new bookmark position on one sheet. Only when the clerk seals it does everything count at once. If interrupted, the unsealed sheet is ignored and the work restarts from the old bookmark. That sheet is a **transaction**; sealing it is a **commit**, throwing it away is an **abort**.
+- **A name badge with a version number stops zombies.** Each clerk wears a badge with a fixed name, the **`transactional.id`**, plus a counter, the **epoch**. When a new clerk starts with the same badge name, the counter goes up, and ledger keepers refuse anything signed with the old number. The zombie is **fenced** out.
+- **Readers who skip unsealed work.** Readers downstream are told to ignore anything not yet sealed, and anything thrown away. That is a consumer with **`isolation.level=read_committed`**.
+
+A broker acting as the **transaction coordinator** keeps the official record of every transaction's state, and when one commits it writes a small **commit marker** into each partition involved so readers know where it ends.
+
+Where the picture breaks: aborted records are not erased. They stay in the log, and `read_committed` readers simply skip them.
+
+### Step by step: a crash in the middle
+
+Input partition `orders-0` holds records at offsets 40, 41, 42. The last committed offset is 40. The app adds tax and writes each result to `orders-enriched`.
+
+**Without transactions** (plain producer, offsets committed after writing):
+
+| Step | What happens | Output topic | Committed offset |
+| --- | --- | --- | --- |
+| 1 | Read 40, 41, 42 | | 40 |
+| 2 | Write 3 results | 3 records | 40 |
+| 3 | Crash before committing | 3 records | 40 |
+| 4 | Restart, read 40, 41, 42 again, write again | **6 records** | 40 |
+| 5 | Commit | 6 records | 43 |
+
+Three orders were taxed twice.
+
+**With transactions** (stable `transactional.id`, offsets sent inside the transaction):
+
+| Step | What happens | What a `read_committed` reader sees | Committed offset |
+| --- | --- | --- | --- |
+| 1 | `begin_transaction`, read 40 to 42 | nothing new | 40 |
+| 2 | Write 3 results **inside** the transaction | nothing (not committed) | 40 |
+| 3 | Crash before `commit_transaction` | nothing | 40 |
+| 4 | New instance calls `init_transactions` with the same ID: epoch goes up, the open transaction is aborted | nothing (3 records marked aborted) | 40 |
+| 5 | Read 40 to 42 again, write 3 results, send offset 43 in the same transaction | nothing yet | 40 |
+| 6 | Commit: markers written, offset becomes 43 | **3 records** | 43 |
+
+The output records and the bookmark moved together or not at all. If the old instance now wakes up and tries to write, its epoch is out of date and the broker rejects it with `ProducerFencedException`.
+
+### What each setting buys you
+
+- **`enable.idempotence=true`** (the default since Kafka 3.0, with `acks=all`): no duplicates from retries, but only within one producer session. A restarted producer gets a new PID, so the broker cannot spot a resend from before the restart.
+- **`transactional.id`**: atomic writes across partitions, offsets included, plus zombie fencing. Keep it stable per instance.
+- **`isolation.level=read_committed`** on consumers: hide open and aborted transactions. The cost is that one slow open transaction holds back everything after it in that partition, so keep transactions short. They time out after `transaction.timeout.ms`, 60 seconds by default.
+- **Kafka Streams** with `processing.guarantee=exactly_once_v2` does this whole loop for you.
+
+### Where the guarantee stops
+
+Exactly-once covers Kafka in, Kafka out. If processing an order also sends an email, calls a payment API or writes to PostgreSQL, a crash after that side effect but before the commit will repeat it. For those, make the external operation idempotent (for example a unique key built from topic, partition and offset so a repeat is ignored), or store the consumer's offset in the same database transaction as the data.
+
+### When you will meet this
+
+- Stream processing with money, inventory or counters, where a duplicate is a real bug.
+- `ProducerFencedException` in logs: another instance with the same `transactional.id` took over, usually correct behaviour.
+- Consumers that suddenly stall on one partition: a hanging open transaction holding back `read_committed` readers.
+- A design review that says "Kafka gives us exactly-once" while the consumer writes to a database: it does not cover that step.
+- Interview questions on delivery guarantees: at-most-once, at-least-once, and exactly-once *processing effect*.
 
 ## Core idea
 
@@ -166,10 +241,6 @@ The honest summary used by practitioners: exactly-once *delivery* is impossible 
 | Transactional producer + `read_committed` | None in Kafka-to-Kafka flow | No | Kept per partition | Exactly-once for the loop |
 | Consumer commits offset after external write | Possible | No | Kept | At-least-once, needs idempotent sink |
 | Consumer commits offset before processing | No | Possible on crash | Kept | At-most-once |
-
-## Explained simply
-
-Imagine a clerk who copies entries from an inbox ledger to an outbox ledger and ticks a "done up to line N" mark in the inbox. If the clerk is interrupted between copying and ticking, the work is repeated on return. A transaction is a rule that says: the copied lines and the tick are written on a sheet of pad paper held together, and only when the clerk presses the whole sheet into the ledgers (the commit marker) does any of it count. If interrupted, the loose sheet is thrown away and the clerk restarts from the old tick, so nothing is doubled. The `transactional.id` is the clerk's name badge: when a new clerk with the same badge starts, the old clerk's badge stops working, so a sleepy former clerk cannot suddenly write into the ledger.
 
 ## Example
 

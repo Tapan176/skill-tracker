@@ -17,6 +17,68 @@ sources:
 
 Networking is split into **layers**, each solving one problem and talking only to the layer directly above and below it. The **OSI model** has seven layers (a teaching reference), the **TCP/IP model** has four or five (what the internet actually runs). When you send data, every layer wraps it in its own header (**encapsulation**); the receiver strips the headers in reverse order (**decapsulation**). Interviewers use the layers as a shared vocabulary: "L4 load balancer", "L7 firewall", "L2 switch".
 
+## Explained simply
+
+### The problem, before any jargon
+
+When your phone loads a web page from a server in another country, a lot of different problems get solved at once. Something has to turn bits into radio waves or light. Something has to get data from your phone to the Wi-Fi router. Something has to find a path through dozens of routers across the world. Something has to notice lost data and resend it. And something has to say "please send me the home page" in a language the server understands.
+
+No single program could handle all of that, and nobody would want it to: the web would have to be rewritten every time a new kind of Wi-Fi appeared. So networking is split into **layers**. Each layer solves one problem, relies on the layer below it, and offers a simple service to the layer above. A **network model** is just a numbered list of those layers. Learning it gives you a shared vocabulary ("that is a layer 7 problem") and a systematic way to debug: start at the bottom and climb.
+
+### The picture to keep in your head
+
+Think of sending a letter from one company office to another in a different city.
+
+- You write the letter. That is the **application data**: for the web, an HTTP request such as "GET the home page".
+- Your assistant puts it in an envelope marked "to Desk 12, reply to Desk 7". Desks are **ports**: numbers that say which program on a machine should receive the data (web servers use port 443 or 80). This is the **transport layer**, where **TCP** also numbers the pages so lost ones can be resent.
+- The mailroom puts that envelope inside a bigger one with the full street address of the destination office. That is the **IP address**, handled by the **network layer** (also called the internet layer). It gets the letter across many cities.
+- The courier sticks on a label for the *next depot only*, because each driver only needs to know the next stop. That label carries a **MAC address**, the hardware address of the next device on the same local link. This is the **data link layer** (Ethernet, Wi-Fi).
+- The truck and the road are the **physical layer**: the actual signals on copper, fibre or radio.
+
+Wrapping each layer's envelope inside the next is **encapsulation**. Each wrapper is a **header** (the link layer also adds a short **trailer**), and whatever is inside a wrapper is its **payload**. Opening the envelopes in reverse at the other end is **decapsulation**.
+
+There are two common numbered lists. The **OSI model** has seven layers: 1 Physical, 2 Data link, 3 Network, 4 Transport, 5 Session, 6 Presentation, 7 Application. It is a teaching reference. The **TCP/IP model**, which the internet actually runs, has four: Link (OSI 1 and 2), Internet (3), Transport (4) and Application (5, 6 and 7 merged). The numbers people say out loud ("L4 load balancer", "L7 firewall") come from OSI.
+
+Each layer's unit of data has its own name, a **PDU** (protocol data unit): bits at layer 1, a **frame** at layer 2, a **packet** at layer 3, a **segment** (TCP) or **datagram** (UDP) at layer 4, and data or message at the top.
+
+### Step by step: building and sending one request
+
+Your laptop asks a web server for a page. Assume the HTTP request is 100 bytes, and use the minimum header sizes.
+
+1. **Application.** The browser produces 100 bytes of HTTP request. Size: 100.
+2. **Transport.** TCP adds a 20-byte header with source port 51000, destination port 80 and a sequence number. Now it is a **segment** of 120 bytes.
+3. **Network.** IP adds a 20-byte header with your laptop's IP address, the server's IP address and a **TTL** (a hop counter that drops by one at every router). Now it is a **packet** of 140 bytes.
+4. **Data link.** Ethernet adds a 14-byte header (source MAC: your laptop; destination MAC: your home router, the next hop) and a 4-byte trailer that checks for corruption. Now it is a **frame** of 158 bytes.
+5. **Physical.** The network card turns those 158 bytes into electrical or radio signals.
+6. **At your router.** The router reads the frame, strips the Ethernet wrapper, reads the IP header, decides the next hop, lowers the TTL by one, and wraps the *same* packet in a *new* frame with new MAC addresses. The IP addresses and ports inside stay the same (unless the router also does address translation, NAT).
+7. **Step 6 repeats** at every router on the way.
+8. **At the server**, the layers peel off in reverse: Ethernet checks the frame and passes up the packet, IP confirms "this is my address" and passes up the segment, TCP checks the order and hands 100 bytes to the web server program on port 80.
+
+| Layer | Adds | Running size | Changes at each router? |
+| --- | --- | --- | --- |
+| Application | HTTP request | 100 | No |
+| Transport | TCP header, 20 | 120 | No |
+| Network | IP header, 20 | 140 | Only the TTL |
+| Data link | Ethernet header 14 + trailer 4 | 158 | Yes, new MAC addresses |
+
+The key idea to remember: **outer wrappers are rewritten hop by hop, inner ones travel end to end.**
+
+### Why big messages get split
+
+A standard Ethernet frame can carry at most 1,500 bytes of payload, called the **MTU** (maximum transmission unit). Take away 20 bytes of IP header and 20 of TCP header and each segment can carry at most 1,460 bytes of application data, the **MSS** (maximum segment size). So if the server replies with a 4,000-byte page, TCP sends it as three segments: 1,460 + 1,460 + 1,080 bytes. The receiver's TCP puts them back in order before the browser sees them.
+
+### Where devices sit
+
+A device's layer is the highest header it reads to decide where to send something. A **switch** reads only MAC addresses (layer 2). A **router** reads IP addresses (layer 3). An **L4 load balancer** chooses a backend by IP address and port. An **L7 load balancer** or web application firewall reads the HTTP request itself, so it can route by URL path or block suspicious requests. The fuzzy middle layers, 5 and 6, have no separate home in TCP/IP: jobs like encryption (TLS) are done by the application or a library, so "TLS is layer 6" is a convention, not a rule.
+
+### How you will use this
+
+- Debugging "the site is down": check the link (Wi-Fi up?), then IP (can you `ping` the gateway?), then transport (is the port open?), then application (does HTTP return an error?).
+- Reading job descriptions and docs: "L4" means ports and connections, "L7" means HTTP-aware.
+- Packet captures in tools like Wireshark show exactly these nested headers, outermost first.
+- Odd failures where small requests work but large ones hang usually point at MTU problems, often inside VPN tunnels.
+- Interviews: be ready to name the PDU at each layer and to walk through encapsulation as in the steps above.
+
 ## Core idea
 
 ### Why layers exist
@@ -139,18 +201,6 @@ Networks are classified by **scope**, by **shape** and by how they carry data.
 **Switching methods**: **circuit switching** reserves a dedicated path for the whole call (old telephone network, predictable but wasteful when idle); **packet switching** splits data into independently routed packets that share links (the internet, efficient but variable delay and loss). **Virtual circuits** (MPLS, ATM) sit in between: a path is set up, but the capacity is still shared.
 
 **Transport protocols at layer 4** are another family worth recognising: **TCP** (reliable ordered stream, see [[tcp]]), **UDP** (unreliable datagrams, low overhead; DNS, VoIP, games), **QUIC** (reliable multiplexed streams over UDP with built-in TLS; HTTP/3) and **SCTP** (message-oriented, multi-stream, multi-homed; telecom signalling and WebRTC data channels).
-
-## Explained simply
-
-Think of sending a letter through a company.
-
-- You write the letter (application data).
-- Your assistant puts it in an envelope addressed to "Desk 12, Building B" and notes "reply to Desk 7" (transport: **ports** identify the desk).
-- The mailroom puts that envelope in a bigger envelope with the full street address of the destination city office (network: **IP address**).
-- The courier writes the address of the next depot on a label, because for each stretch of road the courier only needs to know the next hop (data link: **MAC address**).
-- At each depot the label is replaced but the inner envelopes stay sealed. At the end, the destination office removes the courier label, then the address envelope, then the desk envelope, and finally reads the letter.
-
-The key intuition: **outer layers get rewritten hop by hop (MAC addresses change at every router), while inner layers stay end to end (IP addresses and ports usually stay the same, apart from NAT).**
 
 ## Example
 

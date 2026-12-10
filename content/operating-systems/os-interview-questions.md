@@ -5,7 +5,7 @@ parent: null
 order: 90
 level: intermediate
 tags: [os, interview, revision]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://pages.cs.wisc.edu/~remzi/OSTEP/
   - https://man7.org/linux/man-pages/index.html
@@ -16,6 +16,67 @@ sources:
 ## TL;DR
 
 OS interviews test whether you can explain how the machine runs your code: processes and threads, scheduling, locks and deadlocks, virtual memory, file I/O and containers. Answer in three layers: a one-line definition, the mechanism, and a trade-off or real example (Linux, a database, a web server). This page collects the most common questions grouped by topic, with links to the deep-dive notes.
+
+## Explained simply
+
+### The problem, before any jargon
+
+An operating system (OS) interview does not really ask you to recite definitions. It asks whether you understand what the machine does when your code runs. "Process versus thread", "what is a deadlock", "what is virtual memory" are all the same question in disguise: what is the OS managing, and what goes wrong when it is shared? If you only memorised a sentence for each term, a follow-up like "what if there were only one CPU?" leaves you stuck. This page gives you a mental model that makes most answers reconstructable, plus a method for answering.
+
+### The picture to keep in your head
+
+Treat the OS as the **city manager** of one small city (your computer).
+
+- **Land** is memory. The manager gives each tenant a private map of the land (**virtual memory**), so no tenant can wander onto another's plot. A **page** is one fixed-size plot (typically 4 KB).
+- **The one road** is the CPU. The manager decides which **process** (a running program with its own private land) gets the road and for how long. This is **scheduling**. Switching who is on the road is a **context switch**, and it has a cost.
+- **Workers inside a house** are **threads**. They share the same land and furniture but each has their own notepad (stack). Sharing is cheap, but two workers grabbing the same item at once is a **race condition**.
+- **A padlock on a shared item** is a **mutex**. When two trucks each wait for the other to move at an intersection, that is a **deadlock**.
+- **The city office window** is the **system call**. Tenants are not allowed to touch the road signals or the records themselves (the **kernel** does that, in privileged mode). They fill out a request at the window, and the manager does it on their behalf.
+- **Walls and meters** around a tenant are **containers**: namespaces limit what they can see, cgroups limit how much they can use.
+
+Nearly every interview question is "what does the manager do when X goes wrong?"
+
+### Step by step: answer "what happens when you type `ls`?"
+
+Use the four-layer answer: define, explain the mechanism, give a trade-off or example, invite a follow-up. Here is the mechanism part, traced:
+
+1. The **shell** (a normal process) reads your line and calls `fork()`. The kernel duplicates the shell. Memory pages are shared and marked read-only (**copy-on-write**), so the copy is nearly free. `fork` returns 0 in the child and the child's pid in the parent.
+2. The child calls `execve("/bin/ls")`. The kernel throws away the copied program, loads the `ls` binary, sets up a fresh stack and heap, and maps the shared libraries.
+3. The parent calls `wait4()` and blocks, so it is not using the CPU while it waits.
+4. `ls` makes system calls: `openat` the directory, `getdents64` to read entries, `write` to file descriptor 1 (the terminal). Each crosses from user mode to kernel mode and back.
+5. `ls` calls `exit_group`. The kernel frees its memory, closes its files and sends the parent `SIGCHLD`. The parent's `wait` returns and the shell prints the next prompt.
+
+Expect the follow-ups: "where does the page cache come in?" (directory blocks are read through it) and "what if the program is not found?" (`execve` fails with `ENOENT` after the shell searched `$PATH`).
+
+### Step by step: a scheduling calculation
+
+Three processes arrive at time 0 with CPU bursts P1 = 6, P2 = 2, P3 = 4. **Waiting time** is how long each sat ready but not running.
+
+| Algorithm | Run order | Waits (P1, P2, P3) | Average |
+| --- | --- | --- | --- |
+| FCFS (first come, first served) | P1, P2, P3 | 0, 6, 8 | 4.67 |
+| SJF (shortest job first) | P2, P3, P1 | 6, 0, 2 | 2.67 |
+| Round robin, quantum 2 | P1, P2, P3, P1, P3, P1 | 6, 2, 6 | 4.67 |
+
+For round robin, each process runs at most 2 time units, then goes to the back. P2 finishes at 4, P3 at 10, P1 at 12. Waiting is finish minus burst. SJF has the best average wait, but it needs to know burst lengths in advance and can starve long jobs. Round robin trades average wait for fairness and good response time.
+
+### Why "deadlock" has exactly four conditions
+
+Two threads, two locks. Thread A holds lock 1 and wants lock 2. Thread B holds lock 2 and wants lock 1. Neither can proceed. That needs all four of: mutual exclusion (locks are exclusive), hold and wait (you keep what you have while waiting), no preemption (you cannot be forced to give it up) and circular wait (a cycle of waiting). Break any one to prevent it. The most practical fix is to make every thread acquire locks in the same order, which breaks circular wait.
+
+### A reusable answer shape
+
+For any question: one-sentence definition, then the mechanism, then a failure mode or real example (Linux, a database, a web server), then offer to go deeper. A question about a mutex is stronger if you add that it has an owner and why a semaphore does not.
+
+### How to spot it
+
+- "Process or thread?": do they need separate address spaces, or cheap shared state with locking?
+- Program hangs with no CPU use: suspect deadlock or a blocked read.
+- Latency high but CPU low: waiting on I/O, locks, or a container CPU throttle.
+- "Killed" with exit code 137: the out-of-memory killer.
+- Disk full after deleting files: a process still holds them open (`lsof +L1`).
+- Load average high with idle CPU: tasks stuck in uninterruptible I/O wait count toward load.
+- Interviewers changing one condition ("one CPU?", "quantum of zero?"): they want reasoning, not recall.
 
 ## Core idea
 
@@ -178,10 +239,6 @@ OS interviews test whether you can explain how the machine runs your code: proce
 | Minor vs major page fault | No disk I/O vs disk I/O |
 | Reactor vs proactor | Notify when ready vs notify when done |
 | Container vs VM | Shared kernel vs separate kernel |
-
-## Explained simply
-
-Treat the OS as a city manager. It hands out land (memory), decides who gets to use the one road (CPU) and when, keeps records (file system), arranges traffic lights so nobody crashes (synchronization), and gives each tenant walls they cannot see through (virtual memory and containers). Nearly every interview question is "what does the city manager do when X goes wrong?": two tenants want the same lot (race), two trucks block each other at an intersection (deadlock), or the warehouse is too small (paging). Start from that picture, then add precise vocabulary.
 
 ## Example
 

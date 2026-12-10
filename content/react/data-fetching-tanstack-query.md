@@ -5,7 +5,7 @@ parent: null
 order: 100
 level: intermediate
 tags: [react, tanstack-query, data-fetching, caching]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://tanstack.com/query/latest/docs/framework/react/overview
   - https://tanstack.com/query/latest/docs/framework/react/guides/important-defaults
@@ -17,6 +17,77 @@ sources:
 ## TL;DR
 
 Most "state" in a web app is really **server state**: data owned by a backend, fetched asynchronously, shared by many components and able to go stale. TanStack Query (formerly React Query, v5 as of December 2026) is a cache for that data. You describe a **query** with a key and a function; it fetches, caches, de-duplicates, refetches in the background, retries and garbage-collects. **Mutations** change server data, and you keep the cache correct with **invalidation** or **optimistic updates**.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Most data on a web page does not belong to the page. The list of todos, the user's profile, the product prices all live on a server, and anyone else can change them while your page is open. Data like that is **server state**. Data that only your page owns (is the menu open, what is typed in the search box) is **client state**.
+
+The usual first attempt is to fetch in a `useEffect` and store the result in `useState`. That works for one component, then problems pile up. You write loading and error flags by hand. Two components that need the same list fetch it twice. A slow response for page 1 arrives after page 2 and overwrites it. Nobody refetches when the user comes back to the tab after an hour. And after you add a todo, every list on screen still shows the old data.
+
+TanStack Query (v5 as of December 2026) is a **cache** for server state that handles all of this. You tell it what the data is called and how to fetch it; it decides when to fetch, shares the result, and keeps it reasonably up to date.
+
+### The picture to keep in your head
+
+Picture a librarian at a desk that holds copies of recently requested books.
+
+- Each copy has a label on its spine. That label is the **query key**, an array such as `["todos", { status: "open" }]`. Same label means same copy, so two components asking for `["todos"]` share one entry and one request.
+- The instructions for getting a new copy from the main library are the **query function**: an async function that returns the data, or throws on failure.
+- A component asking for a book is an **observer**. Asking with `useQuery` hands you the desk copy at once if there is one.
+- Each copy has a sticker saying how long it can be trusted without checking. That is **`staleTime`** (default 0). While the sticker is valid the copy is **fresh** and the librarian makes no trip. After that it is **stale**: you still get it instantly, but the librarian quietly fetches a newer one and swaps it in. That is a **background refetch**.
+- When nobody is reading a copy, it is **inactive**. It stays on the desk for **`gcTime`** (default 5 minutes) in case someone wants it again, then it is thrown away (**garbage collection**).
+- Sending a change to the main library ("add this todo") is a **mutation**, done with `useMutation`. Mutations are not cached and only run when you call `mutate`.
+- After a change, you tell the librarian "the todos shelf is out of date". That is **invalidation** (`invalidateQueries`): matching copies are marked stale and the ones on screen are refetched right away. Matching is by prefix, so `["todos"]` covers `["todos", { status: "open" }]` too.
+- Crossing an item off your own list before the library confirms, and un-crossing it if they refuse, is an **optimistic update**.
+
+Where the analogy breaks: the librarian also refetches stale copies on certain events, not just when you ask: when the browser window regains focus, when the network reconnects, or on a timer if you set one.
+
+### Step by step: one query over ten minutes
+
+Settings: `staleTime: 60_000` (60 seconds), `gcTime: 300_000` (5 minutes), key `["todos"]`.
+
+1. **t = 0 s.** You open the todos page. No copy exists, so the status is `pending` and you see "Loading...". The fetch completes; the copy is fresh until t = 60 s.
+2. **t = 30 s.** You go to another page and come back. The component mounts again, but the copy is fresh: it renders instantly and no request is sent.
+3. **t = 90 s.** You leave and return again. The copy is now stale. You still see it instantly (no spinner), and a background request runs. `isFetching` is true while it runs; `status` stays `success`.
+4. **t = 120 s.** You leave the page. No observers remain, so the entry becomes inactive and the 5-minute `gcTime` clock starts.
+5. **t = 420 s** (120 + 300). Nobody came back, so the entry is deleted.
+6. **t = 450 s.** You open the page again. No copy, so it is the same as step 1: "Loading..." and a fresh fetch.
+
+| Time | Entry state | Request sent? | What you see |
+| --- | --- | --- | --- |
+| 0 s | none, then fresh | yes | Loading, then list |
+| 30 s | fresh | no | list instantly |
+| 90 s | stale | yes, in background | list instantly, then updated |
+| 120 s | inactive | no | (page closed) |
+| 420 s | removed | no | (page closed) |
+| 450 s | none | yes | Loading, then list |
+
+With the default `staleTime` of 0, step 2 would also send a background request. That is why beginners see "too many requests" and should pick a sensible `staleTime`.
+
+### Step by step: adding a todo
+
+1. The user clicks "Add". You call `add.mutate("New todo")`. `add.isPending` becomes true, so you disable the button.
+2. The POST request succeeds.
+3. In `onSettled`, you call `invalidateQueries({ queryKey: ["todos"] })`.
+4. The todos list is on screen, so it refetches at once and the new item appears in every component that shows todos.
+
+For an optimistic version, in `onMutate` you cancel in-flight todo fetches (so they do not overwrite you), save the current list, write the guessed new list into the cache, and return the saved list. If the request fails, `onError` writes the saved list back. Either way, `onSettled` invalidates to match the server.
+
+### The status flags without confusion
+
+- `status` answers "do I have data?": `pending` (no data yet), `error`, or `success`.
+- `fetchStatus` answers "is a request running?": `fetching`, `paused` (offline) or `idle`.
+- They are independent. `success` plus `fetching` is a normal background refetch. Show a full spinner only for `isPending`, and a small "Refreshing" hint for `isFetching`.
+
+### How you will use this
+
+- Put every variable the query function uses into the key, or different pages will share one entry.
+- Choose a `staleTime` per kind of data (seconds for live prices, minutes for a profile).
+- After a mutation, invalidate the keys it affects, or write the server's response with `setQueryData`.
+- Check `res.ok` and throw, because `fetch` does not fail on HTTP 404 or 500.
+- Never copy query data into `useState`; read it from the query and derive values during render.
+- Use `enabled` instead of calling `useQuery` inside an `if`.
 
 ## Core idea
 
@@ -220,10 +291,6 @@ export const todoQuery = (id: number) =>
 | Apollo / urql | GraphQL normalized cache | GraphQL only |
 | Router loaders (see [[react-router]]) | Fetch before render, no waterfalls | Less fine-grained caching |
 | Framework fetch (Next.js) | Server-side, no client JS | See [[nextjs-data-caching]] |
-
-## Explained simply
-
-Imagine a librarian with a desk of recently borrowed books. When you ask for "todos", the librarian hands you the copy on the desk immediately and, if the copy looks old (stale), quietly checks the main library for a newer edition and swaps it in. The **query key** is the label on the book. **staleTime** is how long the librarian trusts the copy without checking. **gcTime** is how long a book nobody is reading stays on the desk before being put away. A **mutation** is you writing a note to the main library; afterwards you tell the librarian "the todos shelf changed" (**invalidate**), and they re-check that shelf. An **optimistic update** is crossing the item off your own list before the library confirms, and un-crossing it if they say no.
 
 ## Example
 

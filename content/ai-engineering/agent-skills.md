@@ -5,7 +5,7 @@ parent: agents
 order: 30
 level: intermediate
 tags: [agents, skills]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://agentskills.io/specification
   - https://platform.claude.com/docs/en/agents-and-tools/agent-skills/overview
@@ -19,6 +19,85 @@ sources:
 ## TL;DR
 
 A **skill** is a folder containing a `SKILL.md` file (a short YAML header plus Markdown instructions) and, optionally, scripts, reference docs and templates. The agent sees only each skill's name and description at startup, reads the full instructions when a task matches, and opens extra files only if it needs them. This **progressive disclosure** lets you give an agent hundreds of specialised procedures without filling its context window. Skills follow an open format (Agent Skills) used by Claude Code, the Claude apps, the Claude API and other agent tools.
+
+## Explained simply
+
+### The problem, before any jargon
+
+An AI agent (a model that can run commands, read files and take steps on its own, such as Claude Code) is good at general work, but it does not know *your* way of doing things: your release checklist, your rules for slide decks, how your team writes database migrations. The obvious fix is to paste those instructions into the prompt. That works once. Then you have twenty such procedures, and pasting all of them into every conversation wastes the model's **context window** (the limited amount of text it can hold in view at once) on instructions that have nothing to do with the task. Worse, a long pile of unrelated rules makes the model less likely to follow the one that matters.
+
+A **skill** solves this: you write a procedure once, store it in a folder, and the agent loads it **only when the task calls for it**.
+
+### The picture to keep in your head
+
+Think of a new employee with a shelf of binders.
+
+- On day one they only read the **spine labels**: "Expense claims", "Release process", "Brand guidelines". In a skill, the spine label is the **name** and **description**, stored in a short header at the top of a file called `SKILL.md`. That header is written in **YAML frontmatter**: a few `key: value` lines between two `---` lines. The agent sees every skill's name and description at the start of a session, about 100 tokens each (a **token** is roughly three quarters of a word).
+- When the manager asks for a release, the employee pulls down that one binder and reads the procedure. In a skill, the procedure is the **body** of `SKILL.md`: plain Markdown steps, examples and edge cases, ideally under 5,000 tokens.
+- If a page says "for hotfixes, see appendix C", they open appendix C only then. These are **reference files** in a `references/` folder next to `SKILL.md`.
+- If the binder includes a ready-made calculator or form, they use it rather than building one. These are **scripts** (in `scripts/`) and **assets** such as templates (in `assets/`). When the agent runs a script, only the script's output enters its context, not the code.
+
+This step-by-step loading is called **progressive disclosure**: level 1 is the labels, level 2 is the body, level 3 is the extra files. Because unused binders cost only their label, an agent can have hundreds of skills available.
+
+Where the analogy breaks: a new hire might be told "you must follow this binder". A skill is guidance, not enforcement. The model can misjudge whether it applies, or skip a step. Anything that must always happen belongs in a deterministic mechanism such as a Claude Code **hook** or a permission rule.
+
+### Step by step: "what did I change?" in Claude Code
+
+Suppose you have 30 personal and project skills installed, one of them `explain-diff`:
+
+```markdown
+---
+name: explain-diff
+description: Summarises uncommitted git changes for a reviewer and flags risky edits. Use when the user asks what changed, wants a commit message, or asks for a quick review of their diff.
+---
+
+## Current changes
+!`git diff HEAD --stat`
+
+## Instructions
+1. Summarise the changes above in at most three bullet points.
+2. List risks: missing tests, removed error handling, hard-coded secrets or URLs.
+3. Propose a one-line conventional commit message.
+If there are no changes, say so and stop.
+```
+
+1. **Session start (level 1).** Claude Code reads the frontmatter of all 30 skills and gives the model their names and descriptions: roughly 30 x 100 = about 3,000 tokens. None of the bodies are loaded.
+2. **You type "what did I change?".** The model compares your words with the descriptions. "Use when the user asks what changed" matches `explain-diff`.
+3. **Loading the body (level 2).** Before the model sees the body, Claude Code runs the line ``!`git diff HEAD --stat` `` and replaces it with the command's real output, for example `src/app.js | 1 +`. This is **dynamic context injection**: the instructions arrive with live data.
+4. **Following the instructions.** The model summarises ("Added a TODO comment at the end of src/app.js"), lists risks ("none, comment only") and proposes `chore: add TODO note in app.js`.
+5. **The other 29 skills** never cost more than their label.
+6. **Explicit use.** You can also type `/explain-diff` to run it on purpose. For risky skills (deploys, deleting data, sending messages) the header line `disable-model-invocation: true` means only a person can start it.
+
+If the description had said only "Utility helpers", step 2 would never match and the skill would sit unused, however good its body.
+
+### What goes in the folder
+
+```text
+release-notes/              # folder name matches the skill name
+├── SKILL.md                # required: frontmatter + instructions
+├── scripts/collect_commits.sh
+├── references/style-guide.md
+└── assets/template.md
+```
+
+Only two header fields are required by the open **Agent Skills** format: `name` (1 to 64 characters, lowercase letters, digits and hyphens, matching the folder) and `description` (up to 1,024 characters, saying what the skill does **and when to use it**). Steps that must be exact and repeatable (collecting commits, parsing a CSV, validating a file) belong in scripts; steps that need judgement (grouping changes, choosing a tone) belong in the instructions.
+
+### Where skills live and how they relate to other tools
+
+- **Claude Code**: personal skills in `~/.claude/skills/<name>/`, team skills committed in `.claude/skills/<name>/`, or shipped in a plugin. Old custom slash commands have been merged into skills.
+- **Claude apps**: built-in document skills (Word, Excel, PowerPoint, PDF), plus custom ones uploaded as a zip.
+- **Claude API**: upload through the `/v1/skills` endpoints and attach skills to the code execution tool's container.
+- Skills do not sync automatically between these places (as of December 2026); put each where it is needed.
+
+Compared with the alternatives: `CLAUDE.md` or a system prompt is **always** loaded, so keep it to short facts every session needs. An **MCP server** gives live access to an outside system; a skill teaches how your team uses it. A **subagent** gives a side task its own separate context. A hook runs deterministically on events.
+
+### How you will use this
+
+- When you catch yourself pasting the same instructions into chat a third time, turn them into a skill.
+- When a section of `CLAUDE.md` grows into a multi-step procedure, move it into a skill so it loads only when relevant.
+- Write the description like a search query: what it does plus the words users actually say when they need it.
+- Keep `SKILL.md` short; push detail into `references/` and repeatable logic into `scripts/`.
+- Read every file of a third-party skill before installing it, as you would review any dependency: a skill can tell the agent to run code or fetch content.
 
 ## Core idea
 
@@ -105,12 +184,6 @@ Claude Code follows the open format and adds frontmatter of its own (version 2.1
 - **Dynamic context injection**: a line like `` !`git diff HEAD` `` runs the command and inlines its output before Claude reads the skill.
 
 Custom slash commands (`.claude/commands/*.md`) have been merged into skills: old command files still work, but new work should use skill folders.
-
-## Explained simply
-
-Think of a new hire with a shelf of binders. On day one they only read the spine labels: "Expense claims", "Release process", "Brand guidelines". When their manager asks for a release, they pull down that one binder and follow it. If a page says "see appendix C for the hotfix procedure", they open appendix C only then. If the binder includes a ready-made spreadsheet template, they fill it in instead of building one from scratch.
-
-Skills work the same way. Spine labels are the descriptions, the binder is `SKILL.md`, appendices are reference files, and ready-made tools are scripts. The new hire never carries every binder in their head, so they can have hundreds of them.
 
 ## Example
 

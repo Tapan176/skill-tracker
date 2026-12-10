@@ -5,7 +5,7 @@ parent: kafka
 order: 10
 level: advanced
 tags: [kafka, producer, consumer, rebalancing]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://kafka.apache.org/documentation/#producerconfigs
   - https://kafka.apache.org/documentation/#consumerconfigs
@@ -17,6 +17,71 @@ sources:
 ## TL;DR
 
 A Kafka **producer** batches records per partition and sends them to the partition leader, with `acks`, retries and the **idempotent producer** controlling durability and duplicates. A **consumer** polls records, belongs to a **consumer group** that splits partitions among members, and records progress by **committing offsets**. When membership changes the group **rebalances**; choosing the right assignor, protocol and commit strategy decides whether you get at-most-once, at-least-once or effectively-once behaviour and how much lag you accumulate.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Kafka is a system that stores streams of messages (called **records**, such as "order o-1 was paid") so that one set of programs can write them and other programs can read them later. The programs that write are **producers**; the programs that read are **consumers**. The Kafka servers in the middle are **brokers**.
+
+That sounds simple until things go wrong, which they always do at scale. A network reply gets lost, so the producer is unsure whether its record arrived and sends it again: now there may be a duplicate. A consumer crashes halfway through its work: when it restarts, where should it continue? You add a second consumer to keep up with traffic: how do the two avoid reading the same records? A server dies: was the record already copied somewhere safe?
+
+This topic is about the settings and habits on the client side (producers and consumers) that answer those questions: speed versus safety on the way in, and "never lose" versus "never repeat" on the way out.
+
+### The picture to keep in your head
+
+Think of a post office with numbered mailboxes.
+
+- A **topic** (say `orders`) is a row of mailboxes. Each mailbox is a **partition**: an append-only list where new records always go at the end. Each record gets a position number in its partition, its **offset** (0, 1, 2 and so on).
+- The producer is a **mail clerk**. Each letter can carry a **key**, such as the order ID. A rule called the **partitioner** turns the key into a mailbox number, so every letter for `o-1` lands in the same mailbox, in order.
+- The clerk does not run to the post office for every letter. Letters for the same mailbox go into one bag, a **batch**, sent when the bag is full or after a short wait (`linger.ms`). Fewer trips, much more throughput.
+- The post office replies "got it" at a level the clerk chooses, called **acks**: `0` means do not wait for any reply, `1` means the main office (the **leader** broker for that partition) has it, and `all` means every up-to-date copy has it. Higher is slower but safer.
+- Each clerk gets an ID card and numbers every bag. If the same bag arrives twice because the clerk retried, the post office says "already have that one" and drops it. This is the **idempotent producer** (idempotent means doing it twice has the same effect as doing it once).
+- On the reading side is a team of readers, a **consumer group**, identified by a `group.id`. The team splits the mailboxes so each mailbox has exactly one reader on the team. Another team (another group) reads the same mailboxes independently.
+- Each reader keeps a sticky note per mailbox: "next letter to read is number 5". Saving that note to Kafka is **committing the offset**.
+- When a reader joins, leaves or crashes, the team redistributes mailboxes. This is a **rebalance**.
+
+### Step by step: a crash, a rebalance and a duplicate
+
+Topic `orders` has 3 partitions (P0, P1, P2). Group `billing` has two consumers, c1 and c2. The assignment gives c1 partitions P0 and P1, and c2 gets P2. The group uses the common pattern "process the record, then commit".
+
+1. c2 asks for records from P2. It receives offsets 0 to 4.
+2. It processes all five (for example, it writes invoices to a database), then commits offset **5**. The committed offset always means "the next record to read", not "the last one done".
+3. Producers keep writing. P2 now holds offsets 0 to 7.
+4. c2 fetches 5, 6 and 7. It processes 5 and 6 and writes their invoices, then crashes before committing. The committed offset for P2 is still 5.
+5. c2 stops sending heartbeats (small "I am alive" messages). After the session timeout (45 seconds in modern clients), the group's coordinator declares it dead and starts a rebalance.
+6. The rebalance moves P2 to c1. c1 reads the sticky note for P2: 5.
+7. c1 processes 5, 6 and 7, then commits 8.
+
+| Moment | P2 log end | Committed offset | Lag | Who owns P2 |
+| --- | --- | --- | --- | --- |
+| After step 2 | 5 | 5 | 0 | c2 |
+| After step 4 (crash) | 8 | 5 | 3 | c2 (dead) |
+| After step 7 | 8 | 8 | 0 | c1 |
+
+Records 5 and 6 were processed twice. Nothing was lost, but there are duplicates. This is **at-least-once** delivery. It is the usual choice, and it only works safely if the handler is **idempotent**: for example, "insert invoice for order o-1 if it does not already exist". If c2 had committed *before* processing, the crash would have lost records instead of repeating them, which is **at-most-once**.
+
+**Lag** in the table is the log end offset minus the committed offset: how many records the group is behind. Lag that keeps growing means consumers are slower than producers.
+
+### Why rebalances matter so much
+
+While partitions are being moved, the affected consumers stop reading. In the old **eager** style, every consumer gives up every partition and the whole group pauses, even if only one member left. **Cooperative** rebalancing moves only the partitions that must change owner, so everyone else keeps working. Kafka 4.0 made a newer protocol generally available where the broker computes the assignment and members adjust gradually. **Static membership** gives each consumer a fixed ID, so a quick restart during a deploy gets its old partitions back without any rebalance at all.
+
+A common self-inflicted rebalance: a consumer that takes longer than `max.poll.interval.ms` (5 minutes by default) between requests for new records is assumed stuck and kicked out. Its partitions move, it rejoins, and the cycle repeats.
+
+### Two limits to remember
+
+- **Ordering is per partition only.** Records with the same key stay in order because they share a partition. There is no order across partitions.
+- **Parallelism is capped by partitions.** With 3 partitions, a fourth consumer in the same group sits idle.
+
+### How you will use this
+
+- Set `acks=all` and keep idempotence on (both are defaults since Kafka 3.0) for anything you cannot afford to lose.
+- Give records a key when order per entity matters (per order, per customer).
+- Process first, commit after, and make handlers safe to run twice.
+- Watch lag per partition. One partition far behind usually means a hot key or a slow consumer.
+- Reduce rebalance pain with the cooperative assignor or the new protocol, plus static membership for rolling deploys.
+- Raise `linger.ms` a little and enable compression when throughput matters more than a few milliseconds of latency.
 
 ## Core idea
 
@@ -129,12 +194,6 @@ Manage rebalances with a `ConsumerRebalanceListener`: commit in `onPartitionsRev
 ### Lag
 
 **Consumer lag** per partition = log end offset minus committed offset. Growing lag means consumers are slower than producers. Watch it with `kafka-consumer-groups.sh --describe`, JMX `records-lag-max`, or exporters such as Burrow or kafka-lag-exporter, and alert on **trend and time lag**, not just absolute offsets. Fix by scaling consumers (up to partition count), speeding processing, batching DB writes, or adding partitions.
-
-## Explained simply
-
-The producer is a mail clerk who does not run to the post office for every letter. They collect letters addressed to the same city into one bag (a batch), and leave when the bag is full or after a short wait (`linger.ms`). The post office replies "got it" either immediately, after the main office has it, or after all branch offices have it (`acks`). Each bag has a serial number from this clerk, so if the clerk sends the same bag twice by accident the post office says "already have it".
-
-The consumer group is a team of readers dividing a set of mailboxes (partitions). Each mailbox has exactly one reader on the team. Each reader keeps a sticky note saying "I have read up to here" (the committed offset). If a reader goes home sick, the team redistributes mailboxes (rebalance). A good team only moves the orphaned mailboxes (cooperative); a bad one makes everyone stop and redo the whole assignment (eager). If a replacement reader reads the sticky note of the old one, they continue from there.
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: null
 order: 80
 level: advanced
 tags: [dbms, storage, buffer-pool, pages]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.postgresql.org/docs/current/storage-page-layout.html
   - https://www.postgresql.org/docs/current/storage-toast.html
@@ -18,6 +18,67 @@ sources:
 ## TL;DR
 
 Databases do not read single rows from disk; they read fixed-size **pages** (typically 4 to 16 KB, 8 KB in PostgreSQL, 16 KB in InnoDB). Rows live inside pages using a **slotted page** layout, pages are organized into **files** (heap, sorted or hashed), and a **buffer pool** caches hot pages in memory with a **replacement policy** such as LRU or clock. **Row stores** keep whole rows together for OLTP; **column stores** keep each column together for analytics.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A database table can be far bigger than the computer's memory, so most of it lives on disk (an SSD or a hard drive). Disks are slow compared with memory: reading from RAM takes around 100 nanoseconds, from a fast SSD around 10 to 100 microseconds, from a spinning hard drive several milliseconds. That is a gap of hundreds to tens of thousands of times. Worse, every trip to the disk has a fixed setup cost, whether you want 10 bytes or 8,000.
+
+So a database cannot afford to fetch one row at a time. It needs answers to three practical questions: in what chunks should data move between disk and memory, how are rows packed inside those chunks, and which chunks should stay in memory when there is not room for all of them? This topic is those three answers.
+
+### The picture to keep in your head
+
+Think of a library and a small desk.
+
+- The library shelves are the **disk**. Everything is there, but walking to the shelves takes time.
+- You never borrow a single sentence. You borrow a whole book. That book is a **page** (also called a **block**): a fixed-size chunk, 8 KB in PostgreSQL and 16 KB in MySQL's InnoDB engine. One trip fetches many neighbouring rows at once. Because of this, the main cost databases count is **page reads**, not rows.
+- Inside each book, a table of contents at the front lists where each paragraph starts, and the paragraphs are written from the back of the book forward. That is a **slotted page**: a small **header**, then a **slot array** (one entry per row, holding its position and length), free space in the middle, and the actual rows (**records** or **tuples**) packed from the end backward. The page is full when the two meet.
+- A row is found by its address: (book number, line in the table of contents). That address is the **RID** or **TID**. Because indexes store the slot number rather than the exact byte position, the database can tidy up a page and move rows around inside it without breaking anything.
+- How books are arranged on the shelves is the **file organization**. A **heap file** is a pile in no order (adding is easy, finding means scanning or using an **index**, a separate lookup structure). A **sorted file** keeps them in key order (finding is easy, inserting is awkward).
+- Your desk holds only a few books at a time. That desk is the **buffer pool**: an area of memory divided into **frames**, each holding one page. When the desk is full and you need another book, you must return one. The rule for choosing which one is the **replacement policy**.
+
+Where the analogy breaks: on your desk you can scribble in a book, and then it must be copied back to the shelf before you return it. A page changed in memory is called **dirty** and must be written to disk before its frame is reused. And while someone is actively reading a book, it is **pinned**: it cannot be taken away.
+
+### Step by step: a buffer pool with three frames
+
+Use the simplest common policy, **LRU** (least recently used): when full, evict the page that has gone longest without use. The pool has 3 frames. Queries ask for pages in this order: 1, 2, 3, 1, 4, 2. The list is ordered from least to most recently used.
+
+| Request | Hit or miss | Evicted | Pool after |
+| --- | --- | --- | --- |
+| 1 | miss, read from disk | | [1] |
+| 2 | miss | | [1, 2] |
+| 3 | miss | | [1, 2, 3] |
+| 1 | hit, no disk read | | [2, 3, 1] |
+| 4 | miss | 2 | [3, 1, 4] |
+| 2 | miss | 3 | [1, 4, 2] |
+
+1. The first three requests each cost a disk read and fill the pool.
+2. Page 1 is requested again. It is already in memory, a **hit**, so it costs nothing and moves to the "most recent" end.
+3. Page 4 needs a frame. The least recently used page is now 2, so 2 is evicted. If 2 were dirty, it would be written to disk first. If it were pinned, the pool would skip it and pick the next candidate.
+4. Page 2 is wanted again right away, so it must be read back, evicting 3.
+
+Result: 6 requests, 1 hit, 5 disk reads. Try the same sequence on paper with 4 frames and you get 2 hits.
+
+### Why plain LRU is not enough
+
+Imagine one query that scans a huge table from start to end. It touches every page once and never again, yet under LRU each of those pages becomes "most recent" and pushes out the pages other queries use constantly. This is **sequential flooding**. Real databases protect against it. PostgreSQL gives big scans a small private ring of buffers and uses a **clock sweep** (a cheap LRU approximation with a usage count per page). InnoDB inserts new pages in the middle of its list and only promotes them if they are used again shortly after.
+
+### What goes inside a row
+
+Fixed-size columns (integers, dates) sit at known positions. Variable-size columns (text) carry a length. A small **null bitmap** records which columns are NULL, one bit each. Values too big for a page, like a long document, are moved elsewhere: PostgreSQL's **TOAST** compresses and slices values over about 2 KB into a side table, and InnoDB uses **overflow pages**. The point is the same: keep rows small so more fit per page, because more rows per page means fewer page reads.
+
+### Rows together or columns together
+
+A **row store** keeps whole rows together on a page, ideal for looking up or changing one customer (**OLTP**, everyday transactional work). A **column store** keeps each column in its own pages, ideal for "average order value over a billion orders" (**OLAP**, analytics): a query using 3 of 100 columns reads about 3 percent of the data, and similar values next to each other compress very well. The cost: rebuilding one full row means visiting many column files.
+
+### When you will meet this
+
+- Explaining why a query is slow: count page reads, not rows. A full scan of a 1,000,000-row table at about 80 rows per page is about 12,500 page reads.
+- Tuning memory: PostgreSQL `shared_buffers`, InnoDB `innodb_buffer_pool_size`.
+- Seeing a `ctid` like `(0,2)` in PostgreSQL: that is page 0, slot 2.
+- Choosing primary keys: random UUIDs in InnoDB scatter inserts across pages and cause page splits.
+- Picking a warehouse tool like ClickHouse or Snowflake: that is the column-store side.
 
 ## Core idea
 
@@ -133,10 +194,6 @@ DBMS-specific knowledge beats the OS here: the DBMS knows the query plan (a scan
 | Typical systems | PostgreSQL, MySQL, Oracle | ClickHouse, Redshift, Snowflake, DuckDB, Vertica | Parquet files, SingleStore, TiFlash-style |
 
 More on workloads in [[oltp-olap]].
-
-## Explained simply
-
-Think of a library. A book is a **page**: you borrow the whole book, not a sentence. Each page of the book has a table of contents at the front (the slot array) pointing to paragraphs written from the back, so paragraphs of different lengths can be added without reshuffling the index. A **heap file** is a pile of books with no order: finding one means scanning the pile unless you have a card catalogue (an index). A **sorted file** is a shelf in alphabetical order: easy to find, annoying to insert. The **buffer pool** is your desk, which holds only ten books at a time; the **replacement policy** is how you decide which book to return to the shelf when you need a new one. A column store is a library where every shelf holds one chapter topic across all books, handy for "count every mention of X" but slow if you want one full book.
 
 ## Example
 

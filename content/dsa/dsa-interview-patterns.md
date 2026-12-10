@@ -5,7 +5,7 @@ parent: null
 order: 200
 level: intermediate
 tags: [dsa, interviews, patterns, practice]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://neetcode.io/practice
   - https://www.techinterviewhandbook.org/grind75/
@@ -17,6 +17,76 @@ sources:
 ## TL;DR
 
 Almost every coding-interview problem is a known **pattern** wearing a disguise. Learn about 20 patterns, learn the **signals** that reveal each one (sorted input, "k-th", "all combinations", "shortest path", overlapping subproblems), and use the input size to rule out slow approaches. Then practise deliberately: a pattern at a time, about 150 well-chosen problems, spaced revision and out-loud mock interviews matter more than raw problem count.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A coding interview gives you a problem you have never seen, 45 minutes, and someone watching. If you treat every problem as a brand-new puzzle, you will usually run out of time. The good news is that the problem banks are huge but the ideas underneath are few. Most problems are one of about 20 known **patterns** (reusable solution shapes) wearing a disguise.
+
+So the skill is not memorising 500 solutions. It is learning to read a problem statement, spot a **signal** (a phrase or property that points to a pattern), and then choose a technique whose speed fits the input size.
+
+### The picture to keep in your head
+
+Think of a mechanic's toolbox.
+
+- A beginner sees every broken car as a new mystery.
+- An experienced mechanic hears a noise, thinks "that is the belt", and reaches for the right wrench.
+- The problems are the cars, the **patterns** are the wrenches, and the **signals** are the noises.
+
+Examples of signals: "sorted array" and "find a pair" point to two pointers. "Longest contiguous substring with a constraint" points to a sliding window. "All subsets" or "all permutations" points to backtracking. "Count the ways" or "minimum cost" with overlapping sub-questions points to dynamic programming. "Shortest path in a grid" points to breadth-first search (BFS).
+
+A second clue is the **constraints**. They tell you how fast your solution must be. A rough rule, assuming about 10^8 simple operations per second (slower in Python): for input size n up to about 20, even an O(2^n) solution is fine. Up to about 1,000 to 5,000, O(n^2) is fine. Up to 10^5, you need about O(n log n). Up to 10^6, you need about O(n). See [[big-o-complexity]] for what these mean.
+
+Where the picture breaks: real problems often mix two patterns (binary search plus a greedy check, or BFS plus a bitmask). The pattern is where you start, not a guarantee.
+
+### Step by step: reading a problem like an interviewer
+
+Problem: "Given a sorted array of 100,000 numbers and a target, determine whether two different elements add up to the target." Use the small example `[1, 3, 4, 6, 8, 11]` with target 10.
+
+1. **Restate and clarify.** Are values distinct? Can the array be empty? Return a boolean or the indices? Assume a boolean for now.
+2. **Brute force.** Try every pair: that is about n^2 / 2 pairs. For n = 100,000 that is about 5 x 10^9 checks. At 10^8 per second that is roughly 50 seconds. Too slow. The constraints are telling you to aim for O(n log n) or O(n).
+3. **Find the signal.** "Sorted" plus "pair with a target" is the classic signal for **two pointers**: one pointer at each end that move toward each other.
+4. **Trace it by hand.** Put `l` at the first element and `r` at the last.
+
+| Step | l | r | arr[l] + arr[r] | Compare with 10 | Action |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 0 (1) | 5 (11) | 12 | too big | move r left |
+| 2 | 0 (1) | 4 (8) | 9 | too small | move l right |
+| 3 | 1 (3) | 4 (8) | 11 | too big | move r left |
+| 4 | 1 (3) | 3 (6) | 9 | too small | move l right |
+| 5 | 2 (4) | 3 (6) | 10 | equal | found |
+
+5. **Why it works.** If the sum is too big, the right element is too large for every partner still available (the left side is already the smallest), so it can be discarded. If the sum is too small, the left element is too small for every partner left, so discard it. Each step discards one element, so there are at most n steps: **O(n) time, O(1) extra space**.
+6. **Test edge cases.** Empty array, one element, all equal elements, target smaller than the smallest sum.
+7. **State complexity aloud**, and name one trade-off: if the array were not sorted, you would either sort first (O(n log n)) or use a hash set (O(n) time, O(n) space).
+
+### The map from signal to pattern
+
+- Pairs or triples in sorted data: two pointers.
+- Contiguous subarray or substring with a constraint: sliding window or prefix sums.
+- "Have I seen this before?" or counting: hash map or set.
+- Sorted or monotonic condition, or "smallest X such that": binary search (also on the answer).
+- Matching brackets, "next greater element": stack or monotonic stack.
+- Top k, k-th largest, merging sorted lists: heap.
+- Tree or grid exploration: DFS or BFS. Shortest path with weights: Dijkstra. Dependency order: topological sort.
+- All possibilities: backtracking. Counting ways or optimising with overlapping sub-problems: dynamic programming.
+
+### How to practise so it sticks
+
+- Learn pattern by pattern, then mix. Random practice too early makes recognition harder.
+- Timebox thinking to about 20 to 25 minutes. If stuck, read the hint, then close it and re-implement from scratch the next day.
+- After each problem write one line: the signal, the pattern, the complexity, and the bug you hit. That notebook is what you revise.
+- Revise on a spaced schedule: next day, 3 days later, 1 week later, 3 to 4 weeks later. Failed problems come back sooner.
+- Quality beats quantity. About 150 problems understood and revised beats 500 skimmed.
+- Do mock interviews with a person and think aloud: examples first, then approach, then code, then test, then complexity.
+
+### How to spot it on interview day
+
+- Read the constraints before the story. They tell you the target complexity.
+- Look for the word signals above in the first two sentences.
+- Say the brute force and its cost out loud first; it shows you understand the problem and sets up the improvement.
+- If two patterns seem possible, pick the one whose complexity fits the constraints, and confirm with the interviewer before coding.
 
 ## Core idea
 
@@ -185,10 +255,6 @@ Solving silently and performing in an interview are different skills.
 5. Code with meaningful names; avoid premature optimisation of syntax.
 6. Dry-run your code on an example, then on an edge case, line by line.
 7. Say time and space complexity, and one possible improvement or trade-off.
-
-## Explained simply
-
-Think of a mechanic's toolbox. A beginner sees every broken car as a new mystery. An experienced mechanic hears a noise, thinks "that is the belt", and reaches for the right wrench. Interview problems are cars; patterns are wrenches; **signals** (the noise) tell you which wrench. Practising by pattern is learning which noise goes with which wrench, and spaced revision is keeping the wrenches in your hands rather than on a shelf. A mock interview is a test drive with someone watching.
 
 ## Example
 

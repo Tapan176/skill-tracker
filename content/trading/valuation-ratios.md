@@ -5,7 +5,7 @@ parent: fundamental-analysis
 order: 20
 level: intermediate
 tags: [trading, fundamental-analysis, valuation, ratios]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.investopedia.com/terms/p/price-earningsratio.asp
   - https://www.investopedia.com/terms/p/pegratio.asp
@@ -17,6 +17,65 @@ sources:
 ## TL;DR
 
 **Valuation ratios** compare a company's price with what you get for it (earnings, book value, cash flow). **Quality ratios** show how well the business uses its capital and how risky its finances are. **P/E**, **PEG**, **P/B**, **EV/EBITDA** and **FCF yield** answer "how expensive is it?"; **ROE**, **ROCE**, **margins** and **debt/equity** answer "how good and how safe is it?". No single ratio means anything alone: compare with the company's own history and with close peers, and remember a low ratio can be cheap for a good reason.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A share price on its own tells you almost nothing. A stock at ₹390 is not "more expensive" than one at ₹120: the first company might earn far more per share, own more, or owe less. To decide whether a price is high or low, you have to compare it with what you get for it. And even a cheap price is a bad deal if the business is weak or drowning in debt.
+
+**Valuation ratios** turn the price into "how many years of profit (or how much of the company's net worth, or how much cash) am I paying for?". **Quality and safety ratios** ask how well the business turns money into profit and how much it has borrowed. Each ratio is one simple division. The skill is knowing which question each one answers and what can make it misleading.
+
+### The picture to keep in your head
+
+Imagine buying a flat to rent out.
+
+- The flat costs ₹50 lakh (1 lakh is 100,000) and, after all running costs, brings in ₹2.5 lakh of rent a year. Price divided by yearly profit is 50 ÷ 2.5 = 20: twenty years of rent to earn back the price. For a company that is the **P/E ratio** (price-to-earnings): share price divided by **EPS** (earnings per share, the year's net profit divided by the number of shares).
+- Twenty years sounds long if rents in the area are flat, and reasonable if they grow 15% a year. Dividing P/E by the expected yearly growth in earnings (as a percentage) gives the **PEG ratio**. Around 1 is often called "fair", though the growth figure is only a forecast.
+- The builder's paperwork values the flat at ₹40 lakh. Price compared with that accounting value is **P/B** (price-to-book). For a company, **book value** is its **shareholders' equity**: assets minus liabilities in the accounts.
+- The flat comes with a ₹10 lakh loan you must take over, and ₹1 lakh sitting in its maintenance account. The true cost of the whole thing is 50 + 10 − 1 = ₹59 lakh. For a company that is **enterprise value (EV)**: the value of all its shares (**market capitalisation**, price × shares) plus its debt minus its cash. EV is usually compared with **EBITDA** (earnings before interest, tax, depreciation and amortisation: operating profit before the costs of debt and the wear of assets), giving **EV/EBITDA**.
+- How much profit the flat produces for the money tied up in it is a return ratio. **ROE** (return on equity) is net profit ÷ shareholders' equity. **ROCE** (return on capital employed) is operating profit before interest and tax (**EBIT**) ÷ (equity + long-term debt), so borrowing cannot flatter it.
+- How much of the flat the bank paid for is **debt/equity (D/E)**: borrowings ÷ shareholders' equity.
+- How much cash actually lands in your account after repairs and upgrades, as a share of the price, is the **FCF yield**. **Free cash flow (FCF)** is cash from operations (**CFO**) minus spending on new equipment and buildings (**capex**).
+
+The analogy breaks in one way: a flat's rent is fairly steady, while a company's profit can swing a lot from year to year, which is why one year's ratio can mislead.
+
+### Step by step: one company by hand
+
+Acme Pumps is a hypothetical Indian company. Figures are in ₹ crore (1 crore is 10 million) except per-share numbers: share price ₹390, 5 crore shares, net profit 97.5, shareholders' equity 650, debt 200, cash 50, EBITDA 200, EBIT 150, cash from operations 97.5, capex 120, expected EPS growth 15% a year.
+
+1. **Market cap** = 390 × 5 = ₹1,950 crore. That is what the market says all the shares are worth.
+2. **EPS** = 97.5 ÷ 5 = ₹19.50 per share.
+3. **P/E** = 390 ÷ 19.50 = **20**. You pay 20 rupees for each rupee of yearly profit.
+4. **PEG** = 20 ÷ 15 = **1.33**. A bit above the "around 1" rule of thumb.
+5. **P/B** = 1,950 ÷ 650 = **3.0**. The market values the company at three times its accounting net worth.
+6. **EV** = 1,950 + 200 − 50 = ₹2,100 crore. **EV/EBITDA** = 2,100 ÷ 200 = **10.5**.
+7. **ROE** = 97.5 ÷ 650 = **15%**. **ROCE** = 150 ÷ (650 + 200) = **17.6%**.
+8. **D/E** = 200 ÷ 650 = **0.31**. Modest borrowing.
+9. **FCF** = 97.5 − 120 = −22.5, so **FCF yield** = −22.5 ÷ 1,950 = **−1.2%**. Acme spent more on new capacity than its operations brought in this year.
+
+| Question | Ratio | Acme |
+| --- | --- | --- |
+| How expensive? | P/E, PEG, P/B, EV/EBITDA | 20, 1.33, 3.0, 10.5 |
+| How good? | ROE, ROCE | 15%, 17.6% |
+| How safe? | D/E | 0.31 |
+| How much cash now? | FCF yield | −1.2% |
+
+Reading it together: a good, lightly indebted business, priced at a moderate premium, investing heavily right now. Whether that is attractive depends on whether the new investment earns returns like the current 17.6% ROCE.
+
+### Why one ratio is never enough
+
+- **Price ratios need a comparison.** A P/E of 20 means nothing alone. Compare it with the company's own range over 5 to 10 years and with close competitors in the same industry and country.
+- **Debt changes the picture.** Two companies with the same P/E can have very different EVs if one has borrowed heavily. That is why EV-based ratios exist, and why EV goes with pre-interest profit (EBITDA, EBIT) while market cap goes with after-interest profit (net profit).
+- **Low can be low for a reason.** A cyclical company (metals, autos) often shows its lowest P/E at the peak of the cycle, just before profits fall. A shrinking business deserves a low multiple.
+- **Some sectors use different yardsticks.** Banks are judged on P/B with ROE and loan quality, not EV/EBITDA, because borrowed money is their raw material.
+
+### How you will use this
+
+- Screening: filter a list of stocks by P/E, ROE and D/E to find candidates worth reading about.
+- Comparing two companies in the same industry: line up the same ratios side by side, as above, and ask what explains each difference.
+- Reading results: a change in expected EPS moves the price even if the P/E stays the same (at a P/E of 20, a ₹1 cut in EPS is ₹20 off the price).
+- Spotting risk: high ROE with high D/E suggests the returns come from borrowing rather than a better business.
 
 ## Core idea
 
@@ -80,18 +139,6 @@ Match numerator and denominator: EV (owned by debt and equity holders) goes with
 - **Compare with history**: a company's P/E versus its own 5 to 10-year range.
 - **Sector conventions**: banks and NBFCs are valued on P/B with ROE, asset quality (gross and net **NPA**, non-performing assets) and net interest margin, not EV/EBITDA, because debt is their raw material. Cyclicals (metals, autos) often look cheapest on P/E at the peak of the cycle, when earnings are highest.
 - **Market level**: P/E ranges differ by country and era; Indian large caps have often traded at higher P/Es than many other emerging markets. Do not import thresholds from one market to another.
-
-## Explained simply
-
-Imagine buying a rental flat.
-
-- **P/E** is like price ÷ yearly rent after all costs. A ₹50 lakh flat earning ₹2.5 lakh net a year has a "P/E" of 20: twenty years of rent to earn back the price.
-- **PEG** asks whether that 20 is reasonable given that rents in the area grow 15% a year (fast) or 3% (slow).
-- **P/B** compares the price with what the builder's books say the flat is worth.
-- **EV** remembers that the flat comes with a ₹10 lakh loan you must take over: the real price is ₹60 lakh, not ₹50 lakh.
-- **ROE/ROCE** ask how good the property is at turning money into rent.
-- **Debt/equity** asks how much of it is funded by the bank.
-- **FCF yield** asks how much cash actually lands in your account after repairs and upgrades, as a share of the price.
 
 ## Example
 

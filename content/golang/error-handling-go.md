@@ -5,7 +5,7 @@ parent: null
 order: 30
 level: beginner
 tags: [golang]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://go.dev/blog/error-handling-and-go
   - https://go.dev/blog/go1.13-errors
@@ -19,6 +19,71 @@ sources:
 ## TL;DR
 
 In Go, an **error** is just a value returned as the last result of a function, and callers check `if err != nil`. Add context as an error travels up with `fmt.Errorf("doing X: %w", err)`, which **wraps** the original so it can still be recognised. Use `errors.Is` to check for a specific **sentinel** error and `errors.As` (or the generic `errors.AsType` in Go 1.26+) to extract a specific error type from the chain. `panic` is reserved for programming bugs and impossible states, not for expected failures like "file not found".
+
+## Explained simply
+
+### The problem, before any jargon
+
+Programs fail all the time for ordinary reasons: a file is missing, a user types "abc" where a number belongs, a database row does not exist, the network times out. Every language needs an answer to two questions. How does a function tell its caller "this did not work"? And how does the caller find out *why*, so it can react correctly (show a 404 page, retry, ask the user again)?
+
+Many languages use **exceptions**: a failure jumps out of the function and lands in some handler possibly far away, which makes it hard to see from the code which lines can fail. Go takes the opposite approach. A failure is an ordinary value that a function returns, the caller checks it on the next line, and nothing jumps anywhere. The rest of this section is about making those values carry enough information to be useful.
+
+### The picture to keep in your head
+
+Imagine ordering food through a chain of people: you ask a waiter, the waiter asks the kitchen, the kitchen checks the store room.
+
+- When something goes wrong, each person passes back a **note** instead of ringing a fire alarm. In Go the note is an **error**: any value with a method `Error() string` that returns the message. A function that can fail returns the error as its **last result**, and `nil` (no note) means success. The caller writes `if err != nil { ... }` straight after the call.
+- The store room writes "no eggs". The kitchen staples its own note on top: "omelette for table 4: no eggs". The waiter staples another: "order 17: omelette for table 4: no eggs". Stapling a new note on top while keeping the old one underneath is **wrapping**, done with `fmt.Errorf("what I was doing: %w", err)`. The `%w` is the staple. The whole stapled bundle is the **error chain**.
+- Some notes are pre-printed, standard cards that everyone recognises, like a card saying exactly "not found". These are **sentinel errors**: named error values created once, such as `var ErrNotFound = errors.New("not found")`.
+- Some notes are forms with fields filled in, like "field: age, problem: must be at least 13". These are **custom error types**, structs that carry data and have an `Error()` method.
+- The customer can leaf through the bundle to ask "is the 'not found' card somewhere in here?" That is **`errors.Is(err, ErrNotFound)`**. Or "is there a form of this kind in here, and can I read its fields?" That is **`errors.As`** (or, from Go 1.26, the generic **`errors.AsType`**).
+- A **panic** is the fire alarm: it stops the normal flow and, unless something catches it, crashes the program. You use it when something is truly broken (a programming bug), not when you are out of eggs. **`recover`** is the fire marshal who can silence the alarm, but only inside a deferred function and only in the same **goroutine** (Go's lightweight thread).
+
+Where the analogy breaks: the staple is only real if you use `%w`. If you write `%v` instead, the new note *copies the old text* but throws the old card away, so `errors.Is` can no longer find it.
+
+### Step by step: one failed lookup through three layers
+
+Take a small program with a repository, a service and a handler (the topic's example 3). The only known user is ID 1, "Ana". Now trace `handle(7)`:
+
+1. **Repository.** `findUser(7)` looks in its map, finds nothing, and returns `fmt.Errorf("find user %d: %w", id, ErrNotFound)`. The chain is now: `find user 7` → `not found`.
+2. **Service.** `greeting(7)` receives that error. It does not log it. It adds what it was trying to do and returns `fmt.Errorf("build greeting: %w", err)`. The chain is now: `build greeting` → `find user 7` → `not found`.
+3. **Handler.** `handle` receives the error and asks `errors.Is(err, ErrNotFound)`. Go unwraps one layer at a time:
+
+| Step | Error being checked | Equal to `ErrNotFound`? |
+| --- | --- | --- |
+| 1 | `build greeting: find user 7: not found` | no, unwrap |
+| 2 | `find user 7: not found` | no, unwrap |
+| 3 | `not found` | yes |
+
+4. **Decision.** Because the answer is yes, the handler responds with a 404 status and logs once. Printed output:
+
+```text
+404 build greeting: find user 7: not found
+```
+
+The message reads like a sentence from the outside in, which is why Go error strings start lowercase and have no full stop: they get joined with `": "`. Had the service written `%v` instead of `%w`, the message would look identical but step 3 would never be reached, and the handler would fall through to a 500.
+
+### Handle each error once
+
+At each level, do exactly one of three things:
+
+1. **Handle** it: retry, use a default, or turn it into a response, and carry on.
+2. **Wrap and return** it with context about what this level was doing.
+3. **Log** it, only at the very top (an HTTP handler, `main`, a worker loop).
+
+Logging *and* returning the same error is the common mistake: one failure then appears three times in the logs.
+
+### When panic is the right tool
+
+Return an error for anything a caller could reasonably expect: bad input, a missing file, a timeout. Use `panic` for bugs and impossible states, such as an index out of range or a switch that should have covered every case. The `Must` convention (`regexp.MustCompile` with a pattern written in your code) panics because a broken constant is a programmer bug. A server can put `recover` at the edge of each request so one buggy request does not take down the process (`net/http` already does this), but a panic in a goroutine you started must be recovered inside that goroutine.
+
+### How you will use this
+
+- Write `if err != nil` right after every call that returns an error, and decide: handle, or wrap with `%w` and return.
+- Add context that says what *this* function was doing, like `"load config: %w"`.
+- Check for specific causes with `errors.Is` (sentinels) and `errors.As` or `errors.AsType` (types). Never compare `err.Error()` strings.
+- Use `errors.Join` when you want to report several problems at once, such as every invalid field in a form.
+- Return a literal `nil` on success, and keep `panic` for bugs.
 
 ## Core idea
 
@@ -154,14 +219,6 @@ A **panic** stops normal execution of the current goroutine: deferred functions 
 | Keep a server alive if one request handler panics | `recover` at the boundary (`net/http` already does this per request) |
 
 Important limits: `recover` only catches panics in the **same goroutine**. A panic in a goroutine you started crashes the whole program unless that goroutine recovers itself. Some failures, such as "concurrent map writes" or running out of memory, are **fatal errors**, not panics, and cannot be recovered.
-
-## Explained simply
-
-Imagine ordering food through a chain of people: you ask a waiter, the waiter asks the kitchen, the kitchen checks the store room. If the store room has no eggs, Go's style is that each person passes back a note rather than ringing a fire alarm.
-
-The store room writes "no eggs". The kitchen staples its own note on top: "omelette for table 4: no eggs". The waiter staples another: "order 17: omelette for table 4: no eggs". That stapled bundle is **wrapping**. You, the customer, can read the whole bundle as one sentence, and you can also leaf through it to check "is the real reason 'no eggs'?" (`errors.Is`) or "is there a note from the kitchen with a list of substitutes?" (`errors.As`).
-
-A **panic** is the fire alarm. You use it when something is truly broken (the kitchen is on fire), not when you are out of eggs. `recover` is the fire marshal at the door who can stop the alarm from emptying the whole building, but only in their own building (goroutine).
 
 ## Example
 

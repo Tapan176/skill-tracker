@@ -18,6 +18,81 @@ sources:
 
 A system is **scalable** if adding resources lets it handle more load without redesign. You can **scale vertically** (a bigger machine) or **horizontally** (more machines). Horizontal scaling needs **stateless** services: any server can handle any request because state lives in shared stores. Reliability adds a second axis: remove **single points of failure** with redundancy and quantify the goal with availability targets (SLOs). For the broader fundamentals see [[backend/system-design]].
 
+## Explained simply
+
+### The problem, before any jargon
+
+Your app works fine for 100 users. Then 100,000 show up and the server is at 100 percent CPU. Two separate things can go wrong, and people mix them up.
+
+- **Not enough capacity**: the load grew and one machine cannot keep up. This is a **scalability** problem.
+- **Too fragile**: when that one machine dies, everything is down. This is an **availability** problem.
+
+**Scalability** means that adding resources lets the system handle more load without redesigning it. Two numbers describe load: **throughput** (work finished per second, such as requests per second) and **latency** (how long one request takes). Latency is quoted in percentiles. **p50** is the median. **p99** means 99 percent of requests were faster than this, so the slowest 1 percent start here. Tail latency matters because a page that makes 50 backend calls will hit a slow p99 call on most page views.
+
+### The picture to keep in your head
+
+Think of a restaurant that is getting busier.
+
+- **Scale up (vertical scaling)**: hire a faster, stronger chef and buy a bigger stove. No change to how the kitchen runs. But there is a limit to how good one chef can be, the price rises steeply at the top, and if that chef is sick, you are closed.
+- **Scale out (horizontal scaling)**: open more identical kitchens with a host at the door who sends each order to one of them (a **load balancer**, see [[load-balancing]]). Practically no ceiling, and one kitchen closing only reduces capacity. But now the kitchens must coordinate, and a customer's order cannot depend on remembering which kitchen took it.
+
+That last point is the heart of this topic. **State** is anything a server remembers between requests: a logged-in session, a shopping cart, an upload in progress. A server is **stateless** when it remembers none of it locally. Everything it needs comes with the request or from a shared store (like Redis or a database). Then any kitchen can serve any customer.
+
+Where the analogy breaks: scaling up is underrated. A single modern machine with hundreds of GB of RAM handles a huge number of workloads, and it avoids all distributed-systems problems. "Scale up first, scale out when forced" is sound advice, especially for databases.
+
+### Step by step: why state breaks scale-out
+
+You run two app servers, A and B, behind a load balancer. The app stores the logged-in user's session in each server's own memory.
+
+1. Priya logs in. The balancer sends her to A. A stores "Priya is logged in" in its memory.
+2. Priya clicks her cart. The balancer sends this request to B.
+3. B has never heard of Priya, so it shows a login page. She is confused.
+
+Three fixes:
+
+- **Sticky sessions**: the balancer always sends Priya to A (using a cookie). Works, but load becomes uneven, and if A dies, her session is gone.
+- **Shared session store**: A and B both keep sessions in Redis. Priya's cookie holds only a session ID. Either server looks it up. Servers are now stateless, so you can add, remove or restart any of them at any time.
+- **Client-side token**: a signed token (such as a JWT) carries the claims, so no lookup is needed. Easy to scale but hard to revoke before it expires.
+
+The same logic applies to local disk files (use object storage instead), in-memory caches that must agree (use a shared cache), and jobs that would run on every instance (use a job queue or a leader).
+
+### Where the hard part is
+
+A typical system has tiers that scale differently:
+
+1. **App tier**: stateless, so just add copies. Easy.
+2. **Cache tier**: partition keys across nodes ([[consistent-hashing]]).
+3. **Database tier**: the hard one. Escalate in order: indexes and query tuning, a bigger machine, read replicas ([[replication]]), caching, then **sharding** (splitting data across machines, see [[sharding-partitioning]]).
+4. **Slow work** (email, thumbnails): put it on a queue and process it with workers.
+5. **Static files**: push to a CDN ([[cdn-and-edge]]).
+
+### Step by step: availability, with real arithmetic
+
+Availability is the fraction of time the system works, quoted in "nines". 99.9 percent allows about 8.77 hours of downtime a year, 99.99 percent about 52.6 minutes, 99.999 percent about 5.26 minutes.
+
+A **single point of failure** (SPOF) is any one component whose failure takes everything down. Components in **series** (all required) multiply their availabilities. Take a load balancer at 99.99 percent, an app tier at 99.95 percent and a database at 99.95 percent:
+
+1. 0.9999 x 0.9995 = 0.99940005.
+2. 0.99940005 x 0.9995 is about 0.9989.
+3. The whole path is about 99.89 percent, lower than any single part. Every extra dependency lowers availability.
+
+Components in **parallel** (any one is enough) multiply their failure probabilities. Two independent replicas, each 99 percent available, each fail 1 percent of the time. Both fail together 0.01 x 0.01 = 0.0001, so the pair is 99.99 percent. This assumes failures are independent (not the same rack, same bad deploy) and failover is instant and perfect, which is optimistic. Redundancy that has never been tested is a hope, not a feature.
+
+### Three words about promises
+
+- **SLI** (service level indicator): a measurement, such as "fraction of requests answered in under 300 ms without a server error."
+- **SLO** (service level objective): your internal target for it, such as 99.9 percent over 30 days. The gap to 100 percent is your **error budget**, the unreliability you may spend on releases.
+- **SLA** (service level agreement): a contract with customers, usually looser than the SLO, with refunds if broken.
+
+Each extra nine costs roughly ten times more effort. Pick the target from business need: a reporting dashboard does not need five nines.
+
+### How you will use this
+
+- Add an app server and logins break? You have local state. Move it out.
+- One machine at 100 percent CPU: first tune and cache, then scale up, then scale out.
+- Draw your request path and circle every single copy of anything: each circle is a SPOF.
+- When someone asks for "five nines", ask what an hour of downtime really costs.
+
 ## Core idea
 
 ### What "scale" means
@@ -181,10 +256,6 @@ Autoscaling policies come in several kinds:
 | **Manual / pre-warmed** | Operator action before a launch | Big events (sales, broadcasts) | Human error, costs while idle |
 
 Redundancy for failover also has temperatures: **hot standby** (running and in sync, takes over in seconds), **warm standby** (running but lagging or scaled down, takes minutes) and **cold standby** (provisioned from backups on demand, takes hours but costs least).
-
-## Explained simply
-
-A restaurant gets busy. Vertical scaling means hiring one superstar chef with a bigger stove. There is a limit to how fast one person can cook, and if they get sick the restaurant closes. Horizontal scaling means hiring more chefs. For that to work, any chef must be able to pick up any order, so orders are written on tickets (shared state) rather than remembered in one chef's head (local state). That is statelessness. A single point of failure is the only oven; redundancy is a second oven. Availability nines say how many days per year the restaurant is allowed to be closed.
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: system-design
 order: 10
 level: advanced
 tags: [architecture, resilience, reliability, distributed-systems]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/
   - https://aws.amazon.com/blogs/architecture/exponential-backoff-and-jitter/
@@ -19,6 +19,62 @@ sources:
 ## TL;DR
 
 Anything your service calls over a network will eventually be slow or broken. **Resilience patterns** stop one failing dependency from taking everything down: **timeouts** bound waiting, **retries with exponential backoff and jitter** fix transient errors without causing stampedes, **circuit breakers** stop hammering a dead service, **bulkheads** isolate resources, **backpressure** slows producers, **graceful degradation** serves something useful, and **idempotency keys** make retries safe.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Your service rarely works alone. A checkout page might call a payment service, a stock service and a recommendations service over the network. Sooner or later one of them will be broken or, more often, just slow. The surprising part is that a slow dependency is more dangerous than a dead one. A dead one answers "error" instantly. A slow one makes your code sit and wait, and while it waits it holds a thread, a database connection and some memory. Enough waiting requests and *your* service runs out of all three, so it stops answering too. Then whoever calls you is stuck waiting on you. One sick service has taken down a chain of healthy ones. This is a **cascading failure**.
+
+**Resilience patterns** are the small, boring habits that stop that chain reaction. None of them makes the broken service work again. They make sure your service stays up and does something sensible while it is broken.
+
+### The picture to keep in your head
+
+Picture yourself phoning a pizza shop for your office lunch.
+
+- You do not hold the line forever. After 30 seconds of ringing you hang up. That limit is a **timeout**: the maximum time you will wait for an answer.
+- You call again, but you wait a little longer each time (10 seconds, then 20, then 40). That is a **retry with exponential backoff**: repeat a failed call, doubling the pause each time. If a hundred offices all had the same failed call at 12:00, and all wait exactly 10 seconds, they all ring at 12:00:10 and jam the line again. So each one waits a *random* amount up to the limit. That randomness is **jitter**, and the jam it prevents is the **thundering herd**.
+- After five failed calls you stop trying for ten minutes and cook pasta instead. Every ten minutes you try once to see whether the shop is back. That is a **circuit breaker**, and the pasta is a **fallback**. The breaker has three states: **closed** (calling normally), **open** (not calling at all, failing straight away) and **half-open** (allowing one trial call).
+- The pizza shop has a separate counter for delivery orders, so a rush of deliveries cannot block the dine-in queue. That separation is a **bulkhead** (named after the watertight walls in a ship): each dependency gets its own limited pool of threads or connections.
+- When the kitchen is full, the shop says "call back in 20 minutes" rather than taking orders it cannot cook. That is **backpressure**: an overloaded service tells callers to slow down. Deliberately turning some orders away to protect the rest is **load shedding**.
+- The shop is out of cheese, so the menu shows fewer pizzas but still sells. That is **graceful degradation**: a reduced but working service instead of an error page.
+- You quote your order number "A-1234". If you accidentally call twice, they say "that order is already in" instead of making two pizzas. That number is an **idempotency key**. An operation is **idempotent** if doing it twice has the same effect as doing it once.
+
+### Step by step: a slow payment service
+
+Your checkout service has 200 worker threads and receives 100 requests a second. Each request calls the payment service, which normally answers in 0.1 seconds. The number of requests waiting at once is roughly *requests per second × seconds each one waits*.
+
+1. **Normal day.** 100 × 0.1 = 10 threads busy. Plenty spare.
+2. **Payment slows down and never answers. You have no timeout.** Requests pile up: after 1 second, 100 threads are stuck; after 2 seconds, all 200 are stuck. From then on checkout answers nobody, including users who were only loading their basket.
+3. **Same failure, with a 1-second timeout.** Each request gives up after 1 second, so at most 100 × 1 = 100 threads are waiting. Checkout stays up and returns "payment unavailable" quickly.
+4. **Add retries carelessly.** Every request now tries 3 times, so the struggling payment service gets 300 calls a second instead of 100, exactly when it is weakest. This is a **retry storm**. Worse, each request now holds its thread for about 3 seconds (three 1-second timeouts), so 100 × 3 = 300 threads would be needed and checkout runs out again. Keep attempts small and retry at only one layer: if four layers each try 3 times, one user click becomes 3 × 3 × 3 × 3 = 81 calls.
+5. **Add backoff with full jitter.** With a base of 0.2 seconds, the waits before attempts 2, 3 and 4 are random numbers between 0 and 0.2, 0.4 and 0.8 seconds. The retries spread out instead of arriving in waves.
+6. **Add a circuit breaker** that opens after 3 failures and waits 5 seconds. After three timeouts it opens, and every later call fails instantly without touching the network: no thread waits, and the payment service gets a quiet 5 seconds to recover. After the cool-down one trial call goes through (half-open). Success closes the breaker; failure opens it for another 5 seconds.
+7. **Add a fallback.** While the breaker is open, checkout shows "we will confirm your payment by email" and queues the order, instead of a 500 error page.
+
+| Setup | Threads stuck after 2 s of outage | Calls hitting payment per second |
+| --- | --- | --- |
+| No timeout | 200 (service down) | 100 |
+| 1 s timeout | about 100 | 100 |
+| Timeout + 3 tries | 200 (each request now waits about 3 s) | up to 300 |
+| Timeout + breaker open | about 0 | about 0 (one trial every 5 s) |
+
+### Why retries need idempotency
+
+A retry is only safe if repeating the call cannot do harm. Reading data is harmless. Charging a card is not: you send the charge, the network drops the *response*, and you cannot tell whether the charge happened. Retrying blindly might charge twice. The fix is the idempotency key: the client invents one unique ID per logical operation and sends it with every attempt (Stripe uses an `Idempotency-Key` header). The server remembers each key and its result; if the same key arrives again it returns the stored result instead of charging again.
+
+### Which errors are worth retrying
+
+Retry only failures that might succeed a moment later: connection errors, timeouts, and the HTTP status codes 429 (too many requests), 502, 503 and 504. Never retry 400, 401, 403, 404 or 422: the request itself is wrong, and sending it again will fail the same way.
+
+### How you will use this
+
+- Put an explicit timeout on every network call. Many clients default to waiting forever or for minutes.
+- Use 2 or 3 attempts with backoff and jitter, at one layer only, and only for idempotent calls or calls with an idempotency key.
+- Wrap each important dependency in a circuit breaker with a fallback, using a library rather than writing your own.
+- Give slow, optional dependencies their own small connection or thread pool so they cannot starve critical work.
+- When your service is overloaded, reject early with 429 or 503 and a `Retry-After` header instead of queueing without limit.
+- Decide in advance which features can switch off during an incident and which must keep working.
 
 ## Core idea
 
@@ -109,12 +165,6 @@ A simple form is a **concurrency limit**: allow at most N in-flight calls to dep
 An operation is **idempotent** if doing it many times has the same effect as once. `GET`, `PUT` and `DELETE` are idempotent by HTTP definition; `POST /payments` is not, since a retry could charge twice. The classic danger: you send a charge, the network drops the response, you retry; was the first charge made?
 
 An **idempotency key** solves this: the client generates a unique id (a UUID) per logical operation and sends it in a header (`Idempotency-Key`, used by Stripe and others, and described in an IETF HTTP API draft). The server stores the key with the result; on a repeated key it returns the stored response instead of repeating the work. Implementation details: store key, a hash of the request, status and response with a unique constraint; keep for 24 hours or so; return an error if the same key arrives with a different body; handle two concurrent requests with the same key (one proceeds, the other waits or gets `409`). This builds on [[transactions-isolation]] since "record key and do work" must be atomic.
-
-## Explained simply
-
-You phone a pizza shop. **Timeout**: you do not hold the line for an hour; after 30 seconds of ringing you hang up. **Retry with backoff and jitter**: you call again, wait a bit longer next time, and each customer waits a different random time, so the shop is not flooded at exactly 6:01. **Circuit breaker**: after five failed calls you stop trying for ten minutes and cook pasta instead (fallback). Every ten minutes you try once to see whether they are back.
-
-**Bulkhead**: a restaurant with a separate door and kitchen counter for delivery, so a rush of delivery orders does not block dine-in guests. **Backpressure**: the shop says "we are full, call back in 20 minutes" rather than taking orders it cannot cook. **Graceful degradation**: the shop is out of cheese, so the menu shows fewer pizzas but still sells. **Idempotency key**: your order number "A-1234"; if you call twice by mistake, they say "that order is already in" instead of making two pizzas.
 
 ## Example
 

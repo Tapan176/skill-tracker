@@ -5,7 +5,7 @@ parent: goroutines-and-channels
 order: 20
 level: intermediate
 tags: [golang]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://pkg.go.dev/context
   - https://go.dev/blog/context
@@ -17,6 +17,87 @@ sources:
 ## TL;DR
 
 A `context.Context` is a value you pass as the first argument of functions so that a caller can say "stop now", "stop by this time" or "here is the request ID" to everything running underneath it. You derive child contexts with `WithCancel`, `WithTimeout` or `WithDeadline`; cancelling a parent cancels all children. Long-running code watches `ctx.Done()` and returns `ctx.Err()`. Always call the `cancel` function you get back, usually with `defer`.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A web request arrives at your Go server. The handler runs a database query, calls two other services, and starts a few goroutines (Go's lightweight concurrent functions) to do parts of the work in parallel. Then the user closes the browser tab. Nobody will ever read the answer, yet every one of those pieces keeps running, holding database connections and CPU for nothing.
+
+Three related needs show up in almost every server:
+
+1. A way to tell everything started for this request to **stop now**.
+2. A way to say **"give up if this is not done within 2 seconds"**.
+3. A way to carry a small piece of request information, such as a **request ID**, so log lines from every layer can be matched up.
+
+Go solves all three with one value, a `context.Context`, passed as the first argument down the **call chain** (the sequence of functions calling each other).
+
+### The picture to keep in your head
+
+Think of a film shoot where everyone on set carries a walkie-talkie tuned to the director's channel.
+
+- The walkie-talkie is the **context**. Every function that might take a while receives one as its first parameter, named `ctx`.
+- When the director shouts "Cut!", everyone hears it at the same moment. That is **cancellation**. In code, `ctx.Done()` returns a channel that gets closed at that moment; a closed channel wakes up every goroutine waiting on it at once, like a broadcast.
+- After "Cut!", anyone can ask why: `ctx.Err()` returns `context.Canceled` if someone called cancel, or `context.DeadlineExceeded` if time ran out. Before that, it returns `nil`.
+- "We must wrap by 6 pm" is a **deadline** (an absolute time) or a **timeout** (a duration from now, such as 2 seconds). A department head can give their own team an earlier wrap time, but cannot push back the producer's 6 pm. In code, a **child** context made from a **parent** can only have an earlier deadline, never a later one.
+- The call sheet clipped to the walkie-talkie says "Scene 42". That is a **context value**: small request-scoped data, like a request ID, readable by anyone down the chain.
+
+Contexts are never changed in place. To add a timeout or a value you wrap the existing one in a new child context, and the wrapping forms a **tree**. Cancelling a context cancels every context below it in the tree, but never its parent or siblings.
+
+Where the analogy breaks: real crew members hear the shout automatically. In Go, cancellation is **cooperative**. A function only stops if it checks `ctx.Done()` or passes `ctx` to something that does. A function that ignores its context keeps running, like a crew member with headphones on.
+
+### Step by step: a 50 ms timeout on 200 ms of work
+
+This is Example 1 from the topic, traced along a clock:
+
+```go
+ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+defer cancel()
+
+select {
+case <-time.After(200 * time.Millisecond):
+	return "done", nil
+case <-ctx.Done():
+	return "", ctx.Err()
+}
+```
+
+| Time | What happens | `ctx.Err()` |
+| --- | --- | --- |
+| 0 ms | `context.Background()` gives an empty root context that is never cancelled. `WithTimeout` wraps it in a child that will cancel itself at 50 ms, and returns that child plus a `cancel` function. | `nil` |
+| 0 ms | `slowWork` enters the `select`, which waits for whichever of its two channels becomes ready first: the 200 ms timer or `ctx.Done()`. | `nil` |
+| 50 ms | The timeout fires. The context closes its `Done` channel. | `context deadline exceeded` |
+| 50 ms | The `select` wakes on the `ctx.Done()` branch and returns `"", ctx.Err()`. | |
+| 50 ms | `main` prints `result:  error: context deadline exceeded`. The deferred `cancel()` runs, releasing the timer. | |
+| 200 ms | The old timer would have fired here, but nobody is waiting any more. | |
+
+The work stopped at 50 ms, not 200 ms. Change the timeout to 500 ms and the timer branch wins at 200 ms instead, returning `"done"`.
+
+### What happens in a real request
+
+In an HTTP server you do not create the root yourself: `r.Context()` is already cancelled when the client disconnects or the handler returns. A typical handler:
+
+1. Takes `r.Context()` and wraps it: `ctx, cancel := context.WithTimeout(r.Context(), 500*time.Millisecond)`, then `defer cancel()`.
+2. Passes `ctx` to everything that might wait: `db.QueryContext(ctx, ...)`, `http.NewRequestWithContext(ctx, ...)`.
+3. If the client hangs up at 120 ms, the request context is cancelled, which cancels the 500 ms child, which makes the database driver abort the query with "context canceled". The handler returns early.
+4. If the database is just slow, the 500 ms timeout fires instead, with "context deadline exceeded".
+
+### Why you must always call cancel
+
+Every `With...` function that adds cancellation (`WithCancel`, `WithTimeout`, `WithDeadline`) returns a `cancel` function. Calling it tells the parent "you can forget about me" and stops any timer. If you never call it, the parent keeps a reference to the child until the parent itself ends, which for `context.Background()` is never: a slow memory leak. The habit is to write `defer cancel()` on the very next line. `go vet` warns when you forget.
+
+### Values: a small call sheet, not a toolbox
+
+`context.WithValue(parent, key, value)` attaches data that crosses API boundaries: request IDs, trace information, the logged-in user. Use a private key type (`type ctxKey int`) so no other package can accidentally use the same key. Do not hide dependencies like loggers or database handles in a context; pass those as normal parameters so the code stays readable.
+
+### How you will use this
+
+- Every function that does I/O or may wait takes `ctx context.Context` as its first parameter.
+- In handlers, start from `r.Context()`, never `context.Background()`, so client disconnects stop the work.
+- Wrap slow calls (database, other services) in `WithTimeout` so one slow dependency cannot hang a request forever.
+- In your own long loops, check `ctx.Err()` every so often and return it.
+- To cancel a group of goroutines when one fails, use `WithCancelCause` or `errgroup.WithContext`.
+- For work that must outlive the request (an audit log written after responding), use `context.WithoutCancel(ctx)` with its own timeout.
 
 ## Core idea
 
@@ -138,16 +219,6 @@ Lookups walk up the chain one parent at a time, so deep chains with many values 
 - Do **not store a context in a struct** field; pass it to each method call. (Exception: types whose lifetime is a single request, which the Go blog discusses.)
 - Never pass `nil`. Use `context.TODO()` if unsure.
 - Since Go 1.24, tests can use `t.Context()`, which is cancelled just before the test finishes.
-
-## Explained simply
-
-Think of a film shoot. The director (the caller) hands everyone on set a walkie-talkie tuned to the same channel. That walkie-talkie is the context. When the director shouts "Cut!", everyone hears it at once and stops what they are doing: the camera crew, the lighting team and the actors. That is cancellation.
-
-The producer may also say "we must wrap by 6 pm": that is a deadline. A department head can set an earlier wrap time for their own team (a child context with a shorter timeout), but cannot extend the producer's 6 pm.
-
-The call sheet clipped to the walkie-talkie says "Scene 42" so everyone labels their notes the same way: that is a context value.
-
-But the walkie-talkie only works if people listen. A crew member with headphones on (a function that ignores `ctx`) keeps working after "Cut!".
 
 ## Example
 

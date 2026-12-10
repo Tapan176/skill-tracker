@@ -5,7 +5,7 @@ parent: null
 order: 20
 level: beginner
 tags: [prompting, ai-tools, productivity]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://docs.claude.com/en/docs/build-with-claude/prompt-engineering/overview
   - https://academy.claude.com/courses/claude-101
@@ -16,6 +16,82 @@ sources:
 ## TL;DR
 
 A **prompt** is the text (and files) you give a model. Most weak answers come from missing context, a vague goal or no definition of "done", not from a missing magic phrase. Learn seven prompt types (instruction, role, few-shot, chain-of-thought, critique and revise, decomposition, templates), combine them, and save the ones that work in a personal prompt library. For API-level depth see [[ai-engineering/prompt-engineering]].
+
+## Explained simply
+
+### The problem, before any jargon
+
+You type "my API returns 500, help" into an AI chat and get back a generic list: check your logs, check your database connection, check your environment variables. None of it is wrong, and none of it helps. The model did not fail; it simply had nothing to work with. It cannot see your code, your error, your versions, or what you already tried, so it gave the most common answer to the most common version of your question.
+
+A **prompt** is everything you hand the model: your words plus any files or pasted text. Most disappointing answers come from a prompt that leaves out something the model needed, not from a missing magic phrase. Prompting for everyday work is the habit of briefing the model the way you would brief a person, and knowing a handful of patterns for the situations that come up again and again.
+
+### The picture to keep in your head
+
+Think of the model as a **very fast new contractor** on their first day. They have read an enormous amount and write quickly, but they know nothing about your company and cannot see your screen. Everything they know about your task is what you put in the briefing.
+
+A good briefing has five parts:
+
+- **Goal**: what you want produced ("a fix and a one-line explanation").
+- **Context**: what the contractor cannot know (framework, versions, the error, what you tried).
+- **Constraints**: what must or must not happen ("keep the function signature", "no new libraries").
+- **Format**: the shape of the answer ("numbered list, then a code block").
+- **Success check**: how you will judge it ("the fix must handle an empty list").
+
+The seven prompt types are seven ways of briefing that contractor:
+
+1. **Instruction (zero-shot)**: just state the task, with zero examples. The default.
+2. **Role**: tell them whose eyes to use ("a skeptical reviewer"). A role changes what they look for; it does not give them knowledge they lack.
+3. **Few-shot**: show two to five examples of input and the output you want, then give a new input. They copy the pattern. Best for locking a format or tone.
+4. **Chain-of-thought**: ask them to show their working, step by step, before the answer. Helps with logic, debugging and planning. Many current models have a built-in **thinking** mode that does this internally.
+5. **Critique and revise**: have a draft checked against a written list of what "good" means (a **rubric**), then fixed.
+6. **Decomposition**: hand over the work in stages (plan, then one file, then tests) instead of one giant request.
+7. **Template**: a briefing form with blanks like `{diff}` that you reuse.
+
+Two more words you will meet: a **token** is a chunk of text of roughly three quarters of an English word, and the **context window** is how much text the model can consider at once. A **hallucination** is a confident statement that is false, which is why you always check the output.
+
+### Step by step: turning a weak prompt into a strong one
+
+Your Express endpoint `POST /orders` returns 500 errors. Here is how you would build the prompt, part by part.
+
+1. **Start from the weak version**: "my API returns 500, help". Ask yourself which of the five parts are missing. All of them, except a vague goal.
+2. **Add context.** Express 5 on Node 22. It fails only when the request body has an empty `items` array. Paste the two-line stack trace: a `TypeError` reading `price` of undefined at `src/orders.js` line 14. Put the trace between clear markers (for example `<trace>` and `</trace>`) so the model can tell your instructions from your data.
+3. **Add a role.** "Senior Node.js engineer." This nudges it toward concrete debugging rather than beginner advice.
+4. **Make the goal specific.** "Find the most likely cause, give the three checks I should run in order, then propose a minimal fix."
+5. **Add constraints.** "Do not suggest a rewrite. Under 200 words."
+6. **Set the format.** "Numbered list, then a code block with the patch."
+7. **Run it and judge against your success check.** The expected answer names the bug (the code reads `items[0].price` without checking the array is non-empty), lists three checks, and gives a small guard. If the model asks you a question instead, answer it: that is a sign the context was still thin.
+
+The difference between the two prompts is about 80 words, and it turns a generic checklist into a specific diagnosis.
+
+### Why a second pass helps, and how to do it properly
+
+For documents and designs, a single draft is often "fine but incomplete". Critique and revise fixes that in three turns: write the draft, critique it against a rubric that lists only gaps (for example "states the retry limit, states idempotency, lists failure modes"), then rewrite fixing exactly those gaps.
+
+The catch: a model reviewing its own work in the same chat tends to agree with itself. Start a fresh chat for the critique, use a different model, or at least give an explicit rubric so it has something concrete to check.
+
+### Combining the types
+
+Real prompts mix them. A good code-review prompt uses a role (reviewer who assumes the author is competent but busy), constraints (bugs only, not style), a format (a table of file, line, severity, issue, fix), a success check (cite line numbers) and a built-in critique ("if you are less than 70% sure, list it under Questions instead"). Save that as a template and you never write it from scratch again.
+
+### Keeping a prompt library
+
+Treat good prompts like code you want to reuse:
+
+1. When a prompt works, copy it immediately with a note on what input it expects.
+2. Replace the specifics with placeholders.
+3. Test it on three inputs, including a bad one (empty, huge, or tricky).
+4. Write known failures under it ("fails on diffs over 800 lines, split first").
+5. Prune once a month.
+
+### How you will use this
+
+- When an answer disappoints, check the five parts before rephrasing: usually context or the success check is missing.
+- Need a consistent format (changelog lines, labels, house style)? Show a few examples.
+- Debugging, maths or planning? Turn on the thinking mode, or ask for steps you can audit, then verify the final answer yourself.
+- Long or multi-part work? Ask for a plan first, approve it, then go stage by stage.
+- Anything you do weekly (review a diff, summarise a thread, draft a PR description) deserves a template.
+- Ignore folklore like "take a deep breath" or all-caps threats; clear structure does the work.
+- Never paste secrets or customer data into a prompt.
 
 ## Core idea
 
@@ -156,10 +232,6 @@ Starter library for engineers: explain this stack trace, review this diff, write
 | Critique and revise | Rubric, 2nd turn | Raises quality | Self-agreement bias | Docs, designs |
 | Decomposition | Stages | Control, smaller errors | More turns | Large features |
 | Template | Placeholders | Repeatable | Needs maintenance | Recurring chores |
-
-## Explained simply
-
-Think of the model as a very capable new contractor who has read a huge amount but knows nothing about your company and cannot see your screen. If you say "fix the thing", you get a guess. If you say who you are, what the system is, what you tried, what "fixed" looks like and how you want the answer, you get useful work. Each prompt type is a way of briefing the contractor: instructions are the task, a role says whose eyes to use, examples show the style you like, asking for steps makes them show their working, critique is a second pair of eyes, decomposition is handing over work in stages, and templates are the briefing forms you reuse.
 
 ## Example
 

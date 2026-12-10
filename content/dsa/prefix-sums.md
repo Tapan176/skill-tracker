@@ -5,7 +5,7 @@ parent: arrays-and-strings
 order: 30
 level: intermediate
 tags: [dsa, prefix-sum, difference-array, arrays]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://leetcode.com/problems/subarray-sum-equals-k/
   - https://leetcode.com/problems/range-sum-query-immutable/
@@ -17,6 +17,86 @@ sources:
 ## TL;DR
 
 A **prefix sum** array stores running totals so that the sum of any range `[l, r]` is `prefix[r+1] - prefix[l]` in O(1) after O(n) preprocessing. Combined with a hash map of earlier prefix values it counts or finds subarrays with a target sum in O(n), even with negative numbers. A **difference array** is the inverse: it lets you add a value to a whole range in O(1) and rebuild the final array with one prefix-sum pass. The 2D version uses inclusion-exclusion.
+
+## Explained simply
+
+### The problem, before any jargon
+
+You have a list of numbers, say daily sales `[3, 1, 4, 1, 5]`, and people keep asking questions like "what were total sales from day 1 to day 3?". The obvious answer is to add those days up each time. That is fine once, but if the list has a million entries and you get a hundred thousand questions, you are adding up the same numbers again and again.
+
+The opposite problem also happens. Someone says "add 10 to every day from 1 to 3", then "add 5 to every day from 2 to 4", and so on, thousands of times. Editing every element in every range is slow.
+
+**Prefix sums** solve the first problem: do one pass of work up front so every range question becomes a single subtraction. **Difference arrays** solve the second: record each range change with two small notes and apply them all at the end in one pass.
+
+### The picture to keep in your head
+
+Think of a car's **odometer**, the counter that shows total distance driven since the car was new.
+
+- The **prefix sum** at position i is the odometer reading after the first i numbers. It is a running total. For `[3, 1, 4, 1, 5]` the readings are `0, 3, 4, 8, 9, 14`. The extra `0` at the start is the reading before you drove anywhere; it removes special cases.
+- To know how far you drove between two points, you do not retrace the trip. You subtract the earlier reading from the later one. That is a **range sum query**: the sum of elements from index l to index r (both included) is `prefix[r + 1] - prefix[l]`.
+- This only works because adding can be undone by subtracting. Operations with that property are called **invertible**. XOR works too. Minimum and maximum do not: knowing the smallest value so far and the smallest value up to an earlier point tells you nothing about the smallest value in between.
+
+Now flip the picture for difference arrays. Imagine a bus with stops numbered 0 to 4. Instead of writing how many people are on board at every stop, the driver writes **change notes**: "+10 board at stop 1", "-10 get off at stop 4". That list of changes is a **difference array**. To learn how many people are on board at each stop, you replay the notes from the start and keep a running total, which is exactly a prefix sum. Prefix sums and difference arrays undo each other.
+
+### Step by step: range sums on `[3, 1, 4, 1, 5]`
+
+1. Start with `prefix = [0]`.
+2. Walk the list, each time appending "last reading + this number":
+
+| i | a[i] | new prefix entry |
+| --- | --- | --- |
+| 0 | 3 | 0 + 3 = 3 |
+| 1 | 1 | 3 + 1 = 4 |
+| 2 | 4 | 4 + 4 = 8 |
+| 3 | 1 | 8 + 1 = 9 |
+| 4 | 5 | 9 + 5 = 14 |
+
+   So `prefix = [0, 3, 4, 8, 9, 14]`. This took one pass, O(n).
+3. Query "sum of indices 1 to 3": `prefix[4] - prefix[1] = 9 - 3 = 6`. Check by hand: 1 + 4 + 1 = 6.
+4. Query "sum of indices 0 to 4": `prefix[5] - prefix[0] = 14 - 0 = 14`. The leading zero is why a range starting at 0 needs no special case.
+
+Every query is now one subtraction, O(1), no matter how long the range.
+
+### Step by step: counting subarrays that sum to k
+
+A harder question: "how many contiguous runs (subarrays) in `[2, 1, -1, 3, 1]` add up to exactly 3?". Because there are negative numbers, the usual "grow and shrink a window" trick fails (adding a number can make the sum smaller).
+
+Use the odometer idea in reverse. A run from just after point i to point j sums to 3 exactly when `reading_j - reading_i = 3`, that is, when some earlier reading equals `current reading - 3`. So keep a tally of every reading seen so far, and at each step ask "how many earlier readings equal current - 3?". Start the tally with reading 0 seen once (the "before anything" reading).
+
+| step | number | running total p | look for p - 3 | times seen before | answer so far |
+| --- | --- | --- | --- | --- | --- |
+| start | | 0 | | | 0 |
+| 0 | 2 | 2 | -1 | 0 | 0 |
+| 1 | 1 | 3 | 0 | 1 | 1 |
+| 2 | -1 | 2 | -1 | 0 | 1 |
+| 3 | 3 | 5 | 2 | 2 | 3 |
+| 4 | 1 | 6 | 3 | 1 | 4 |
+
+After each row, add the new running total to the tally. The answer is 4: `[2, 1]`, `[1, -1, 3]`, `[-1, 3, 1]` and `[3]`. One pass, O(n) time, with a **hash map** (a dictionary) holding the tally. Note the order: look up first, then record the current total. Recording first would count an empty run when k is 0.
+
+### Step by step: many range additions
+
+Array of five zeros. Apply "add 10 to indices 1 to 3" and "add 5 to indices 2 to 4".
+
+1. Make `d` of length 6 (one extra slot for the "stop" note): all zeros.
+2. First update: `d[1] += 10`, `d[4] -= 10`.
+3. Second update: `d[2] += 5`, `d[5] -= 5`. Now `d = [0, 10, 5, 0, -10, -5]`.
+4. Replay with a running total over the first five slots: 0, 10, 15, 15, 5.
+
+Each update cost two edits instead of touching every element in its range.
+
+### Going to two dimensions
+
+For a grid, store at each cell the total of the rectangle from the top-left corner to that cell. To get any rectangle's sum you take the big rectangle, subtract the strip above and the strip to the left, then add back the top-left corner, which you subtracted twice. Adding back what was removed twice is called **inclusion-exclusion**.
+
+### How to spot it
+
+- Many "sum from l to r" questions on a list that does not change: prefix sums.
+- "Count or find subarrays with sum k" and the list has negatives: prefix sums plus a hash map.
+- "Divisible by k" or "equal number of 0s and 1s": same trick, storing remainders or treating 0 as -1.
+- Many "add v to a range" operations and you only need the final result: difference array.
+- Counting how many intervals overlap each point (bookings, car pooling): +1 at start, -1 after the end, then a running total.
+- The list changes between queries: neither tool fits on its own; use a Fenwick or segment tree.
 
 ## Core idea
 
@@ -73,14 +153,6 @@ It is the mirror image of prefix sums: taking prefix sums of `d` gives `a`; taki
 | Many range adds, read at the end | difference array | O(1) | O(n) once to rebuild |
 | Interleaved point updates and range sums | Fenwick tree | O(log n) | O(log n) |
 | Interleaved range updates and range queries | segment tree with lazy propagation | O(log n) | O(log n) |
-
-## Explained simply
-
-A prefix sum is like the odometer in a car. To know how far you drove between mile marker 40 and mile marker 70 you do not retrace the trip; you subtract the odometer reading at 40 from the reading at 70.
-
-The subarray-sum trick asks: "Which earlier odometer reading, subtracted from now, equals k?" Keep a tally of every earlier reading and look that value up.
-
-A difference array is a to-do list of changes instead of final values: "starting at stop 3, 5 more passengers board; starting at stop 7, they leave". You write two notes per trip instead of editing every stop, and at the end you replay the notes in order to see the occupancy everywhere.
 
 ## Example
 

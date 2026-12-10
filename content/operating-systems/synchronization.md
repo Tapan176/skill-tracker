@@ -5,7 +5,7 @@ parent: null
 order: 30
 level: intermediate
 tags: [os, concurrency, locks, threads]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://pages.cs.wisc.edu/~remzi/OSTEP/threads-intro.pdf
   - https://pages.cs.wisc.edu/~remzi/OSTEP/threads-locks.pdf
@@ -18,6 +18,87 @@ sources:
 ## TL;DR
 
 When two or more threads touch the same data and at least one writes, the result can depend on the exact interleaving of their instructions. That bug is a **race condition**. Synchronization primitives (mutexes, spinlocks, semaphores, monitors with condition variables, read-write locks, atomics) force a safe order. Pick the weakest tool that is correct: atomics for one variable, a mutex for a critical section, a condition variable or semaphore to wait for something.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A modern program often runs several **threads**: independent streams of instructions inside one process that share the same memory. Sharing memory is what makes threads fast, and also what makes them dangerous. If two threads update the same variable at the same moment, their steps can interleave in an unlucky order and one update silently disappears. Nothing crashes. The program just gives a wrong answer, sometimes, depending on timing. Run it again and it may be fine.
+
+A bug whose outcome depends on the timing of threads is a **race condition**. **Synchronization** is the set of tools that force threads to take turns (or wait for each other) so the unlucky orders can no longer happen.
+
+### The picture to keep in your head
+
+Picture a small cafe with one single-stall toilet and several customers who need it.
+
+- The toilet is the shared data. The time someone spends inside is a **critical section**: a stretch of code that touches shared data and must not be run by two threads at once.
+- A key hangs on a hook by the counter. You take the key before going in and hang it back when you leave. That key is a **mutex** (short for mutual exclusion). Taking it is **lock**; hanging it back is **unlock**. Only the person holding the key may return it, which is called **ownership**. If the key is gone, you sit down and nap until it comes back: the operating system puts a waiting thread to sleep, which is called **blocking**.
+- Some customers do not sit down. They stand at the door and try the handle over and over. That is a **spinlock**: the waiting thread loops, burning CPU, instead of sleeping. Fine if the wait is a few seconds, wasteful if it is ten minutes.
+- The cafe also has a rack of 3 towels. Anyone can take one if one is there; when the rack is empty you wait until someone returns one. That is a **semaphore**: a counter of available resources, decremented by **wait** and incremented by **signal**. Unlike the key, nobody owns a towel slot, so one person can take and another can return.
+- Sometimes you are waiting for a situation rather than a key, such as "a table is free". You tell the host "wake me when a table frees up", give up your seat, and nap. That is a **condition variable**. When the host wakes you, you must look again, because someone may have taken the table first.
+
+The analogy breaks in one useful place: real threads can be paused by the operating system at any instruction, even in the middle of what looks like one line of code. That is the root of the problem.
+
+### Step by step: two threads, one counter
+
+Two threads each run `counter++` once, starting from `counter = 5`. You expect 7. But `counter++` is really three steps: **load** the value into the thread's private register, **add** one, **store** it back.
+
+Without a lock, here is one possible interleaving:
+
+| Step | Thread A | Thread B | counter in memory |
+| --- | --- | --- | --- |
+| 1 | load 5 into register | | 5 |
+| 2 | | load 5 into register | 5 |
+| 3 | add: register is 6 | | 5 |
+| 4 | | add: register is 6 | 5 |
+| 5 | store 6 | | 6 |
+| 6 | | store 6 | 6 |
+
+Two increments, final value 6. Thread A's update was overwritten. On a fast machine this might happen once in a million runs, which is why races are so hard to reproduce.
+
+Now wrap the increment in a mutex: `lock(m); counter++; unlock(m);`
+
+1. A calls `lock(m)`. The key is free, so A takes it.
+2. B calls `lock(m)`. The key is taken, so B blocks (sleeps).
+3. A loads 5, adds to get 6, stores 6, then calls `unlock(m)`.
+4. The unlock wakes B, which now takes the key.
+5. B loads 6, adds to get 7, stores 7, and unlocks.
+
+Final value 7. The three steps of each increment can no longer interleave with the other thread's steps.
+
+### Where locks come from
+
+A lock cannot be built from ordinary variables alone, because checking "is the key free?" and then taking it is itself two steps that can interleave. CPUs therefore provide **atomic instructions** that do a read and a write as one indivisible step. The most important is **compare-and-swap (CAS)**: "if this memory location still holds the value I expect, replace it with the new value, and tell me whether it worked". A mutex is essentially a CAS on a flag, plus a way to sleep when the CAS fails. For a single counter you can skip the lock and use an **atomic variable** directly (`fetch_add`), which is the cheapest correct tool.
+
+### Waiting for a condition, and why it is a `while`
+
+Suppose a consumer thread must wait until a queue has an item. With a condition variable, the code looks like this:
+
+```python
+with lock:
+    while len(queue) == 0:
+        cond.wait()          # releases the lock, sleeps, re-takes the lock on waking
+    item = queue.pop(0)
+```
+
+The `while` matters. When the consumer wakes, another consumer may already have taken the item, and systems are also allowed to wake a waiter for no reason (a **spurious wakeup**). So the thread re-checks the condition after every wake-up. Writing `if` instead of `while` is one of the most common concurrency bugs. The producer must add the item and signal under the same lock, otherwise the signal can fire before the consumer has started waiting and be lost (a **lost wakeup**).
+
+### The other tools in one sentence each
+
+- **Read-write lock**: many readers at once, or one writer alone; worth it for data that is read far more than written.
+- **Barrier**: N threads wait until all N have arrived, then all continue.
+- **Once**: run an initialisation exactly one time, however many threads ask.
+- **Lock-free structures**: use CAS in a retry loop instead of locks; fast but subtle, so use a library rather than writing your own.
+
+A rule of thumb: pick the weakest tool that is correct. An atomic for one variable, a mutex for a critical section, a condition variable or semaphore when a thread must wait for something to happen.
+
+### How to spot it
+
+- A total, count or balance is occasionally slightly too low under load: lost updates from an unlocked read-modify-write.
+- "Check, then act" code (if the key is not in the map, insert it) run by several threads: the check and the act need to happen under one lock.
+- A thread hangs forever waiting: a forgotten `signal`, a lost wakeup, or two threads each holding a lock the other needs (a **deadlock**).
+- A bug that disappears when you add print statements or run in a debugger: classic timing-dependent race.
+- A limited pool (database connections, worker slots) shared by many threads: a counting semaphore.
 
 ## Core idea
 
@@ -132,10 +213,6 @@ Dangers: the **ABA problem** (value goes A, then B, then A again, so CAS succeed
 | RW lock | Sleeping | Yes | Read-mostly data | Medium | Writer starvation, slower for tiny sections |
 | Atomic / CAS | None (retry) | No | One word of shared state | Lowest | ABA, memory ordering |
 | RCU / seqlock | None for readers | No | Read-dominated kernel structures | Lowest for reads | Complex, writers pay |
-
-## Explained simply
-
-Think of a single-stall toilet in a cafe. The **mutex** is the key on a hook: take it before going in, hang it back when done. If it is gone, you sit down and wait (sleep). A **spinlock** is standing at the door pacing and trying the handle every second: fine for a 10-second wait, wasteful for 10 minutes. A **semaphore** is a rack of N towels: take one if available, return it later; when the rack is empty you wait. A **condition variable** is the waiter saying "tell me when the table is ready": you give up your seat (release the lock), nap, and the host wakes you, but you must look again whether the table is really free because someone may have slipped in first (the `while` loop). An **atomic** is a vending-machine button: one press is indivisible, so no lock is needed for a single selection.
 
 ## Example
 

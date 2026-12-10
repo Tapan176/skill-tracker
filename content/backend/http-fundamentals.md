@@ -5,7 +5,7 @@ parent: how-the-web-works
 order: 10
 level: beginner
 tags: [backend]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://www.rfc-editor.org/rfc/rfc9110
   - https://www.rfc-editor.org/rfc/rfc9111
@@ -20,6 +20,79 @@ sources:
 ## TL;DR
 
 **HTTP** is a request-response protocol: the client sends a **method** (`GET`, `POST`...), a **target** path and **headers**; the server returns a **status code**, headers and an optional **body**. Methods have promises attached (**safe**, **idempotent**) that clients, proxies and retries rely on. Headers control content type, authentication, caching (`Cache-Control`, `ETag`) and state (`Set-Cookie`). The meaning of HTTP has stayed the same since HTTP/1.1; HTTP/2 and HTTP/3 only change how the bytes travel, making many requests over one connection much faster.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Your browser and a server on the other side of the world have never met. They run different software, written by different people, in different languages. Yet when you click "Buy", the server must understand exactly what you want, and the browser must understand exactly what came back: success, failure, "log in first", or "nothing changed since last time, keep your copy".
+
+That only works if both sides follow the same strict form for every exchange. **HTTP** (HyperText Transfer Protocol) is that form. Almost everything a backend does (APIs, web pages, file downloads, logins) is built on it, so reading an HTTP exchange is a basic skill for debugging anything on the web.
+
+### The picture to keep in your head
+
+Picture ordering at a busy restaurant counter where every order must be written on a standard slip, and every answer comes back on a standard slip too.
+
+- The slip you hand over is the **request**. The slip you get back is the **response**. Together they are **messages**.
+- The box you tick on the slip is the **method**: `GET` ("show me"), `POST` ("create a new order"), `PUT` ("replace this order with this one"), `PATCH` ("change part of it"), `DELETE` ("cancel it").
+- The line saying what the method applies to is the **target**: a path such as `/orders/981`, plus an optional query string.
+- The notes in the margin are **headers**, each a `Name: value` pair: "I want the answer in JSON" (`Accept`), "this slip is written in JSON" (`Content-Type`), "here is my membership card" (`Authorization` or `Cookie`).
+- The main text of the slip, if any, is the **body**: for example `{"productId": 7, "quantity": 2}`.
+- The first thing the waiter says back is the **status code**, a three-digit number whose first digit gives the class: 2xx success, 3xx "look elsewhere" or "keep your copy", 4xx "your slip is wrong", 5xx "our kitchen failed".
+- The counter has no memory. Every slip must carry everything needed, including who you are. That is what **stateless** means. To be remembered, the server hands you a **cookie** (a small value via `Set-Cookie`) that your browser attaches to every later slip.
+
+### Step by step: placing an order and reading it twice
+
+1. The browser sends:
+
+   ```http
+   POST /orders HTTP/1.1
+   Host: shop.example.com
+   Content-Type: application/json
+
+   {"productId": 7, "quantity": 2}
+   ```
+
+   First line: method, target, version. Then headers, an empty line, then the body.
+2. The server creates order 981 and answers `201 Created` with the header `Location: /orders/981` (where the new thing lives) and the body `{"id": 981, "status": "new"}`.
+3. Later the page loads product 7: `GET /products/7`. The server answers `200 OK`, the body `{"id": 7, "name": "Mug", "price": 12.5}`, plus two caching headers: `ETag: "a1b2c3d4e5f60718"` (a version label for this exact content, often a hash) and `Cache-Control: no-cache` (you may keep a copy, but check with me before reusing it).
+4. The browser stores the body and the ETag in its **cache**, its local store of past responses.
+5. The user reloads. The browser sends `GET /products/7` again, adding `If-None-Match: "a1b2c3d4e5f60718"`, which means "only send it if your version differs from this one".
+6. Nothing changed, so the server replies `304 Not Modified` with no body. The browser reuses its stored copy. The 39-byte body was not sent again; for a large image or script, that saving is real.
+7. If the price had changed, the ETag would differ and the server would reply `200` with the new body and new ETag.
+
+With `Cache-Control: max-age=3600` instead, the browser would not ask at all for 3,600 seconds: while a copy is **fresh** it is reused silently. After that it is **stale** and gets revalidated as in step 5.
+
+### Why the method you pick matters
+
+Each method carries two promises that browsers, proxies and retry logic rely on:
+
+- **Safe**: the request asks for no change on the server. `GET`, `HEAD` and `OPTIONS` are safe, so crawlers and link previews follow them freely. A `GET /delete?id=9` link will eventually be clicked by a robot.
+- **Idempotent**: sending it once or ten times leaves the server in the same state. `PUT` and `DELETE` are idempotent; `POST` is not. Cancelling order 981 twice still leaves it cancelled (the second reply may be 404, but the state is the same). Submitting "place order" twice creates two orders, which is why `POST` is not retried automatically after a network error.
+
+### Status codes that confuse everyone
+
+- **401** means "I do not know who you are" (missing or bad credentials). **403** means "I know who you are, and you are not allowed".
+- **502** means a proxy in front of your app got a bad answer from it. **504** means the proxy gave up waiting.
+- Returning `200` with `{"error": ...}` in the body hides failures from caches, monitoring and client code. Use the real 4xx or 5xx code.
+
+### Cookies and CORS in plain words
+
+A cookie should be set with three protective flags: `HttpOnly` (page scripts cannot read it), `Secure` (only sent over HTTPS) and `SameSite` (limits sending it on requests started by other sites).
+
+Browsers also refuse to let a page from one **origin** (scheme, host and port, like `https://app.example`) read responses from another origin, unless that server says it is allowed. That permission system is **CORS**. For anything beyond simple requests, the browser first sends an `OPTIONS` "may I?" request called a **preflight**. Only browsers enforce this; `curl` ignores it.
+
+### HTTP/1.1, HTTP/2 and HTTP/3
+
+The meaning of every method, header and status code is the same in all three. What changes is delivery. HTTP/1.1 is plain text and handles one request at a time per connection, so browsers open about 6 connections per host. HTTP/2 sends many requests at once over one connection as binary **streams**, but runs on TCP, where one lost packet stalls them all. HTTP/3 runs on **QUIC** over UDP, so a lost packet only delays its own stream.
+
+### How you will use this
+
+- Debugging an API: run `curl -si URL` and read the status line and headers before the body.
+- Designing endpoints: `GET` to read, `POST` to create, `PUT`/`PATCH` to update, `DELETE` to remove, and the matching status codes (`201` with `Location`, `204` for no content, `404`, `409`, `422`).
+- Speeding up a site: static files with hashed names and `Cache-Control: public, max-age=31536000, immutable`; dynamic data with ETags and `304`.
+- User-specific data: `private` or `no-store`, so a shared cache never shows one user's page to another.
+- A browser error mentioning `Access-Control-Allow-Origin`: a CORS setting on the server, not a bug in your fetch code.
 
 ## Core idea
 
@@ -185,17 +258,6 @@ sequenceDiagram
     S-->>C: stream 3 data
     S-->>C: stream 1 data
 ```
-
-## Explained simply
-
-Think of HTTP as ordering at a restaurant counter with a strict form.
-
-- The **method** is the box you tick: "show me the menu" (`GET`), "place a new order" (`POST`), "replace my order with this one" (`PUT`), "cancel my order" (`DELETE`).
-- **Headers** are the notes on the form: "I'd like it in English" (`Accept-Language`), "here's my loyalty card" (`Cookie`), "this is in JSON" (`Content-Type`).
-- The **status code** is the waiter's first word: "Here you go" (200), "Order placed, ticket 981" (201 with `Location`), "We don't have that" (404), "You're not a member" (401), "Kitchen's on fire" (500).
-- **Idempotent** means "saying it twice is harmless". "Cancel order 981" twice still leaves it cancelled. "Place a new order" twice gets you two meals, which is why `POST` is not retried automatically.
-- **Caching** is keeping the menu at your table. `max-age` says how long the menu is valid; after that you ask "has the menu changed since version 7?" (`If-None-Match`) and the waiter says "No, keep yours" (`304`).
-- **HTTP/1.1** is a single waiter taking one order at a time. **HTTP/2** is one waiter carrying many orders on one tray. **HTTP/3** gives every dish its own runner, so one dropped plate does not delay the rest.
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: arrays-and-strings
 order: 20
 level: intermediate
 tags: [dsa, sliding-window, arrays, strings]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://leetcode.com/problems/longest-substring-without-repeating-characters/
   - https://leetcode.com/problems/minimum-window-substring/
@@ -16,6 +16,74 @@ sources:
 ## TL;DR
 
 A **sliding window** is a contiguous range `[left, right]` over an array or string that you grow on the right and shrink on the left, updating a running summary (sum, counts) instead of recomputing it. It turns many O(n^2) "best contiguous subarray or substring" problems into O(n), because each index enters and leaves the window at most once. There are two kinds: **fixed-size** windows (size `k`) and **variable-size** windows (expand until a condition breaks or holds, then shrink).
+
+## Explained simply
+
+### The problem, before any jargon
+
+Many interview questions ask about a **contiguous** piece of a list or a string: "the biggest sum of 3 neighbouring numbers", "the longest stretch of letters with no repeats", "the shortest piece of text that contains certain letters". The obvious solution is to try every possible start and end, and for each pair recompute the answer from scratch. For a list of n items that is about n times n pairs, and each pair may cost another n to check. Slow.
+
+The waste is easy to see: two neighbouring pieces overlap almost completely. If you already know the sum of items 0 to 2, the sum of items 1 to 3 is that sum, minus item 0, plus item 3. You do not need to add everything up again. The **sliding window** idea is to keep one piece in hand and update it a little at a time as you move along.
+
+### The picture to keep in your head
+
+Picture a long strip of paper with letters or numbers on it, and a **picture frame** you can place over part of it. Only what is inside the frame counts.
+
+- The frame has a **left edge** and a **right edge** (the two pointers, usually called `left` and `right`). Everything between them, inclusive, is the **window**.
+- Moving the right edge forward lets one new item in. Moving the left edge forward pushes one item out.
+- Next to the frame is a small **notepad** (the **window state**): a running sum, or a tally of how many times each letter is inside. When an item enters or leaves, you update the notepad by one small step instead of re-reading the whole frame.
+- Some questions use a frame of **fixed size** (always exactly `k` items wide). Others use a frame of **variable size** that stretches and shrinks to stay valid.
+
+The key rule: the edges only ever move forward, never back. So the frame crosses the strip once, which is why the total work is proportional to n, written O(n).
+
+Where the analogy breaks: a real frame can be slid anywhere, but here the trick only works when moving an edge has a predictable effect (letting an item in pushes you toward "invalid" or "valid", never the other way). With negative numbers and a sum goal that predictability disappears.
+
+### Step by step: a fixed window of size 3
+
+Question: in `[2, 1, 5, 1, 3, 2]`, what is the largest sum of 3 neighbouring numbers?
+
+1. Fill the frame with the first 3 items: 2 + 1 + 5 = 8. Best so far: 8.
+2. Slide by one: the new item is 1, the item leaving is 2. Sum = 8 + 1 - 2 = 7.
+3. Slide again: add 3, drop 1. Sum = 7 + 3 - 1 = 9. Best is now 9 (the items 5, 1, 3).
+4. Slide again: add 2, drop 5. Sum = 9 + 2 - 5 = 6.
+5. The frame touches the end of the list. The answer is 9.
+
+Each slide cost two small arithmetic steps, no matter how big `k` is.
+
+### Step by step: a stretchy window for "longest run with no repeated letter"
+
+Question: in `"abcabcbb"`, how long is the longest piece with no letter twice? The notepad here is a map from each letter to the position where it was last seen. The rule: when the new letter at `right` was already seen at a position still inside the frame, drag `left` to just past that earlier position.
+
+| right | letter | last seen (inside frame?) | left after | frame | length |
+| --- | --- | --- | --- | --- | --- |
+| 0 | a | no | 0 | a | 1 |
+| 1 | b | no | 0 | ab | 2 |
+| 2 | c | no | 0 | abc | 3 |
+| 3 | a | yes, at 0 | 1 | bca | 3 |
+| 4 | b | yes, at 1 | 2 | cab | 3 |
+| 5 | c | yes, at 2 | 3 | abc | 3 |
+| 6 | b | yes, at 4 | 5 | cb | 2 |
+| 7 | b | yes, at 6 | 7 | b | 1 |
+
+The best length seen is 3. Notice that `left` never moved backward. That is why the code checks that the old position is at least `left`: a letter seen long ago, outside the frame, must not drag the left edge back.
+
+### Why a loop inside a loop is still fast
+
+Variable-window code looks like a `for` loop with a `while` loop inside it, which usually means quadratic time. Here it does not. `right` moves forward at most n times, and `left` also moves forward at most n times in total, across the whole run. So the number of steps is at most about 2n. The inner loop is sometimes long, but only because earlier steps did little, and the total is bounded. This only holds if each add or remove on the notepad is O(1).
+
+### Fixed or stretchy, grow or shrink
+
+- **Longest valid piece:** grow `right` every step. If the frame becomes invalid, shrink from the left until it is valid again, then record the length.
+- **Shortest valid piece:** grow `right` until the frame becomes valid, then shrink from the left while it stays valid, recording the length at each shrink.
+- **Exactly k of something:** count "at most k" minus "at most k-1".
+
+### How to spot it
+
+- The question says subarray or substring (neighbouring items), not "any subset" or "subsequence".
+- Words like longest, shortest, maximum sum of size `k`, "at most k distinct", "contains all of".
+- You find yourself writing two nested loops where the inner loop recomputes something over a range that barely changed.
+- The values are non-negative, or the condition gets worse in one direction as the frame grows. If negatives break that, look at [[prefix-sums]] instead.
+- Related pointer patterns live in [[two-pointers]], and a frame that must report its maximum needs a [[monotonic-stack-queue]].
 
 ## Core idea
 
@@ -75,10 +143,6 @@ Both `left` and `right` only move forward, and each moves at most `n` times, eve
 - **Need/have:** for covering a target multiset, keep `need[ch]` counts and a `formed` counter of satisfied characters.
 - **Last-seen index:** map char to latest index so `left` can jump forward directly.
 - **Monotonic deque** for window maximum or minimum, see [[monotonic-stack-queue]].
-
-## Explained simply
-
-Imagine a magnifying frame sliding along a long line of text. You can stretch the frame's right edge to see more, or pull the left edge in to see less. You are looking for the biggest frame that shows no repeated letter. Whenever the right edge pulls in a letter you already see inside the frame, you drag the left edge forward until that repeat is gone. You never go back, so the frame crosses the text once.
 
 ## Example
 

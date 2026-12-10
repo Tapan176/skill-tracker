@@ -5,7 +5,7 @@ parent: deep-learning
 order: 35
 level: advanced
 tags: [data-science, deep-learning, sequences, pytorch]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://docs.pytorch.org/docs/stable/generated/torch.nn.LSTM.html
   - https://docs.pytorch.org/docs/stable/generated/torch.nn.GRU.html
@@ -18,6 +18,58 @@ sources:
 ## TL;DR
 
 A **recurrent neural network (RNN)** reads a sequence one item at a time and carries a **hidden state** (a vector acting as memory) from step to step, reusing the same weights at every step. Plain RNNs struggle to remember things from far back because gradients shrink (or explode) as they flow backwards through many steps. **LSTM** and **GRU** cells add learned **gates** that decide what to keep, write and forget, which makes long-range memory trainable. Transformers (see [[nlp-and-transformers]]) have replaced them for most large language tasks, but RNN-family models are still useful for small, streaming and low-latency problems.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Lots of data comes as a **sequence**, where order carries meaning: words in a sentence, daily sales, sensor readings, audio. Sequences have different lengths, and the meaning of one item depends on what came before it ("not good" versus "good"). An ordinary neural network takes a fixed number of inputs and treats each input slot separately, so it cannot handle "a review of any length" and cannot reuse what it learned about the word "not" at position 3 when "not" appears at position 30.
+
+A **recurrent neural network (RNN)** solves this by reading the sequence one item at a time and carrying a running memory forward. The catch, and the reason LSTMs and GRUs exist, is that a plain RNN's memory fades fast, and during training the learning signal from late steps barely reaches early ones. So it struggles to connect something at step 5 with an outcome at step 100.
+
+### The picture to keep in your head
+
+Imagine reading a novel with a small notepad.
+
+- Each sentence you read is the input at that **time step**, written `x_t`.
+- The notepad is the **hidden state** `h_t`: a short list of numbers (a vector) that summarises everything read so far.
+- After each sentence, you rewrite the notepad from two things: the old notes and the new sentence. The rule you use is the same for every sentence. In RNN terms, the same **weights** (`W_x`, `W_h`, `b`) are reused at every step: `h_t = tanh(W_x · x_t + W_h · h_{t-1} + b)`. The **tanh** function squashes values into the range −1 to 1 so the notes stay bounded.
+- A plain RNN rewrites the whole notepad every time, so an early fact gets blurred a little more with each rewrite.
+- An **LSTM** (long short-term memory) adds a separate notebook, the **cell state** `c_t`, and three **gates**. A gate is a set of numbers between 0 and 1 (produced by a **sigmoid** function) that are multiplied with something: 0 blocks it, 1 lets it through. The **forget gate** asks "what should I cross out?", the **input gate** asks "is this sentence worth writing down?", and the **output gate** asks "what from the notebook should I say right now?". If a fact matters, the LSTM can leave that line untouched for hundreds of steps.
+- A **GRU** (gated recurrent unit) is a slimmer version with no separate notebook and two gates: **update** (keep old notes versus replace them) and **reset** (how much of the old notes to use when drafting new ones).
+
+### Step by step: watching a plain RNN forget
+
+Use a tiny RNN with a single number as its hidden state, `W_x = 1`, `W_h = 0.5`, `b = 0`, starting from `h_0 = 0`. Feed it the sequence `1, 0, 0, 0, 0`: one important signal, then silence.
+
+| Step t | input x_t | W_x·x_t + W_h·h_{t-1} | h_t = tanh(...) |
+| --- | --- | --- | --- |
+| 1 | 1 | 1 + 0.5 × 0 = 1.000 | 0.7616 |
+| 2 | 0 | 0 + 0.5 × 0.7616 = 0.3808 | 0.3634 |
+| 3 | 0 | 0 + 0.5 × 0.3634 = 0.1817 | 0.1797 |
+| 4 | 0 | 0 + 0.5 × 0.1797 = 0.0899 | 0.0896 |
+| 5 | 0 | 0 + 0.5 × 0.0896 = 0.0448 | 0.0448 |
+
+The memory of the signal roughly halves at every step. After 20 steps it would be about one millionth of its starting size: the network has effectively forgotten it.
+
+Training has the same problem in reverse. Learning works by **backpropagation**: measure the error at the end, then send a correction signal (the **gradient**) backwards to every step. For an RNN this is called **backpropagation through time (BPTT)**, and the gradient is multiplied by roughly `W_h` (times the tanh slope, which is at most 1) once per step it travels back. With a factor of 0.5, after 10 steps the signal is 0.5^10 ≈ 0.001, and after 50 steps it is about 9e-16. That is the **vanishing gradient** problem: step 1 receives almost no instruction about how to help the outcome at step 50. If the factor is above 1 instead, the gradient grows exponentially (**exploding gradients**) and training blows up; capping the gradient's size (**gradient clipping**) fixes that, but nothing simple fixes vanishing.
+
+Now the LSTM fix. The notebook update is `c_t = f_t × c_{t-1} + i_t × g_t`, where `g_t` is the new candidate content. Suppose at step 1 the input gate is 1 and the candidate is 0.76, so `c_1 = 0.76`. For the next 50 steps the forget gate stays near 1 and the input gate near 0. Then each step computes `c_t = 1 × c_{t-1} + 0 × g_t = c_{t-1}`: the value 0.76 rides along unchanged, and the gradient travels back along this path by the same plain addition, without being shrunk at every step. In the topic's experiment, where the label is the first of 20 random tokens, this is the difference between a plain RNN at 0.42 accuracy after 2,000 training steps (chance is 0.20) and an LSTM at 1.00.
+
+### Encoder, decoder and attention
+
+To turn one sequence into another of different length (translation, for instance), a **sequence-to-sequence** model uses two RNNs. The **encoder** reads the input and ends with a final hidden state, the **context vector**. The **decoder** starts from that vector and produces output tokens one at a time, feeding each back in as its next input. Squeezing a whole sentence into one fixed-size vector loses detail on long inputs, so **attention** was added: at every output step the decoder looks back at all encoder states and weights them by relevance.
+
+### Why transformers took over, and where RNNs still fit
+
+A **transformer** drops the step-by-step loop and uses attention alone, so every position can look directly at every other. That means training runs on all positions in parallel (an RNN must wait for step `t-1` before computing step `t`), and long-range links do not fade with distance. Transformers scale far better, which is why modern language models use them. RNNs still make sense for small datasets, simple forecasting, and **streaming** on tiny devices, because their memory is one fixed-size vector no matter how long the sequence runs.
+
+### How you will use this
+
+- Reading code: PyTorch's `nn.RNN`, `nn.LSTM` and `nn.GRU` default to input shape `(time, batch, features)`; pass `batch_first=True` if your data is `(batch, time, features)`.
+- Training any recurrent model: clip gradients (`clip_grad_norm_`) to stop sudden `NaN` losses.
+- Choosing a model: LSTM or GRU for small sequence tasks or on-device streaming; a pretrained transformer for most text work.
+- Spotting vanishing gradients: the model trains without errors but never learns anything that depends on events far back in the sequence.
 
 ## Core idea
 
@@ -170,12 +222,6 @@ The **transformer** (Vaswani et al., 2017, "Attention Is All You Need") drops re
 | Scaling with data and compute | Hits limits | Scales very well, enabling modern LLMs |
 
 Where RNNs still make sense: small datasets and models, **streaming** inference on devices with tiny memory (the state is a fixed-size vector), simple time-series forecasting, and as inspiration for newer **state-space and linear-recurrent models** (such as Mamba) that revisit recurrence with better parallel training. For most text, speech and large-scale language work today, start with a pretrained transformer.
-
-## Explained simply
-
-Imagine reading a long novel with a notepad that only fits one short paragraph. After every sentence you must rewrite the whole notepad using the old notes plus the new sentence. A plain RNN rewrites the notepad completely every time, so after fifty sentences the note about the butler in chapter one has been overwritten and blurred into nothing. That is the vanishing gradient problem in human terms: early information gets diluted by every rewrite.
-
-An LSTM gives you better rules. You have a separate notebook (the cell state). After each sentence, you ask three questions. Should I cross anything out? (forget gate). Is the new sentence worth writing down? (input gate). What should I tell my friend right now from the notebook? (output gate). If the butler matters, you simply leave that line alone for 200 pages. Nothing rewrites it, so it is still there when the murder is solved. A GRU is the same idea with a smaller, simpler set of rules.
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: synchronization
 order: 10
 level: intermediate
 tags: [os, deadlock, concurrency, locks]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://pages.cs.wisc.edu/~remzi/OSTEP/threads-bugs.pdf
   - https://www.cs.rochester.edu/~sandhya/csc256/seminars/E_G_Coffman_Deadlocks.pdf
@@ -17,6 +17,92 @@ sources:
 ## TL;DR
 
 A **deadlock** is a state where every thread in a group waits for a resource held by another thread in the group, so none can ever proceed. It needs four conditions at once (mutual exclusion, hold and wait, no preemption, circular wait). You defeat it by breaking one condition (usually circular wait via **lock ordering**), by avoiding unsafe states (banker's algorithm), or by detecting and recovering (kill a victim, roll back, time out).
+
+## Explained simply
+
+### The problem, before any jargon
+
+Programs often run several **threads** at once: independent streams of work inside one program that share the same memory. To stop two threads from changing the same data at the same moment, each piece of shared data is guarded by a **lock** (also called a **mutex**): a thread must take the lock before touching the data and give it back afterwards. If the lock is taken, the next thread waits.
+
+Waiting is normally fine, because the holder finishes and lets go. But sometimes a group of threads ends up waiting on each other in a circle. Thread 1 waits for something Thread 2 holds, and Thread 2 waits for something Thread 1 holds. Neither will ever let go, because each is stuck waiting. The program does not crash or print an error: it just stops, using no CPU, forever. That frozen state is a **deadlock**, and it is one of the nastiest bugs in concurrent code because it may appear once in a thousand runs.
+
+### The picture to keep in your head
+
+Picture two cooks sharing a tiny kitchen that has exactly one knife and one cutting board. Each dish needs both.
+
+- The knife and board are **resources**: anything a thread holds and others must wait for. Locks, database rows, files, connections in a pool and slots in a queue all count.
+- Only one cook can use the knife at a time. This is **mutual exclusion**.
+- Cook 1 grabs the knife and, still holding it, reaches for the board. This is **hold and wait**: holding one resource while waiting for another.
+- Nobody may snatch a tool out of another cook's hand. This is **no preemption**: a resource is only given back voluntarily.
+- Cook 2 grabbed the board first and is reaching for the knife. Cook 1 waits for Cook 2, who waits for Cook 1. This loop is **circular wait**.
+
+These four are the **Coffman conditions**. A deadlock can only happen when all four are true at once. Remove any one and deadlock becomes impossible. Each fix maps onto the kitchen:
+
+- Rule "always pick up the knife before the board" (a **lock ordering**): now nobody can hold the board while waiting for the knife, so no circle can form.
+- Rule "grab both at once or neither": removes hold and wait.
+- Rule "if you cannot get the second tool, put the first one down and try later": removes no preemption.
+- Give each cook their own knife: removes mutual exclusion (often impossible in real systems, such as a single bank balance).
+
+### Step by step: two threads, two locks, opposite order
+
+```python
+import threading, time
+
+a, b = threading.Lock(), threading.Lock()
+
+def worker1():
+    with a:
+        time.sleep(0.1)
+        with b:
+            print("w1 done")
+
+def worker2():
+    with b:
+        time.sleep(0.1)
+        with a:
+            print("w2 done")
+```
+
+Start both threads together and trace what each holds and waits for:
+
+| Time | Thread 1 | Thread 2 | Lock a held by | Lock b held by |
+| --- | --- | --- | --- | --- |
+| 0.00 s | takes `a` | takes `b` | T1 | T2 |
+| 0.00 to 0.10 s | sleeping | sleeping | T1 | T2 |
+| 0.10 s | asks for `b`: taken, waits | asks for `a`: taken, waits | T1 | T2 |
+| forever | waiting for T2 | waiting for T1 | T1 | T2 |
+
+Nothing is printed and the program hangs. The `sleep` only widens the timing window; without it the bug still exists but shows up rarely.
+
+Now change `worker2` to take `a` first, then `b` (the same order as `worker1`):
+
+1. T1 takes `a`. T2 asks for `a` and waits, holding nothing.
+2. T1 sleeps, takes `b`, prints `w1 done`, releases `b` then `a`.
+3. T2 now gets `a`, then `b`, and prints `w2 done`.
+
+Both lines print. Because both threads agree on one global order, a circle is impossible. For a dynamic pair, such as a transfer between two bank accounts, order by id: always lock the account with the smaller id first, whichever direction the money moves.
+
+### Four strategies, from strict to relaxed
+
+1. **Prevention**: design the code so one condition can never hold. Lock ordering is the everyday tool. The Linux kernel even checks lock order at runtime with a tool called **lockdep**, which warns the first time two locks are taken in conflicting orders, before a real hang occurs.
+2. **Avoidance**: allow the conditions, but refuse any request that could lead to a deadlock. The classic method, the **banker's algorithm**, needs each process to declare its maximum needs in advance; it grants a request only if the system stays in a **safe state**, one where some order still exists in which every process can finish. General-purpose operating systems do not use it because programs never declare their maximum needs.
+3. **Detection and recovery**: let deadlocks happen, find the cycle in a **wait-for graph** (an arrow from each waiting thread to the thread it waits for), then pick a **victim** to abort or roll back. Databases do this: PostgreSQL checks after a `deadlock_timeout` (default 1 second) of waiting and cancels one transaction with an error, which your code must retry.
+4. **Ignore it**: most operating systems do nothing about deadlocks among user programs, because they are rare and detection is expensive. The user kills the process. That is a reasonable trade-off for the OS, not an excuse in your own code.
+
+### Look-alikes that are not quite deadlock
+
+- **Livelock**: threads keep moving but make no progress, like two people in a corridor stepping aside in the same direction again and again. Common when every thread retries in lock-step; random delays fix it.
+- **Starvation**: the system makes progress, but one thread is always passed over. Fair (first-come, first-served) locks or gradually raising a waiting thread's priority fix it.
+- **Priority inversion**: a high-priority thread waits for a lock held by a low-priority one, which keeps getting interrupted by medium-priority work. The fix, **priority inheritance**, temporarily lends the holder the waiter's priority. This bug famously reset the Mars Pathfinder lander repeatedly in 1997.
+
+### How to spot it
+
+- A process hangs with near-zero CPU usage and no error.
+- A thread dump shows threads parked inside lock acquisition, each holding a lock another one wants (`jstack` for Java, `py-spy dump` for Python, `gdb` with `thread apply all bt` for native code).
+- A database returns a deadlock error and aborts one transaction (PostgreSQL error code 40P01).
+- Code takes two locks in different orders in different places, or calls a callback or `await` while holding a lock.
+- A thread pool whose tasks wait for other tasks queued in the same, full pool.
+- "Fixes" made of `sleep` calls or longer timeouts: the real fix is usually a consistent lock order.
 
 ## Core idea
 
@@ -111,10 +197,6 @@ Linux, Windows and most application code do this for OS resources: deadlocks are
 | **Convoy** | Threads queue behind a slow lock holder, throughput collapses | Shorter critical sections, finer-grained locks |
 
 The famous real-world priority inversion was on the Mars Pathfinder lander (1997): a low-priority meteorological task held a mutex needed by a high-priority bus-management task, medium tasks kept preempting it, a watchdog reset the system repeatedly. JPL fixed it remotely by enabling priority inheritance on the VxWorks mutex.
-
-## Explained simply
-
-Four cars arrive at a four-way intersection at the same moment with no traffic light. Each driver has "taken" the lane in front (holds a resource) and needs the lane to the right, which another car occupies (waits). Nobody can be towed (no preemption), a lane fits one car (mutual exclusion), and the wait forms a circle. The fixes map to the conditions: a roundabout rule that everyone goes in one direction (ordering), a police officer who lets only safe combinations in (avoidance), or a tow truck that removes one car and lets the others pass, then re-inserts it (detection and recovery). Livelock is all four drivers politely backing up and moving forward again, forever.
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: null
 order: 60
 level: intermediate
 tags: [os, storage, filesystem, linux]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://docs.kernel.org/filesystems/ext4/index.html
   - https://man7.org/linux/man-pages/man2/fsync.2.html
@@ -18,6 +18,72 @@ sources:
 ## TL;DR
 
 A **file system** turns a raw array of disk blocks into named files and directories. Each file is described by an **inode** (metadata plus pointers to data blocks); directories map names to inodes; **hard links** are extra names for one inode and **symlinks** are files that store a path. Writes go to the in-memory **page cache** first, so a successful `write()` does not mean the data is durable: you need `fsync()`. **Journaling** or **copy-on-write** keeps the structure consistent after a crash.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A disk (or SSD) knows nothing about files. To the hardware it is one enormous numbered row of equal-sized **blocks**, commonly 4 KB each: block 0, block 1, block 2, and so on into the hundreds of millions. You, on the other hand, want to say "open `/home/ana/notes.txt`", have the file grow when you add text, keep track of who may read it, and find it intact after the power goes out.
+
+A **file system** is the bookkeeping layer that turns that row of numbered blocks into named files and folders. It has to answer three questions all the time: where are this file's bytes, what is this file called, and how do I keep everything consistent if the machine dies halfway through a change?
+
+### The picture to keep in your head
+
+Think of a library with a basement full of numbered shelves.
+
+- Every book has a **catalogue card** that records its size, owner, permissions, dates, and which shelves hold its pages, but not its title. That card is the **inode** (index node). Its card number, the **inode number**, is the file's real identity.
+- A **directory** is an index sheet that lists "title, card number" pairs. A folder is just a file whose contents are such a list.
+- A **hard link** is a second line on some index sheet pointing to the same card. The card keeps a **link count**; the book is thrown out only when no index line points to it any more and nobody is still reading it.
+- A **symbolic link** (symlink) is a sticky note that says "go look up the title `a.txt`". If that title disappears, the note points nowhere (it **dangles**).
+- The librarian keeps recently used books on a desk upstairs so nobody has to walk to the basement. That desk is the **page cache**: RAM holding copies of file data. Writing on the desk copy is fast, but the shelf version is not updated until the librarian carries the book back.
+- Before a risky reshuffle, the librarian writes "about to move these three books" in a notebook. After a power cut, the notebook says what to finish or undo. That notebook is the **journal**.
+
+Where the analogy breaks: a real inode does not list every block one by one for large files. Modern file systems store **extents**, entries of the form "start at block 9000, run for 256 blocks", so one line can describe a megabyte of contiguous data.
+
+### Step by step: reading `/home/ana/notes.txt`
+
+1. Start at the root directory, whose inode number the file system always knows.
+2. Read the root directory's contents (a list of names and inode numbers) and find `home`, say inode 2.
+3. Read inode 2, check you are allowed to enter that directory, read its contents, find `ana`, inode 812.
+4. Same again inside `ana`: find `notes.txt`, inode 1234.
+5. Read inode 1234: size 6 bytes, owner `ana`, data in an extent starting at block 9000.
+6. Read block 9000. If it is already in the page cache, no disk access happens at all.
+
+The kernel keeps a cache of recent name lookups (the **dentry cache**), so the second time you open this path, steps 1 to 4 are almost free.
+
+### Step by step: saving a settings file without ever corrupting it
+
+You want to replace `config.json` with new contents. The naive way is "open it, truncate it, write the new bytes". If the machine crashes between truncating and writing, you are left with an empty or half-written file. The safe recipe:
+
+| Step | Action | What is on disk if power fails right after |
+| --- | --- | --- |
+| 1 | Create `config.json.tmp` in the same directory | Old `config.json`, intact |
+| 2 | `write()` the new bytes into the temp file | Old file intact; new bytes may only be in RAM |
+| 3 | `fsync()` the temp file | Old file intact; new file complete on disk |
+| 4 | `rename()` the temp file over `config.json` | Either the old or the new file under that name |
+| 5 | `fsync()` the directory | New file, and the rename itself is now durable |
+
+Two facts make this work. First, `write()` returning success only means the kernel put the bytes in the page cache; `fsync()` is the call that waits until they reach stable storage. Second, `rename()` within one file system is **atomic**: anyone opening `config.json` sees the complete old file or the complete new one, never a mix. The directory `fsync` in step 5 is needed because the name change is a change to the directory's own contents.
+
+### Why crashes are dangerous and how journaling helps
+
+Even creating one empty file touches several places: mark an inode as used, fill in the inode, add a name to the directory. A crash after the first change but before the last leaves the structures disagreeing (an inode marked used that no name points to). Old file systems scanned the entire disk at boot to repair this, which could take hours.
+
+**Journaling** file systems such as ext4, XFS and NTFS first write the planned changes to the journal, then a "commit" record, then apply the changes in their real places. On reboot they replay committed entries and ignore half-written ones. By default ext4 journals only **metadata** (the bookkeeping), not your file contents, which is why your own code still needs `fsync`.
+
+**Copy-on-write** file systems such as ZFS, btrfs and APFS never overwrite live blocks. They write new versions elsewhere and then switch a single root pointer. Keeping the old root around gives you a **snapshot** almost for free.
+
+### Deleting is really "unlinking"
+
+`rm` removes a name and lowers the link count. The data is freed only when the count reaches zero **and** no process still has the file open. That is why deleting a huge log file that a running service is still writing does not free any space until the service closes it.
+
+### When you will meet this
+
+- `df -h` shows free space but you cannot create files: you ran out of inodes (`df -i`), usually from millions of tiny files.
+- A program "saved" data that vanished after a power cut: it never called `fsync`.
+- `free -h` shows most RAM as "buff/cache": that is the page cache, and the kernel gives it back when programs need memory.
+- Choosing a file system for a server: ext4 as the boring default, XFS for large parallel workloads, ZFS or btrfs when you want snapshots and checksums.
+- Containers stack read-only image layers under a writable one with overlayfs; databases on network file systems such as NFS are a known source of corruption.
 
 ## Core idea
 
@@ -154,10 +220,6 @@ sequenceDiagram
 ### Quotas, permissions, and special files
 
 POSIX permissions (`rwx` for user, group, other), **ACLs** and extended attributes control access; the **setuid** bit and capabilities adjust privilege. Unix "everything is a file" also exposes devices (`/dev/sda`), pipes, sockets and symlinks as file types. Check with `ls -l`: the first character is `-`, `d`, `l`, `b`, `c`, `p` or `s`.
-
-## Explained simply
-
-Imagine a library. The **inode** is the catalogue card for a book: author, size, shelf locations, but not the title people search by. The **directory** is the index listing "title, card number". A **hard link** is a second index entry pointing to the same card; a **symlink** is a sticky note saying "look in the fiction section, third shelf". The **page cache** is the desk where the librarian keeps books recently requested, and writing on the desk copy does not change the shelf version until it is carried back. **Journaling** is the librarian first writing "I am about to move these three books" in a notebook, so after a power cut they can finish or undo the job.
 
 ## Example
 

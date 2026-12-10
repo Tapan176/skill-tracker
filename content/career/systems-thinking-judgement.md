@@ -5,7 +5,7 @@ parent: durable-skills-map
 order: 20
 level: intermediate
 tags: [career, judgement, architecture, decisions]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://adr.github.io/
   - https://www.cognitect.com/blog/2011/11/15/documenting-architecture-decisions
@@ -17,6 +17,68 @@ sources:
 ## TL;DR
 
 **Judgement** is choosing well under uncertainty: seeing how a change ripples through a system, comparing options against explicit criteria, treating one-way doors with more care than two-way doors, and writing the decision down. AI tools can propose many options quickly, but someone must pick, defend and live with the choice.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Early in a career, engineering decisions look like "which tool is best?" The answers seem to be in documentation. Later you find the hard part is different: the tool that is best in isolation can hurt the system around it, and some choices are very expensive to undo. Now that AI assistants can propose a design in seconds, the scarce skill is not producing options. It is choosing among them, explaining why, and living with the result.
+
+That skill is called **judgement**: choosing well when you cannot know everything. It rests on three habits. See how a change spreads through a system (**systems thinking**). Treat hard-to-undo decisions more carefully than easy ones. Write the decision down so others, and your future self, know why.
+
+### The picture to keep in your head
+
+Think about moving house.
+
+- Choosing a sofa is cheap to reverse: if you hate it, sell it. Signing a 10-year lease is expensive to reverse. This is the idea of **two-way doors and one-way doors** (a framing popularised by Jeff Bezos): decide quickly through a door you can walk back through, and slow down for a door that locks behind you.
+- Painting one room bright red changes how the hallway looks. A bigger fridge needs a bigger power circuit. Effects travel beyond the thing you changed. A **system** is a set of parts and the connections between them, and **systems thinking** is reasoning about those connections: loops, delays, bottlenecks.
+- Judgement is deciding which of those effects matters for your family, and writing down why, so next year you remember. In software, that note is an **Architecture Decision Record (ADR)**: a short document with a title, status, context, decision and consequences.
+
+Two kinds of loop explain most surprises. A **reinforcing loop** amplifies itself (technical debt slows delivery, which causes more shortcuts, which creates more debt). A **balancing loop** corrects itself (autoscaling adds servers when CPU is high, which brings CPU back down).
+
+Where the picture breaks: the door is not fixed. You can often make a door more reversible, using feature flags, versioned APIs or step-by-step migrations. Asking "can we cheaply make this more reversible?" is one of the best habits to build.
+
+### Step by step: deciding how to send notifications
+
+Scenario: your app has 50,000 browser users and the product team wants real-time notifications. You are a four-person team with no dedicated infrastructure engineer. An AI assistant suggests WebSockets.
+
+1. **State the decision and constraints.** Deliver notifications to the browser within about 2 seconds. Team of four. The existing load balancer supports long-lived HTTP.
+2. **List real options**, including the boring one: polling every 10 seconds, Server-Sent Events (SSE, a one-way stream from server to browser), and WebSockets (a two-way channel).
+3. **Pick criteria that matter here** and note how each option does.
+
+| Criterion | Polling | SSE | WebSockets |
+| --- | --- | --- | --- |
+| Time to ship | Very fast | Fast | Medium |
+| Operations burden | Low | Medium | Higher (stateful connections) |
+| Latency | Up to 10 s | Sub-second | Sub-second |
+| Needs two-way? | No | No | Yes |
+
+4. **Ask "is this a one-way or two-way door?"** The notification channel is internal and can be swapped, so it is mostly a two-way door. Do not spend a month deciding.
+5. **Ask "and then what?" twice.** SSE keeps connections open, so each server holds many of them. Then browsers limit connections per host on older HTTP, so require HTTP/2. That is a second-order effect found before launch.
+6. **Decide and record.** SSE, because the need is one-way. Write an ADR with a review trigger: "revisit if we add a feature that needs two-way real-time, or exceed 200,000 concurrent connections."
+7. **Own the decision.** "The AI suggested WebSockets" is not a justification in a postmortem. You compared it against your constraints and chose otherwise, with reasons.
+
+### Second-order effects, with one cautionary example
+
+A **first-order effect** is the immediate result. A **second-order effect** is the consequence of that consequence. Take "our payment calls sometimes fail, so add 5 immediate retries":
+
+1. First order: fewer visible errors.
+2. Second order: when the payment provider has a bad minute, every client now sends 5 times as many requests, which makes the provider sicker (a **retry storm**).
+3. Third order: your own threads wait longer, your thread pool fills up, and your API fails too. Non-repeatable calls may even charge twice.
+
+A better design: 2 retries, exponential backoff with random jitter, idempotency keys (so a repeated request is not applied twice), and a circuit breaker that stops sending when the provider is clearly down.
+
+### Taste, in one paragraph
+
+**Taste** is trained instinct for what is simple and fits the codebase. It is built by reading good and bad code, reading postmortems, and doing small reviews of what you got wrong. Useful prompts, not laws: prefer boring technology, keep moving parts few, name things well, and avoid abstraction until you have seen the pattern repeat.
+
+### How you will use this
+
+- Before a change, ask: what does this make easier and harder? Who runs it at 3 a.m.? What happens at 10 times the load, and when its dependency is slow or down? How do we undo it?
+- Sort decisions by reversibility: decide fast on reversible ones, slow down on public APIs, data models, vendors and security models.
+- Finish the sentence "it depends": "it depends on read/write ratio and team size; for 95% reads and a team of four, I would choose X."
+- Write short ADRs for decisions that would be hard to explain a year from now.
+- When AI proposes an architecture, supply the constraints it cannot see and ask what the simpler alternative is. See [[ai-productivity/reviewing-ai-code]].
 
 ## Core idea
 
@@ -110,10 +172,6 @@ AI assistants generate plausible designs rapidly, and tend to produce the most c
 - Ask senior colleagues "what would make you reject this?" in review.
 
 Useful heuristics, each a prompt rather than a law: prefer boring technology; keep the number of moving parts low; make illegal states unrepresentable; optimise for the reader; choose the simplest design that meets the stated requirements and is easy to change; avoid premature abstraction (duplication is cheaper than the wrong abstraction).
-
-## Explained simply
-
-Think about moving a household. Choosing a sofa is a two-way door: if you hate it, sell it. Signing a 10-year lease is a one-way door: think hard first. Systems thinking is noticing that painting one room bright red also changes how the hallway looks, and that a bigger fridge needs a bigger power circuit. Judgement is deciding which of those effects matters for your family, and writing down why, so next year you remember.
 
 ## Example
 

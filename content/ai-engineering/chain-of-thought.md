@@ -5,7 +5,7 @@ parent: prompt-engineering
 order: 30
 level: intermediate
 tags: [prompting]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://platform.claude.com/docs/en/build-with-claude/thinking
   - https://platform.claude.com/docs/en/build-with-claude/effort
@@ -16,6 +16,72 @@ sources:
 ## TL;DR
 
 A model that must answer immediately gets one shot at being right. **Chain of thought (CoT)** gives it room to work through a problem step by step first, which improves accuracy on multi-step tasks like maths, logic, analysis and planning. You can ask for reasoning in the prompt ("think it through in `<thinking>` tags, then answer"), or use the model's built-in **thinking**, which on current Claude models is **adaptive** (the model decides how much to think) and tuned with an **effort** setting. Reasoning costs tokens and time, so use more of it only where it measurably helps.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A large language model (LLM) writes its reply one small piece at a time. Each piece is a **token** (roughly a word or part of a word), and each new token is chosen by looking at everything written so far. Nothing is planned in a hidden draft first: the text on the page *is* the model's working memory.
+
+That has a direct consequence. Ask "Will I make my 12:45 meeting?" and demand a one-line answer, and the very first token must already be "Yes" or "No". The model has to do all the arithmetic in the single step of choosing that token. For a lookup ("What is the capital of France?") that is fine. For a problem with several dependent steps, it often goes wrong, just as a person asked to multiply two-digit numbers instantly in their head often does.
+
+**Chain of thought (CoT)** fixes this by letting the model write out intermediate steps before the answer, so each later step can build on earlier ones written on the page.
+
+### The picture to keep in your head
+
+Think of a maths exam where the answer sheet has a rough-work column.
+
+- A student who must write only the final answer in the box has one shot. A student who can use the rough-work column writes partial results, checks them, then fills the box. The rough-work column is the model's **reasoning**.
+- **Prompted chain of thought** is the teacher printing on the paper: "Show your working in the margin, then put the final answer in the box." In a prompt, that means asking for reasoning inside `<thinking>` tags, then the result inside `<answer>` tags. You can read the working, and your code can pull out just the answer. Any model can do this.
+- **Built-in thinking** is a separate scrap sheet that some models (including current Claude models) use on their own before replying. The API returns it as `thinking` blocks before the normal `text` block. You do not get the raw scrap sheet: you get either a readable summary or nothing, but the work is done (and paid for) either way.
+- On current Claude models this thinking is **adaptive**: the model itself decides how much rough work a question deserves. You steer it with an **effort** setting (`low`, `medium`, `high`, `xhigh`, `max`, depending on the model), which is like telling the student "quick answer is fine" or "take your time, this one matters".
+
+One rule follows from how the model writes: the working must come **before** the answer. If you ask for the answer first and the explanation after, the explanation can only justify an answer already chosen. It did not produce it.
+
+### Step by step: the train problem
+
+The prompt: a train leaves at 09:40, the journey takes 2 h 35 min, there is a 25-minute delay, the meeting is a 10-minute walk from the station and starts at 12:45. Will I be on time?
+
+**Without reasoning.** The model must start with "On time" or "Late". It has a plausible-looking guess available ("leaves before 10, journey under 3 hours, meeting at quarter to one... on time") and may well take it.
+
+**With structured prompted CoT.** The prompt lists the steps and asks for `<thinking>` then `<answer>`. The model writes:
+
+1. 09:40 + 2 h 35 min = 12:15.
+2. 12:15 + 25 min delay = 12:40.
+3. 12:40 + 10 min walk = 12:50.
+4. 12:50 is 5 minutes after 12:45.
+
+Then: `<answer>Late by 5 minutes</answer>`. Each line used the line above it as an input that was already on the page. Your code extracts the text between the `<answer>` tags and shows only that to the user.
+
+**With built-in thinking.** You send the plain question with an effort level. The model does similar working in a thinking block (which you might see as a short summary) and replies "Late by 5 minutes". You did not have to design the steps, but you paid for the thinking tokens.
+
+### What it costs
+
+Reasoning is not free. Thinking tokens are billed as **output tokens**, the more expensive kind, and they count toward `max_tokens`, the cap on how long the reply may be. Set that cap too low and the reply can stop before the answer appears (the response reports `stop_reason: "max_tokens"`). More reasoning also means waiting longer.
+
+So the right amount of reasoning is the smallest amount that gets your task right. The topic's measured example shows four easy questions answered correctly at both low and high effort, but high effort used about six times the output tokens (1,840 against 310) and took nearly three times as long. The only way to know for your task is to run your own test cases at two levels and compare.
+
+### When reasoning helps and when it does not
+
+It helps when a task has several dependent steps (arithmetic, schedules, multi-hop questions), when options must be weighed (diagnosing a bug, reviewing code), or when checking the work matters (constraint puzzles, proofs).
+
+It adds cost without benefit for simple lookups, short rewrites, extracting one field, or straightforward classification.
+
+How to steer it well:
+
+- Give high-level guidance ("check edge cases such as empty input before deciding") rather than a rigid ten-step script; the model's own approach is often better.
+- Ask it to verify: "Before you finish, check your answer against each constraint."
+- If it overthinks easy requests, lower the effort first.
+
+One caution: the reasoning text is useful for spotting where a prompt was misunderstood, but it is not a perfect record of how the answer was produced. Judge the final answer on its own, with tests where you can.
+
+### How you will use this
+
+- Multi-step questions answered wrongly with confidence: add structured CoT, or raise effort.
+- Simple tasks that are slow or expensive: lower effort and drop "think step by step".
+- You need to show users only the result: use `<thinking>` and `<answer>` tags and parse the answer.
+- Responses cut off mid-way: raise `max_tokens` so there is room for both the thinking and the answer.
+- Copying old code that sets a fixed thinking budget (`budget_tokens`): that style is outdated on recent Claude models; use adaptive thinking with an effort level instead.
 
 ## Core idea
 
@@ -102,12 +168,6 @@ Thinking is promptable. Useful patterns:
 ### A caution about reading reasoning
 
 Reasoning text is useful for debugging prompts: you can see where the model misunderstood. But it is not a perfect window into how the answer was produced, and built-in thinking is returned only as a summary. Judge the final answer on its own merits, with tests where possible.
-
-## Explained simply
-
-Ask a friend "What's 17 times 24?" and demand an instant answer, and they may blurt something wrong. Let them grab a pen, and they write 17 × 20 = 340, 17 × 4 = 68, 340 + 68 = 408, and get it right. Chain of thought is handing the model the pen.
-
-Built-in thinking is like a colleague who quietly works it out on their own notepad and then hands you a clean answer, optionally with a summary of their notes. The effort dial is how long you tell them to spend: "just give me your gut answer" or "take your time, this matters". Longer is not always better; you would not want them spending ten minutes on "what's 2 plus 2".
 
 ## Example
 

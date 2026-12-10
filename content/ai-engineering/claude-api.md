@@ -5,7 +5,7 @@ parent: null
 order: 30
 level: intermediate
 tags: [api]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://academy.claude.com/courses/building-with-the-claude-api
   - https://academy.claude.com/courses/claude-platform-101
@@ -23,6 +23,73 @@ sources:
 ## TL;DR
 
 The Claude API lets your own code send text, images and documents to a Claude model and get a reply back. Almost everything goes through one HTTP endpoint, `POST /v1/messages`: you send a model ID, a token limit and a list of messages, and you get back a list of content blocks plus a `stop_reason` and token counts. The rest of the platform (streaming, caching, batches, tool use, files) is a set of options on, or helpers around, that one call. Learn the request and response shapes well and everything else is a variation.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Chatting with Claude in a browser is fine for one person. But suppose you want your own program to use it: a support tool that drafts email replies, a script that pulls fields out of 5,000 invoices, an app that describes photos. Your code cannot click buttons in a chat window. It needs a way to send a question and receive an answer as data it can process.
+
+The **Claude API** is that way. Your program sends a request over the internet (HTTPS) and gets Claude's reply back as JSON. You do not download the model; you pay per request. Almost everything happens through one address, `POST /v1/messages`, so once you understand that one call, the rest of the platform is a set of extra options on it.
+
+### The picture to keep in your head
+
+Picture a brilliant consultant who works only by post and has no memory at all.
+
+- You write a letter: the **request**. At the top you name which consultant you want (the **model**, by an exact **model ID** such as `claude-opus-5-5`) and the longest reply you will accept (`max_tokens`).
+- On a cover sheet you describe their role and the house rules. That is the **system prompt** (`system`), which applies to the whole conversation.
+- Because the consultant remembers nothing, every letter must include a copy of the whole correspondence so far. That copy is the **messages** list: entries with a `role` (`user` or `assistant`) and `content`, alternating. This is what people mean when they say the API is **stateless**.
+- The reply, the **response**, comes back in labelled sections called **content blocks**. A `text` block is normal prose. A `thinking` block holds reasoning. A `tool_use` block is a note saying "please run this function and write back".
+- The reply is stamped with why the consultant stopped: the **stop_reason**. `end_turn` means finished; `max_tokens` means they ran out of space mid-thought; `tool_use` means they are waiting for you; `refusal` means they declined.
+- The bill counts **tokens**, small chunks of text roughly the size of a word piece. Reading your letter is **input tokens**; writing the reply is **output tokens**, and on current models writing costs five times as much as reading. The `usage` section of each reply lists the counts.
+- The consultant's desk can only hold so much paper at once. That limit is the **context window**: the system prompt, every message, any tool definitions and the reply must all fit. Current models allow 1M tokens in and up to 128K tokens out per reply.
+
+Where the analogy breaks: a real consultant reads your letter once. The API reads the whole history again on every call, and charges for it each time, which is why caching matters (see below).
+
+### Step by step: a two-turn conversation
+
+1. **Turn 1, you send:**
+
+```python
+response = client.messages.create(
+    model="claude-opus-5-5",
+    max_tokens=1000,
+    messages=[{"role": "user", "content": "In one sentence, what is a token in an LLM?"}],
+)
+```
+
+2. **Claude replies** with `content` holding (possibly) a thinking block and then a text block: "A token is a small chunk of text, often a word or part of a word...". `stop_reason` is `end_turn`. `usage` shows, for example, `input_tokens` 21 and `output_tokens` 64. The 64 includes thinking tokens, which is why it is larger than one sentence suggests.
+3. **Read the reply safely.** Loop over `response.content` and keep only blocks whose `type` is `text`. Never assume `content[0]` is text: a thinking block may come first.
+4. **Turn 2, you want to ask "Give an example."** The consultant has forgotten turn 1, so you resend everything:
+
+| Position | role | content |
+| --- | --- | --- |
+| 1 | user | In one sentence, what is a token in an LLM? |
+| 2 | assistant | A token is a small chunk of text... |
+| 3 | user | Give an example. |
+
+5. **Notice the cost shape.** Input tokens for turn 2 now include turn 1's question and answer. In a 30-turn chat, every call resends 29 earlier turns, so input grows with each turn. **Prompt caching** lets the API reuse an unchanged opening part of the request at a much lower price.
+6. **Check `stop_reason` before trusting the text.** If it says `max_tokens`, the answer was cut off: raise the limit or ask for something shorter.
+
+### Choosing a model and how hard it thinks
+
+As of December 2026, the current family runs from **Claude Haiku 5.5** (`claude-haiku-5-5`, smallest and fastest, for classification and extraction), through **Claude Sonnet 5.5** (`claude-sonnet-5-5`, faster and cheaper everyday work) and **Claude Opus 5.5** (`claude-opus-5-5`, the default for serious coding and agents), to **Claude Fable 5.2** (`claude-fable-5-2`, the most capable, priced above Opus). Use exact IDs and check the models page, because the lineup changes several times a year. A sensible rule: build with the strongest model you can afford, then test cheaper ones on your own examples.
+
+Current models can **think** before answering. With **adaptive thinking** the model decides how much. You steer depth with **effort** (`output_config: {"effort": "low"}` up to `"max"`): lower is faster and cheaper, higher is more careful. On Opus 5.5 the default is `medium`. Thinking tokens are billed and count toward `max_tokens`, so do not set the limit too low. Old settings such as `temperature`, `top_p` and `budget_tokens` are rejected by current models.
+
+### Beyond text, and getting access
+
+`content` can be a list of blocks, so one message can carry an **image** block (JPEG, PNG, GIF or WebP) or a **document** block (such as a PDF) alongside your question.
+
+To call the API you need a Claude Console account, which is separate from a claude.ai chat subscription. Sign in locally with `ant auth login`, or create a key in the Console and export it as `$ANTHROPIC_API_KEY`. Never put a key in source code or in a browser or mobile app. The official SDKs (Python `anthropic`, TypeScript `@anthropic-ai/sdk` and others) handle the `anthropic-version` header and retry rate-limit (429) and overload errors for you.
+
+### How you will use this
+
+- Every feature you meet later (tool use, streaming, caching, batches, structured output) is a field on the same `/v1/messages` call.
+- On every response, read three things: the `content` blocks by type, the `stop_reason`, and `usage`.
+- To continue a conversation, append Claude's reply and your next message to the list and send it all again.
+- Log `usage` per call to track cost, and remember output tokens dominate the bill.
+- A 400 error means fix the request (often an outdated parameter or model ID); 429 and 5xx mean wait and retry.
 
 ## Core idea
 
@@ -135,18 +202,6 @@ Breaking changes ship as dated **API versions** sent in the `anthropic-version` 
 | 500 / 529 | Server error or overloaded | Retry with backoff. |
 
 The SDKs retry retryable errors twice by default with exponential backoff, and expose typed exceptions (`anthropic.RateLimitError`, `anthropic.BadRequestError`...). Catch specific classes, not error message strings.
-
-## Explained simply
-
-Picture a brilliant consultant who works by post and has no memory.
-
-- You write a letter (the **request**). At the top you name which consultant you want (the **model**) and how many words they may write back (`max_tokens`).
-- On a separate cover sheet you describe their role and the house rules (the **system prompt**).
-- Because they remember nothing, every letter must include a copy of the whole correspondence so far (the **messages** list).
-- Their reply (the **response**) comes back in labelled sections: some prose, maybe a note saying "please look this up in your files and write back" (a **tool_use** block), and a stamp explaining why they stopped (the **stop_reason**).
-- The bill is per word read and per word written, and writing costs more than reading (**tokens**).
-
-Everything else in this roadmap is a refinement of this postal service: getting the reply line by line as it's written (streaming), not paying full price to resend the same thick folder each time (caching), sending a big stack of letters overnight for half price (batches), and letting the consultant ask you to run errands (tool use).
 
 ## Example
 

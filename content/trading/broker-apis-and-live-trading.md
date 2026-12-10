@@ -5,7 +5,7 @@ parent: algo-trading-python
 order: 30
 level: advanced
 tags: [trading, python, algo-trading, api, risk, regulation]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://docs.alpaca.markets/docs/paper-trading
   - https://kite.trade/docs/connect/v3/user/
@@ -18,6 +18,68 @@ sources:
 ## TL;DR
 
 A **broker API** lets your program read account data and place orders. Common choices: **Alpaca** (US stocks, free paper-trading environment), **Zerodha Kite Connect** (India, no paper environment, daily login), and **Interactive Brokers** (global, via the TWS or IB Gateway application). Start on paper, then go live with tiny size. Wrap every order in **pre-trade risk checks** and a **kill switch**, log everything, reconcile with the broker, and schedule the bot around exchange hours. In India, retail API trading now falls under SEBI's framework from its 4 February 2025 circular (fully applicable from 1 April 2026): whitelisted static IP, exchange-tagged orders, and registration for strategies above the order-rate threshold.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Suppose you have written a trading strategy in Python and tested it on past prices. So far it only prints "buy 50 shares now". To trade for real, a program has to talk to your broker directly: check your cash, send the order, learn whether it filled, and cancel it if needed. Doing that by hand every time the strategy fires is slow and error-prone.
+
+The danger runs the other way too. A program that can place orders can also place a thousand wrong ones in a minute. A typo that adds a zero, a loop that never stops, a restart that forgets an order is already open: a person would notice, a script will not. Most of this topic is about connecting safely, not just connecting.
+
+### The picture to keep in your head
+
+Think of your bot as a junior employee who places orders at a bank counter on your behalf.
+
+- The counter is the **broker API**: a published set of web addresses your program calls to read account data and send orders. Calls that ask once and get one reply (place an order, list positions) are **REST** calls. A connection that stays open so the broker can push live prices and order updates to you is a **WebSocket**.
+- The employee's staff ID card is the **API key** (plus a secret). For Zerodha's Kite Connect there is also a day pass, the **access token**, which a person gets by logging in through a browser and which expires at 6 AM the next day.
+- New staff practise at a training counter with monopoly money. That is **paper trading**: the broker simulates fills with fake cash. Alpaca offers it with $100,000 of simulated money by default; Interactive Brokers has a paper account; Kite Connect has no practice environment, so you test with a quantity of 1.
+- A supervisor reads every slip before it reaches the counter: "5,000 shares, not 500? Rejected." Those are **pre-trade risk checks**, and they live in your own code.
+- The supervisor can also shout "stop, cancel everything, go home". That is the **kill switch**: one tested action that cancels open orders, optionally closes positions, and blocks new ones.
+- Carbon copies of every slip go in a binder. That is **logging**. Each morning someone checks the binder against the bank's own statement. That is **reconciliation**.
+
+Where the analogy breaks: a human junior hesitates when something looks odd. Code does not, which is why the supervisor must be written down as rules.
+
+### Step by step: one trading day through the risk guard
+
+The topic's example guard has these limits: maximum order value ₹2,00,000, maximum daily loss ₹10,000, at most 20 orders a day, and only symbols ABC and DEF allowed.
+
+| Step | What the bot tries | Check that decides | Result |
+| --- | --- | --- | --- |
+| 1 | Buy 50 ABC at about ₹1,500 | 50 × 1,500 = ₹75,000, under ₹2,00,000 | Sent |
+| 2 | Buy 500 ABC at about ₹1,500 (an extra zero) | 500 × 1,500 = ₹7,50,000, over the cap | Rejected |
+| 3 | Buy 10 XYZ at ₹100 | XYZ is not on the allow-list | Rejected |
+| 4 | A trade closes at −₹6,000 | Running loss −6,000, limit is −10,000 | Keep trading |
+| 5 | Another closes at −₹4,500 | Running loss −10,500, past the limit | Kill switch fires |
+| 6 | Sell 10 DEF at ₹3,500 | Kill switch active | Rejected |
+
+Walk through it once on paper and the purpose is clear. Step 2 is the "fat finger" that would have spent seven and a half lakh. Step 5 is where a bad day stops being a disaster. In a live bot, firing the kill switch also calls the broker's cancel-all and close-positions functions, and sends you an alert.
+
+### The road from paper to real money
+
+The usual path is: backtest, then paper trading for a few weeks, then live with the smallest sensible size, then scale up only if fills and profit match what you expected. Paper results flatter you. Alpaca's documentation says its paper fills ignore market impact (your own order moving the price), queue position, latency and some fees. So paper proves the plumbing works; it does not prove the profits.
+
+Before going live, three habits matter:
+
+- **Idempotency**: give each order your own ID (Alpaca calls it `client_order_id`, Kite calls it `tag`). If a request times out, look the order up by that ID instead of resending, so a network hiccup cannot double your position.
+- **Act on fills, not on "sent"**: an order can be rejected, partly filled or left open. Your bot's idea of its position must come from broker updates.
+- **Reconcile on every start**: a restarted bot has forgotten everything; the broker has not. Fetch positions and open orders and compare before trading.
+
+### The rules around it
+
+As of December 2026, retail API trading in India falls under SEBI's framework from its 4 February 2025 circular, fully applicable from 1 April 2026. In plain terms: you must call the API from a **static IP** address registered with your broker, every algo order carries an exchange tag for the audit trail, and if your strategy sends more than 10 orders per second on NSE it must be registered and gets an **algo ID**. A personal algo below that rate does not need registration. In the US there is no special registration for automating your own account, but brokers must run their own pre-trade controls under SEC Rule 15c3-5. The cautionary tale everyone cites is Knight Capital in 2012, which lost more than $460 million in about 45 minutes from faulty deployed code.
+
+Timing matters too. NSE equities trade 9:15 to 15:30 IST; US regular hours are 9:30 to 16:00 New York time (late evening to early morning in India). A scheduler such as cron starts the bot at fixed times, and the bot itself checks the holiday calendar.
+
+### How you will use this
+
+- Start every new bot on paper (or quantity 1 on Kite) and compare trade by trade with your backtest.
+- Put a risk guard between strategy and broker: allow-list, order value cap, order count cap, daily loss limit, price sanity.
+- Trigger the kill switch deliberately on paper so you know it works.
+- Tag every order with your own ID and never blindly retry.
+- Keep keys in environment variables such as `$KITE_API_KEY`, never in code.
+- Log decisions, orders, responses and fills, and reconcile on start-up.
+- In India, register your static IP and stay under the order-rate threshold unless you register the strategy.
 
 ## Core idea
 
@@ -96,17 +158,6 @@ A **kill switch** is a single action that cancels all open orders, flattens posi
 **US**. There is no special registration for automating your own account, but brokers impose API terms and pre-trade checks. FINRA's pattern day trader rule ($25,000 minimum equity for frequent day trading in margin accounts) was replaced by new intraday margin standards effective 4 June 2026, with firms allowed to phase in until 20 October 2027 (FINRA Regulatory Notice 26-10), so your broker may still enforce the old limits during the transition. See [[taxes-and-regulation]].
 
 > **Note:** Rules here are summarised as of December 2026 and change often. Read your broker's current API terms and the latest SEBI/NSE circulars before trading live.
-
-## Explained simply
-
-Think of your bot as a junior employee placing orders through a bank's counter.
-
-- The **API key** is their staff ID card. Kite's daily `access_token` is a day pass that must be renewed each morning.
-- **Paper trading** is practice at a training counter with monopoly money.
-- **Risk checks** are the supervisor who looks at every slip before it goes to the counter: "You wrote 5,000 shares, not 500. Rejected."
-- The **kill switch** is the supervisor's authority to say "stop, cancel everything, go home" the moment something looks wrong.
-- **Logs** are the carbon copies of every slip so you can audit the day.
-- **SEBI's static IP rule** is like saying the employee may only submit slips from one registered office, so the bank knows exactly who sent them.
 
 ## Example
 

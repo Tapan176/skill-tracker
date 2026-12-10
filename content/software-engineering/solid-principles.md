@@ -5,7 +5,7 @@ parent: oop-principles
 order: 10
 level: intermediate
 tags: [solid, design, oop, clean-code]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://blog.cleancoder.com/uncle-bob/2014/05/08/SingleReponsibilityPrinciple.html
   - https://en.wikipedia.org/wiki/SOLID
@@ -16,6 +16,61 @@ sources:
 ## TL;DR
 
 **SOLID** is five guidelines for class and module design, popularised by Robert C. Martin: **S**ingle responsibility, **O**pen/closed, **L**iskov substitution, **I**nterface segregation, **D**ependency inversion. They all push toward the same goal: code where a change touches one place, parts are swappable, and tests do not need a database. They are heuristics, not laws; over-applying them creates needless abstraction.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Code is read and changed far more often than it is first written. The trouble starts when one change forces edits in many places, when a small fix in one feature breaks another, or when you cannot test a rule without a real database and a real email server. Picture a class that checks an order total, saves to Postgres and sends an email, all in one method. Change the email provider and you risk the pricing rule. Switch databases and you rewrite business logic.
+
+**SOLID** is five guidelines for designing classes and modules so that a change touches one place and parts can be swapped. The letters stand for Single responsibility, Open/closed, Liskov substitution, Interface segregation and Dependency inversion. They are rules of thumb, not laws. The goal behind all five: **high cohesion** (things that belong together are together) and **low coupling** (few dependencies between parts).
+
+### The picture to keep in your head
+
+Think of a restaurant.
+
+- **S, Single responsibility.** The chef cooks and the cashier takes money. If one person does both, a change in the billing rules interrupts the cooking. The unit here is "one group of people who ask for changes", not "one tiny action".
+- **O, Open/closed.** To add a new dish, you add a recipe card. You do not rebuild the kitchen. The code is **open for extension, closed for modification**.
+- **L, Liskov substitution.** The menu promises "any soup comes with bread". A substitute soup that arrives without bread breaks that promise. A **subtype** (a class that stands in for a more general one) must keep every promise of the general one.
+- **I, Interface segregation.** Give the pizza chef a pizza order slip, not a form with 30 fields for every kind of kitchen job. Many small, focused interfaces beat one fat one.
+- **D, Dependency inversion.** The head chef says "I need an oven" and does not hard-wire "I need the Acme gas oven model 7". Whoever sets up the kitchen plugs in an oven that fits.
+
+Where the analogy breaks: restaurants can improvise, code cannot. A class that "almost" keeps its promise still fails at runtime.
+
+### Step by step: untangling one class
+
+Start with this class (from the Example): `place(order)` checks `total > 0`, creates a Postgres client with `new`, inserts a row and sends a mail with `new SmtpMailer()`.
+
+1. **Count the reasons to change (SRP).** The pricing rule belongs to the business people, the SQL to the database people, the email to the marketing people. Three actors, one class. That is a violation.
+2. **Name what the rule needs (DIP).** The rule needs "something that saves an order" and "something that announces an order". Write those as interfaces: `OrderRepository` with `save`, `Notifier` with `orderPlaced`. The business class now owns the abstractions it depends on.
+3. **Inject them.** The constructor takes a repository and a notifier. It no longer calls `new` on infrastructure. (This technique of passing dependencies in is called **dependency injection**. It is the most common way to achieve dependency inversion, but they are different things: one is a principle about which way dependencies point, the other is a wiring technique.)
+4. **Test it.** Pass a fake repository that pushes orders into an array, and a fake notifier that does nothing. Call `place({ id: "1", total: 10, ... })`. The array now has length 1. No database, no network.
+5. **Check the rule still holds.** Call it with `total: 0`. It throws "invalid total" before anything is saved.
+
+Production code passes a real Postgres repository and an SMTP notifier into the same constructor. The business class never changed.
+
+### Open/closed in one small trace
+
+Discount code starts as `if kind == "vip": amount * 0.9`. Each new discount edits that function, risking the old ones. The fix: an interface `Discount` with an `apply(amount)` method, and one class per case. `Regular` returns the amount, `Vip` returns 90, and a later `BlackFriday` class returns 0.7 times the amount, so `checkout(100, BlackFriday())` gives 70.0. Adding the new case meant adding a class, and no existing line changed. Do not build such extension points before you need them: wait until the second or third case appears (the **rule of three**).
+
+### The Liskov trap: matching signatures are not enough
+
+A `Square` that extends `Rectangle` seems natural. But client code does `setWidth(5)`, `setHeight(4)` and expects an area of 20. A square ties both sides together, so the last call makes it 4 by 4, and the area is 16. The code compiles and fails at runtime. A subtype must not demand more than its parent (stronger preconditions), promise less (weaker postconditions) or break the parent's invariants. The fix is to stop using inheritance there: make `Rect` and `Sq` separate types that both implement a small `Shape` interface.
+
+### The companions, in a sentence each
+
+- **DRY** (don't repeat yourself): one authoritative home for each piece of knowledge. Do not merge code that merely looks alike but changes for different reasons.
+- **KISS**: keep it simple.
+- **YAGNI** (you aren't gonna need it): do not build for imagined futures.
+
+### How to spot it
+
+- A class named `Manager` or `Util`, or one importing HTTP, SQL and email code together (SRP).
+- An `if/else` or `switch` over types that grows with every feature (OCP).
+- A subclass that throws "not implemented" or ignores an argument (LSP).
+- Implementers with empty methods because the interface is too fat (ISP).
+- `new` on a database or mail client inside business logic (DIP).
+- The opposite smell too: an interface with exactly one implementation and no test double, or a change that now touches six files instead of one. You over-applied the rules.
 
 ## Core idea
 
@@ -107,10 +162,6 @@ DI is the most common way to achieve DIP. See DI in [[design-patterns-creational
 - **Team size**: SRP-level fragmentation into 40 tiny classes hurts a three-person team that has to navigate it.
 
 Signs you over-applied SOLID: interfaces named `IFoo` with exactly one implementation and no test double, factories creating factories, and changes that now touch six files instead of one.
-
-## Explained simply
-
-Imagine a restaurant. **SRP**: the chef cooks, the cashier takes money; if one person does both, a billing change interrupts cooking. **OCP**: adding a new dish should mean adding a recipe card, not rewriting the kitchen. **LSP**: if the menu says "any soup comes with bread", a substitute soup must also come with bread; a soup that does not breaks the promise. **ISP**: give the pizza chef a pizza order slip, not the entire 30-field order form. **DIP**: the kitchen asks for "an oven", not "a Brand-X model 5", so any oven works and tests can use a fake one.
 
 ## Example
 

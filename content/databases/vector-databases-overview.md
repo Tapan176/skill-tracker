@@ -5,7 +5,7 @@ parent: null
 order: 130
 level: intermediate
 tags: [vector, pgvector, ann, search]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://github.com/pgvector/pgvector
   - https://arxiv.org/abs/1603.09320
@@ -18,6 +18,76 @@ sources:
 ## TL;DR
 
 A **vector database** (or a vector index inside a normal database) stores **embeddings**, which are lists of numbers that represent the meaning of text, images or other data, and answers one question quickly: "which stored vectors are closest to this query vector?". Exact search compares against every row; **approximate nearest neighbour (ANN)** indexes such as HNSW and IVF trade a little recall for orders of magnitude more speed. For most apps under tens of millions of vectors, `pgvector` inside PostgreSQL is enough; dedicated engines pay off at larger scale or with special needs.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Ordinary database searches ask exact questions: "rows where `email = 'x'`" or "orders between two dates". A help-centre search box needs something else. A user types "I forgot my login" and the best article is titled "reset your password". Not one word matches, yet the meaning is the same.
+
+Modern AI models can turn a piece of text (or an image) into a list of numbers so that things with similar meaning get similar numbers. Once you have those lists, "find articles like this question" becomes "find the stored number lists closest to this one". Doing that fast, over millions of rows, is the whole job of a **vector database** or a vector index inside a normal database.
+
+The catch: an ordinary index such as a B-tree sorts values along one line. Closeness across hundreds of numbers at once has no single sort order, so a new kind of index is needed.
+
+### The picture to keep in your head
+
+Picture a huge city map where every document is a house, and houses about similar topics are built near each other.
+
+- Each document's position is its **embedding**: a fixed-length list of numbers (a **vector**) produced by a model. Real models use 384 to 3,072 numbers, but you can think of 2 numbers as map coordinates.
+- Your question also gets turned into a vector, so it becomes a point on the same map. Finding similar documents means finding the **k nearest neighbours** (**kNN**) of that point.
+- "Near" needs a ruler. That ruler is the **distance metric**. **Cosine distance** looks at the direction from the city centre and ignores how far out a house is; it is the usual choice for text. **Euclidean (L2)** distance is the straight-line distance.
+- Walking past every house and measuring is **exact search** (a **flat** scan). It is always correct but slow when the city is huge.
+- A smart shortcut that usually finds the closest houses, but might occasionally miss one, is **approximate nearest neighbour** (**ANN**) search. How many of the true closest houses it finds is called **recall**: recall@10 of 0.95 means it finds 9.5 of the real top 10 on average.
+
+The ANN shortcuts in this picture:
+
+- **IVF** splits the city into districts, each with a centre point (a **centroid**). You first find the closest district centres, then only visit houses in those districts.
+- **HNSW** builds a road network: a few motorways connecting distant regions, then main roads, then side streets linking every house to its neighbours. You drive down the motorway to the right region and then follow smaller roads, always moving to whichever neighbour is closer to your target.
+- **Quantization** replaces each house's precise address with a rough one (fewer bits per number). Comparisons get much cheaper, at a small cost in precision, so you re-check the final few candidates with the full address.
+
+### Step by step: six help articles, one question
+
+Use 2-number embeddings to keep the arithmetic on paper. The query "I forgot my login" embeds to `[0.85, 0.15]`.
+
+| Article | Embedding | Cosine distance to query |
+| --- | --- | --- |
+| reset your password | [0.90, 0.10] | 0.0020 |
+| login help | [0.70, 0.20] | 0.0054 |
+| password policy | [0.80, 0.30] | 0.0169 |
+| refund request | [0.20, 0.80] | 0.5926 |
+| change payment card | [0.15, 0.95] | 0.6748 |
+| billing and invoices | [0.10, 0.90] | 0.7185 |
+
+Cosine distance is 1 minus (dot product divided by the two lengths). For the first row: dot = 0.85 x 0.90 + 0.15 x 0.10 = 0.78; lengths are about 0.863 and 0.906; 0.78 / (0.863 x 0.906) is about 0.998, so the distance is about 0.002. Small means similar.
+
+1. **Exact search.** Compute all six distances, sort, keep the top 3: reset your password, login help, password policy. Six distance calculations.
+2. **Build an IVF index with 2 lists.** k-means clustering groups the rows into two districts. The account district has centroid `[0.80, 0.20]` (the average of the three password rows); the billing district has centroid `[0.15, 0.88]`.
+3. **Search with probes = 1.** Compare the query to the 2 centroids: distance 0.0025 to the account centroid, 0.6638 to the billing one. Visit only the account district.
+4. **Scan that district.** Three distance calculations give the same top 3. Total work: 2 + 3 = 5 calculations instead of 6.
+
+Saving one calculation looks silly, but scale it up. With 1,000,000 vectors and 1,000 lists (pgvector's suggestion of rows / 1000), one probe compares against 1,000 centroids plus about 1,000 rows in the chosen list: roughly 2,000 calculations instead of 1,000,000. The risk is visible too: if a relevant article sat in the billing district, probes = 1 would miss it. Raising `probes` checks more districts, which raises recall and costs time. That dial (`probes` for IVF, `ef_search` for HNSW) is the core trade-off of every ANN index.
+
+### Why memory decides so much
+
+A vector of 768 float32 numbers takes 768 x 4 = 3,072 bytes. One million of them is about 3 GB of raw data, before any index. HNSW adds its road network on top, and it needs everything in RAM to be fast; once it spills to disk, every hop becomes a slow random read. That is why quantization (int8, 16-bit `halfvec`, or 1 bit per number) and disk-friendly graphs such as DiskANN exist: they let much bigger collections fit on one machine.
+
+### Filters and keywords complicate it
+
+Real searches add conditions: "nearest articles, but only for tenant 7". If the index first grabs its top 40 candidates and then drops those from other tenants, you may be left with two results, or none. This is **post-filtering**, and the fixes are scanning further (pgvector's iterative scans), separate indexes per tenant, or engines that apply the filter while walking the graph.
+
+Embeddings also blur exact tokens such as error codes or product SKUs. **Hybrid search** runs a keyword search alongside the vector search and merges the two ranked lists.
+
+### Where it lives
+
+You can add vectors to PostgreSQL with the `pgvector` extension and keep them in the same rows as your business data, or run a dedicated engine (Qdrant, Milvus, Weaviate, Pinecone and others) built for very large or heavily filtered workloads. The rule of thumb: start with what you already run, and move when you measure a real limit.
+
+### How you will use this
+
+- Building semantic search or RAG: you store embeddings, pick the metric your embedding model was trained with, and create an HNSW or IVF index.
+- Tuning results: if answers miss obvious matches, measure recall against an exact scan before blaming the model.
+- Seeing fewer rows than `LIMIT` with a `WHERE` clause: that is the post-filtering problem.
+- Planning capacity: multiply vectors x dimensions x 4 bytes, then add index overhead, and check it fits in RAM.
+- Users searching for exact codes or names: add keyword search and fuse the results.
 
 ## Core idea
 
@@ -156,14 +226,6 @@ flowchart LR
 | Consistency | ACID | usually eventual |
 
 Start with pgvector if you already use PostgreSQL ([[postgresql]]); move when you measure a real limit.
-
-## Explained simply
-
-Imagine a library where every book is placed on a giant map of ideas: cookbooks near each other, physics books in another region. To find books like the one in your hand, you could walk past every shelf (exact search), or use a smart shortcut.
-
-HNSW is like a road system: take the motorway to the right region, then main roads, then side streets to the exact shelf. IVF is like dividing the city into districts and only searching the few closest districts. Quantization is like using a small thumbnail of each book cover instead of the full image: faster to compare, slightly less precise, so you look at the full covers only for the final few.
-
-You may miss the very best book occasionally. That is the "approximate" in ANN, and the dial you control is how many roads or districts you are willing to check.
 
 ## Example
 

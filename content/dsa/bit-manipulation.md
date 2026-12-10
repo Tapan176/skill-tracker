@@ -5,7 +5,7 @@ parent: null
 order: 160
 level: intermediate
 tags: [dsa, bit-manipulation, interviews, binary]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://en.wikipedia.org/wiki/Bitwise_operation
   - https://en.wikipedia.org/wiki/Two%27s_complement
@@ -17,6 +17,68 @@ sources:
 ## TL;DR
 
 Computers store integers as bits. **Bitwise operators** work on those bits directly: AND, OR, XOR, NOT and shifts. A small toolkit (`x & (x-1)`, `x & -x`, XOR cancelling pairs, `1 << i` masks) solves a surprising set of interview problems in O(1) extra space: finding the unique element, counting set bits, testing powers of two and enumerating subsets.
+
+## Explained simply
+
+### Why this topic exists
+
+You already know that a computer stores everything as 0s and 1s, but most of the time you never think about it: you write `x * 2` or `if x % 2 == 0` and the language hides the bits. Bit manipulation is what you do when you stop hiding them and work on the individual 0s and 1s directly. It matters for two reasons. First, a few interview problems that look hard ("find the one number without a pair, using no extra memory") become one-liners once you see the bits. Second, real systems pack many yes/no flags into one integer (file permissions, feature flags, network masks), and you need to read and change single flags safely.
+
+### The picture to keep in your head
+
+Imagine a **row of light switches**, numbered from the right starting at 0. Each switch is a **bit**: up is 1, down is 0. The number 13 is the row `1 1 0 1`, because switch 3 is worth 8, switch 2 is worth 4, switch 1 is worth 2 and switch 0 is worth 1, and 8 + 4 + 1 = 13.
+
+Every bitwise operator is just a rule for combining two rows of switches, one position at a time:
+
+- **AND (`&`)**: the result switch is up only if *both* switches are up. Use it to *look at* or *turn off* chosen switches. Think of it as a stencil: only the holes you cut let light through.
+- **OR (`|`)**: up if *either* is up. Use it to *turn on* chosen switches without touching the others.
+- **XOR (`^`)**: up if the two switches are *different*. Use it to *flip* chosen switches. Flipping the same switch twice puts it back, which is the whole secret behind the "single number" trick.
+- **NOT (`~`)**: flip every switch.
+- **Shift (`<<`, `>>`)**: slide the whole row left or right. Sliding left by one doubles the number (every switch moves to a position worth twice as much); sliding right halves it.
+
+A **mask** is a row you build on purpose to pick out switches. `1 << 3` is the row `1000`: only switch 3 is up. So `x & (1 << 3)` asks "is switch 3 on in x?", `x | (1 << 3)` turns it on, and `x ^ (1 << 3)` flips it.
+
+### Step by step: the single number trick by hand
+
+Problem: in `[4, 1, 2, 1, 2]` every number appears twice except one. Find it without a set or dictionary.
+
+Write each number in binary and XOR them one at a time, starting from 0:
+
+| Step | Value | Binary | Running XOR |
+| --- | --- | --- | --- |
+| start | | | `000` |
+| 1 | 4 | `100` | `100` |
+| 2 | 1 | `001` | `101` |
+| 3 | 2 | `010` | `111` |
+| 4 | 1 | `001` | `110` (the 1 from step 2 is flipped back off) |
+| 5 | 2 | `010` | `100` (the 2 from step 3 is flipped back off) |
+
+The result `100` is 4. Every number that appeared twice flipped its switches on and then off again, so only the lonely number's switches survive. Order does not matter, because XOR is commutative and associative. That is O(n) time and O(1) memory.
+
+### Step by step: why `x & (x - 1)` removes the lowest 1
+
+Take `x = 12`, which is `1100`.
+
+1. Subtract 1: `12 - 1 = 11`, which is `1011`. Look at what happened: the **lowest 1** (switch 2) turned into 0, and every 0 below it turned into 1. That is how borrowing works in binary, just like `1000 - 1 = 999` in decimal.
+2. AND the two rows: `1100 & 1011 = 1000`. Above the lowest 1 the rows are identical, so those bits survive. At and below it the rows are opposite, so AND gives 0.
+3. Result: 8, which is 12 with its lowest 1 removed.
+
+Two tricks fall out of this. **Counting 1s**: keep doing `x &= x - 1` until x is 0 and count the steps. **Power of two**: a power of two has exactly one switch up, so removing it leaves 0. That is why `x > 0 and (x & (x - 1)) == 0` tests for powers of two.
+
+### Negative numbers in one paragraph
+
+Computers store negative integers in **two's complement**: the leftmost switch counts as a large *negative* value instead of a positive one. In 8 bits, `11111111` is -128 + 64 + 32 + 16 + 8 + 4 + 2 + 1 = -1. The rule "flip every bit and add 1" turns x into -x. You rarely need to compute this by hand; you need to know two consequences. `x & -x` keeps only the lowest 1 of x (useful for splitting groups), and languages differ: JavaScript squeezes numbers into 32 bits before any bitwise operation, while Python integers never overflow, so `~5` is simply -6.
+
+### Bitmasks as small sets
+
+Because each switch is independent, an integer can stand for a **set**: switch i up means "item i is in the set". With 3 items `{a, b, c}`, the number 5 (`101`) means `{a, c}`. Counting from 0 to 7 visits every possible subset exactly once, which is the shortest way to generate all subsets. Union becomes OR, intersection becomes AND, and "is item i in the set?" becomes `(mask >> i) & 1`. This only works for small sets (up to about 30 items), because 2 to the power n grows fast.
+
+### How to spot a bit problem
+
+- The problem says "every element appears twice (or three times) except one": think XOR or per-bit counting.
+- It asks about "number of 1 bits", "power of two", "Gray code" or "reverse bits": think `x & (x - 1)` and shifts.
+- n is tiny (n ≤ 20) and you need every subset or a state per subset: think bitmask enumeration or bitmask DP.
+- It asks for "maximum XOR of two numbers": think a binary trie over the bits.
 
 ## Core idea
 
@@ -88,10 +150,6 @@ A **bitmask** represents a subset of n items (n at most about 30) as an integer:
 | Empty set / full set | `0` / `(1 << n) - 1` |
 
 All 2^n subsets are the integers `0 .. 2^n - 1`. To enumerate **submasks** of `mask`: `sub = mask; while sub: ...; sub = (sub - 1) & mask`. Over all masks this totals O(3^n). Bitmasks power bitmask DP ([[dp-patterns]]) and compact state in search.
-
-## Explained simply
-
-Think of an integer as a row of light switches. AND with a mask looks only at the switches you care about. OR with a mask turns chosen switches on. XOR with a mask flips chosen switches. Shifting slides the whole row left or right, which is like multiplying or dividing by two. Now the "single number" puzzle: every number except one appears twice. XOR is "switch pairs cancel": flipping the same switch twice returns it to the start, so XOR-ing all numbers leaves only the number that was not paired.
 
 ## Example
 

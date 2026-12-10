@@ -5,7 +5,7 @@ parent: null
 order: 180
 level: intermediate
 tags: [nextjs, react, routing, app-router]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://nextjs.org/docs/app/getting-started/layouts-and-pages
   - https://nextjs.org/docs/app/api-reference/file-conventions
@@ -18,6 +18,80 @@ sources:
 ## TL;DR
 
 The **App Router** is Next.js's routing system built on React Server Components. Folders inside `app/` become URL segments, and special files inside them (`page.tsx`, `layout.tsx`, `loading.tsx`, `error.tsx`, `not-found.tsx`, `route.ts`) define what renders. Layouts nest and persist across navigation, `<Link>` does client-side transitions with prefetching, dynamic segments use `[brackets]`, and route handlers are API endpoints. As of December 2026 this is Next.js 16 with React 19; this very site uses `output: "export"` to produce static files.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A website has many addresses (**URLs**): `/`, `/about`, `/blog/hello-world`. Something has to decide which piece of code answers each address. That job is called **routing**. In a plain React app you write a list by hand: "this path shows this component". The list grows, gets out of sync with the code, and you still have to solve the same chores on every page: a shared header, a spinner while data loads, a friendly message when something breaks, a 404 page.
+
+**Next.js** is a framework built on React that handles these chores for you. Its **App Router** (the routing system used for new projects, in the `app/` folder) removes the hand-written list entirely: the folders you create *are* the routes, and a few specially named files inside each folder say what to show. As of December 2026 this means Next.js 16 with React 19.
+
+### The picture to keep in your head
+
+Think of the `app/` folder as an office building, and a URL as directions to a room.
+
+- Each folder is a **door** along a corridor. The URL `/blog/hello-world` means "go through the `blog` door, then the `hello-world` door". Each part of the path between slashes is called a **route segment**.
+- A door only opens onto a room if the folder contains a **`page.tsx`** file. A folder without one is just a cupboard for code; visitors cannot reach it. That is why you can safely keep helper files next to your pages.
+- A **`layout.tsx`** is the hallway built around a group of rooms: the header, the sidebar, the frame. Walking between rooms in the same hallway does not rebuild the hallway, so anything in it (a scroll position, text typed in a search box) stays as it was. The **root layout** at the top of `app/` is the building's entrance and must exist; it holds the page's `<html>` and `<body>`.
+- **`loading.tsx`** is a "please wait, we are preparing the room" sign shown instantly while the real content arrives.
+- **`error.tsx`** is a fire door. If something crashes inside one wing, only that wing shows an error with a "try again" button; the rest of the building keeps working.
+- **`not-found.tsx`** is the "no such room" sign, the 404 page.
+- **`route.ts`** is the loading dock at the back: no decorated room, just data in and out. It defines an **API endpoint** (a URL that returns data such as JSON instead of a web page). A folder can have a room or a loading dock, not both.
+- A door named with square brackets, like `[slug]`, is a door that accepts any name. `/blog/hello-world` and `/blog/second-post` both go through `blog/[slug]/page.tsx`, and the page is told which name was used. That value is a **param**.
+
+Where the analogy breaks: by default these rooms are built on the server, not in the visitor's browser. Files are **Server Components** unless they start with `"use client"`, which turns them into **Client Components** that run in the browser and can respond to clicks.
+
+### Step by step: visiting a blog post, then clicking to another
+
+Take this folder layout:
+
+```text
+app/
+  layout.tsx          (root: <html>, <body>, site header)
+  page.tsx            (/)
+  blog/
+    layout.tsx        (adds a sidebar)
+    loading.tsx       (skeleton)
+    error.tsx         (retry button)
+    page.tsx          (/blog)
+    [slug]/page.tsx   (/blog/anything)
+```
+
+1. **A visitor types `/blog/hello-world`.** Next.js splits the path into segments: `blog`, then `hello-world`.
+2. **It matches folders.** `blog` matches the `blog` folder. There is no folder literally called `hello-world`, but `[slug]` accepts anything, so it matches with `slug = "hello-world"`.
+3. **It checks for a page.** `blog/[slug]/page.tsx` exists, so the door opens. If it did not, the visitor would get the 404 page.
+4. **It stacks the wrappers from outside in.** Root layout, then blog layout, then the error fire door, then the loading sign, then the page. The visitor immediately sees the header, the sidebar and the skeleton from `loading.tsx`.
+5. **The page fetches its data.** The page component first reads its params. Since Next.js 15, `params` arrives as a **Promise** (a value that will be ready later), so the code writes `const { slug } = await params`. It then asks the content system for the post "hello-world". When the data arrives, the skeleton is replaced by the real article.
+6. **Two failure paths.** If the post does not exist, the page calls `notFound()` and the "no such room" sign appears with a 404 status. If the fetch throws, `error.tsx` catches it and shows "Could not load the post" with a "Try again" button, while the header and sidebar stay on screen.
+7. **The visitor clicks a `<Link href="/blog/second-post">`.** `<Link>` is Next.js's link component. Instead of reloading the whole page, it swaps only what changed. It may even have fetched part of the next page in advance (**prefetching**) when the link scrolled into view.
+8. **What gets rebuilt.** Both URLs share the root layout and the blog layout, so those hallways stay exactly as they were. Only the `[slug]` page is replaced, now with `slug = "second-post"`.
+
+| Piece | `/blog/hello-world` | after clicking to `/blog/second-post` |
+| --- | --- | --- |
+| Root layout | rendered | kept as is |
+| Blog layout (sidebar) | rendered | kept as is, scroll position survives |
+| `[slug]` page | slug = "hello-world" | re-rendered, slug = "second-post" |
+
+### Moving around in code
+
+Use `<Link>` for links inside the site, and a plain `<a>` for external sites (a plain `<a>` reloads the whole document). To navigate from code, for example after a form succeeds, a Client Component uses `useRouter()` from `next/navigation`. Server code can call `redirect("/login")` or `notFound()`; both work by throwing a special signal, so do not wrap them in a `try/catch` that swallows errors.
+
+### Extra folder tricks in one sentence each
+
+- `[...parts]` catches several segments at once: `/docs/a/b/c` gives `parts = ["a", "b", "c"]`.
+- `(marketing)` in parentheses is a **route group**: it organises folders and can give them their own layout without appearing in the URL.
+- `_components` with a leading underscore is a private folder, never routable.
+- `generateStaticParams` lists which `[slug]` values to build ahead of time; a site built with `output: "export"` (like this one) is turned into plain HTML files at build time and needs that list, because there is no server to build pages on request.
+
+### How you will use this
+
+- Adding a page: create a folder named after the URL and put a `page.tsx` in it.
+- Sharing a header or sidebar: put it in the nearest `layout.tsx`, not in every page.
+- Showing a spinner or a scoped error: add `loading.tsx` or `error.tsx` next to the page (`error.tsx` must start with `"use client"`).
+- Building an endpoint for a webhook or mobile app: `app/api/<name>/route.ts` exporting `GET` or `POST`.
+- Seeing "params should be awaited": add `await params`.
+- Seeing an import from `next/router` in App Router code: change it to `next/navigation`.
 
 ## Core idea
 
@@ -184,10 +258,6 @@ Every file under `app/` is a **Server Component** by default: it runs only on th
 - Path alias `@/` (configured in `tsconfig.json`) avoids long relative imports.
 - Optional `src/` folder keeps config files separate from source.
 - Use `next/image` for images, `next/font` for fonts, `next/script` for third-party scripts.
-
-## Explained simply
-
-Think of `app/` as a building directory. Each folder is a door; a door opens to a room only if there is a `page.tsx` inside. A `layout.tsx` is the hallway built around a set of rooms: once you are in the hallway, walking between rooms does not rebuild it, so the lamps stay on. `loading.tsx` is a "please wait" sign shown while the room is being prepared, `error.tsx` is the fire door that confines a problem to one wing, and `not-found.tsx` is the "no such room" sign. A route handler is the loading dock: no pretty room, just goods in and out over HTTP.
 
 ## Example
 

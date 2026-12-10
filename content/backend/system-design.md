@@ -5,7 +5,7 @@ parent: null
 order: 90
 level: advanced
 tags: [architecture]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://www.postgresql.org/docs/current/high-availability.html
   - https://www.postgresql.org/docs/current/warm-standby.html#SYNCHRONOUS-REPLICATION
@@ -19,6 +19,66 @@ sources:
 ## TL;DR
 
 System design is choosing how data and work are spread across machines so a service stays fast, available and correct as load grows. The core moves are: scale **out** with stateless app servers behind a **load balancer**, add **caches**, **replicate** data for read scale and failover, **shard** (partition) data when one database is not enough, and move slow work to **queues**. Every distributed choice trades off **consistency**, **availability** and **latency** (CAP and PACELC), so start from requirements and rough numbers, not from a favourite technology.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Most apps start as one program on one computer talking to one database. That is fine for a while. Then more people show up, and three things start to go wrong. Pages get slow because the computer is busy. The whole site goes down whenever that one computer restarts or crashes. And eventually the database simply cannot hold or serve all the data.
+
+**System design** is the craft of deciding how to spread the work and the data across several machines so the service stays fast, keeps working when parts fail, and gives correct answers. The catch is that every fix brings a new problem: copies of data can disagree, machines can lose contact with each other, and extra parts cost money and add new ways to fail. So the real skill is not knowing a list of technologies. It is starting from what the system must do and rough numbers, and adding only what those numbers demand.
+
+### The picture to keep in your head
+
+Imagine a bakery that becomes popular.
+
+- At first the baker buys a **bigger oven**. That is **vertical scaling** (scale up): a more powerful machine. Easy, but there is a biggest oven, it is expensive, and if it breaks, everything stops.
+- Next the baker **hires more bakers**, each with an ordinary oven. That is **horizontal scaling** (scale out): more machines sharing the work.
+- A **host at the door** sends each customer to the shortest queue and stops sending people to a baker who has gone home sick. That is the **load balancer**; checking who is still working is a **health check**.
+- For any baker to serve any customer, no baker can keep a customer's order only in their own head. Orders go on a shared board. Servers that keep nothing important locally are **stateless**, and the shared board is a shared store such as Redis or a database.
+- The recipe book is precious, so they keep **photocopies** at each station. That is **replication**: several copies of the same data. The head baker's book (the **leader**) is where changes are made; the copies (**followers** or **read replicas**) are updated shortly after. For a moment a station might bake from an old recipe. That delay is **replication lag**, and "the copies catch up eventually" is **eventual consistency**.
+- When the bakery opens branches in many cities, one recipe book cannot hold every local special, so each branch keeps only its region's recipes. That is **sharding** (partitioning): splitting the data so each database holds part of it. The rule for which branch keeps which recipe is the **shard key**.
+- If the phone line between branches goes down (a **network partition**), each branch must choose: keep selling with possibly outdated recipes (**availability**), or stop selling until the line is back so nobody gets an old recipe (**consistency**). The **CAP theorem** says that during a partition you cannot have both.
+
+### Step by step: sizing a URL shortener
+
+A URL shortener turns a long link into a short code and redirects people who click it. Before drawing any boxes, estimate.
+
+1. **Requirements.** Users create short links and get redirected. Redirects must be fast and almost always work.
+2. **Writes.** Assume 1,000,000 new links per day. A day has 86,400 seconds, so 1,000,000 ÷ 86,400 ≈ **12 writes per second** on average.
+3. **Reads.** People click links far more often than they create them; assume 100 clicks per link. That is 12 × 100 ≈ **1,157 reads per second** on average.
+4. **Peaks.** Traffic is uneven; assume the busiest moments are 5 times the average: about **58 writes** and **5,787 reads per second**.
+5. **Storage.** About 500 bytes per link, kept 5 years: 1,000,000 × 365 × 5 × 500 bytes ≈ **912 GB**. Under a terabyte.
+6. **Conclusion.** Writes are tiny. Reads are a few thousand a second, which a **cache** (a fast in-memory copy of popular answers) in front of one database, plus a couple of read replicas, handles easily. Under a terabyte fits on one good database. **No sharding needed.** The estimate stopped you from building something complicated for no reason.
+
+| Quantity | Average | Peak (×5) |
+| --- | --- | --- |
+| New links | 12 per second | 58 per second |
+| Redirects | 1,157 per second | 5,787 per second |
+| Storage after 5 years | 912 GB | |
+
+Now design for failure. Run at least two stateless app servers behind a load balancer so one can die unnoticed. Keep a replica ready to take over if the main database dies (**failover**). Only after that, look at the numbers again.
+
+### Why copies of data cause trouble
+
+Copying data buys speed and safety, but copies can disagree. With **asynchronous** replication the leader says "saved" before the copies have it: fast, but a user who posts a comment and immediately reloads might hit a replica that has not seen it yet, and a leader crash can lose the last few writes. With **synchronous** replication the leader waits for a copy to confirm: safer, slower, and stuck if that copy is down. A common fix for the comment problem is **read-your-writes**: for a few seconds after you write, your reads go to the leader.
+
+Even with no failures, waiting for copies to agree costs time. **PACELC** captures this: during a **P**artition choose **A**vailability or **C**onsistency; **E**lse choose **L**atency or **C**onsistency. You make this choice per feature: a bank balance or a unique username needs everyone to see the latest value; a like counter can be a little behind.
+
+### The vocabulary of "fast" and "up"
+
+- **Latency** is how long one request takes. It is reported as percentiles: **p99** is the time 99% of requests beat. The slow 1% is what your unhappiest users feel.
+- **Throughput** is how many requests per second the system handles, often written **QPS**.
+- **Availability** is the share of time the system works: 99.9% ("three nines") still allows about 8.8 hours of downtime a year.
+- An **SLO** is the internal target, such as "99.9% of requests under 300 ms".
+
+### How you will use this
+
+- Start every design by writing down requirements and doing the arithmetic: requests per second (divide daily volume by roughly 100,000), peak factor, storage.
+- Make app servers stateless and put them behind a load balancer before anything else.
+- Add a cache and read replicas when reads dominate; shard only when one database truly cannot cope.
+- For each box in your diagram, ask "what happens when this dies?"
+- For each piece of data, ask "must everyone see the latest value instantly, or is a few seconds late fine?"
 
 ## Core idea
 
@@ -150,14 +210,6 @@ Pick per feature: a bank balance or unique username needs strong consistency; a 
 4. Find the bottleneck from the numbers; add caching, replicas, queues, CDN, sharding only where needed.
 5. Address failure: what happens when each box dies? Redundancy, timeouts, retries, backups.
 6. Name the trade-offs explicitly (consistency vs latency, cost vs availability).
-
-## Explained simply
-
-Imagine a bakery that becomes popular. First the baker buys a bigger oven (vertical scaling). Eventually no oven is big enough, so they hire more bakers with their own ovens (horizontal scaling) and put a host at the door who sends each customer to the shortest line (load balancer).
-
-The recipe book is precious, so they make photocopies for every station (replication). When the head baker changes a recipe, the copies are updated a little later; for a moment a station might bake the old version (replication lag, eventual consistency).
-
-When the bakery opens branches in other cities, one recipe book cannot hold every local special, so each branch keeps the recipes for its own region (sharding). And if the phone line between branches goes down (a partition), each branch must decide: keep selling with possibly outdated recipes (availability) or stop selling until the line is back (consistency).
 
 ## Example
 

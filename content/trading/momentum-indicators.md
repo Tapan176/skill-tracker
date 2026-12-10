@@ -5,7 +5,7 @@ parent: technical-analysis
 order: 80
 level: intermediate
 tags: [trading, technical-analysis, momentum, rsi, macd, stochastic]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://chartschool.stockcharts.com/table-of-contents/technical-indicators-and-overlays/technical-indicators/relative-strength-index-rsi
   - https://chartschool.stockcharts.com/table-of-contents/technical-indicators-and-overlays/technical-indicators/macd-moving-average-convergence-divergence-oscillator
@@ -17,6 +17,76 @@ sources:
 ## TL;DR
 
 **Momentum** is the speed and persistence of a price move. Momentum indicators turn recent price changes into a single line that rises when buyers are pushing harder and falls when they are losing steam. The three classics are **RSI** (ratio of average gains to average losses, 0–100), **MACD** (the gap between a fast and slow EMA) and the **Stochastic oscillator** (where the close sits in the recent high–low range, 0–100). They are used to spot **overbought/oversold** conditions, **divergences** and momentum shifts. They are all derived from price, so they add no new information; they repackage it. In strong trends, "overbought" can stay overbought for a long time.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A price chart tells you where price is. It does not tell you how hard it is being pushed. Two stocks can both be up 5% this month, but one rose steadily every day while the other jumped early and has been drifting since. A trader wants to know which situation they are in, because a move that is losing force is more likely to stall or reverse than one that is still accelerating.
+
+Traders turn recent price changes into a single number that rises when buyers push harder and falls when they ease off. That number is a **momentum indicator**. This topic covers the three classics: RSI, MACD and the Stochastic oscillator. All three are built only from price: they summarise what price just did, they do not add new information.
+
+### The picture to keep in your head
+
+Think of a ball thrown straight up. The ball's height is the **price**. Its speed is the **momentum**. The ball slows down well before it reaches the top: it is still rising, but each moment it rises a little less. That slowing is visible in the speed before it is visible in the height.
+
+- **Momentum** is how fast and how consistently price has been moving recently.
+- An **oscillator** is an indicator drawn in its own panel under the price chart that moves within a fixed band (like 0 to 100) or around a centre line (like 0). All three indicators here are oscillators.
+- **Overbought** means the indicator is near the top of its band: price has risen fast compared with its own recent history. It is a description of a fast climb, not a forecast that the ball must fall.
+- **Oversold** is the mirror image: near the bottom of the band after a fast fall.
+- A **divergence** is the ball reaching a slightly higher point than last time but at a slower speed. Price makes a higher high, the indicator makes a lower high. That is a **bearish divergence**. The reverse (price lower low, indicator higher low) is a **bullish divergence**.
+
+Where the analogy breaks: a real ball always comes down. A stock in a strong trend can stay "overbought" for weeks, because buyers keep throwing it higher.
+
+### The three indicators in one sentence each
+
+- **RSI** (Relative Strength Index, default 14 periods): of all the up and down moves in the last 14 bars, how much was up? It runs from 0 to 100. The classic lines are 70 (overbought) and 30 (oversold).
+- **MACD** (Moving Average Convergence Divergence, default 12, 26, 9): take a fast average of price and a slow average of price and subtract them. When the fast one pulls further above the slow one, momentum is rising. It has no fixed range; it moves around 0.
+- **Stochastic** (default 14, 3, 3): compared with the highest high and lowest low of the last 14 bars, where did today close? 100 means at the top of that range, 0 at the bottom. The lines are 80 and 20.
+
+### Step by step: a tiny RSI by hand
+
+To keep the arithmetic short, use a 5-period RSI instead of 14. The method is identical.
+
+Closes over six days: 100, 102, 101, 104, 103, 106.
+
+1. Work out each day's **change** from the previous close: +2, −1, +3, −1, +3.
+2. Split them into **gains** (positive changes, zero otherwise) and **losses** (size of negative changes, zero otherwise).
+
+| Day | Close | Change | Gain | Loss |
+| --- | --- | --- | --- | --- |
+| 2 | 102 | +2 | 2 | 0 |
+| 3 | 101 | −1 | 0 | 1 |
+| 4 | 104 | +3 | 3 | 0 |
+| 5 | 103 | −1 | 0 | 1 |
+| 6 | 106 | +3 | 3 | 0 |
+
+3. **Average gain** = (2 + 0 + 3 + 0 + 3) / 5 = 1.6. **Average loss** = (0 + 1 + 0 + 1 + 0) / 5 = 0.4.
+4. **RS** (relative strength) = average gain / average loss = 1.6 / 0.4 = 4.
+5. RSI = 100 − 100 / (1 + RS) = 100 − 100 / 5 = **80**. Above 70, so "overbought": the climb has been mostly one way.
+
+Now day 7 closes at 104, a fall of 2. RSI does not restart from scratch. It blends the old average with today using **Wilder's smoothing**: new average = (old average × (n − 1) + today) / n.
+
+6. New average gain = (1.6 × 4 + 0) / 5 = 1.28.
+7. New average loss = (0.4 × 4 + 2) / 5 = 0.72.
+8. RS = 1.28 / 0.72 = 1.78. RSI = 100 − 100 / 2.78 = **64**.
+
+One down day pulled RSI from 80 to 64. With the real 14-period setting, the old average gets weight 13/14 instead of 4/5, so a single day moves RSI much less. The topic's own worked example shows a strong ₹2.00 up day moving a 14-day RSI from 60 to only 62.86.
+
+### Stochastic and MACD on the same numbers
+
+**Stochastic** on day 6, using a 5-day window and treating each close as the day's high and low for simplicity: the last five closes are 102, 101, 104, 103, 106. Lowest is 101, highest is 106. %K = 100 × (106 − 101) / (106 − 101) = 100. Price closed at the very top of its recent range. On day 7 (close 104, window 101 to 106) %K = 100 × 3 / 5 = 60. It reacts faster than RSI because it only asks where today sits in the range, which is why it is called fast and noisy. Its **%D** line is just a 3-bar average of %K, a smoother companion line.
+
+**MACD** uses **EMAs** (exponential moving averages: averages that weight recent prices more). Suppose the 12-bar EMA is 105 and the 26-bar EMA is 103. MACD = 105 − 103 = 2. The **signal line** is a 9-bar EMA of the MACD line itself, and the **histogram** is MACD minus signal. If the signal line is 1.5, the histogram is 0.5: MACD is above its own average, so momentum is still building. When the histogram shrinks towards zero, the gap is closing and the ball is slowing, even if price is still going up.
+
+Because MACD is measured in price units, a ₹2,000 stock gives bigger MACD numbers than a ₹200 stock. You cannot set a fixed "overbought" level for it, unlike RSI and Stochastic.
+
+### How you will use this
+
+- In a **sideways market** (price bouncing between two levels), RSI above 70 or Stochastic above 80 near the top of the range is useful context that a turn may be close.
+- In a **strong trend**, read high RSI as confirmation of strength, not as a reason to sell. Pullbacks to RSI around 40 to 50 are often more useful than extremes.
+- A **shrinking MACD histogram** or a **bearish divergence** warns that a move is tiring. Wait for price itself to break a recent swing low before acting.
+- Do not count RSI and Stochastic agreeing as two opinions. They are built from the same prices. Pair one momentum indicator with something different, such as volume or volatility.
 
 ## Core idea
 
@@ -137,16 +207,6 @@ flowchart TD
   F -->|"Yes"| G["Setup worth considering"]
   F -->|"No"| H["No trade, extreme alone is not a signal"]
 ```
-
-## Explained simply
-
-Think of throwing a ball upwards. The ball (price) keeps rising for a while after it starts slowing down. **Momentum** is the ball's speed. Momentum indicators watch the speed, not the height.
-
-- **RSI** asks: over the last 14 throws, how much of the movement was upward vs downward? If almost all of it was upward, RSI is high.
-- **MACD** compares a fast-reacting average and a slow one. When the fast one pulls away above the slow one, the ball is speeding up; when the gap starts shrinking, the ball is slowing even though it is still going up.
-- **Stochastic** asks: compared with the highest and lowest points of the last 14 throws, is the ball near the top or the bottom right now?
-
-A **divergence** is the ball reaching a slightly higher point than last time but at a slower speed. It hints the push is weakening, but it can still go higher before it falls.
 
 ## Example
 

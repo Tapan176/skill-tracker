@@ -5,7 +5,7 @@ parent: null
 order: 25
 level: intermediate
 tags: [nodejs, errors, express]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://nodejs.org/api/errors.html
   - https://nodejs.org/api/process.html#event-uncaughtexception
@@ -17,6 +17,99 @@ sources:
 ## TL;DR
 
 Errors in Node come in two kinds: **operational errors** (the world misbehaved: file missing, network down, bad user input), which you handle and recover from, and **programmer errors** (bugs: calling a function with the wrong type, reading a property of `undefined`), which you fix and, at runtime, should crash on. Use `try/catch` with `await`, always return or await your promises so rejections are not lost, wrap low-level errors with `new Error(msg, { cause })`, and in Express send every failure to one central error middleware. Treat `uncaughtException` as "log and exit", never "carry on".
+
+## Explained simply
+
+### The problem, before any jargon
+
+Every real program fails sometimes. A file is missing, the database drops the connection, a user sends nonsense. Separately, the code itself has bugs. If you treat these two kinds of failure the same way, you get one of two bad outcomes: a server that crashes because a single user typed a wrong ID, or a server that quietly keeps running after a bug has left its data half-updated.
+
+Node adds a third problem: much of its work happens **asynchronously** (later, after a file read or network call finishes). An error that happens "later" can slip past the code that was supposed to catch it, and then nobody handles it at all. This topic is about making every failure land somewhere sensible.
+
+### The picture to keep in your head
+
+Picture a restaurant kitchen.
+
+- **An error is an incident report.** In JavaScript an **error** is an object, usually created with `new Error("message")`. It has a `message`, a `name` and a `stack`: a list of the function calls that were running when it was created, like a note of which station it came from. To **throw** an error is to stop the current dish and raise the report; to **catch** it is for someone higher up to receive the report and decide what to do.
+- **The world misbehaving is an operational error.** The supplier did not deliver tomatoes; the power flickered. A correct kitchen meets these every day and has a plan: substitute, retry, apologise to the customer. In code: file not found, network refused, invalid input. You **handle** them.
+- **A broken recipe is a programmer error.** The recipe says "add 2 kg of salt". Cooking more carefully does not help; you stop and fix the recipe. In code: reading a property of `undefined`, passing the wrong type. At runtime you **crash and restart**, then fix the code.
+- **The incident report chain is `cause`.** "The dish failed because the sauce failed because the supplier did not deliver." When you catch a low-level error and throw a clearer one, you attach the original as its **cause**: `new Error("Cannot load config", { cause: err })`. Each layer adds context without erasing the one below.
+- **The fire alarm is `uncaughtException`.** It goes off when an error reached the top with nobody catching it. The right response is to write down what happened, shut the kitchen safely and let the manager (a **supervisor** such as systemd, Docker or Kubernetes) reopen it. Not to keep cooking.
+- **The head waiter at the pass is central error middleware.** In an Express server, every route hands its problem to one function, which decides the reply to the customer. Customers get a consistent, polite message; kitchen details stay inside.
+
+### Step by step: one missing file, traced
+
+Here is a short function that loads a config file:
+
+```js
+async function loadConfig(path) {
+  try {
+    const text = await readFile(path, 'utf8');
+    return JSON.parse(text);
+  } catch (err) {
+    if (err.code === 'ENOENT') {
+      throw new ConfigError(`Config file missing: ${path}`, { cause: err });
+    }
+    throw new ConfigError(`Config file invalid: ${path}`, { cause: err });
+  }
+}
+```
+
+Call it with `'./does-not-exist.json'` inside a `try/catch` and follow the error:
+
+1. `readFile` asks the operating system to open the file. The OS refuses: no such file.
+2. Node builds a **system error**: an `Error` with extra fields, `code: 'ENOENT'` (the standard code for "no such file") and `syscall: 'open'`. The promise returned by `readFile` **rejects** (fails).
+3. Because of `await`, that rejection turns back into a throw on the `await` line, so the `catch (err)` block runs.
+4. The code checks `err.code`, not the message text. Codes are stable between Node versions; messages are not.
+5. It throws a new `ConfigError` with a message about what the program was trying to do, and keeps the original as `cause`.
+6. The caller's `catch` prints:
+
+```text
+ConfigError -> Config file missing: ./does-not-exist.json
+cause code: ENOENT
+cause syscall: open
+```
+
+The caller learned the meaning ("config missing") and still has the low-level detail for debugging.
+
+### Why `try/catch` sometimes catches nothing
+
+A `try/catch` only catches errors thrown while its block is running, on the current chain of calls. A callback or timer runs later, after the block has finished:
+
+```js
+try {
+  setTimeout(() => { throw new Error('late'); }, 0);
+} catch (e) { /* never runs */ }
+```
+
+By the time `'late'` is thrown, the `try` is long gone. The same happens with promises you forget to `await`. A promise that rejects with no handler attached is an **unhandled rejection**. Since Node 15, Node treats it like an uncaught throw: it prints the error and exits with code 1. That sounds harsh, but it turns silent data loss into a loud, visible failure.
+
+How failure reaches you depends on the style of the API:
+
+- Plain function: it throws, so use `try/catch`.
+- Callback API: the first argument `err` is set, so check `if (err)`.
+- Promise or `async` function: the promise rejects, so `await` it inside `try/catch` or add `.catch()`.
+- Event emitter or stream: it emits an `'error'` event, so listen for it.
+
+### Telling the two kinds apart in practice
+
+You cannot always classify an error automatically. A common approach: errors you create on purpose (like a 404 "user not found") get a marker, for example your own `AppError` class with `isOperational = true` and an HTTP `status`. Anything without that marker is treated as a bug.
+
+In the Express error middleware (a function with exactly four parameters, `(err, req, res, next)`, registered after all routes), that gives two branches:
+
+- Operational: send the error's status and a safe JSON body, such as `{"error":{"code":"USER_NOT_FOUND",...}}`.
+- Anything else: log the full stack on the server, and send the client a generic 500 `"Something went wrong"`, so internal details do not leak.
+
+In Express 5, a rejected `async` route reaches this middleware automatically. In Express 4 you must pass it with `next(err)` yourself, or the request hangs.
+
+### How you will use this
+
+- Reading files or calling services: check `err.code` (`ENOENT`, `ECONNREFUSED`, `ETIMEDOUT`) and decide to retry, fall back or report.
+- Wrapping a low-level failure: always pass `{ cause: err }` instead of pasting `err.message` into a string.
+- Seeing "unhandledRejection" in logs: look for an `async` call with no `await` or `.catch()`.
+- Writing `catch (e) {}`: stop. Handle it, rethrow it, or at least log it.
+- Setting up a server: one error middleware, and `uncaughtException` hooks that log and exit so the supervisor restarts the process.
+- Throwing anything: throw an `Error` or a subclass, never a string, which has no stack.
 
 ## Core idea
 
@@ -147,27 +240,6 @@ Handling errors in every route leads to repeated code and inconsistent responses
 Important version detail: **Express 5** (stable since late 2024) forwards a rejected promise or thrown error from an `async` route handler to `next(err)` automatically. In **Express 4** you must call `next(err)` yourself in `catch`, or use a small wrapper, otherwise the request hangs and the rejection goes unhandled. See [[express-fastify]] for routing basics.
 
 If headers were already sent (a response is partially streamed), you must not send a new response; call `next(err)` so Express closes the connection.
-
-## Explained simply
-
-Picture a restaurant kitchen. Things go wrong in two different ways.
-
-Sometimes the **world** misbehaves: the supplier did not deliver tomatoes, a customer changes their order, the power flickers. A good kitchen has a plan for each (substitute an ingredient, re-cook, wait). These are operational errors. You do not fire the chef; you follow the plan.
-
-Other times the **recipe itself is wrong**: it says "add 2 kg of salt". Following a broken recipe more carefully does not help. You stop, throw out the dish, and fix the recipe. These are programmer errors. Continuing to cook as if nothing happened (swallowing the exception) just produces more bad dishes.
-
-`uncaughtException` is the fire alarm. It means something nobody planned for happened. The right response is not to keep cooking, it is to write down what happened, shut the kitchen safely, and let the manager (the process supervisor) reopen it. The **cause chain** is the incident report: "the dish failed because the sauce failed because the supplier did not deliver". Each layer adds context without erasing the earlier layer.
-
-And **central error handling** is a single head waiter at the pass: every station that has a problem calls the same person, who decides how to tell the customer. Customers always get a consistent, polite message, and the kitchen's internal details stay inside.
-
-```mermaid
-flowchart LR
-  R1["Route A"] -->|"next err"| M["Error middleware"]
-  R2["Route B"] -->|"throw"| M
-  R3["Route C async"] -->|"reject"| M
-  M --> L["Log error"]
-  M --> S["Send JSON response"]
-```
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: null
 order: 110
 level: advanced
 tags: [dbms, distributed, replication, two-phase-commit]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://research.google.com/archive/spanner-osdi2012.pdf
   - https://www.cockroachlabs.com/docs/stable/architecture/overview
@@ -17,6 +17,78 @@ sources:
 ## TL;DR
 
 A **distributed database** stores data on several machines to get more capacity (**scale-out**), higher availability and lower latency near users. The price is complexity: you must decide how to split data (**fragmentation**, **sharding**), copy it (**replication**), run queries across nodes, and make multi-node transactions atomic (**two-phase commit**) while the network can fail (**CAP**, **PACELC**). **NewSQL** systems such as Spanner and CockroachDB combine SQL and ACID with automatic sharding and consensus-based replication.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A single database server is simple: one machine holds every row, one log records every change, and a transaction either commits or it does not. Eventually that machine runs out of room or speed, or you cannot afford it going down, or your users are on three continents and the server is on one. The fix is to spread the database over several machines.
+
+The moment you do that, questions that never existed before appear:
+
+- Which machine holds which rows?
+- If a machine dies, where is the copy?
+- How do you answer a query whose data sits on five machines?
+- If one transaction changes rows on two machines, how do you make sure both change or neither does, when the network between them can fail at any moment?
+
+A **distributed database** is a database that answers those questions for you, as far as possible, so you can still treat it as one logical database.
+
+### The picture to keep in your head
+
+Imagine a chain of libraries in different towns.
+
+- Deciding which books go to which branch (say, by author surname) is **fragmentation**, also called **partitioning**. Splitting by rows is **horizontal** fragmentation; the modern word for a horizontal piece living on its own machine is a **shard**. The rule that decides the branch ("author surname") is the **shard key**.
+- Keeping photocopies of popular books in several branches, so a fire at one does not lose the book, is **replication**. Each copy is a **replica**. Usually one branch is the **leader**, which accepts changes, and the others are **followers**, which copy the leader's change log.
+- A question like "all books by Tolkien" is quick if you know which branch handles T: you phone one branch. "All books published in 1999" means phoning every branch and combining the answers. That second pattern is **scatter-gather**.
+- Moving a book from branch A to branch B so that both catalogues are updated, or neither, is a **distributed transaction**. Making it all-or-nothing across machines is called **atomic commit**.
+
+### Step by step: moving money between two shards
+
+Alice's account (balance 500) lives on shard A. Bob's account (balance 200) lives on shard B. A transfer of 100 must take 100 from Alice and add 100 to Bob. If only one side happens, money is created or destroyed.
+
+The classic protocol is **two-phase commit (2PC)**. One node acts as **coordinator**; the shards are **participants**.
+
+| Step | Coordinator | Shard A (Alice) | Shard B (Bob) |
+| --- | --- | --- | --- |
+| 1 | starts transaction | prepares 500 → 400, locks the row | prepares 200 → 300, locks the row |
+| 2 | sends `PREPARE` to both | | |
+| 3 | | writes the change durably to its log, replies `YES` | writes durably, replies `YES` |
+| 4 | all voted YES: writes `COMMIT` to its own log | | |
+| 5 | sends `COMMIT` to both | applies 400, releases lock | applies 300, releases lock |
+| 6 | receives both ACKs, done | | |
+
+1. **Phase 1, voting**: each participant makes its change safe on disk *without* finishing it, then votes. A `YES` is a promise: "I can commit, and I will not back out on my own."
+2. If any participant votes `NO` (say shard B finds Bob's account frozen), the coordinator sends `ABORT` and both undo.
+3. **Phase 2, decision**: once everyone said `YES`, the coordinator records the decision and tells everyone.
+
+Total money before: 700. After: 400 + 300 = 700. Either both changes happened or neither did.
+
+**Where it hurts.** Suppose the coordinator crashes right after step 3. Shard A has voted YES and promised not to back out, but it does not know whether the decision was commit or abort. It is **in doubt**, and it must keep Alice's row locked until the coordinator comes back. Every other transaction that touches Alice's row waits. This is why 2PC is called **blocking**.
+
+Modern systems remove the weak spot by making the coordinator (and each participant) not one machine but a small group of machines that agree on every decision using a **consensus** protocol such as **Raft** or **Paxos**: as long as a majority of the group is alive, the decision survives, so a single crash does not leave anyone in doubt. Google Spanner and CockroachDB work this way.
+
+### The trade-off you cannot escape
+
+Networks sometimes split, so two groups of machines cannot talk (a **partition**). The **CAP** theorem says that during a partition a database must choose: refuse some requests to stay **consistent** (every read sees the latest write), or keep answering everyone and risk stale or conflicting data (**available**). **PACELC** adds the everyday case: even without a partition, waiting for copies to agree costs **latency**. Cassandra and DynamoDB lean towards availability and low latency; Spanner and CockroachDB lean towards consistency.
+
+The same trade appears in replication. **Synchronous** replication waits for a follower to confirm before saying "committed": no data lost if the leader dies, but slower. **Asynchronous** replication answers at once: fast, but a follower may be a little behind (**replication lag**), so a user might not see their own just-saved change if they read from it.
+
+### Choosing a shard key well
+
+- **Range** shards (A to F, G to M) make range queries cheap, but a key that always increases, like a timestamp, sends every new row to the last shard, a **hot spot**.
+- **Hash** shards spread rows evenly, but a range query must ask every shard.
+- Keep data that is joined together on the same shard. If `orders` and `customers` are both sharded by `customer_id`, a customer's orders sit on the same machine and the join needs no network traffic (a **co-located join**).
+
+**NewSQL** databases (Spanner, CockroachDB, TiDB, YugabyteDB) do the sharding, replication and consensus automatically while keeping SQL and full transactions.
+
+### When you will meet this
+
+- A query that filters on the shard key is fast; the same query on another column is slow: it became scatter-gather.
+- A user saves a profile change, refreshes, and sees the old value: reading from a lagging asynchronous replica.
+- `PREPARE TRANSACTION` in PostgreSQL, or "XA transactions" in Java: two-phase commit.
+- Locks that stay held after a coordinator crash ("in-doubt transactions"): the 2PC blocking problem.
+- Microservices with separate databases that use **sagas** (a chain of local steps with "undo" actions) instead of 2PC, because 2PC across services is too heavy.
+- Interview questions on "design a globally distributed store": expect shards, replicas, consensus and the CAP trade-off.
 
 ## Core idea
 
@@ -190,10 +262,6 @@ Trade-offs: higher single-statement latency than a single node (consensus round 
 - **Hinted handoff**: a coordinator stores writes for a down replica and replays them later.
 - **Read repair**: fix stale replicas upon read.
 - **Online rebalancing** after adding nodes.
-
-## Explained simply
-
-Imagine a chain of libraries. **Fragmentation** is deciding which books go to which branch (by author surname, by subject). **Replication** is keeping photocopies of popular books in several branches so a fire at one does not lose the book. A query like "all books by Tolkien" is quick if you know the branch (shard key), but "all books published in 1999" means phoning every branch. A **distributed transaction** is like moving a book from branch A to B with both catalogues updated: with two-phase commit the head librarian asks both branches "are you ready?" and only when both say yes does anybody update their card catalogue. If the head librarian faints between asking and announcing, the branches must hold their cards locked and wait, which is the blocking problem. Consensus groups fix that by making the "head librarian" a committee that can vote in a replacement.
 
 ## Example
 

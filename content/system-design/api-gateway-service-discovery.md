@@ -5,7 +5,7 @@ parent: null
 order: 80
 level: intermediate
 tags: [system-design, api-gateway, microservices, service-discovery]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://microservices.io/patterns/apigateway.html
   - https://microservices.io/patterns/client-side-discovery.html
@@ -18,6 +18,67 @@ sources:
 ## TL;DR
 
 An **API gateway** is the single front door that receives client traffic and routes it to the right internal service, handling cross-cutting work (auth, rate limits, TLS, routing). **Service discovery** answers "where is service X right now?" when instances start, die and move constantly. A **service mesh** pushes service-to-service concerns (mTLS, retries, telemetry) into sidecar proxies so application code does not carry them.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Start with a shop that has one counter. A customer walks in, asks for something, and gets it. Now split the shop into 40 small specialist shops (orders, users, payments, search), each run by its own team, each starting and stopping all day. That is a **microservices** system: many small, independently deployed services instead of one big program.
+
+Three headaches appear at once.
+
+1. A phone app should not need to know the addresses, ports and protocols of 40 internal services. It wants one door to knock on.
+2. The services move. Autoscaling adds copies, deploys replace them, crashes remove them, and the IP addresses change every few minutes. Someone must keep an up-to-date list of "who is where right now".
+3. Every service needs the same plumbing: timeouts, retries, encryption, metrics. Copying that into 40 codebases in several languages is expensive.
+
+Three tools solve these in turn: the **API gateway**, **service discovery**, and the **service mesh**.
+
+### The picture to keep in your head
+
+Think of a hotel.
+
+- The **front desk** is the **API gateway**. Guests (clients) never wander into the kitchens. They talk to the desk, which checks their key card (authentication), enforces house rules (rate limits), and phones the right department (routing). It handles **north-south** traffic: requests coming in from outside.
+- The **staff directory** is the **service registry**, and keeping it current is **service discovery**. Staff clock in when their shift starts (**register**) and out when it ends (**deregister**). If someone stops responding, their name is struck off (a **health check**). The question it answers: "who is on duty in housekeeping right now?"
+- A rule that every staff-to-staff phone call is on a **secure line**, logged, and retried if the other person does not pick up is the **service mesh**. It handles **east-west** traffic: calls between internal services.
+
+Where the analogy breaks: the front desk in software should stay thin. If you put business rules (pricing, order logic) in the gateway, it becomes a bottleneck that every team must edit.
+
+### Step by step: one request through the system
+
+A mobile app calls `GET /orders/42`. Follow it.
+
+1. The app sends HTTPS to `api.example.com`. This is the gateway's public address, and the gateway **terminates TLS** (decrypts the traffic at the edge).
+2. The gateway checks the token in the request. It is valid, so the gateway passes the user's identity downstream in a header, so the internal services do not have to check again.
+3. The gateway checks the rate limit: this key has used 12 of its 60 requests this minute. Allowed.
+4. The path `/orders/*` maps to the orders service. The gateway needs an actual address.
+5. It asks the registry (or uses cluster DNS): "where is orders?" The registry holds a list such as `10.0.1.4:8080` and `10.0.1.9:8080`, both recently confirmed alive by **heartbeats** (small "I'm still here" messages an instance sends on a schedule).
+6. It picks one, say `10.0.1.9`, and forwards the request.
+7. The orders service needs the customer's name, so it calls the users service. This is east-west traffic. It looks up `users` the same way, through the registry.
+8. The reply flows back through the gateway, which can add a trace ID and log the request, then reaches the phone.
+
+If instance `10.0.1.4` had crashed one minute ago, its heartbeat would stop, the registry would drop it after a short timeout, and no new request would go there.
+
+### Two ways to look up an address
+
+- **Client-side discovery.** The caller asks the registry, gets the whole list, and chooses an instance itself. Good: no extra hop and smart choices (nearest zone, lowest latency). Bad: every client in every language needs this logic.
+- **Server-side discovery.** The caller sends to one stable address (a load balancer or router), and that component checks the registry. Good: clients stay simple. Bad: one extra hop and one more component to scale. Kubernetes Services work this way: a stable virtual address in front of changing pods, with built-in DNS names like `orders.default.svc.cluster.local`.
+
+Plain **DNS** also works, but caching can delay failover: clients may keep using an old address after the TTL (time to live) expires. Registries also face a trade-off. A strict one (Consul, etcd) may refuse to answer during a network split. A lenient one (Eureka) may return a dead instance. Either way, callers should use timeouts and retries.
+
+### Gateways come in several kinds
+
+A **reverse proxy** (NGINX, HAProxy, Envoy) just forwards. A full **edge API gateway** (Kong, AWS API Gateway) adds keys, quotas, plugins and a developer portal. A **Backend for Frontend (BFF)** is one gateway per client type: the mobile app and the web app often need different payloads, so each gets its own shaped door, at the cost of some duplicated code. Run several gateway instances behind a load balancer and keep them stateless (store rate-limit counters in Redis, not in local memory), or the gateway becomes a single point of failure.
+
+### What the mesh adds
+
+A **service mesh** puts a small proxy, called a **sidecar**, next to every service instance. All traffic in and out goes through it, so the app just talks to `localhost`. The **data plane** (the proxies) carries the traffic, and the **control plane** configures them. You get automatic **mTLS** (mutual TLS: both sides prove their identity with certificates), retries, timeouts, circuit breaking, canary traffic splitting and metrics, without changing app code. The cost is extra CPU and memory, roughly a millisecond or less per hop, and operational complexity. Adopt it when you have many services and a real need.
+
+### How to spot it
+
+- Clients hard-coding internal addresses: you need a gateway.
+- Config files listing IPs that go stale after each deploy: you need discovery.
+- Retry and TLS code copy-pasted across services: consider a mesh.
+- Business logic creeping into the gateway: move it back out.
 
 ## Core idea
 
@@ -142,10 +203,6 @@ Cost: extra CPU, memory and about a millisecond or less per hop, plus operationa
 | Audience | External clients | Any caller | Internal services |
 | Solves | One entrance, edge policy | Finding instances | Secure, observable calls |
 | Lives in | Edge cluster | Registry / DNS | Sidecars + control plane |
-
-## Explained simply
-
-A hotel front desk is the gateway: guests (clients) never wander the kitchens. They ask the desk, which checks their key card, then phones the right department. The staff directory, updated every shift when people clock in or leave, is service discovery: "who is on duty in housekeeping right now?" The mesh is a rule that every staff member carries a walkie-talkie with a secure channel, logging, and automatic retry if no one answers, so no department needs to build its own radio.
 
 ## Example
 

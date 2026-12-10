@@ -5,7 +5,7 @@ parent: scalability-basics
 order: 10
 level: intermediate
 tags: [system-design, load-balancing, networking]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://nginx.org/en/docs/http/load_balancing.html
   - https://www.haproxy.com/documentation/haproxy-configuration-tutorials/load-balancing/
@@ -17,6 +17,85 @@ sources:
 ## TL;DR
 
 A **load balancer** (LB) sits in front of a pool of servers, spreads incoming requests across them, detects failures with health checks and hides the pool behind one address. **Layer 4** balancers route on IP and port (fast, protocol-agnostic); **Layer 7** balancers read HTTP and can route by path, header or cookie. Choice of algorithm (round robin, least connections, hashing, power of two choices) matters when requests differ in cost. Global load balancing steers users to the nearest healthy region.
+
+## Explained simply
+
+### The problem, before any jargon
+
+One web server can handle only so many requests, and if it crashes your site is down. The obvious fix is to run several identical servers. But now users need a single address to visit, something has to decide which server gets each request, and something has to notice when a server dies and stop sending it traffic.
+
+That "something" is a **load balancer** (LB). It sits in front of a **pool** of servers, hides them behind one address, spreads requests across them, and removes broken servers. It is what makes adding more servers (horizontal scaling) actually work.
+
+### The picture to keep in your head
+
+Picture a supermarket with ten checkouts and one person at the entrance pointing each arriving shopper to a lane.
+
+- The **greeter** is the load balancer. The **checkouts** are the backend servers. The **shoppers** are requests.
+- **Round robin** is pointing to lane 1, then 2, then 3, and starting over. Fair, but blind: it ignores that one shopper has a trolley of 200 items.
+- **Least connections** is pointing to the shortest queue.
+- A **health check** is the greeter glancing at each lane to see if the cashier is still there. If a checkout closes, shoppers are no longer sent to it.
+- **Draining** is when a cashier going home finishes their current customers but accepts no new ones.
+- A **sticky session** is "always send this shopper back to the same cashier", needed when that cashier holds something personal, like a half-finished order held in memory.
+
+Where the analogy breaks: the greeter is itself a single point of failure. In real systems you run two or more load balancers, or use a managed cloud one that is redundant internally.
+
+### Step by step: three servers, one slow request
+
+Servers A, B and C. Requests arrive one at a time. R1 is slow (a big report that keeps its server busy for a long time). R2 to R6 are quick and finish before the next arrives.
+
+**Round robin** (A, B, C, A, B, C):
+
+| Request | Goes to | Why |
+| --- | --- | --- |
+| R1 (slow) | A | first in the cycle |
+| R2 | B | next in the cycle |
+| R3 | C | next |
+| R4 | A | turn comes back to A, still busy with R1, so R4 waits |
+| R5 | B | fine |
+| R6 | C | fine |
+
+R4 got unlucky because round robin ignored that A was stuck.
+
+**Least connections** (pick the server with the fewest active requests; ties go to the first):
+
+| Request | Active (A, B, C) | Goes to |
+| --- | --- | --- |
+| R1 (slow) | 0, 0, 0 | A |
+| R2 | 1, 0, 0 | B |
+| R3 (B finished R2) | 1, 0, 0 | B |
+| R4 | 1, 0, 0 | B |
+| R5 | 1, 0, 0 | B |
+
+A holds R1, so nobody else is queued behind it. (In reality B and C would share the load as counts change; the point is that A is avoided.)
+
+**Power of two choices** is a clever middle path. Pick two servers at random, and send the request to the less loaded one. If A has 12 active requests and B has 5, it goes to B. It performs almost as well as always picking the globally least-loaded server, but with a big advantage when many load balancers are running: they do not all rush to the same "emptiest" server at the same moment (the **herd effect**).
+
+### Layer 4 versus layer 7
+
+These "layers" come from the network model. **Layer 4** is the transport layer: the balancer sees only IP addresses and ports, and routes each connection. It is very fast and works for any protocol (databases, game servers). **Layer 7** is the application layer: the balancer reads the full HTTP request, so it can route by path (`/api/*` to one pool, `/static/*` to another), by header or by cookie, and can retry, rewrite headers, handle WebSockets and **terminate TLS** (decrypt HTTPS at the edge so backends receive plain HTTP, and certificates are managed in one place). It costs more CPU. Many designs chain them: L4 in front for raw speed and failover, L7 behind for smart routing. Because the backend now sees the LB's address, the original client IP is passed along in a header such as `X-Forwarded-For`.
+
+### How the balancer knows who is healthy
+
+- **Passive checks** watch real traffic: if a server returns many errors or timeouts, eject it.
+- **Active checks** probe on a schedule, for example `GET /healthz` expecting a 200. Use thresholds (say 3 failures to mark down, 2 successes to mark up) so a server does not flap in and out.
+- **Slow start** ramps traffic to a new server gradually, so a cold cache does not knock it over.
+- Keep checks **shallow**. A check that queries the database will mark every server down when the database is slow, turning a small problem into a total outage.
+
+### Sticky sessions and when to avoid them
+
+Stickiness (by cookie, or by hashing the client IP) pins a user to one server. It causes uneven load, lost sessions if that server dies, and awkward deploys. The better fix is **stateless** servers that keep sessions in shared storage like Redis. Stickiness is justified for long-lived connections such as WebSockets.
+
+### Across the world
+
+**Global load balancing** spreads traffic over regions. Geo-aware DNS returns the nearest healthy region (failover limited by DNS caching). **Anycast** announces the same IP from many places and the network sends each user to the closest. Plan capacity so the surviving regions can absorb a failed region's traffic.
+
+### How you will use this
+
+- Similar servers and similar requests: round robin or random is enough.
+- Long or uneven requests: least connections or power of two choices.
+- Cache servers: hash on a key, using [[consistent-hashing]] so adding a server does not reshuffle everything.
+- Deploys and scale-in: drain connections first.
+- Symptoms to check: one server hot while others idle (algorithm or stickiness), whole pool marked down at once (health check too deep), users losing sessions (stickiness plus a dead server).
 
 ## Core idea
 
@@ -140,10 +219,6 @@ Caveats: data locality (the nearest region needs the user's data), replication l
 - **Managed cloud LBs** (AWS ALB/NLB, Google Cloud Load Balancing, Azure Load Balancer) scale and replicate themselves.
 - **Self-managed**: pair with VRRP/keepalived for a floating IP, or run many LBs behind ECMP routing (equal-cost multipath), which spreads flows across LBs in the network. Google's Maglev uses ECMP plus consistent hashing so that any LB sends a given flow to the same backend even though LBs are stateless.
 - **Client-side load balancing**: the client library (gRPC, service-mesh sidecar) picks the backend from a service registry, removing a hop; see [[api-gateway-service-discovery]].
-
-## Explained simply
-
-Picture a supermarket with ten checkouts and one person at the entrance who points each arriving shopper to a lane. "Round robin" means pointing lane 1, 2, 3 in order. "Least connections" means pointing to the shortest queue. If a checkout closes (health check fails), the greeter stops sending people there. A **sticky session** is when a shopper whose cart is already at lane 4 must go back to lane 4. An L4 greeter only sees "a shopper arrived", while an L7 greeter reads the shopping list and sends big orders to the bulk counter.
 
 ## Example
 

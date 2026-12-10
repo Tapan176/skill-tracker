@@ -5,7 +5,7 @@ parent: claude-code
 order: 20
 level: advanced
 tags: [coding-agents]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://academy.claude.com/courses/ai-native-sdlc-playbook
   - https://code.claude.com/docs/en/best-practices
@@ -20,6 +20,66 @@ sources:
 ## TL;DR
 
 When agents can write code faster than people can review it, the bottleneck moves from *typing code* to *saying clearly what you want* and *checking that you got it*. An AI-native lifecycle puts effort into short written intent and specs, encodes team knowledge in versioned files the agent reads (`CLAUDE.md`, skills, hooks), gives agents automatic feedback loops (tests, evals), layers agent review under human review for critical code, enforces approvals in code rather than in meetings, and feeds production signals back into new work. People stay accountable for every judgement call.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Every software team follows some path from idea to running software: decide what to build, design it, write the code, test it, ship it, keep it healthy. That path is the **software development lifecycle (SDLC)**. For decades the slowest step was writing the code, so every other step was sized around it.
+
+**Coding agents**, AI tools such as Claude Code that read a codebase, edit files and run commands, change that. An agent can produce a working pull request in minutes. But the other steps did not speed up. A person still has to decide what is worth building, read the change, and approve the release. So a team that only adds an agent to the "write code" step soon finds a pile of unreviewed pull requests, reviewers skimming because they cannot keep up, and the same mistakes reappearing because the agent forgets everything between sessions.
+
+**AI-native software development** means redesigning every step so the checks keep pace with the output. The bottleneck moves from *typing code* to *saying clearly what you want* and *verifying that you got it*. People stay accountable for every judgement call.
+
+### The picture to keep in your head
+
+Picture a publishing house that has hired an extremely fast ghostwriter. The writer can draft a chapter in an hour, but knows nothing about the house unless it is written down, and remembers nothing from yesterday.
+
+- The editor's one-page brief, "what this book is, who it is for, what it must not do", is the **intent file** (often `intent.md`): a short document in version control stating what is wanted, why, and the constraints.
+- The detailed chapter outline agreed before drafting is the **spec**, and the writer's proposed order of work is the **plan**. In Claude Code, **plan mode** lets the agent read and propose without editing anything.
+- The house style sheet pinned above the writer's desk is **`CLAUDE.md`**: short facts the agent reads at the start of every session ("run `make test` before committing").
+- Binders of step-by-step procedures, opened only when needed ("how we write a database migration"), are **skills**.
+- Locked doors the writer physically cannot open, however persuasive the reasoning, are **hooks** and **permission rules**: code that runs before each agent action and can allow, ask or block it.
+- The spell-checker and fact-checker the writer runs on every page are **feedback loops**: tests, linters, type checks, anything that answers pass or fail so the agent can fix its own mistakes.
+- A set of sample assignments re-run whenever the style sheet or binders change, to check the writer still behaves, are **evals**: recorded tasks with checks that define an acceptable result.
+- A junior editor who marks up every chapter, followed by a senior editor who reads only the legally sensitive ones, is **layered review**.
+- The publisher's signature required before printing, enforced by the print shop, is an **approval gate**.
+- Reader reviews and sales figures that trigger a revised brief are **closing the loop**: production metrics with an agreed normal range (a **control band**) that, when breached, become new intent.
+
+Where the picture breaks: a ghostwriter can be told something once and trusted to remember. An agent only "remembers" what is in files it reads, which is why so much of this is about writing knowledge down.
+
+### Step by step: shipping a CSV export
+
+A product engineer notices 14 support tickets in a month asking to export reports to Excel.
+
+1. **Intent.** She commits `docs/intent/2026-12-export-csv.md`: what (paid users download any report as CSV), why (14 tickets, three enterprise renewals mention it), constraints (at most 100,000 rows, larger exports emailed as a link; no personal-data columns unless the user has the `pii:read` role; no more than 50 ms added to page load), and "done when" (works for all 9 report types, a test covers the personal-data rule).
+2. **Spec and plan.** She starts Claude Code in plan mode and asks it to read the intent and the reports module, write a spec and propose a plan. It drafts an endpoint `GET /reports/{id}/export.csv`, a job flow for big exports, and a test list. She edits the spec in a pull request before any code exists. Mistakes found here cost minutes, not days.
+3. **Build with a feedback loop.** The agent implements the plan, running the test suite after each change and fixing failures itself. It follows conventions from `CLAUDE.md` and the team's API-design skill.
+4. **Automated checks and agent review.** CI runs tests, lint and security scans. An AI reviewer, starting from a fresh context that did not write the code, comments on the pull request.
+5. **Human review where it matters.** The export touches personal data, so the repository's `CODEOWNERS` rule requires a person from the data-protection group. That reviewer focuses on design and risk, not on formatting.
+6. **Approval gate.** The agent may deploy to staging freely. For production, a hook checks for an approved entry for this version; without one, the deploy is refused and the agent is told how to request approval.
+7. **Monitor and loop.** The team agreed that export time at the 95th percentile (p95: 95% of exports are faster than this) should stay between 0 and 800 ms. A week later it reads 1,430 ms. A scheduled job writes a new intent file, "bring export p95 back into band", and the cycle restarts at step 1 with a person triaging it.
+
+Nobody wrote more code by hand. The humans spent their time on steps 1, 2, 5 and on the decision in step 7.
+
+### Why the agent's setup needs tests too
+
+`CLAUDE.md`, skills and hooks steer what the agent writes, so editing them can break behaviour as surely as editing code. Suppose someone "tidies" `CLAUDE.md` and deletes the line about the `pii:read` role. Nothing fails until an agent later writes an export that leaks emails. The defence is a small eval suite, typically 20 to 50 real tasks with checks, that runs non-interactively whenever `CLAUDE.md`, `.claude/` or the model changes. The deleted line makes one eval fail, the merge is blocked, and the line goes back. Every production incident becomes a new eval so it cannot quietly recur.
+
+### Where each kind of knowledge goes
+
+- A fact needed in every session: one line in `CLAUDE.md`.
+- A multi-step procedure needed sometimes: a skill.
+- A rule that must hold every time, whatever the model decides: a hook or permission rule; organisation-wide ones go in managed settings that engineers cannot override.
+- A lesson learned from an incident: a `CLAUDE.md` line plus an eval that checks it.
+
+### How you will use this
+
+- Your team's review queue keeps growing since adopting agents: add agent review and focus humans on critical paths.
+- The agent repeats a mistake you corrected last week: the correction lives in chat, not in `CLAUDE.md` or a skill.
+- A rule like "never touch `migrations/` without a ticket" is only written in a wiki: turn it into a hook.
+- Someone proposes measuring success by lines of code or PR count: track delivery metrics such as change lead time and change fail rate, plus eval pass rate and rework on agent pull requests.
+- Starting a feature: write a short intent file first, then plan before building.
 
 ## Core idea
 
@@ -94,10 +154,6 @@ Agents act inside the same controls as people, but the controls must be automati
 ### Measuring whether it works
 
 Speed alone misleads. Track the **DORA software delivery metrics** (change lead time, deployment frequency, failed deployment recovery time, change fail rate and deployment rework rate) alongside agent-specific signals: eval pass rate over time, review wait time, rework rate on agent PRs, and how fast an incident becomes a permanent eval.
-
-## Explained simply
-
-Imagine a car factory that installs a robot welder ten times faster than the human team. If nothing else changes, unchecked car bodies pile up at the inspection station, and some go out with bad welds. A smart factory redesigns the line: clear build sheets for every car (intent and spec), the robot's settings stored and versioned like any blueprint (CLAUDE.md, skills), sensors that check each weld as it happens (feedback loops), a test track run whenever the robot's programming changes (evals), a robotic inspector that flags suspicious welds so human inspectors focus on safety-critical parts (layered review), a locked gate that only the shift manager's badge opens (approval hook), and warranty data from customers flowing back into the next build sheet (closing the loop). The humans still decide what car to build and sign off on safety.
 
 ## Example
 

@@ -19,6 +19,97 @@ sources:
 
 Updating the UI in React has three steps: **trigger** (state changes), **render** (React calls your components to get a new tree of elements, a pure calculation) and **commit** (React applies the differences to the real DOM). **Reconciliation** compares the new tree with the previous one using type and `key` to decide what to update, reuse or remount. **Fiber** is the internal data structure that lets React split rendering into interruptible units. A component re-renders when its state changes or its parent re-renders, not merely when props "change".
 
+## Explained simply
+
+### The problem, before any jargon
+
+A web page is a tree of boxes in the browser (the **DOM**). If you build a UI by hand, every time some data changes you must remember exactly which boxes to add, remove or edit. Miss one and the screen shows stale data; redo everything and you throw away what the user typed and where they scrolled. React's promise is: you describe what the screen *should* look like for the current data, and React works out the edits. To trust that promise you need to know three things: when React decides to recalculate, how it compares old and new, and why it sometimes does more work than you expect.
+
+### The picture to keep in your head
+
+Think of an architect, a foreman and a construction crew.
+
+- Your **component** is a function that, given some data, returns a drawing of part of the UI. The drawing is made of **React elements**: small plain JavaScript objects such as `{ type: "p", props: {...} }`. Working with these cheap descriptions instead of the real DOM is what people call the **virtual DOM**.
+- A **trigger** is a reason to redraw: the first load, or a change to a component's **state** (data the component remembers between calls, created with `useState`).
+- **Render** is the architect redrawing. In React, "render" means *calling your component function* to get a fresh drawing. Nothing on screen changes yet. Because the drawing may be thrown away or done twice, it must be **pure**: same input, same output, no side effects.
+- **Reconciliation** is the foreman laying the new drawing over the old one and writing a to-do list: "change this text, nothing else".
+- **Commit** is the crew carrying out that list on the real DOM in one go, so the user never sees half a change. After that the browser paints, and your **effects** (`useEffect`) run.
+- **Fiber** is the project management system: it splits the redrawing into small pieces so the architect can stop when something urgent comes in (a keystroke) and resume afterwards.
+
+Where the analogy breaks: a real architect redraws only what the client changed. React, by default, also redraws every component *inside* the one that changed, even if their inputs are identical.
+
+### Step by step: one click
+
+```tsx
+function Parent() {
+  const [n, setN] = useState(0);
+  console.log("Parent render");
+  return (
+    <>
+      <button onClick={() => setN(n + 1)}>{n}</button>
+      <Child />
+      <MemoChild />
+    </>
+  );
+}
+function Child() { console.log("Child render"); return <p>child</p>; }
+const MemoChild = memo(function MemoChild() { console.log("MemoChild render"); return <p>memo</p>; });
+```
+
+On first load all three log once. Now click the button once (production build):
+
+1. **Trigger.** `setN(1)` stores a new state value. `1` differs from `0`, so React schedules a render of `Parent`.
+2. **Render `Parent`.** React calls `Parent()`. It logs `Parent render` and returns a new drawing: a button showing `1`, a `<Child />`, a `<MemoChild />`.
+3. **Render `Child`.** `Child` has no props and nothing about it changed, but its parent re-rendered, so React calls it too. It logs `Child render`.
+4. **Skip `MemoChild`.** It is wrapped in **`memo`**, which tells React: "skip me if my props are the same as last time". It has no props, so they are equal. No log.
+5. **Reconcile.** Comparing old and new drawings: the button text went from `0` to `1`; `Child` returned the same `<p>child</p>`.
+6. **Commit.** React performs exactly one DOM edit: the button's text. The `<p>` elements are untouched.
+
+| Step | Console | DOM changes |
+| --- | --- | --- |
+| Parent renders | `Parent render` | none yet |
+| Child renders | `Child render` | none yet |
+| MemoChild | (skipped) | none |
+| Commit | | button text `0` to `1` |
+
+So `Child` *rendered* but caused zero DOM changes. Rendering and updating the screen are separate things. In development with `<StrictMode>`, each log line appears twice (explained below).
+
+### How the comparison decides what to keep
+
+Comparing two arbitrary trees perfectly is very slow, so React uses two shortcuts:
+
+- **Same type at the same position: keep and update.** If the old drawing had a `<Counter>` here and the new one does too, React keeps the existing component and its state, and just passes new props.
+- **Different type: throw away and rebuild.** If a `<div>` becomes a `<section>`, or `<Counter>` becomes `<Timer>`, the whole old subtree is removed and its state is lost.
+
+For lists, React needs to know which item is which. A **`key`** is a stable id you give each item. Without keys React matches by index, so inserting at the top makes every row look changed (and can attach the wrong state to the wrong row). Changing a component's `key` on purpose is the standard way to reset it: `<Compose key={contactId} />` gives each contact a fresh, empty draft.
+
+The rule to remember: state belongs to *a position in the tree plus a type*, not to the function.
+
+### When a component re-renders
+
+Four reasons, and only four:
+
+1. Its own state changed (to a different value).
+2. Its parent re-rendered.
+3. A **context** value it reads changed.
+4. An external store it subscribes to fired.
+
+"Its props changed" is not on the list by itself: props only change because the parent re-rendered, which already triggers rule 2. `memo` adds a shallow props check to skip unneeded work, but a new object or inline function created on every render counts as "different" and defeats it. Often the simpler fix is to move the changing state down into a small component so the heavy part never re-renders.
+
+### Why Fiber and StrictMode exist
+
+Before React 16, a big render ran as one uninterruptible recursive call, so typing could freeze while a long list rendered. **Fiber** turned each component into a small linked object (a **fiber**) so React can pause after any one, let the browser handle input, then continue or discard the work. The render phase can be paused; the commit phase never is.
+
+**StrictMode** is a development-only checker. It calls your component functions twice and runs each effect's setup, cleanup and setup again. If your render is pure and your effects clean up after themselves, you see no difference. If you push into a global array during render, the count comes out wrong, and you have found a bug.
+
+### How you will use this
+
+- A `console.log` printing twice in development: StrictMode, not a bug in React.
+- A slow page where typing lags: look for state held too high, re-rendering a large tree on every keystroke.
+- State that "sticks" when switching between items: add a `key`. State that resets unexpectedly: check you are not defining a component inside another component, which creates a new type each render.
+- Wrong row highlighted after reordering a list: index used as `key`.
+- Before reaching for `memo` or `useMemo`, open the React DevTools Profiler and see what actually renders.
+
 ## Core idea
 
 ### The three steps
@@ -145,10 +236,6 @@ None of this happens in production builds. In React 19, during the second render
 | ISR | Build plus background | Full | Occasionally | Yes |
 | Streaming SSR | Server, in chunks | Progressive | Yes | Selective |
 | RSC | Server (server parts) | Full, no JS for server parts | Yes, or at build | Client parts only |
-
-## Explained simply
-
-Think of an architect and a construction crew. When the client changes a requirement (state change), the architect (render) redraws the blueprint of the affected building floors. Drawing is cheap and has no effect on the actual building. Then a foreman (reconciliation) lays the new blueprint over the old one and makes a to-do list: "repaint this wall, nothing else". The crew (commit) executes only that list in one go, so residents never see a half-built floor. Fiber is the project management system that lets the architect put down the pen when an urgent request arrives (typing) and pick the large job up again afterwards. StrictMode is a quality inspector who asks the architect to draw every blueprint twice and compares them; if they differ, the architect was doing something naughty such as taking supplies from a shared stash.
 
 ## Example
 

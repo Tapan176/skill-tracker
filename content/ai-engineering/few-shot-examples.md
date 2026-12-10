@@ -5,7 +5,7 @@ parent: prompt-engineering
 order: 20
 level: beginner
 tags: [prompting]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices
   - https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/overview
@@ -14,6 +14,92 @@ sources:
 ## TL;DR
 
 **Few-shot prompting** means including a handful of worked examples (an input and the exact output you want) in the prompt. Examples are one of the most reliable ways to control format, tone and edge-case handling, because the model imitates them. Use about 3 to 5 examples that are relevant to the real task, diverse enough to cover tricky cases, and clearly wrapped in `<example>` tags, and watch out for the model copying accidental patterns.
+
+## Explained simply
+
+### The problem, before any jargon
+
+You ask a language model: "Label this support ticket with an urgency." It answers, but in its own style, with its own idea of what "urgent" means. You wanted a single word, `P1`, `P2` or `P3`, and you wanted "the page is slow" to count as low priority. Writing a longer and longer rulebook helps a little, but rules are hard to word exactly, and a model reading them still has to guess where the lines fall.
+
+There is an easier way: show it. Put a few finished examples in the prompt, each one an input and the exact output you want, and then give it the real input. The model notices the pattern and continues it. This is **few-shot prompting**. The word **shot** just means "example". Nothing is trained and nothing is saved: the model's internal numbers (its **weights**) do not change. The examples only exist in this one request, and the model picks up the pattern from them while it reads. That is called **in-context learning**.
+
+### The picture to keep in your head
+
+Imagine training a new colleague to sort expense receipts into categories. You could hand over a two-page policy. Or you could sit next to them, sort five receipts out loud ("this one is travel, this one is meals, and this taxi at 3am to the airport is still travel, not other"), and then hand over the pile. Most people learn faster from the five demonstrations.
+
+Map it onto the real terms:
+
+- You, writing the prompt, are the trainer. The **instructions** are the policy.
+- Each demonstration is an **example**: one input and its correct output.
+- **Zero-shot** means policy only, no demonstrations. **One-shot** means one demonstration. **Few-shot** (also called **multishot**) means several.
+- The new colleague is the model. They copy what is *consistent* across your demonstrations, including things you did not mean to teach.
+
+Where it breaks: a human colleague would ask "why are all these from the same coffee chain?". The model will not ask. It will just quietly decide that coffee-chain receipts are a category.
+
+### Step by step: teaching one edge case
+
+Task: label tickets P1 (customers cannot pay or log in), P2 (a feature is broken but there is a workaround) or P3 (cosmetic, questions, slowness without errors). Without examples, a model often marks "the page is slow" as urgent. Here is the fix, by hand.
+
+1. Write the instructions: the three labels and "answer with the label only".
+2. Add one example per label, wrapped in tags so the model can tell examples from the real input:
+
+```xml
+<examples>
+  <example>
+    <ticket>Checkout returns error 500 for every card payment.</ticket>
+    <label>P1</label>
+  </example>
+  <example>
+    <ticket>The reports page is slow today, takes 20s but it loads.</ticket>
+    <label>P3</label>
+  </example>
+  <example>
+    <ticket>Bulk import fails, but adding items one by one works.</ticket>
+    <label>P2</label>
+  </example>
+</examples>
+```
+
+3. After the examples, put the real input in its own tag: `<ticket>Search is super slow but results do appear eventually.</ticket>`
+4. The model sees that "slow but it loads" was labelled `P3` in the examples, so it answers `P3`.
+
+The "reports page is slow" example did more than a paragraph of definitions could: it marked the exact boundary between P2 and P3 for slowness. That is the strength of examples. They show things that are awkward to describe: house style, the right level of detail, field order in JSON, how to label an ambiguous case.
+
+### What makes a good example set
+
+Three qualities:
+
+- **Relevant**: the examples look like the real inputs, in length, language, messiness and topic. Clean, short, invented examples teach little about long, messy real messages.
+- **Diverse**: they cover different categories, phrasings and edge cases, so the model learns the rule instead of a surface pattern.
+- **Clearly structured**: each wrapped in `<example>` tags, the whole set in `<examples>`. Without tags, the model may treat an example as the real input, or continue it.
+
+How many? Three to five is a good default. One example tends to be copied too literally. More than about five mainly helps when there are many categories or edge cases. Every example costs input tokens on every request, so add one because a test case failed, not by reflex.
+
+### The main risk: copying accidents
+
+Whatever is the same across all your examples becomes a "rule" in the model's eyes.
+
+- All examples are two sentences long: the model writes two sentences.
+- Four of five examples are labelled "positive": answers lean towards "positive".
+- Every example contains a person's name: the model invents a name when there is none.
+- All examples are about shoes: other products get handled awkwardly.
+
+The fixes are simple. Vary length, wording, topic and labels. Balance the categories. Include at least one example whose right answer is "none", "unknown" or "not applicable" (otherwise the model invents a value, such as a meeting time for an email that mentions no meeting). And say out loud what should not be copied: "The examples show the format; their content is unrelated to the real input." Also check that examples obey your own rules: if the rule says "under 20 words" and an example has 35, the example usually wins.
+
+### Where examples go
+
+- Put the instructions first, then `<examples>`, then the real input in its own tag.
+- In an application, keep stable examples in the system prompt so they do not change between requests. That also lets prompt caching reuse them cheaply.
+- Examples can also be faked as earlier chat turns (a user message, then an assistant reply), but tagged examples in one message are clearer and cannot be confused with real conversation history.
+- You can show a short worked reasoning before the answer, and the model will follow that style. With models that have built-in thinking, high-level guidance ("check the date first, then the amount") usually beats a rigid scripted chain.
+
+### How you will use this
+
+- The output keeps coming back in the wrong format or tone: add two or three examples of the exact format.
+- One kind of input is always mislabelled: add an example of that exact case with the right label.
+- The model invents values when the text has none: add an example where the field is `null`.
+- The model repeats details from your examples: diversify them and add the "do not copy the content" sentence.
+- Keep your evaluation cases separate from the examples in the prompt, or your scores will look better than reality. See [[evals]].
 
 ## Core idea
 
@@ -89,12 +175,6 @@ flowchart LR
   N --> M["Model imitates the pattern"]
   M --> O["Output in the same format"]
 ```
-
-## Explained simply
-
-Imagine teaching a new colleague to file expense receipts into categories. You could write a two-page policy. Or you could sit down, sort five receipts in front of them while saying the category out loud, including the weird one (a taxi to the airport at 3am counts as travel, not "other"), and then hand them the pile. Most people learn faster from the five demonstrations.
-
-But if all five receipts you showed happened to be from the same coffee chain, your colleague might start thinking "coffee chain receipts go in category X" instead of learning the real rule. Good demonstrations are varied on purpose.
 
 ## Example
 

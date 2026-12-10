@@ -5,7 +5,7 @@ parent: null
 order: 50
 level: beginner
 tags: [ai, research, verification]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.anthropic.com/news/research
   - https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool
@@ -16,6 +16,77 @@ sources:
 ## TL;DR
 
 AI can compress hours of reading into minutes, but a fluent answer is not a verified answer. Use plain chat for things the model knows well, **search-grounded** answers for anything recent, and **deep research** modes for broad questions that need many sources. Then verify: open the cited sources, check that they actually say what the answer claims, and cross-check anything that matters with a second independent source.
+
+## Explained simply
+
+### The problem, before any jargon
+
+You ask an AI assistant a question and get back a clean, confident paragraph with a few links. It reads like an expert wrote it. The trouble is that the confidence is the same whether the answer is right or wrong. A chat model writes the most likely-sounding text; it does not check anything unless it is given a tool that looks things up. So it can name a paper that does not exist, give last year's price, or attach a link that is real but says something different.
+
+Without a method, you end up in one of two bad places: you trust everything (and eventually ship a decision built on an invented fact), or you trust nothing (and lose the huge speed-up AI gives you for reading and organising). A research workflow is the middle path: let the AI do the fast reading, and keep yourself as the judge of what is true.
+
+### The picture to keep in your head
+
+Think of the assistant as a **very fast research intern**. The intern has read an enormous amount, works in seconds, and never gets tired. But the intern sometimes remembers things wrong and is too polite to say "I am not sure".
+
+- When the intern answers from memory alone, that is **plain chat**: the model uses only what it learned during training. Fine for stable ideas, risky for exact numbers.
+- The intern's memory stops at a certain date. That date is the **training cutoff**. Anything newer, such as a new library version or a price change, is unknown to the intern. This problem is called **staleness**.
+- When the intern makes something up and states it calmly, that is a **hallucination**: a confident false statement, most likely for obscure, recent or very precise facts (exact figures, version numbers, quotes, paper titles).
+- You can let the intern quickly search the web and read a few pages before answering. That is **search-grounded** chat.
+- You can send the intern away for several minutes to plan, search many times, read dozens of pages and write a long report. That is **deep research**, which is really an **agent loop**: the model repeats "plan, search, read, check what is missing" until it thinks it has enough.
+- You can hand the intern a folder of documents and say "answer only from these". That is **document-grounded** research.
+- The intern staples a link to each sentence. That link is a **citation**: a pointer from a claim to a source. A citation only helps if the page actually says what the sentence claims. A link that looks like proof but does not support the sentence is **citation laundering**.
+
+Where the analogy breaks: a human intern who is unsure tends to hesitate, while the model sounds equally sure either way, so you cannot use its tone as a signal.
+
+### Step by step: choosing a message queue
+
+Say your team of four must pick a managed message queue that handles about 200 messages per second with at-least-once delivery (every message arrives, possibly more than once). Here is the workflow by hand.
+
+1. **Write a brief.** You state the goal (pick a queue), the scope (AWS SQS, Google Pub/Sub, managed RabbitMQ, managed Kafka, status as of December 2026), the sources you trust (official docs and pricing pages first, ignore vendor comparison pages), the output shape (a table with delivery guarantees, ordering, max message size, ops burden, pricing model, then a recommendation and top 3 risks), and how to mark uncertainty ("tag any claim with only one source as [single-source]").
+2. **Run deep research.** After several minutes you get a long report with, say, 30 citations. It looks finished. It is not yet trustworthy.
+3. **Find the load-bearing claims.** You ask: which facts would change my decision if they were wrong? Perhaps five or six, such as "SQS standard queues do not guarantee order", "max message size is N KB", and "pricing is per million requests".
+4. **Check each one.** For each claim you open the cited page and search it for the exact number or phrase. You record the result:
+
+| Claim | Link loads? | Page says it? | Primary source? | Verdict |
+| --- | --- | --- | --- | --- |
+| Ordering behaviour | Yes | Yes | Yes (official docs) | Keep |
+| Max message size | Yes | No, different number | Yes | Fix from docs |
+| Pricing model | Yes | Yes | No (a blog) | Re-check on pricing page |
+| Ops burden of managed Kafka | Yes | Yes | No, one blog only | Flag as opinion |
+
+5. **Cross-check the weak rows.** For the pricing row you open the vendor's own pricing page. For the ops-burden row you look for a second independent source that does not just copy the first.
+6. **Decide.** You now make the choice from a short list of verified facts, not from the polished prose. The other 25 citations you never opened did not matter to the decision, so skipping them was fine.
+
+This is the **two-pass method**: pass one lets the AI map the territory fast; pass two verifies only the handful of claims the decision depends on.
+
+### How strong is the evidence?
+
+Not all checks are equal. From strongest to weakest:
+
+1. **Run it.** For technical claims, install the exact version and test it. If an assistant says "version 5.2 added a `retry_on_timeout` flag", a 30-second check of the function's parameters settles it.
+2. **A primary source**: the official docs, the specification, the source code, the original paper.
+3. **Two independent secondary sources** that do not cite each other.
+4. **One secondary source.**
+5. **The model's word alone.** Treat it as a lead to follow, never as a fact.
+
+Verify in proportion to the cost of being wrong. A trivia question needs nothing; an architecture decision needs the top of this list.
+
+### When sources disagree
+
+Do not ask the model to blend conflicting articles into one smooth summary, because the blend hides the conflict. Ask for a **claim matrix** instead: a table where rows are claims, columns are sources, and each cell says "supports", "contradicts" or "silent". The disagreements jump out, and you then decide which source wins (usually the newer, primary one closest to the system in question).
+
+### Reading papers and docs with an assistant
+
+The most reliable trick is to paste or attach the actual docs page and ask the model to answer only from it, quoting the sentence it used. Now it is summarising text you supplied instead of recalling from memory, and the quote makes checking take seconds. Also state your versions ("Next.js 16, React 19") so you get answers for the release you actually use.
+
+### How you will use this
+
+- Stable concept you want explained: plain chat is fine, then confirm in the docs.
+- Anything recent, priced or versioned: use search-grounded mode and note "as of" dates.
+- Broad comparisons or surveys: deep research with a written brief.
+- Contracts, specs, papers: document-grounded, and demand quoted passages.
+- Warning signs to slow down: exact numbers with no link, a link you have not opened, a claim backed by one blog, or an answer that simply agrees with the hypothesis you put in your question.
 
 ## Core idea
 
@@ -110,12 +181,6 @@ Useful patterns:
 | Document Q&A | "What does clause 7 of this contract mean?" | Document-grounded | Ask for the quoted passage |
 | Debugging an error | "What causes this stack trace?" | Search-grounded plus your code | Reproduce and test the fix |
 | Fact-checking a claim you saw | "Is it true that ...?" | Search-grounded | Find the original, not the retelling |
-
-## Explained simply
-
-Think of an AI assistant as a very fast research intern who has read a huge amount but sometimes remembers things wrong and is too polite to say "I am not sure". A good manager gives the intern a clear brief, asks for sources, and spot-checks the work, especially the parts the final decision depends on. You do not re-do all the work; you check the load-bearing claims.
-
-A useful habit is the **two-pass method**. Pass one is exploration: let the AI map the territory, list the key terms, and propose the main options. Pass two is verification: take the five or six claims your decision rests on and confirm each one against a primary source.
 
 ## Example
 

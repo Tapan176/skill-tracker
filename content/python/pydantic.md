@@ -5,7 +5,7 @@ parent: oop
 order: 30
 level: intermediate
 tags: [python, pydantic, validation, typing, settings]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://docs.pydantic.dev/latest/
   - https://docs.pydantic.dev/latest/concepts/models/
@@ -18,6 +18,91 @@ sources:
 ## TL;DR
 
 **Pydantic** is the most widely used Python library for **data validation**: you describe data with a class and type hints (`class User(BaseModel): id: int`), and Pydantic **parses and checks** any input (a dict, JSON, environment variables) at runtime, converting it to the right types or raising a detailed `ValidationError`. Use `Field` for constraints, `@field_validator` and `@model_validator` for custom rules, `model_dump()` and `model_dump_json()` to serialise, and **pydantic-settings** to load configuration from the environment. Pydantic v2 (2023) has its core written in Rust and is fast; FastAPI is built on it.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Python lets you write type hints like `age: int`, but it never checks them while the program runs. If some JSON from an API says `"age": "thirty"`, a plain class happily stores the text, and your program crashes much later, somewhere far away, when it tries to add 1 to it. Real programs receive outside data all the time: web requests, config files, environment variables, CSV rows. Any of it can be missing, the wrong type (`"42"` as text instead of the number `42`), or nonsense (an age of 200).
+
+Checking every field by hand with `if` statements is long, repetitive and easy to get wrong. **Pydantic** turns your type hints into an automatic checker: you describe the data's shape once as a class, and Pydantic checks and converts every input against it. This is **validation**: confirming that data matches the shape and rules you expect, at the point where it enters your program.
+
+### The picture to keep in your head
+
+Think of a customs desk at an airport.
+
+- The form the officer checks against is your **model**: a class that inherits from `pydantic.BaseModel`. Each typed attribute on it (`id: int`, `name: str`) is a **field**.
+- Travellers arriving with all sorts of paperwork are the **raw input**: a dict, a JSON string, environment variables.
+- Small fixes done on the spot are **coercion**: a passport number written as text, `"42"`, is accepted and converted to the number `42`; `"2026-12-08"` becomes a real `date`. This forgiving default is called **lax mode**. **Strict mode** refuses to convert anything, so `"42"` is rejected for an `int`.
+- Extra rules on the form, like "age must be between 0 and 130", are written with **`Field`**: `age: int = Field(default=18, ge=0, le=130)`, where `ge` means "greater than or equal" and `le` "less than or equal".
+- Custom checks the form cannot express ("username must be lowercase", "the two passwords must match") are **validators**: small functions you attach with `@field_validator` (one field) or `@model_validator` (the whole object).
+- The officer writes **every** problem on one report rather than stopping at the first. That report is a **`ValidationError`**.
+- Once through customs, nobody inside re-checks the passport. A model instance that was created successfully is guaranteed to hold correctly typed values, so the rest of your code can trust it.
+
+Going the other way, turning a model back into plain data to send or store, is **serialization**: `model_dump()` gives a dict, `model_dump_json()` gives a JSON string.
+
+### Step by step: one good input and one bad input
+
+The model from the Example section:
+
+```python
+class User(BaseModel):
+    id: int
+    name: str = Field(min_length=2, max_length=50)
+    email: str
+    age: int = Field(default=18, ge=0, le=130)
+    tags: list[str] = []
+    joined: date | None = None
+```
+
+**Good input**: `User(id="42", name="Ada", email="ada@example.com", joined="2026-12-08")`
+
+| Field | Input | Check | Stored value |
+| --- | --- | --- | --- |
+| id | `"42"` (text) | can it become an int? yes | `42` (int) |
+| name | `"Ada"` | 3 characters, between 2 and 50 | `'Ada'` |
+| email | `"ada@example.com"` | is a string | unchanged |
+| age | missing | has a default | `18` |
+| tags | missing | has a default (a fresh list per object) | `[]` |
+| joined | `"2026-12-08"` | valid date text | `date(2026, 12, 8)` |
+
+**Bad input**: `User(id="abc", name="A", email="x", age=200)`
+
+1. `id`: `"abc"` cannot become a number. Error type `int_parsing`.
+2. `name`: `"A"` is 1 character, under the minimum of 2. Error type `string_too_short`.
+3. `email`: `"x"` is a string, so it passes (the field is a plain `str`; a real email check would need the `EmailStr` type).
+4. `age`: 200 is above 130. Error type `less_than_equal`.
+5. Pydantic raises one `ValidationError` with `error_count()` equal to 3. Each entry in `e.errors()` has a `loc` (which field, such as `('id',)`), a `type` (a stable code your program can test) and a `msg` (a sentence for humans).
+
+One surprise from the same example: after creating a good user, `u.age = "30"` stores the *text* `'30'`. By default Pydantic validates when an object is created, not when you change it later. Setting `validate_assignment=True` in the model's config turns checking on for assignments too.
+
+### Behaviour switches worth knowing
+
+Each model can carry settings in `model_config = ConfigDict(...)`:
+
+- `extra="forbid"`: reject unknown keys. The default silently drops them, which hides typos like `emial`.
+- `strict=True`: no coercion at all.
+- `validate_assignment=True`: check values set after creation.
+- `frozen=True`: make objects read-only.
+- `str_strip_whitespace=True`: trim spaces from strings before checking.
+
+### Settings: the same desk for configuration
+
+Apps read settings like a database address or an API key from **environment variables**. The separate package `pydantic-settings` provides `BaseSettings`: a model whose fields fill themselves from the environment. With `env_prefix="APP_"`, the field `port` is read from `APP_PORT`, converted to an int and checked. If a required value such as `api_key` is missing, the app refuses to start with a clear `missing` error instead of failing hours later. Typing a field as `SecretStr` makes it print as `**********` in logs.
+
+### Pydantic or a dataclass?
+
+A standard-library `dataclass` also builds a class from type hints, but stores whatever you pass, wrong types included: `DC(x="5").x` stays the text `'5'`, while the Pydantic version gives the number `5`. Dataclasses are faster to create and need no extra package. A good rule: use Pydantic where data enters or leaves your program, and plain dataclasses for data you built yourself and already trust.
+
+Pydantic v2 (released 2023) has its core written in Rust and renamed many v1 methods, so older tutorials using `.dict()` or `@validator` are showing the v1 style.
+
+### How you will use this
+
+- Defining request and response bodies in FastAPI, which is built on Pydantic and turns a `ValidationError` into a 422 response automatically.
+- Parsing JSON from another service with `Model.model_validate_json(text)`, which parses and validates in one step.
+- Loading app configuration with `BaseSettings` so bad config stops the app at start-up.
+- Structuring the output of an LLM or a scraper into typed objects and rejecting malformed results.
+- Reading `e.errors()` to tell a user exactly which field was wrong and why.
 
 ## Core idea
 
@@ -126,12 +211,6 @@ Rule of thumb: use a plain `dataclass` (or `NamedTuple`) for internal data you b
 ### Pydantic v1 versus v2
 
 Pydantic v2 (June 2023) rewrote the core in Rust (`pydantic-core`) for much faster validation. Many v1 names were renamed: `.dict()` became `model_dump()`, `.json()` became `model_dump_json()`, `parse_obj` became `model_validate`, `@validator` became `@field_validator`, `@root_validator` became `@model_validator`, `class Config` became `model_config`, and `Optional[int]` without a default became *required* (in v1 it silently defaulted to `None`). Old names still work for now with deprecation warnings; read the migration guide when upgrading. Current 2.x releases run on Python 3.14 (support added in 2.12); check the release notes for the minimum Python version.
-
-## Explained simply
-
-Imagine a **customs desk** at an airport. Travellers (raw input) arrive with all kinds of luggage and paperwork. The officer (Pydantic) checks everything against a form (your model): is the passport number a number? Is the age sensible? Is the date written in a date format? Small fixes are done on the spot ("42" written as text becomes the number 42), but anything suspicious is stopped, and the officer writes **every** problem on one report (the `ValidationError`), not just the first.
-
-Once through customs, the traveller is inside the country (your program), and nobody inside needs to re-check the passport. That is the whole point: validate once, at the border, and trust the data afterwards. `pydantic-settings` is the same desk for the environment: the app will not open for business unless the license number and database address are present and valid.
 
 ## Example
 

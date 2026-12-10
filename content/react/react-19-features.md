@@ -5,7 +5,7 @@ parent: null
 order: 90
 level: intermediate
 tags: [react, react-19, actions, forms]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://react.dev/blog/2024/12/05/react-19
   - https://react.dev/blog/2024/04/25/react-19-upgrade-guide
@@ -18,6 +18,86 @@ sources:
 ## TL;DR
 
 React 19 (stable December 2024) makes async work and forms first-class. An **Action** is an async function passed to a transition or a form's `action` prop; React tracks pending state, errors, optimistic updates and form resets for you. New hooks (`useActionState`, `useOptimistic`, `useFormStatus`, `use`) and conveniences (`ref` as a prop, document metadata tags, `<Context>` as a provider) remove a lot of boilerplate. Several old APIs were removed, so upgrading from 18 needs a checklist. As of December 2026 the current line is 19.x (19.2 added `<Activity>` and `useEffectEvent`).
+
+## Explained simply
+
+### The problem, before any jargon
+
+Almost every app has forms that send something to a server: rename your profile, post a comment, press "like". Each of those needs the same chores around the actual request. While it is in flight, disable the button and show "Saving...". If it fails, show an error. If two clicks happen quickly, make sure the older response does not overwrite the newer one. Ideally, show the result immediately and undo it if the server says no.
+
+In React 18 you wrote all of that by hand, with a separate piece of state for "pending", another for "error", and code that had to reset them correctly in every branch. It was easy to forget a reset and leave a button disabled forever. React 19 (stable since December 2024; the current line as of December 2026 is 19.x, with 19.2 the latest feature release) makes this pattern built in. You hand React the async function, and React keeps track of the chores.
+
+### The picture to keep in your head
+
+Think of a restaurant with a ticket system.
+
+- In React 18 you were the waiter doing everything: walking the order to the kitchen, remembering the kitchen is busy, handling refusals, clearing the table.
+- In React 19 you hand over a **ticket**. That ticket is an **Action**: by convention, any async function you pass to a transition (`startTransition`) or to a form's `action` prop. React runs it and handles the rest.
+- The "order in progress" light is the **pending** flag. React keeps it on from the moment the Action starts until the final result is shown.
+- Putting a pretend plate on the table right away, then swapping in the real one when it arrives, is an **optimistic update**, provided by the `useOptimistic` hook. If the kitchen refuses, the pretend plate disappears automatically.
+- A refused order goes to the manager, which is the nearest **Error Boundary** (a component that catches errors thrown below it and shows a fallback).
+- The receipt that records what happened last time is the **action state**, managed by `useActionState`: whatever your Action returns becomes the new state, and the previous state is passed into the next call.
+- Any staff member at the table can see whether the order light is on. That is `useFormStatus`: a child component inside a `<form>` can read whether the form is submitting, without being passed a prop.
+- A waiter who says "I will wait here for the dish" while the rest of the restaurant carries on is the new `use` API: reading a **Promise** (a value that will arrive later) during render. The component **suspends**, meaning React shows the nearest `<Suspense>` fallback (such as "Loading...") until the value arrives.
+
+### Step by step: a rename form with useActionState
+
+The action checks the name, saves it and returns a new state:
+
+```tsx
+async function saveName(prev: State, formData: FormData): Promise<State> {
+  const name = String(formData.get("name") ?? "").trim();
+  if (name.length < 2) return { error: "Name too short" };
+  await fetch("/api/name", { method: "POST", body: JSON.stringify({ name }) });
+  return { error: null, saved: name };
+}
+
+const [state, formAction, isPending] = useActionState(saveName, { error: null });
+// <form action={formAction}> ... <button disabled={isPending}>
+```
+
+Trace two submissions:
+
+| Moment | What happens | `state` | `isPending` | Button shows |
+| --- | --- | --- | --- | --- |
+| First render | Nothing yet | `{ error: null }` | false | Save |
+| Submit "A" | React builds a `FormData` and calls `saveName` | `{ error: null }` | true | Saving... |
+| Action returns | Name too short | `{ error: "Name too short" }` | false | Save, with the error shown |
+| Submit "Ada" | Called again; `prev` is the error state | `{ error: "Name too short" }` | true | Saving... |
+| Fetch finishes | Returns the saved state | `{ error: null, saved: "Ada" }` | false | Save, "Saved Ada" shown |
+
+You never wrote `setIsPending(true)` or `setIsPending(false)`. If two submissions are queued, `useActionState` runs them one after another, so responses cannot arrive out of order. After a successful submit, React also resets the form's uncontrolled inputs (inputs that keep their own value rather than being driven by state).
+
+### Step by step: an optimistic like button
+
+The button starts at `liked: false, count: 10`.
+
+1. The user clicks. Inside `startTransition`, the code calls `setOptimistic(true)`. The screen shows "Unlike (11)" immediately.
+2. `await toggle()` sends the request. While it runs, the transition is pending.
+3. If it succeeds, the parent passes new real props `liked: true, count: 11`. The optimistic layer is dropped and the real values match, so nothing visibly changes.
+4. If it throws, the optimistic value is discarded, the button snaps back to "Like (10)", and the error goes to the nearest Error Boundary.
+
+A common surprise: if the real data is never refreshed after success, the optimistic value still disappears when the action ends, and the UI looks as if it reverted.
+
+### The smaller conveniences
+
+- **`ref` as a prop**: a **ref** is a handle to a real DOM element. Function components now receive `ref` like any other prop, so the old `forwardRef` wrapper is no longer needed. Ref callbacks may return a cleanup function.
+- **`<Context value>`**: you write `<ThemeContext value="dark">` instead of `<ThemeContext.Provider value="dark">`.
+- **Document metadata**: `<title>`, `<meta>` and `<link>` can be rendered inside any component; React moves (**hoists**) them into the page `<head>`.
+- **19.2 additions**: `<Activity mode="hidden">` hides a part of the screen while keeping its state, and `useEffectEvent` lets an Effect read the latest values without re-running when they change.
+
+### What breaks when upgrading from 18
+
+Some old APIs were removed: `propTypes` checks are ignored, `defaultProps` on function components no longer applies (use default parameter values), `ReactDOM.render` is gone (use `createRoot`), and string refs and `findDOMNode` are gone. The safe path is to upgrade to 18.3 first, which prints a warning for each of these, then run the official codemods.
+
+### How you will use this
+
+- Pass an async function to `<form action={...}>` instead of writing an `onSubmit` with manual pending state.
+- Use `useActionState` when the form needs to show the result or error of the last submit.
+- Put `useFormStatus` in a child submit button; it does not see a form rendered by the same component.
+- Use `useOptimistic` for likes, toggles and new list items that should appear instantly.
+- Use `use(promise)` with a `<Suspense>` boundary, but create the promise outside the component body (in a server component, a cache or a router loader), or it is recreated every render and loops.
+- When you see `forwardRef`, `defaultProps` or `ReactDOM.render` in a codebase, you are looking at pre-19 code.
 
 ## Core idea
 
@@ -277,10 +357,6 @@ React 19 marks **Server Components** (components that render only on the server 
 | `useRef()` with no argument in TS | `useRef<T>(null)` or `useRef<T>(undefined)` |
 
 The official `react-codemod` package and a `types-react-codemod` handle most of the mechanical changes. Upgrade to 18.3 first: it adds warnings for everything removed in 19.
-
-## Explained simply
-
-Think of a restaurant order. In React 18 the waiter (you) had to carry the order to the kitchen, keep a note "kitchen is busy", handle "kitchen refused", and clear the table yourself. React 19 gives you a ticket system: you hand over an order (the Action), and the system keeps the "in progress" light on, shows the customer a pretend plate right away (optimistic), takes the pretend plate away if the kitchen refuses, and wipes the table when done. `use` is the waiter who says "I will wait here until the dish arrives" without blocking the rest of the restaurant, because the Suspense sign tells other customers something is loading.
 
 ## Example
 

@@ -18,6 +18,69 @@ sources:
 
 A **priority queue** is an abstract data type that always lets you remove the item with the highest (or lowest) priority first. A **binary heap** implements it with a complete binary tree stored in an array: push and pop cost O(log n), peeking at the top is O(1), and building a heap from n items is O(n). Heaps power top-k selection, merging k sorted lists, scheduling, Dijkstra's algorithm and the two-heap running-median trick.
 
+## Explained simply
+
+### The problem, before any jargon
+
+Many programs keep asking the same question: "of everything waiting, which one is most important right now?" A hospital picks the most urgent patient, an operating system picks the highest-priority job, a route planner picks the closest unvisited city. New items keep arriving while old ones leave.
+
+The obvious tools are slow at this. A plain list makes you scan every item to find the best one (O(n) each time, meaning work grows in step with the number of items). A fully sorted list gives the best item instantly but makes every insertion shuffle many items to keep the order. What you want is something in between: just enough order to always know the best item, and cheap updates. That is a **priority queue**, and the usual way to build one is a **binary heap**.
+
+### The picture to keep in your head
+
+Picture a hospital emergency room with a strict seating chart shaped like a family tree.
+
+- The chair at the very top is the **root**. The most urgent patient always sits there. In a **min-heap** "most urgent" means "smallest number"; in a **max-heap** it means "largest".
+- Every chair has at most two chairs directly below it, its **children**, and one chair above it, its **parent**. The only rule, the **heap property**, is: each patient is at least as urgent as the two patients below them. Patients side by side are in no particular order. That loose rule is the whole trick: it is cheap to maintain, yet it guarantees the root is the best.
+- Chairs fill row by row, left to right, with no gaps. A tree filled like that is a **complete binary tree**, and it means you can number the chairs 0, 1, 2, ... and store the whole chart in an ordinary array. For chair `i`, the parent is chair `(i - 1) // 2`, and the children are `2i + 1` and `2i + 2`. No pointers needed.
+- A new patient takes the next empty chair at the bottom, then swaps upward with their parent while they are more urgent. This is **sift up**.
+- When the top patient is called in, the patient in the last chair moves to the top seat, then swaps downward with their more urgent child until both children are less urgent. This is **sift down**.
+
+Each swap moves one row. A tree of n chairs has only about log2(n) rows (20 rows hold a million chairs), so adding or removing a patient costs O(log n), and looking at the top costs O(1).
+
+### Step by step: push 5, 3, 8, 1, then pop twice
+
+Use a min-heap stored as an array. Indices start at 0.
+
+1. **Push 5.** Array `[5]`. It is alone, so it is the root.
+2. **Push 3.** Append: `[5, 3]`. Index 1's parent is index 0 (value 5). 3 is smaller, so swap: `[3, 5]`.
+3. **Push 8.** Append: `[3, 5, 8]`. Parent of index 2 is index 0 (value 3). 8 is not smaller, so stop.
+4. **Push 1.** Append: `[3, 5, 8, 1]`. Parent of index 3 is index 1 (value 5): swap, giving `[3, 1, 8, 5]`. Now at index 1, parent is index 0 (value 3): swap, giving `[1, 3, 8, 5]`. Index 0 is the root, so stop.
+5. **Pop.** Save the root, 1. Move the last value (5) to the root: `[5, 3, 8]`. Children of index 0 are 3 and 8; the smaller is 3, and 5 is larger than it, so swap: `[3, 5, 8]`. Index 1 has no children, so stop. Return 1.
+6. **Pop.** Save 3. Move 8 to the root: `[8, 5]`. Its only child is 5, which is smaller, so swap: `[5, 8]`. Return 3.
+
+| After | Array | Root |
+| --- | --- | --- |
+| push 5, 3, 8 | `[3, 5, 8]` | 3 |
+| push 1 | `[1, 3, 8, 5]` | 1 |
+| pop (returns 1) | `[3, 5, 8]` | 3 |
+| pop (returns 3) | `[5, 8]` | 5 |
+
+Notice that `[1, 3, 8, 5]` is not sorted (8 comes before 5). Only the root is guaranteed to be the minimum. Popping everything one by one does give sorted order: 1, 3, 5, 8. That is heapsort.
+
+### Building a heap from a full list
+
+If you already have n items, you could push them one at a time (O(n log n)). There is a faster way called **heapify**: start at the last chair that has children and sift each one down, moving backwards to the root. Half the chairs are in the bottom row and need no work, a quarter can drop at most one row, an eighth at most two, and so on. The total adds up to O(n). Python's `heapq.heapify` does exactly this.
+
+### Three patterns that use a heap
+
+- **Top k.** To keep the 3 largest scores from a long stream, keep a min-heap holding at most 3 items. Push each score; if the heap grows to 4, pop the smallest. The root is always the weakest of your current top 3, ready to be kicked out. Cost O(n log k) instead of sorting everything. The flip is the part people forget: largest k uses a **min**-heap.
+- **Merging k sorted lists.** Put the first item of each list in a min-heap. Pop the smallest, output it, and push the next item from the same list. The heap never holds more than k items, so N items in total cost O(N log k).
+- **Running median.** Split the numbers seen so far into a "small half" kept in a max-heap and a "big half" kept in a min-heap, with equal sizes (or the small half one bigger). The largest of the small half and the smallest of the big half sit right at the middle, so the median is read off the two roots without sorting anything.
+
+### What a heap cannot do well
+
+Because only parent and child are ordered, a heap cannot quickly find an arbitrary item ("where is patient 42?") or list items in order. Finding is O(n). When you need to change a priority, the common trick is **lazy deletion**: push a new entry with the new priority and simply skip the outdated entry when it eventually reaches the top.
+
+### How to spot it
+
+- The problem says "k largest", "k smallest", "k most frequent" or "k closest".
+- You must repeatedly take the minimum or maximum while new items keep arriving.
+- You are merging several already sorted lists, files or streams.
+- You need a median or percentile of a stream.
+- An algorithm always expands "the cheapest option so far", as in Dijkstra's shortest paths or scheduling by earliest end time.
+- In Python, reach for `heapq` (min-heap only; negate values for a max-heap). In JavaScript there is no built-in heap, so you write a small class.
+
 ## Core idea
 
 ### Priority queue vs heap
@@ -129,12 +192,6 @@ The array-based **binary heap** is the interview default, but other heaps trade 
 Also distinguish by order: **min-heap** and **max-heap** (flip the comparison or negate keys), and by element semantics: plain heap, **indexed heap** (supports update by id), and **lazy-deletion heap** (stale entries skipped on pop).
 
 Example: a min-max heap holding `[1, 9, 8, 2]` lets you read both `min = 1` and `max = 9` in O(1), useful for a bounded cache that evicts either extreme. In practice use a binary heap; reach for a d-ary heap when decrease-key dominates and for Fibonacci or pairing heaps mostly for theory or very large graph workloads.
-
-## Explained simply
-
-Think of a hospital emergency room. Patients are not seen in arrival order but by urgency. You do not keep the waiting room sorted; you only need to know who is most urgent right now. A heap is just enough organisation for that: the most urgent patient is always at the top, and everyone else is only loosely ordered. When a new patient arrives, they walk up the chart until they find their level (sift up). When the top patient leaves, the last person in line temporarily takes their seat and sinks down until they are less urgent than both those below (sift down).
-
-For the median trick: split the numbers into a "small half" and a "big half" with two piles. The largest of the small pile and the smallest of the big pile sit right at the middle of the sorted list, so you can read the median off the tops without ever sorting.
 
 ## Example
 

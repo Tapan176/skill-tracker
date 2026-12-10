@@ -5,7 +5,7 @@ parent: null
 order: 80
 level: advanced
 tags: [concurrency, parallelism, threads]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://go.dev/ref/mem
   - https://docs.oracle.com/javase/specs/jls/se21/html/jls-17.html
@@ -18,6 +18,81 @@ sources:
 ## TL;DR
 
 **Concurrency** is structuring a program as independently progressing tasks; **parallelism** is running them at the same instant on multiple cores. Bugs appear when tasks share mutable state: **race conditions**, **deadlocks**, **visibility** problems. The toolbox is: avoid sharing (immutability, message passing), make operations **atomic**, use **locks** or **lock-free** structures with care, and understand the **memory model** of your language. Threads, async/await, actors and CSP channels are different answers to the same problem.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A web server handles thousands of requests a second. Most of each request is spent waiting: for the database, for another service, for the disk. If the server handled one request completely before starting the next, the CPU would sit idle most of the time and users would queue. So programs are split into several **tasks** that make progress independently, and the computer switches between them or runs them side by side.
+
+That speed has a price. As soon as two tasks can touch the same piece of data, the order in which their steps happen starts to matter, and that order changes from run to run. Code that passes every test can lose money once a month in production. Concurrency is the study of splitting work into tasks **and** keeping shared data correct while you do it.
+
+### The picture to keep in your head
+
+Picture a bank branch with clerks and one shared ledger book.
+
+- Each clerk is a **thread**: a worker that runs its own list of steps but shares the branch's ledger (a process's memory). A whole separate branch with its own ledger is a **process**.
+- One clerk who starts a task, notices the printer is slow, and serves the next customer while waiting is **async** code. A single worker juggles many waiting jobs. That is **concurrency**: dealing with many things at once.
+- Several clerks writing at the same moment at different desks is **parallelism**: doing many things at once, which needs several CPU cores.
+- A rule that only the clerk holding the single ledger pen may write is a **lock** (or **mutex**, short for mutual exclusion). The lines of work done while holding the pen are the **critical section**.
+- A clerk who writes "add 50 only if the balance still says 100, otherwise tell me" is using **compare-and-swap (CAS)**, a single hardware instruction that checks and updates in one indivisible step. Code built from such steps instead of locks is **lock-free**.
+- Giving each clerk a private ledger and letting customers pass notes between clerks is the **actor model**. Clerks passing notes through a fixed hatch, where the hatch is the thing you name, is **CSP** (Communicating Sequential Processes), the model Go's channels follow.
+
+Where the picture misleads: real computers also have private caches per core and reorder instructions for speed, so a clerk might see another clerk's note late or in a surprising order. That is the **visibility** and **ordering** problem covered below.
+
+### Step by step: two threads lose an update
+
+`count++` looks like one action, but the machine does three: read the value, add one, write it back. Two threads each run `count++` once, starting from `count = 0`.
+
+| Step | Thread A | Thread B | `count` in memory |
+| --- | --- | --- | --- |
+| 1 | reads 0 | | 0 |
+| 2 | | reads 0 | 0 |
+| 3 | computes 0 + 1 = 1 | | 0 |
+| 4 | | computes 0 + 1 = 1 | 0 |
+| 5 | writes 1 | | 1 |
+| 6 | | writes 1 | 1 |
+
+Expected 2, got 1. This is a **race condition**: the result depends on timing. Because both threads touched the same memory with no coordination and at least one wrote, it is also a **data race**. If thread A had finished all three steps before B started, the answer would be 2, which is why the bug hides in testing.
+
+Now add a lock. Thread A takes the lock, does read-add-write (count becomes 1), releases. Thread B was waiting at the lock; it now reads 1, writes 2, releases. Always 2. The cost is that B sat idle while waiting. With an atomic "fetch-and-add" instruction instead, the hardware does read-add-write as one indivisible step, so the result is also always 2, with no lock.
+
+The same shape appears outside memory: "if the username does not exist, insert it" run by two requests at once can create two accounts. That is **check-then-act**, and the fix is the same idea (make the check and the action one atomic step, for example a unique constraint in the database).
+
+### The three guarantees you need
+
+1. **Atomicity**: nobody can see an operation half-done. The lock or the atomic instruction gives this.
+2. **Visibility**: when thread A writes, thread B actually sees the new value, not a stale copy in its core's cache.
+3. **Ordering**: B sees A's writes in the order A made them. Compilers and CPUs reorder instructions when they think nobody can tell.
+
+A language's **memory model** is the rulebook that says which tools (locks, channels, atomics, Java's `volatile`) guarantee visibility and ordering. The simple rule: if you use your language's mutex, channel or default atomics correctly, all three come with it.
+
+### What goes wrong with locks
+
+- **Deadlock**: clerk 1 holds ledger X and waits for ledger Y; clerk 2 holds Y and waits for X. Both wait forever. The standard cure is to always take locks in the same global order (for example, lower account id first).
+- **Contention**: if every task needs the same lock, they queue and adding threads stops helping.
+- **Starvation**: an unlucky thread keeps losing the race for the lock and never runs.
+
+Also keep in mind **Amdahl's law**: if 10% of the work must run one step at a time, no number of cores can make the whole job more than 10 times faster.
+
+### The models in one sentence each
+
+- **Threads and locks**: share memory and guard it; fast and universal, easy to get wrong.
+- **Async / event loop** (JavaScript, Python asyncio): one thread switches tasks only at `await`, so many races vanish, but one heavy calculation freezes everything.
+- **Actors** (Erlang, Akka): no shared memory at all, only messages to a named mailbox.
+- **CSP** (Go): tasks meet at channels; "share memory by communicating".
+- **Immutability**: data that never changes can be shared freely.
+
+Pick by workload: **I/O-bound** work (waiting on network or disk) needs concurrency, often async; **CPU-bound** work (compression, image processing) needs parallelism across cores.
+
+### How to spot it
+
+- A counter, total or cache that is "sometimes a bit off" under load.
+- "If not exists, create" logic without a lock or unique constraint.
+- A service that hangs with low CPU and every thread waiting: likely deadlock.
+- A Node or asyncio server where one slow endpoint makes every request slow: a blocked event loop.
+- A queue between producer and consumer with no size limit, which hides overload until memory runs out.
+- Use race detectors (`go run -race`, ThreadSanitizer) and stress tests, because a race may only show up once in thousands of runs.
 
 ## Core idea
 
@@ -131,10 +206,6 @@ JavaScript and Python's asyncio run on one thread: `await` yields at I/O so many
 - **Idempotent operations** and **optimistic concurrency** with version columns for distributed state (see [[system-design/idempotency-exactly-once]]).
 - **Structured concurrency**: tasks have a scope and parent; when the scope exits, children are finished or cancelled (Kotlin coroutines, Java structured concurrency previews, Python `asyncio.TaskGroup`, Trio).
 - **Cancellation and timeouts** everywhere ([[golang/context]]).
-
-## Explained simply
-
-A bank branch with one shared ledger. If two clerks read your balance (100), each add 50 and write back, the ledger says 150 instead of 200: a race. A lock is "only one clerk touches the ledger at a time", safe but queues form, and two clerks each holding one of two ledgers and wanting the other deadlock. Lock-free is both clerks using an atomic "update only if the number is still what I read, else redo". The actor model gives each clerk a private ledger and customers pass notes; CSP is clerks handing notes through a window. Async is one clerk who starts a task, then serves the next customer while waiting for the printer.
 
 ## Example
 

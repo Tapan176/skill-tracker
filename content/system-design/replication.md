@@ -5,7 +5,7 @@ parent: null
 order: 60
 level: intermediate
 tags: [system-design, replication, consistency, availability]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://dataintensive.net/
   - https://www.allthingsdistributed.com/files/amazon-dynamo-sosp2007.pdf
@@ -18,6 +18,71 @@ sources:
 ## TL;DR
 
 **Replication** keeps copies of the same data on multiple nodes to survive failures, serve reads nearby and scale reads. Three families: **leader-follower** (one node takes writes, followers copy them), **multi-leader** (several nodes take writes, conflicts must be resolved) and **leaderless** (any replica takes writes; correctness comes from **quorums** where R + W > N). Choices of synchronous or asynchronous copying trade durability and consistency against latency and availability. Asynchronous replication causes **replication lag**, which users see as stale or time-travelling reads.
+
+## Explained simply
+
+### The problem, before any jargon
+
+If your data lives on one machine, that machine is a single point of failure. A dead disk loses the data, a reboot takes the site down, and every user in Australia waits for a round trip to a server in Virginia. The obvious fix is to keep **copies** of the same data on several machines. That is **replication**, and each machine holding a copy is a **replica** (also called a **node**).
+
+Copies are easy when data never changes. The hard part is change. When a user edits their profile, every copy must eventually learn about it, and in the meantime some copies are newer than others. A replication strategy answers three questions: who is allowed to accept a change, how the change reaches the other copies, and what a reader sees while the copies disagree.
+
+Replication is not the same as **sharding** (splitting data so each machine holds a different part). With replication, every replica holds the same data.
+
+### The picture to keep in your head
+
+Picture a school with a noticeboard in every building.
+
+- In the simplest setup, only the main office may change notices. Its board is the **leader** (also called primary). The other buildings' boards are **followers** (replicas, secondaries). The office keeps a numbered list of every change it makes, the **replication log**, and sends it to each building, which applies the changes in the same order. This is **leader-follower** replication.
+- The office can wait for a building to confirm "pinned it" before telling the teacher "done". That is **synchronous** replication: safe, but one slow building delays everyone. Or it can say "done" at once and send copies afterwards. That is **asynchronous** replication: fast, but if the office burns down before the copies go out, those changes are lost. Waiting for just one building and sending the rest later is **semi-synchronous**.
+- A building's board that has not yet received the latest changes is behind. How far behind is the **replication lag**. If changes stop, every board eventually catches up, which is called **eventual consistency**.
+- If the office closes, one building must take over as the new office. That is **failover**: noticing the failure, choosing a new leader (**election**), and telling everyone. If two buildings both believe they are the office and post different notices, you have **split brain**.
+- In a **multi-leader** school, each building may change its own board and they exchange changes later. Two buildings can edit the same notice differently at the same time: a **write conflict** that someone must resolve.
+- In a **leaderless** school, there is no office. You tell an update to several buildings and, when reading, ask several buildings. **N** is how many buildings keep each notice, **W** is how many must confirm a write, and **R** is how many you ask on a read. If **W + R > N**, the buildings you ask always include at least one that confirmed the latest write. That overlap is called a **quorum**.
+
+Where the analogy breaks: real "buildings" can be slow without being dead, and a timeout cannot tell the difference. That is why failover sometimes promotes a new leader while the old one is still alive, and why split brain is a real risk.
+
+### Step by step: a leaderless write and read with N = 3, W = 2, R = 2
+
+The key `x` holds version 1 (value 4) on replicas 1, 2 and 3. Replica 3 is briefly down.
+
+1. The client writes `x = 5` (version 2) to all three replicas.
+2. Replicas 1 and 2 acknowledge. That is 2 confirmations, which meets W = 2, so the write succeeds. Replica 3 missed it.
+3. Replica 3 comes back, still holding version 1.
+4. A client reads `x`, asking R = 2 replicas. Suppose it asks replicas 2 and 3.
+5. Replica 2 answers version 2 (value 5). Replica 3 answers version 1 (value 4).
+6. The client keeps the higher version: value 5. Because 2 + 2 = 4 is greater than 3, at least one of the two replicas asked must have confirmed the write.
+7. The coordinator writes version 2 back to replica 3. That is **read repair**.
+
+| After step | Replica 1 | Replica 2 | Replica 3 | Read result |
+| --- | --- | --- | --- | --- |
+| Start | v1 = 4 | v1 = 4 | v1 = 4 (down) | |
+| 2 | v2 = 5 | v2 = 5 | v1 = 4 | |
+| 6 | v2 = 5 | v2 = 5 | v1 = 4 | 5 |
+| 7 | v2 = 5 | v2 = 5 | v2 = 5 | |
+
+Now change to W = 1, R = 1. Then 1 + 1 = 2 is not greater than 3, and a read that happens to ask only replica 3 returns the old value 4. Faster and more available, but stale reads become possible.
+
+### Step by step: lag that a user can see
+
+With an asynchronous leader and followers:
+
+1. Ana changes her display name. The write goes to the leader, which says "ok".
+2. She refreshes. The read goes to a follower that is 2 seconds behind. She sees her old name and thinks the save failed.
+
+This is a **read-your-writes** violation. Fixes: read data the user just changed from the leader, or remember the log position of her write and only read from followers that have reached it. A second anomaly, **monotonic reads**, is when two refreshes hit different followers and a new comment appears, then vanishes. The fix is to pin each user to one replica.
+
+### Why failover is dangerous
+
+With asynchronous replication, the newest follower may still be missing the old leader's last acknowledged writes. Promoting it silently discards them. And if the old leader comes back still thinking it is in charge, both accept writes. Systems prevent this with **fencing** (storage rejects writes carrying an outdated leader token) and by requiring a majority vote to become leader, so only one side of a network split can win.
+
+### How you will use this
+
+- A single-region relational app: one leader, a synchronous or semi-synchronous standby for failover, async read replicas for scale.
+- "I saved it but it did not change": suspect replication lag before suspecting the code.
+- Cassandra and similar stores: pick consistency per request (`ONE`, `QUORUM`, `ALL`) knowing the W + R > N rule.
+- Writes from several regions or offline devices: multi-leader, with a conflict plan (one home region per record, merge rules, or CRDTs) rather than "last write wins".
+- In interviews, always say what happens to acknowledged writes when the leader dies.
 
 ## Core idea
 
@@ -218,10 +283,6 @@ Even with W + R > N, edge cases give stale or inconsistent reads: sloppy quorums
 | Multi-region low-latency writes, tolerates conflicts | Multi-leader or leaderless with conflict resolution |
 | Always-writable, partition tolerant, high availability | Leaderless quorums |
 | Strong consistency with automatic failover | Consensus replication (Raft or Paxos): CockroachDB, etcd, Spanner, TiDB, MongoDB (with majority concern) |
-
-## Explained simply
-
-Think of a school noticeboard (the leader) and photocopies pinned in other buildings (followers). The headteacher updates only the master board and sends copies. If you read the copy in another building right after an update, you may see yesterday's notice: that is lag. If the headteacher falls ill, someone must be chosen to take over; if two people both claim to be in charge and post different notices, you get split brain. A multi-leader setup lets each building edit its own board and exchange changes later, so the same line may get two different edits that must be reconciled. In a leaderless setup you tell several buildings an update and read from several buildings; if more than half confirm each way, at least one confirmer has the latest version.
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: api-security
 order: 20
 level: intermediate
 tags: [backend, security, rate-limiting, redis]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://datatracker.ietf.org/doc/html/rfc6585#section-4
   - https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/429
@@ -18,6 +18,74 @@ sources:
 ## TL;DR
 
 A **rate limiter** caps how many requests a client may make in a period, protecting your service from abuse, bugs and overload, and keeping costs fair. The main algorithms are **fixed window**, **sliding window**, **token bucket** and **leaky bucket**. In a multi-server setup the counters must live in a shared store such as **Redis**, updated atomically. When a client is over the limit, answer `429 Too Many Requests` with a `Retry-After` header.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A public web service has no control over how fast people call it. A buggy mobile app can retry in a tight loop and send thousands of requests a second. An attacker can try millions of passwords against your login page. A scraper can download your whole catalogue in an hour. A single customer's batch job can use so much capacity that everyone else gets slow responses. And if each request calls a paid service (an AI model, an SMS gateway), one runaway client can run up a real bill.
+
+A **rate limiter** is the piece of code that says "this client has had enough for now". It counts requests per client over time and rejects the extras. It is not about blocking bad people forever; it is about keeping speed fair and the service alive.
+
+### The picture to keep in your head
+
+Picture a nightclub with a doorman at the entrance.
+
+- Each guest is a **request**. The doorman must decide quickly: let in, or turn away.
+- The doorman tracks guests by group, such as a wristband colour. That grouping is the **key**: who is being limited. In practice it is an API key, a user id, an IP address, or a combination (per user per endpoint).
+- **Fixed window**: "100 guests per hour, the count resets on the hour". Cheap (one number to remember), but 100 people can enter at 8:59 and another 100 at 9:00. That loophole is the **boundary burst**.
+- **Sliding window**: the doorman counts guests who entered in the *last* 60 minutes at any moment, which closes the loophole.
+- **Token bucket**: a basket by the door holds at most 20 wristbands (the **capacity**), and a helper drops in new ones at a steady pace (the **refill rate**). A guest needs a wristband to enter. After a quiet spell the basket is full, so a group of 20 can walk in together (a **burst**); after that, guests enter at the refill pace.
+- **Leaky bucket**: guests wait in a queue that moves through the door at a fixed speed; if the queue is too long, newcomers are turned away. Traffic out is perfectly smooth, but people wait.
+- When the doorman turns someone away, he says when to come back. That is the HTTP response **429 Too Many Requests** with a **`Retry-After`** header (seconds to wait, or a date).
+- A big club has several doors (several **servers** behind a load balancer). If each doorman keeps his own count, each lets in 100, and the club fills with 10 times the limit. The doormen must share **one clipboard**: a shared store such as **Redis**, an in-memory database that answers in under a millisecond.
+
+### Step by step: a token bucket with capacity 5, refilling 1 per second
+
+Rules: before each request, add `elapsed seconds x 1` tokens, never going above 5. If at least 1 token is left, take one and allow; otherwise reject.
+
+1. The bucket starts full: 5 tokens.
+2. Seven requests arrive almost at the same instant (elapsed time about 0, so no refill).
+
+| Request | Tokens before | Decision | Tokens after |
+| --- | --- | --- | --- |
+| 1 | 5 | allow | 4 |
+| 2 | 4 | allow | 3 |
+| 3 | 3 | allow | 2 |
+| 4 | 2 | allow | 1 |
+| 5 | 1 | allow | 0 |
+| 6 | 0 | reject (429) | 0 |
+| 7 | 0 | reject (429) | 0 |
+
+3. The client waits 2 seconds. Refill: 0 + 2 x 1 = 2 tokens.
+4. Three more requests arrive at once: allow (2 to 1), allow (1 to 0), reject.
+
+Result: `[allow x5, reject x2]`, then `[allow, allow, reject]`. The client got a burst of 5, then exactly the long-run rate of 1 per second. A token bucket only stores two numbers per key (tokens left and the time of the last refill), which is why it is cheap enough to keep for millions of clients.
+
+Compare a fixed window of 100 per minute. A client sends 100 requests at 12:00:59 (allowed, the window just reached 100) and 100 more at 12:01:00 (a new window, counter reset to 0, all allowed). That is 200 requests in about two seconds, double the intended rate.
+
+### Why sharing a counter needs care
+
+Updating a counter looks like one step but is three: read the value, decide, write it back. If two servers do this at the same moment, both can read "99", both allow, and both write "100", so one request slipped through for free. This is a **race condition**. Redis avoids it in two ways: commands such as `INCR` (add one and return the new value) are **atomic**, meaning nothing else can run in the middle, and a small **Lua script** sent to Redis runs as one uninterruptible unit, so a whole token bucket update is safe.
+
+You must also decide what happens when Redis itself is unreachable. **Fail open** allows traffic (the service stays up, protection is off for a while). **Fail closed** blocks traffic (protection stays, users see errors). Most public APIs fail open with an alert; a login endpoint might fail closed.
+
+### Limits on speed versus limits on volume
+
+- A **rate limit** (also called **throttling**) caps speed: requests per second or minute, to protect the system right now.
+- A **quota** caps total volume over a long period, such as 10,000 calls per month, usually tied to a pricing plan.
+- A **concurrency limit** caps how many requests one client may have in progress at once, which protects against slow, expensive calls.
+
+Mature APIs use a rate limit and a quota together.
+
+### How you will use this
+
+- Pick the key by route: IP for anonymous routes like login and sign-up, user or API key once authenticated. IP alone is weak, since a whole office can share one address.
+- Give expensive or sensitive routes tighter limits (`POST /login` much lower than `GET /health`).
+- Default to a token bucket or sliding window counter; use a fixed window only where boundary bursts do not matter.
+- With more than one server, keep counters in Redis and update them atomically.
+- Always answer 429 with `Retry-After`, and have your own clients back off when they receive it.
+- Limit at the edge (CDN, API gateway, NGINX) when you can, so abusive traffic never reaches your application.
 
 ## Core idea
 
@@ -115,14 +183,6 @@ These are often confused:
 - **Quota** controls the **total volume** over a long period: 10,000 calls per month or 1 GB per day, tied to billing and plans. When the quota is spent the client is blocked until the period resets or they upgrade.
 
 A mature API has both: a short-term rate limit (smooth traffic) and a long-term quota (business limit). Some systems also use **concurrency limits** (at most 5 simultaneous requests), which protect against slow, expensive calls better than a pure rate.
-
-## Explained simply
-
-Picture a nightclub with a doorman. **Fixed window**: "only 100 people may enter each hour", and the count resets on the hour; so 100 people queue up at 8:59 and another 100 at 9:00. **Sliding window**: the doorman counts entrants in the last 60 minutes at any moment, which closes that loophole.
-
-**Token bucket**: the doorman hands out wristbands at a steady pace into a basket that holds 20. Guests take one to enter. After a quiet hour the basket is full, so a group of 20 can enter at once; after that they get in at the refill pace. **Leaky bucket**: guests wait in a line that moves through the door at a fixed speed, and if the line is around the block, the doorman turns the rest away.
-
-With several doors (servers) the doormen must share one clipboard (Redis); otherwise each lets in 100 per hour and the club gets overcrowded.
 
 ## Example
 

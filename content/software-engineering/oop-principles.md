@@ -5,7 +5,7 @@ parent: null
 order: 10
 level: beginner
 tags: [oop, design, fundamentals]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://docs.oracle.com/javase/tutorial/java/concepts/index.html
   - https://www.typescriptlang.org/docs/handbook/2/classes.html
@@ -17,6 +17,83 @@ sources:
 ## TL;DR
 
 **Object-oriented programming (OOP)** organises code as **objects**: bundles of data (**fields**) and behaviour (**methods**) that talk to each other by sending messages. Four classic ideas make it work: **encapsulation** (hide internals), **abstraction** (expose only what matters), **inheritance** (reuse by specialising) and **polymorphism** (one call, many behaviours). In practice, good OOP leans on small interfaces and composition, and uses inheritance sparingly.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Imagine a program with 200 variables and 500 functions, all visible to each other. Any function can change any variable. A bug shows up: the account balance went negative. Which of the 500 functions did it? You have no idea, because all of them could have.
+
+**Object-oriented programming (OOP)** is a way of organising code to prevent this. You group data together with the functions that are allowed to change it, into units called **objects**. Other code talks to the object through a small set of methods rather than reaching in. The four classic ideas below are tools for keeping big programs understandable.
+
+### The picture to keep in your head
+
+Think of a **coffee machine** in a shop.
+
+- A **class** is the design drawing for a machine. An **object** (also called an **instance**) is one real machine built from it. Each has its own state: how much water, how many beans. The data an object holds are its **fields**; what it can do are its **methods**.
+- **Encapsulation**: the pump, heater and grinder are inside a case. You cannot jam your hand in and rewire it. In code: make fields `private` and let only the object's own methods change them. That way the object can guarantee its own rules (its **invariants**), for example "the balance is never negative".
+- **Abstraction**: you see three buttons (espresso, latte, off), not the pressure curves. In code: expose what a thing does, hide how, using **interfaces** (a list of methods a class promises to have) or **abstract classes** (a partly built class you cannot use directly).
+- **Inheritance**: a premium machine is the basic machine plus a milk frother, reusing everything else. In code: a **subclass** extends a **superclass** (`Dog extends Animal`) and gets its fields and methods. This models "is-a".
+- **Polymorphism** ("many forms"): you press "make drink" on any machine in the shop, and each does it its own way. In code: you call `speak()` on something typed as `Animal`, and the actual `Dog` or `Cat` code runs.
+- **Composition**: rather than build a "frother machine" subclass, you plug a frother module into the base machine, and unplug it later. In code: an object holds another object as a part ("has-a").
+
+Where the picture breaks: a real machine is built once. In code, an object's parts can be swapped while the program runs, which is the main benefit of composition.
+
+### Step by step: polymorphism in a few lines
+
+```ts
+interface Shape { area(): number }
+
+class Circle implements Shape {
+  constructor(private readonly radius: number) {}
+  area() { return Math.PI * this.radius ** 2 }
+}
+class Rect implements Shape {
+  constructor(private readonly w: number, private readonly h: number) {}
+  area() { return this.w * this.h }
+}
+
+function totalArea(shapes: Shape[]) {
+  return shapes.reduce((sum, s) => sum + s.area(), 0)
+}
+console.log(totalArea([new Circle(1), new Rect(2, 3)]).toFixed(2))
+```
+
+Trace it:
+
+1. `new Circle(1)` builds an object with radius 1. `new Rect(2, 3)` builds one with w 2, h 3.
+2. `totalArea` starts with `sum = 0`.
+3. First shape: it is a `Circle`, so `s.area()` runs the Circle's code: 3.14159... `sum` is now 3.14159.
+4. Second shape: a `Rect`, so `s.area()` runs the Rect's code: 2 x 3 = 6. `sum` is 9.14159.
+5. `toFixed(2)` prints `9.14`.
+
+The function `totalArea` was written without knowing about circles or rectangles. Add a `Triangle` tomorrow and it still works. That is polymorphism paying off. Also note `radius` is `private`, so nobody outside can set it to a nonsense value after construction.
+
+### Inheritance, and why people warn about it
+
+Inheritance comes in shapes: **single** (one parent), **multilevel** (a chain, `Puppy` to `Dog` to `Animal`), **hierarchical** (many children, one parent), and **multiple** (several parents, allowed in Python and C++ but not for classes in Java, C# or TypeScript). With multiple parents you can hit the **diamond problem**: two parents both inherit from one grandparent and both override a method, so which version should the child get? Python settles this with a fixed order called the **MRO** (method resolution order, visible as `Class.__mro__`). Java avoids it by allowing only one parent class.
+
+The bigger warning: a child is tied to its parent's internals. Change the parent and children may silently break (the **fragile base class problem**). So the advice from the famous Design Patterns book is **favour composition over inheritance**: build behaviour from swappable parts behind interfaces. Use inheritance only when there is a genuine, stable "is-a" and the child honours the parent's promises (see [[solid-principles]]).
+
+### Overriding versus overloading
+
+- **Overriding**: a subclass replaces a parent's method (same signature). Which one runs is decided **at runtime** from the object's real class. This is the polymorphism above.
+- **Overloading**: several methods with the same name but different parameters in one class (Java `print(int)` and `print(String)`). The compiler picks one **at compile time**.
+
+### Two measures of good design
+
+- **Cohesion**: do the things inside one class belong together? Aim for high cohesion, one clear purpose.
+- **Coupling**: how much does a class depend on the details of others? Aim for low coupling: depend on interfaces, not concrete classes.
+
+A handy rule is the **Law of Demeter**: talk to your friends, not strangers. `order.getCustomer().getAddress().getCity()` reaches through three objects. Add `order.shippingCity()` instead.
+
+### How you will use this
+
+- "Tell, don't ask": instead of reading a balance, deciding, then writing it back, call `account.withdraw(50)` and let the object enforce its rules. Getters and setters for every field are not encapsulation, just public fields with extra typing.
+- Reach for an interface where behaviour varies (payment methods, pricing), and for a plain class everywhere else.
+- Interview staples: abstraction versus encapsulation (design-level simple view versus implementation-level data protection), abstract class versus interface (shared code and state versus a pure contract), overloading versus overriding, aggregation versus composition (does the part outlive the whole?).
+- Warning signs in code review: inheritance trees four levels deep, `Stack extends ArrayList`, calling overridable methods from a constructor, long `a.b().c().d()` chains.
+- Next steps: [[design-patterns-behavioral]] (Strategy is composition in action) and [[low-level-design]].
 
 ## Core idea
 
@@ -130,10 +207,6 @@ Use inheritance when there is a genuine, stable is-a relationship and the child 
 - **Cohesion**: how strongly the things inside one class belong together. Aim for **high cohesion** (one clear purpose).
 - **Coupling**: how much one class depends on others' details. Aim for **low coupling** (depend on interfaces, not concrete classes).
 - **Law of Demeter** (principle of least knowledge): talk to your friends, not strangers. `order.getCustomer().getAddress().getCity()` is a **train wreck**; add `order.shippingCity()` instead.
-
-## Explained simply
-
-Think of a **coffee machine**. Encapsulation: the water pump, heater and grinder are inside a case; you cannot jam your hand in and rewire it. Abstraction: you see three buttons (espresso, latte, off), not the pressure curves. Inheritance: a "premium machine" is a coffee machine plus a milk frother, reusing everything else. Polymorphism: you press "make drink" on any machine in the shop, and each one does it its own way. Composition: instead of building a "milk-frother coffee machine" subclass, you plug a frother module into the base machine, and you can unplug it later.
 
 ## Example
 

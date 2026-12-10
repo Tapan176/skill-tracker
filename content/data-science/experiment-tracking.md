@@ -5,7 +5,7 @@ parent: mlops
 order: 20
 level: intermediate
 tags: [data-science, mlops, mlflow, dvc, reproducibility]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://mlflow.org/docs/latest/ml/tracking/
   - https://mlflow.org/docs/latest/ml/model-registry/
@@ -16,6 +16,80 @@ sources:
 ## TL;DR
 
 **Experiment tracking** means automatically recording, for every training run, the code version, data version, parameters, metrics and output files, so you can compare runs and reproduce the best one months later. **MLflow** and **Weights & Biases** log runs and manage models; **DVC** versions large data files and defines reproducible pipelines on top of Git. Without this you end up with `model_final_v3_really_final.pkl` and no idea how it was made.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Training a machine learning model is trial and error. You try a few algorithms, tweak settings, clean the data a little differently, and train again. After a week you have forty attempts and a folder of files called `model_final.pkl`, `model_final_v2.pkl` and `model_final_v3_really_final.pkl`. Then your manager asks: "The model that scored 0.91 last Tuesday, can you rebuild it?" You cannot. You do not remember which settings it used, the data file has been overwritten since, and a library was upgraded.
+
+**Experiment tracking** is the habit, and the tooling, of automatically writing down everything about every attempt so that you can compare attempts and rebuild any of them later. **Data versioning** does the same for the data, which is usually too large to keep in Git.
+
+### The picture to keep in your head
+
+Think of a chef developing a new sauce, keeping a lab notebook.
+
+- Each pot cooked is a **run**: one execution of your training code.
+- The notebook chapter "tomato sauce" is an **experiment**: a named group of related runs, such as "churn-model".
+- The amounts the chef chose (two cloves of garlic, 20 minutes) are **parameters** (params): the inputs you pick before training, like learning rate or tree depth. Logged once per run.
+- The tasting score is a **metric**: a number measuring the result, such as validation accuracy. You can log it many times per run (after every training round) to draw a curve.
+- The photo of the dish is an **artifact**: a file the run produced, such as the trained model or a plot.
+- Sticky notes like "supplier: market B" are **tags**: free-form labels such as the Git commit or dataset name.
+- The restaurant menu is the **model registry**: of all the recipes, which one is served tonight. Each recipe saved to the menu gets a numbered **version**, and a label like "house special" is an **alias** (for example `champion`). Changing the special means moving the label, not reprinting the kitchen's instructions.
+- The pantry log is **DVC** (Data Version Control): it does not store the tomatoes in the notebook. It records which delivery (identified by a **hash**, a fingerprint computed from the file's content) was used and where the stock is kept.
+
+**MLflow** and **Weights & Biases (W&B)** are the notebooks: tools that record runs and show them side by side in a web page.
+
+### Step by step: a four-run sweep and a promotion
+
+You are fitting a Ridge regression (a linear model with a setting called `alpha` that controls how strongly it is simplified) on a small diabetes dataset, and want the best `alpha`.
+
+1. Pick where runs are stored, called the **tracking URI**. For a solo project, a local database file `sqlite:///mlflow.db` is enough.
+2. Name the experiment: `diabetes-ridge`.
+3. For each `alpha` in 0.01, 0.1, 1.0 and 10.0, open a run, log `alpha` as a param, tag the dataset name, train with 5-fold cross-validation, and log the average R squared score (1.0 is perfect, 0 is no better than guessing the mean) as the metric `cv_r2_mean`.
+4. Ask the tracker for all runs sorted by that metric:
+
+| Run name | alpha (param) | cv_r2_mean (metric) |
+| --- | --- | --- |
+| ridge-alpha-0.01 | 0.01 | 0.4814 |
+| ridge-alpha-0.1 | 0.1 | 0.4799 |
+| ridge-alpha-1.0 | 1.0 | 0.4102 |
+| ridge-alpha-10.0 | 10.0 | 0.1384 |
+
+5. Read it. Smaller `alpha` is better, and the best is the smallest value tried, which hints you should try even smaller values next. You did not have to remember anything: the table is rebuilt from the log.
+6. Register the chosen model in the registry as `diabetes-ridge`. Say this produces versions 1 and 2.
+7. Point the alias at version 2: `champion -> 2`. The serving code loads `models:/diabetes-ridge@champion` and never mentions a version number.
+8. Version 2 misbehaves in production. Move the alias back: `champion -> 1`. That is the whole rollback. No code change, no redeploy of the serving code.
+
+### Why the data needs its own versioning
+
+Git is excellent for code but chokes on gigabytes. DVC solves this by keeping the real file in a **cache** and in **remote storage** (S3, Google Cloud Storage, a shared disk), and putting only a tiny **pointer file** in Git, such as `data.csv.dvc`, which holds the file's hash.
+
+A tiny case: `data.csv` has a header and 3 rows (4 lines). You run `dvc add data.csv` and commit the pointer as "data v1". Later a row is added (5 lines), you `dvc add` and commit "data v2". Now `git checkout` of the first commit followed by `dvc checkout` puts the 4-line file back on disk. Every Git commit now names an exact data version.
+
+DVC also runs **pipelines**: you declare stages with their code, data and parameter inputs, and `dvc repro` re-runs only the stages whose inputs changed, like the build tool `make`. Change `alpha` in `params.yaml` and the training stage re-runs; change nothing and it prints that it skipped.
+
+### What "reproducible" actually requires
+
+To rebuild a result, everything that affects it must be pinned:
+
+- **Code**: the Git commit hash, logged as a tag.
+- **Data**: a DVC hash, table snapshot or dated immutable file.
+- **Environment**: locked dependencies (a lock file) or a Docker image digest.
+- **Configuration**: all settings in one config file, not scattered through the code.
+- **Randomness**: fixed **random seeds** (the starting value for random number generators), so a rerun gives the same split and the same initial weights.
+- **Artifacts and metrics**: the model file and the exact scores, stored with the run.
+
+Miss any one and two "identical" runs can give different numbers with no way to explain why.
+
+### When you will meet this
+
+- You find yourself naming files `final_v3`: start logging runs instead.
+- A colleague asks "which data was this trained on?": log the data hash as a tag on every run.
+- You pick the best of many runs: choose on validation or cross-validation scores, not on the test set, or the winning score will be too optimistic.
+- A model needs promoting or rolling back in production: move a registry alias rather than editing deployment code.
+- A dataset is too big for Git: put it under DVC and commit only the pointer.
+- More than one person trains models: log to a shared tracking server, not a folder on one laptop.
 
 ## Core idea
 
@@ -127,12 +201,6 @@ To rebuild a result you need to pin everything that affects it:
 7. **Metrics and splits**: log how the validation split was made and the exact metrics code (see [[model-evaluation]]).
 8. **Artifacts**: store the trained model and key plots with the run.
 9. **Documentation**: a one-line note on *why* you ran it.
-
-## Explained simply
-
-Think of a chef developing a recipe. A messy chef cooks twenty versions of a sauce, tastes them, and cannot remember which had more garlic. A tracking chef keeps a lab notebook: for every pot, the exact ingredients (**parameters**), the oven temperature and the supplier of the tomatoes (**data version, environment**), the verdict (**metrics**), and a photo of the dish (**artifacts**). That notebook is **MLflow** or **W&B**.
-
-The **model registry** is the menu: of all the recipes in the notebook, which one is the current house special (the "champion"), and which is the new one being tested (the "challenger"). **DVC** is the pantry log: it does not store the tomatoes in the notebook, but notes exactly which delivery (hash) was used and where the stock lives. Because the notebook points to the exact delivery, anyone can re-cook the identical dish later.
 
 ## Example
 

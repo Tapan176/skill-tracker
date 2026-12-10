@@ -5,7 +5,7 @@ parent: concurrency
 order: 20
 level: intermediate
 tags: [python, concurrency, threading, multiprocessing]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://docs.python.org/3/library/threading.html
   - https://docs.python.org/3/library/multiprocessing.html
@@ -17,6 +17,72 @@ sources:
 ## TL;DR
 
 The **GIL** (Global Interpreter Lock) lets only one thread run Python bytecode at a time in the standard CPython build. Use **`threading`** (or a `ThreadPoolExecutor`) for **I/O-bound** work, where threads mostly wait on the network or disk, and **`multiprocessing`** (or a `ProcessPoolExecutor`) for **CPU-bound** work, where separate processes each get their own interpreter and GIL. Share data between threads with locks and `queue.Queue`; between processes, pass pickled messages. Free-threaded builds (officially supported since 3.14) and subinterpreters are the newer alternatives, but they are opt-in.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A normal Python script does one thing at a time. If it downloads ten web pages, it asks for the first, sits idle until the reply arrives, then asks for the second. If it crunches numbers on a laptop with eight processor cores, it uses one core and leaves seven doing nothing. Both are wasteful, but for different reasons: the first program is slow because it is **waiting**, the second because it is **computing** on too little hardware.
+
+Python offers two main tools to fix this, threads and processes, and the most common mistake is using the wrong one. Threads fix waiting but, in standard Python, not computing. Processes fix computing but cost more to start and cannot share memory. Knowing why is the whole point of this topic.
+
+### The picture to keep in your head
+
+Imagine a kitchen.
+
+- A **CPU core** is a stove: a place where actual cooking (computing) happens. A modern computer has several.
+- A **thread** is a cook. One program can have many cooks, and they all share one **pantry**: the program's memory, so any cook can grab any ingredient (variable).
+- In standard Python (the CPython interpreter), there is a rule that only one cook may touch Python's own equipment at any moment. That rule is the **GIL** (Global Interpreter Lock). In practice it means only one thread runs Python code at a time, even if the machine has eight stoves.
+- But a cook who is **waiting**, for water to boil, for a delivery, for a web server to reply, steps away and lets another cook take over. Python threads release the GIL while they wait on the network or disk. So threads help **I/O-bound** work (work that mostly waits on input and output). They do not help **CPU-bound** work (work that keeps the processor busy the whole time), because the cooks just take turns.
+- A **process** is a separate kitchen in a separate building, with its own stove, its own cooks and its own GIL. Four processes really can cook four dishes at once on four cores. The catch: kitchens do not share a pantry. To send ingredients or results across, Python writes them on paper and carries them over. That conversion of objects to bytes and back is called **pickling**, and some things (open files, network connections, lambdas) cannot be pickled at all.
+
+### Step by step: four jobs, three ways
+
+Say you have four jobs, on a machine with four cores. First, four downloads that each take 1 second, almost all of it waiting for the server. Then, four calculations that each keep one core busy for 1 second.
+
+1. **Plain loop (no concurrency).** Each job runs after the previous one: 4 downloads take 4 s, 4 calculations take 4 s.
+2. **Four threads.** The downloads start together. Each thread sends its request and then waits, releasing the GIL, so all four waits overlap: about 1 s total. The calculations never wait, so the four threads take turns holding the GIL: still about 4 s (often slightly worse, because of the switching).
+3. **Four processes.** Each process has its own GIL, so the calculations really run side by side on four cores: about 1 s, plus a little time to start the processes and pickle the inputs and results. The downloads also take about 1 s, but threads would have done that more cheaply.
+
+| Approach | 4 waiting jobs (1 s each) | 4 computing jobs (1 s each) |
+| --- | --- | --- |
+| Plain loop | about 4 s | about 4 s |
+| 4 threads | about 1 s | about 4 s |
+| 4 processes | about 1 s, more start-up cost | about 1 s, plus pickling |
+
+These timings are idealised to show the shape; real runs add small overheads. The topic's own example confirms the threaded case: six jobs that each sleep 0.2 s finish in about 0.2 s with a thread pool.
+
+### Why sharing data between threads needs a lock
+
+Because threads share one pantry, two of them can change the same variable. That looks harmless, but `counter += 1` is really three steps: read the value, add one, write it back. Python can switch threads between any of those steps.
+
+1. `counter` is 5. Thread A reads 5.
+2. Python switches to thread B. B reads 5, adds one, writes 6.
+3. Python switches back. A adds one to the 5 it read earlier and writes 6.
+4. Two increments happened, but `counter` is 6, not 7. One update was lost.
+
+This is a **race condition**: the result depends on the timing. The fix is a **lock**, a token only one thread can hold at a time. Wrapping the increment in `with lock:` means B must wait until A has finished all three steps. Even better is not sharing at all: give each thread its work through a **`queue.Queue`** (a thread-safe line of items that does its own locking) and collect results through another queue.
+
+### The friendly front door: `concurrent.futures`
+
+You rarely need to manage threads or processes one by one. `concurrent.futures` gives you a pool of workers called an **executor**. `ThreadPoolExecutor` uses threads; `ProcessPoolExecutor` uses processes. You hand it jobs with `submit()` and get back a **Future**: a placeholder for a result that will exist later. Calling `future.result()` waits for the value, or re-raises the error if the job failed, so one bad job does not silently disappear. Switching from threads to processes is often a one-word change.
+
+### One rule that trips everyone up with processes
+
+On Windows, on macOS, and on Linux from Python 3.14, a new process starts by importing your script again from the top. If the code that creates the pool is not protected, each new process creates its own pool, and so on. So multiprocessing code must sit under `if __name__ == "__main__":`, which only runs in the original process.
+
+### What is changing in newer Pythons
+
+Python 3.13 introduced an optional **free-threaded build** with no GIL, and Python 3.14 made it officially supported. It is still a separate install that you choose on purpose; the normal `python` keeps the GIL. On that build, threads can compute in parallel, single-threaded code runs a few percent slower, and you still need locks. **Subinterpreters** are another option: several isolated Python interpreters in one process, each with its own GIL, usable from 3.14 through `InterpreterPoolExecutor`.
+
+### How you will use this
+
+- Calling many web APIs, querying databases, reading many files: `ThreadPoolExecutor` with tens of workers.
+- Thousands of simultaneous network connections: consider `asyncio` instead of threads.
+- Heavy pure-Python computation (parsing, simulations): `ProcessPoolExecutor`, about one worker per core, with tasks big enough that pickling is cheap.
+- Number crunching in NumPy or other C-backed libraries: these often release the GIL, so threads may be enough. Measure first.
+- Any shared variable touched by more than one thread: a lock, or a queue so nothing is shared.
+- A program that is slow but you are not sure why: profile before choosing either tool.
 
 ## Core idea
 
@@ -117,16 +183,6 @@ Rule of thumb: for I/O-bound work, use threads for tens or hundreds of simultane
 - Removing the GIL does not remove the need for locks: multi-step operations on shared data are still not atomic.
 
 **Subinterpreters** are several isolated Python interpreters inside one process. Since PEP 684 (3.12) each can have its **own GIL**, so they run in parallel without the memory cost of full processes. Python 3.14 added the `concurrent.interpreters` module (PEP 734) and `InterpreterPoolExecutor`. Objects are not shared between interpreters, only copied or passed through channels (queues), so it feels like multiprocessing with lower start-up cost. It is young and some extension modules do not support it yet, so evaluate before adopting.
-
-## Explained simply
-
-Imagine a **kitchen with one stove** (the GIL) and several cooks (threads). While a cook is chopping vegetables (waiting for I/O), the stove is free, so another cook uses it. But if every cook needs the stove the whole time (CPU work), they queue up, and adding cooks does not speed up dinner.
-
-**Multiprocessing** is building more kitchens, each with its own stove. Now four dishes really cook at once. But the kitchens are in separate buildings: to share a recipe you must write it on paper and carry it over (pickling), and building a kitchen takes time, so it pays off only for dishes that take a while.
-
-A **free-threaded** build is one kitchen with several stoves and a small tax on efficiency. **Subinterpreters** are separate kitchens inside the same building, each with its own stove and recipe book.
-
-Threads share one pantry (memory). Two cooks reaching for the last egg at the same moment need a rule (a lock).
 
 ## Example
 

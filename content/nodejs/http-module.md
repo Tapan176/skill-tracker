@@ -5,7 +5,7 @@ parent: null
 order: 50
 level: intermediate
 tags: [nodejs]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://nodejs.org/api/http.html
   - https://nodejs.org/en/learn/modules/anatomy-of-an-http-transaction
@@ -18,6 +18,86 @@ sources:
 ## TL;DR
 
 `http.createServer((req, res) => {...})` gives you a web server with no dependencies. Node calls your function once per request with two objects: **`req`** (an `IncomingMessage`, a Readable stream carrying the method, URL, headers and body) and **`res`** (a `ServerResponse`, a Writable stream where you set the status code and headers and write the body). Everything else, such as routing, reading JSON bodies, size limits, error handling, static files and timeouts, is your job, which is exactly what frameworks like Express and Fastify package up. Building it once by hand makes those frameworks easy to understand. For making outgoing requests, use the global `fetch`.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A web server is just a program that waits for other programs to send it text, and sends text back. A browser, `curl` or another server (the **client**) opens a connection and sends a **request** such as "give me the list of notes". The server sends back a **response** such as "here it is" or "that does not exist". The rules for what that text looks like are **HTTP** (HyperText Transfer Protocol).
+
+Node ships a built-in module, `node:http`, that handles the low-level part: accepting connections and splitting the incoming text into pieces. It deliberately does very little else. It does not decide which code handles `/notes`, it does not read the request body for you, it does not turn JSON into objects, and it does not catch your errors. Frameworks like Express and Fastify do those jobs. Building one small server by hand shows you exactly what those frameworks are doing for you, and why requests sometimes hang or crash when one of those jobs is skipped.
+
+### The picture to keep in your head
+
+Picture a post office counter, with your code as the clerk.
+
+- The post office building is the **server**, created with `http.createServer(handler)`. Calling `server.listen(3000)` opens the doors on port 3000.
+- Each customer at the counter is one **request**. For every customer, Node calls your **handler** function once and gives it two objects.
+- The first object, **`req`**, is the customer's envelope. Written on the outside: the **method** (what they want: `GET` to read, `POST` to create, `PUT`/`PATCH` to update, `DELETE` to remove), the **URL** (which address: `/notes?q=loop`) and some **headers**, labelled stickers such as `content-type: application/json`. Inside the envelope is the **body**, the actual letter.
+- The letter does not arrive all at once. It is fed through a slot in pieces (**chunks**). That is what it means that `req` is a **readable stream**: you must actively read it, piece by piece, and you should stop if it gets suspiciously long.
+- The second object, **`res`**, is the reply envelope. You must first stamp it with a **status code** (a three-digit result: 200 "OK", 201 "created", 404 "not found", 500 "we broke something") and headers, then put the reply letter inside, then seal it with `res.end()`. `res` is a **writable stream**: you push data into it.
+- Order matters. Once you start writing the letter, the stamps are locked. Setting a header after that throws `ERR_HTTP_HEADERS_SENT`. And if you never seal the envelope, the customer stands at the counter until a timeout.
+
+Where the analogy breaks: one connection is more like a regular customer who stays at the counter and hands over several envelopes in a row. HTTP/1.1 reuses the connection (**keep-alive**), and Node closes it after 5 seconds of silence by default.
+
+### Step by step: one POST request, by hand
+
+Someone runs this command against a small notes API:
+
+```bash
+curl -X POST localhost:3000/notes -H 'content-type: application/json' -d '{"title":"Learn streams"}'
+```
+
+1. **The raw text arrives.** `curl` sends roughly this over the connection:
+
+   ```text
+   POST /notes HTTP/1.1
+   Host: localhost:3000
+   content-type: application/json
+   Content-Length: 25
+
+   {"title":"Learn streams"}
+   ```
+
+   The body is 25 bytes, so `Content-Length` says 25.
+2. **Node parses the outside of the envelope** and calls your handler. Now `req.method` is `"POST"`, `req.url` is `"/notes"` (only path and query, never the full address) and `req.headers['content-type']` is `"application/json"`. Header names are always lowercase in `req.headers`.
+3. **You parse the URL.** `new URL(req.url, 'http://localhost')` gives `pathname` `/notes` and an empty `searchParams`. If the request had been `/notes?q=loop`, then `url.searchParams.get('q')` would be `"loop"`.
+4. **You pick the code to run (routing).** You build the key `"POST /notes"` and look it up in a table of handlers. No match means 404 "not found"; a known path with the wrong method means 405 "method not allowed".
+5. **You read the body.** `for await (const chunk of req)` gives you `Buffer` chunks. You add up their sizes (here 25 bytes, well under a 1 MB limit) and keep them.
+6. **You decode it.** Join the chunks, turn them into a string, `JSON.parse` it: `{ title: "Learn streams" }`. Bad JSON means you reply 400 "bad request"; a missing title means 422.
+7. **You write the reply.** You create `{"id":"0302d57b","title":"Learn streams"}`, call `res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': 41 })`, then `res.end(payload)`.
+8. **Node sends it.** The client sees `HTTP/1.1 201 Created`, the headers (Node adds `Date`, `Connection` and `Keep-Alive` itself) and the body.
+
+| Step | What you used | Result |
+| --- | --- | --- |
+| 2 | `req.method`, `req.url` | `POST`, `/notes` |
+| 3 | `new URL(...)` | `pathname = /notes` |
+| 5 | `for await` over `req` | 25 bytes |
+| 6 | `JSON.parse` | `{ title: "Learn streams" }` |
+| 7 | `writeHead`, `end` | 201 with 41-byte body |
+
+Every line of that table is code you write yourself with plain `node:http`.
+
+### Why the small details matter
+
+- **Body limits.** Since the body is a stream, a client could send gigabytes. Counting bytes while reading and replying 413 above a limit protects memory.
+- **Bytes, not characters.** `Content-Length` counts bytes. `"café"` is 4 characters but 5 bytes in UTF-8, so use `Buffer.byteLength(text)`, not `text.length`.
+- **Errors in async handlers.** Node does not catch a rejected promise from your handler. Without your own `try/catch`, the process can crash. A central `try/catch` that always sends some response (500 if nothing better) keeps the server alive.
+- **Timeouts.** Node protects itself from clients that send headers very slowly (`headersTimeout`, 60 s by default) or never finish the body (`requestTimeout`, 300 s by default).
+
+### Shutting down and calling other servers
+
+When a deployment stops your app, it usually sends a **SIGTERM** signal. A polite server calls `server.close()`, which stops accepting new customers but lets the ones at the counter finish, and sets a hard deadline in case one never leaves.
+
+For the other direction (your Node code calling someone else's server), use the global `fetch`. It returns a promise and has helpers like `await res.json()`. One surprise: `fetch` does not throw on 404 or 500, only on network failure, so check `res.ok`.
+
+### How you will use this
+
+- Reading Express or Fastify code: `app.get('/notes/:id')` is the routing table, `express.json()` is steps 5 and 6, error middleware is the central `try/catch`.
+- A request that "hangs forever": look for a code path that never calls `res.end()`.
+- `ERR_HTTP_HEADERS_SENT` in logs: something set a header or status after the body had started.
+- Serving files: stream them into `res` instead of loading them into memory, and check the path stays inside your public folder (see [[fs-and-path]]).
+- Behind a load balancer: keep `keepAliveTimeout` a little longer than the balancer's idle timeout to avoid sporadic 502 errors.
 
 ## Core idea
 
@@ -115,16 +195,6 @@ Everything below is something you write by hand in example 2. Frameworks do it f
 | Static files, CORS, cookies, compression | Write them | Small official packages |
 
 See [[express-fastify]] for the framework versions.
-
-## Explained simply
-
-Picture the server as a **post office counter** and your handler as the clerk.
-
-Every customer (request) arrives with an envelope: on the outside is **who it is for and what they want** (method and URL) plus some **stickers** (headers, such as "contents: JSON"). Inside the envelope is the **letter** (the body), which the clerk has to actually open and read, page by page (it is a stream).
-
-The clerk answers with a reply envelope: first they stamp it with a **result code** (200 "done", 404 "no such address", 500 "we broke something") and stickers, and only then put the reply letter inside. Once the envelope is sealed (`res.end()`), nothing more can be added. If the clerk forgets to seal it, the customer just stands at the counter waiting.
-
-A framework like Express is a **post office manager** who has already set up signs for each counter (routing), a scale that rejects oversized parcels (body limits), and a procedure for handling mistakes (error middleware). With plain `node:http`, you are the manager too.
 
 ## Example
 

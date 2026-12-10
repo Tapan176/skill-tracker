@@ -5,7 +5,7 @@ parent: kafka
 order: 30
 level: advanced
 tags: [kafka, kafka-connect, kafka-streams, schema-registry]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://kafka.apache.org/documentation/#connect
   - https://kafka.apache.org/documentation/streams/
@@ -18,6 +18,63 @@ sources:
 ## TL;DR
 
 The Kafka broker only stores and serves bytes. Around it sits an ecosystem: **Kafka Connect** moves data between Kafka and other systems with configuration instead of code (including **Debezium** for change data capture from databases), **Kafka Streams** and **ksqlDB** process streams, and a **Schema Registry** stores versioned schemas (Avro, Protobuf, JSON Schema) and enforces compatibility so producers and consumers can evolve independently. You can run all of it yourself or buy it managed (Confluent Cloud, Amazon MSK, Aiven and others), and Redpanda offers a Kafka-API-compatible alternative broker.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Kafka itself is a log server: programs called **producers** append records to named logs called **topics**, and programs called **consumers** read them back in order. The Kafka server (the **broker**) does not know or care what is inside a record. It stores bytes.
+
+That leaves three jobs for real projects. First, getting data in and out: copying every change in your orders database into Kafka, or copying a topic into a data warehouse, is the same plumbing every company writes, and it is easy to get subtly wrong. Second, processing: totals per customer per hour, joins between two streams, filtering. Third, agreement on format: if the team producing `orders` renames a field, every consumer can break overnight, because bytes carry no description of themselves.
+
+The **Kafka ecosystem** is the set of standard tools for those three jobs: **Kafka Connect** (with **Debezium**) for moving data, **Kafka Streams** and **ksqlDB** for processing, and a **Schema Registry** for format agreements.
+
+### The picture to keep in your head
+
+Think of Kafka as a large postal sorting hall with numbered shelves (topics). It accepts sealed parcels and keeps them in order.
+
+- **Kafka Connect** is the hall's fleet of delivery vans with standard routes. You do not build a van; you fill in a route form (a JSON config sent to a REST API). A van that picks up from outside and brings parcels in runs a **source connector**. One that takes parcels from a shelf to a warehouse, search index or file store runs a **sink connector**. The van depot is a **worker** process; each van is a **task**, and more tasks means more parallel work.
+- **Debezium** is a special pickup van. It does not wait for the factory to post parcels. It reads the factory's own logbook (the database's transaction log, for example PostgreSQL's **write-ahead log**) and posts a note for every row inserted, updated or deleted. Turning database changes into events like this is **change data capture (CDC)**.
+- **Kafka Streams** is a clerk employed by *your* business, working inside your own program. The clerk reads parcels from one shelf, counts, joins or reshapes them, and puts results on another shelf. It is a **library** you add to your app, not a separate cluster. **ksqlDB** offers a similar clerk you instruct in SQL, but it runs as its own servers.
+- The **Schema Registry** is the hall's catalogue of parcel layouts. Each layout (a **schema**) lists fields and types, gets a version number and a global ID. Every parcel carries just the catalogue ID on its label, not the full layout.
+- The catalogue has a rule about new editions, the **compatibility mode**: a new layout may only be accepted if people holding the old edition (or the new one) can still read the parcels.
+
+Where the analogy breaks: the vans do not move parcels once. They run continuously, and if one crashes, another van picks up its route from the last recorded position (its **offset**, stored in Kafka itself).
+
+### Step by step: one order, from database to dashboard
+
+A shop keeps orders in PostgreSQL. Debezium watches it, records use the Avro format with a Schema Registry, a Streams app totals spending per user per hour, and an S3 sink archives orders.
+
+1. **The app updates a row.** `UPDATE orders SET status = 'PAID' WHERE id = 42`. PostgreSQL writes it to its write-ahead log as part of the normal commit.
+2. **Debezium reads the log** through a **replication slot** (a bookmark that tells PostgreSQL to keep log entries until Debezium has read them) and builds an event: `before` = status NEW, `after` = status PAID, `op` = `u` (update; `c` is create, `d` delete, `r` a row read during the initial **snapshot** of existing data).
+3. **A converter turns the event into bytes.** It registers or looks up the schema in the registry, gets, say, ID 7, and writes 1 "magic" byte (0), then the 4-byte ID, then the compact Avro data. So each record carries 5 bytes of header instead of the whole schema.
+4. **The record lands on a topic** with key 42 (the primary key). Kafka keeps all records with the same key in order, so the PAID event for order 42 can never overtake its NEW event.
+5. **The Streams app reads it.** It looks up schema 7 once, caches it, decodes the record, and adds the amount to user `u-9`'s total in a 1-hour **tumbling window** (fixed, non-overlapping time buckets). The running total lives in a local **state store**, and every change to it is also written to a **changelog topic** so it can be rebuilt if the machine dies.
+6. **The S3 sink connector** collects records and writes a Parquet file once it has 1,000 of them (`flush.size`). If a record cannot be converted, a **dead letter queue** topic can catch it instead of stopping the van.
+
+Nobody wrote a consumer loop or a polling query. Steps 2, 3 and 6 are configuration; only step 5 is your code.
+
+### Step by step: changing the parcel layout safely
+
+The `orders` value schema, version 1, has `id`, `user_id` and `amount`. The team wants to add `currency`. The subject (the catalogue entry, by default `orders-value`) uses the default **BACKWARD** mode: the new schema must be able to read data written with the previous one.
+
+1. Add `currency` **with a default** of `"EUR"`. A reader using version 2 can read old version-1 records: the missing field is filled with the default. The registry accepts it.
+2. Add `currency` **without** a default. A version-2 reader would not know what to put for old records, so the registry **rejects** it. The mistake is caught before deployment, not in production.
+3. Order of rollout under BACKWARD: **upgrade consumers first**, then producers. Under **FORWARD** it is the reverse, and under **FULL** (both directions) any order works.
+4. If consumers may replay the topic from the very beginning, use a **transitive** mode, which checks the new schema against every past version, not just the last one.
+
+### Formats and hosting in brief
+
+**Avro** (compact binary, the long-standing Kafka default) and **Protobuf** (numbered fields, never reuse a number) evolve well; **JSON Schema** is readable but bigger and looser. You can run all of this yourself or buy it managed (Confluent Cloud, Amazon MSK, Aiven and others); **Redpanda** is a separate broker that speaks the Kafka protocol. Feature lists change, so check them as of December 2026.
+
+### When you will meet this
+
+- "Stream every change from this database into Kafka" or "keep the search index in sync": Debezium on Connect.
+- "Publish events reliably when a row is written": the transactional outbox, published by Debezium.
+- "Archive topics to S3" or "load them into Snowflake or BigQuery": a sink connector, no code.
+- "Total, join or window events and write results back to Kafka" in a Java service: Kafka Streams.
+- A deploy fails with a registry "incompatible schema" error: a field was added without a default or a type changed.
+- PostgreSQL's disk fills up while Debezium is stopped: an inactive replication slot is holding on to the write-ahead log.
 
 ## Core idea
 
@@ -198,10 +255,6 @@ Rules of thumb:
 | Aiven, Redpanda Cloud, Azure Event Hubs (Kafka endpoint), Google Managed Service for Apache Kafka | Other managed offerings | Event Hubs speaks the Kafka protocol but is not Kafka and lacks some features |
 | **Redpanda** | A C++ broker implementing the Kafka API, single binary, built-in schema registry and HTTP proxy, Raft replication | Drop-in for many clients; check feature parity for transactions, Connect and tooling; licensed under BSL for core |
 | **Apache Pulsar** | Different protocol, separates compute (brokers) from storage (BookKeeper) | Not Kafka compatible by default; see [[choosing-a-broker]] |
-
-## Explained simply
-
-Think of Kafka as a postal sorting hall that accepts sealed boxes and keeps copies in numbered shelves. Kafka Connect is the set of delivery trucks with standard routes: a truck picks up boxes from a factory (source) or drops them at a warehouse (sink), and you only fill out a route form. Debezium is a truck that does not wait for the factory to send boxes: it watches the factory's own diary of changes and mails a note for every line written. Kafka Streams is a sorting clerk inside your own business who reads boxes, stamps or totals them, and puts the result on another shelf. The Schema Registry is the catalogue that says, "box type 7 has fields a, b, c", with a rule that a new catalogue edition may not break people holding the old edition.
 
 ## Example
 

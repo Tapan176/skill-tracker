@@ -5,7 +5,7 @@ parent: errors-exceptions
 order: 10
 level: intermediate
 tags: [python, context-managers, contextlib, resources, errors]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://docs.python.org/3/reference/compound_stmts.html#the-with-statement
   - https://docs.python.org/3/reference/datamodel.html#with-statement-context-managers
@@ -17,6 +17,105 @@ sources:
 ## TL;DR
 
 A **context manager** is an object that sets something up when a `with` block starts and always cleans it up when the block ends, even if an exception is raised. You use them for files, locks, database transactions, temporary state and timers. Write your own either with a class that defines `__enter__` and `__exit__`, or, more easily, with a generator function decorated by `@contextlib.contextmanager`. Use `contextlib.ExitStack` when the number of resources is not known in advance.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Some things in a program must be undone after you use them. A file you opened must be closed, or the operating system eventually refuses to open more. A lock you took must be released, or every other thread waits forever. A database transaction must be either committed or rolled back. The trouble is that code does not always reach the line that does the undoing: a function can `return` early, or an error can be raised halfway through, and the cleanup line is skipped.
+
+Python's general tool for "run this no matter what" is `try`/`finally`. It works, but you have to remember to write it every time, in the right shape. A **context manager** packages that pattern into an object, and the **`with` statement** uses it, so the cleanup is built in and cannot be forgotten.
+
+### The picture to keep in your head
+
+Think of borrowing a book from a library with a return desk at the exit.
+
+- Walking in and having the book stamped out is the **setup**. In Python this is the method **`__enter__`**. Whatever it hands you (the book) is bound to the name after `as`.
+- Reading inside the building is the **body** of the `with` block.
+- Leaving the building always takes you past the return desk, whether you finished the chapter, got called away (a `return`), or tripped over a chair (an **exception**, Python's word for an error that interrupts normal flow). The return desk is the method **`__exit__`**, and it **always** runs.
+- At the desk you hand over a slip describing how you left. If you left normally, the slip is blank: `__exit__` receives three `None` values. If you tripped, the slip describes the accident: the exception's type, the exception object and its **traceback** (the record of where it happened).
+- The librarian then decides: let the accident be reported upstairs (return `False` or nothing, so the exception **propagates**, meaning it carries on to the surrounding code), or declare "no harm done" (return `True`, so the exception is **suppressed** and the program continues after the block). The first is almost always right, because hiding errors makes bugs invisible.
+
+Any object with these two methods is a context manager. `open()` returns one, and so do locks, `sqlite3` connections and `tempfile.TemporaryDirectory()`.
+
+### Step by step: tracing one manager with and without an error
+
+```python
+class Demo:
+    def __enter__(self):
+        print("enter")
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        print("exit", exc_type.__name__ if exc_type else None, exc_value)
+        return False
+
+with Demo() as d:
+    print("body")
+
+try:
+    with Demo():
+        raise ValueError("boom")
+except ValueError as e:
+    print("caught", e)
+```
+
+1. Python creates a `Demo` object and calls `__enter__`. It prints `enter` and returns the object, which is bound to `d`.
+2. The body prints `body`.
+3. The block ends normally, so Python calls `__exit__(None, None, None)`. It prints `exit None None` and returns `False`. Nothing to propagate.
+4. Second block: `__enter__` prints `enter` again.
+5. The body raises `ValueError("boom")`. Before anything else happens, Python calls `__exit__` with the error's details. It prints `exit ValueError boom`.
+6. `__exit__` returned `False`, so the error continues outward and the `except` clause catches it, printing `caught boom`.
+
+Output:
+
+```text
+enter
+body
+exit None None
+enter
+exit ValueError boom
+caught boom
+```
+
+The key point is the order in steps 5 and 6: cleanup runs first, and only then does the error reach whoever handles it.
+
+### The shortcut: one function with a pause in the middle
+
+Writing a class with two methods is a lot of ceremony for a small job. The decorator `@contextmanager` from the standard `contextlib` module lets you write a single **generator function** (a function that pauses at `yield`):
+
+```python
+from contextlib import contextmanager
+
+@contextmanager
+def tag(name):
+    print(f"<{name}>")
+    try:
+        yield name.upper()
+    finally:
+        print(f"</{name}>")
+
+with tag("p") as shout:
+    print(shout)
+```
+
+Everything before `yield` is the setup, the yielded value becomes the `as` target, and everything after `yield` is the cleanup. This prints `<p>`, then `P`, then `</p>`. The `try`/`finally` around `yield` matters: if the body raises, the error appears at the `yield` line inside the function, and without `finally` the closing line would be skipped.
+
+### More than one resource
+
+- `with A() as a, B() as b:` opens A, then B, and closes them in **reverse** order: B first, then A, like stacking and unstacking plates.
+- When you do not know until runtime how many things you will open (say, every file in a list), `contextlib.ExitStack` collects them as you go and closes them all, in reverse, when the block ends, even if one of the cleanups fails.
+- In `asyncio` code, where setup or cleanup has to wait on the network, the same idea is spelled `async with`, and the methods are `__aenter__` and `__aexit__`.
+
+### How you will use this
+
+- Always open files with `with open(path) as f:` instead of calling `close()` yourself.
+- Take locks with `with lock:` so a crash in the middle cannot leave the lock held.
+- `with sqlite3.connect(...) as conn:` commits the transaction if the block succeeds and rolls it back if it raises (note: it does not close the connection).
+- `with contextlib.suppress(FileNotFoundError):` ignores one named error type, which is clearer than `try`/`except`/`pass`.
+- In tests, `with pytest.raises(ValueError):` and `with unittest.mock.patch(...):` are context managers too.
+- Write your own with `@contextmanager` whenever you catch yourself writing "change something, do work, change it back", such as switching directories or timing a block.
+- Remember that the resource is cleaned up, not the variable: after `with open(p) as f:` the name `f` still exists, but reading from it raises an error because the file is closed.
 
 ## Core idea
 
@@ -143,14 +242,6 @@ The same idea shows up across the standard library and third-party packages:
 - Temporary files and directories: `tempfile.TemporaryDirectory()`.
 - Test fixtures and mocks: `unittest.mock.patch(...)` and `pytest.raises(...)` (see [[testing-pytest]]).
 - Timers, logging context, and "restore the previous setting" patterns.
-
-## Explained simply
-
-Think of **borrowing a library book with a return slip**. The moment you walk out the door (`__enter__`), the librarian stamps the book out and hands it to you. You read it inside the building (the `with` block). The book *must* go back on the shelf when you leave, whether you finished the chapter, got called away, or tripped over a chair (an exception). The `with` statement is a promise that the return desk (`__exit__`) is always visited.
-
-The return slip also records *how* you left. If you left normally the slip is blank. If you tripped, the slip describes the accident. The librarian can either note it and let the accident continue to the manager (returning `False`) or say "no harm done, forget it" (returning `True`, suppressing the error). Most of the time you want the first option so problems are not hidden.
-
-`@contextmanager` is a shortcut: instead of writing a form with two sections, you write one short story with a pause in the middle (`yield`): what to do before, `yield` while the reader is busy, and what to do after.
 
 ## Example
 

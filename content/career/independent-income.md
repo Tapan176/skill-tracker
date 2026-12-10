@@ -5,7 +5,7 @@ parent: null
 order: 90
 level: intermediate
 tags: [career, freelancing, indie]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.upwork.com/research/research-future-workforce-index-2026
   - https://www.upwork.com/press/releases/upwork-study-finds-1-in-4-u-s-skilled-knowledge-workers-now-work-independently-generating-1-5-trillion-in-earnings
@@ -17,6 +17,65 @@ sources:
 ## TL;DR
 
 Besides a full-time job, engineers can earn through five independent routes: **freelancing** (selling your time on defined tasks), **consulting** (selling expertise and advice), **contracting** (fixed-term embedded work), **products** (software that earns while you sleep) and **content or teaching**. They differ in income stability, ceiling and risk. AI lets one person ship far more than before, but it also lowers the barrier for everyone, so differentiation comes from niche knowledge, trust and distribution, not from code alone. A sensible path is to build independent income as a side channel before relying on it.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A salaried job gives you steady pay, benefits and structure, but it also means one employer controls your income. If that employer cuts roles, your income stops. Independent income is earning from other sources too: clients, products or an audience. It trades stability for control, a higher ceiling and several income streams instead of one.
+
+Surveys from Upwork report a large and growing share of skilled professionals working independently, but those numbers change each year and come from a marketplace that benefits from the story, so read them as a hint, not a promise. AI also changes the picture in two ways. One person can now ship much more than before. But everyone else can too, so you stand out through niche knowledge, trust and the ability to reach customers, not through code alone.
+
+### The picture to keep in your head
+
+Think of restaurant careers.
+
+- A **full-time job** is being a salaried chef in someone else's kitchen.
+- **Freelancing** is catering one-off events: you sell your time on a defined task.
+- **Consulting** is advising restaurants on how to fix their kitchens: you sell expertise and decisions, not hours of cooking.
+- **Contracting** is covering a chef's leave for six months: a fixed-term job inside someone else's team, paid by the day.
+- A **product** is selling packaged sauce in shops: you build once and sell many times.
+- **Content** is running a cooking show: it builds trust and an audience, which feeds all the others.
+
+A new AI-powered oven lets one person cook for many more people. But everybody now has the oven, so people choose you for your taste, your reliability and because they know your name. The analogy breaks in that a chef cannot easily turn cooking skill into a sauce business, while software skill can, which is why many engineers mix routes.
+
+### Step by step: from job to first paid client
+
+Take an engineer with a salary of 120,000 a year who wants to test consulting on the side, in the niche "I help B2B software companies cut their cloud bills".
+
+1. **Work out a price floor.** Add up what the job really pays: the 120,000 salary, about 25% more for benefits the employer covers (health, retirement, paid leave, employer taxes), which is 30,000, and about 6,000 a year for your own tools, insurance and accounting. That is 156,000. Divide by roughly 1,000 billable hours a year (about half your working hours, because the rest goes on finding work, invoicing and learning): 156,000 / 1,000 = 156 per hour. Below that, you are earning less than the job. Before starting, also read your employment contract for moonlighting and intellectual property clauses.
+2. **Tell your warm network exactly what you offer, in one sentence.** Message 20 former colleagues and managers. The first client almost always comes from people who already know you.
+3. **Offer a packaged service with a fixed scope.** For example, a "two-week cloud cost audit": review the bills, list the top five savings, present the findings. Fixed scope and fixed price protect both sides.
+4. **Price on value where you can.** If the audit finds savings of 100,000 a year for the client, then charging 15,000 is cheap for them (15% of one year's savings) and better for you than billing the hours: 2 weeks x 40 hours x 156 = 12,480. (The numbers are made up, but the logic is the point: hours cap your income, value does not.)
+5. **Put it in writing.** A contract states the deliverables, acceptance criteria, how changes are handled, the payment schedule with a deposit up front, who owns the work, liability limits and how either side can end it.
+6. **Deliver, then collect proof.** Ask for a testimonial and, with permission, write a short case study with numbers. That is your marketing for the next client.
+7. **Watch concentration.** If one client becomes most of your income, you have recreated the one-employer risk. A common guideline is to cap any client at about 40% of income.
+
+### The routes compared in one sentence each
+
+- **Freelancing:** fast to start and low capital, but you sell constantly and compete on commodity work.
+- **Consulting:** higher rates and repeat work, but you need credibility and a niche.
+- **Contracting:** steady pay for the term, often higher than a salary, but no benefits and gaps between contracts. Tax authorities (such as the IRS in the US) check whether you are genuinely independent (own tools, control over how you work, several clients) or in practice an employee.
+- **SaaS and indie products:** scalable, but slow to start and many fail. You must market as much as you build.
+- **Content and teaching:** builds trust that feeds every other route, but is slow and uneven for the first year or more.
+
+Content feeds everything else, services fund products, and products create leverage. See [[personal-brand-open-source]] for the visibility side and [[domain-expertise]] for the niche side.
+
+### Testing a product idea cheaply
+
+Before building, talk to about 10 people who have the problem. Ask whether it is painful and whether they pay for a workaround today. If yes, put up a landing page with a waiting list or take pre-sales. Only if people sign up or pay a deposit should you build the smallest version, in weeks, and charge from day one. Each "no" signal sends you back to the idea, which is cheap compared with six months of building.
+
+### Using AI without losing trust
+
+AI helps one person cover more ground: faster prototypes, tests, documentation, landing pages. Clients also expect speed, so charge for outcomes, not hours, or a task that took 10 hours and now takes 2 cuts your income by 80%. What AI does not erase is understanding the client's real problem, accountability, security judgement, integration into messy systems and having an audience. Be transparent about AI use where contracts or confidentiality require it, and never paste client secrets into tools that are not approved for them.
+
+### How you will use this
+
+- Treat independent income as a side channel first, with 6 to 12 months of savings before relying on it.
+- Keep a "floor rate" number and refuse work below it unless it buys something specific (a case study, a referral).
+- Use deposits and milestones to avoid late payment, and price changes separately to avoid scope creep.
+- Set aside a share of every payment for tax, and find a local accountant.
+- Own your audience (an email list and a domain), so you do not depend on a single platform.
 
 ## Core idea
 
@@ -151,10 +210,6 @@ flowchart TD
 | Misclassification as employee | Multiple clients, own tools, control over methods |
 | Platform dependence | Own your audience (email list) and domain |
 | Health and retirement | Self-fund coverage and savings |
-
-## Explained simply
-
-Think of a restaurant career. A full-time job is being a salaried chef in someone else's kitchen. Freelancing is catering one-off events. Consulting is advising restaurants how to fix their kitchens. Contracting is covering a chef's maternity leave for six months. A product is selling packaged sauce in shops. Content is running a cooking show that makes people trust your name. A new AI-powered oven lets one person cook for many more people, but everybody now has the oven, so the reason someone chooses you is your taste, your reliability and the fact that they know you.
 
 ## Example
 

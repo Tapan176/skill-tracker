@@ -5,7 +5,7 @@ parent: realtime-overview
 order: 10
 level: beginner
 tags: [realtime, http, polling, networking]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.rfc-editor.org/rfc/rfc6202
   - https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API
@@ -17,6 +17,77 @@ sources:
 ## TL;DR
 
 **Short polling** means the client asks the server for updates on a timer. **Long polling** means the server holds the request open until something happens (or a timeout fires), then the client immediately asks again. Both work over ordinary HTTP with no special infrastructure. Short polling wastes requests; long polling reduces waste but holds server resources. For slow-changing data or small user counts, polling is often the right answer.
+
+## Explained simply
+
+### The problem, before any jargon
+
+On the web, the browser asks and the server answers. The server has no way to tap the browser on the shoulder and say "something new happened". That is how HTTP works (it is **request/response**).
+
+Yet many pages need fresh data: has my export finished, did my payment go through, is there a new comment? Before WebSockets and server-sent events were widely reliable, the only trick was to fake a push using ordinary requests. Two versions of that trick are still in use everywhere, because they work with any browser, any proxy and any hosting, including serverless.
+
+### The picture to keep in your head
+
+You are waiting for a parcel.
+
+- **Short polling** is walking to your mailbox every ten minutes. Most trips find it empty. You need nobody's help, but you make a lot of trips.
+- **Long polling** is asking the post-office clerk, "tell me when my parcel arrives", and standing at the counter. The clerk calls you the moment it comes in. If nothing arrives in half an hour, the clerk says "nothing yet, come back", and you step away and immediately return to the counter.
+
+The clerk's counter is the cost of long polling: each person waiting takes up a place, and only so many people fit. In server terms, each waiting person is an open connection, and the server must hold many of them cheaply.
+
+### Step by step: waiting for events with a cursor
+
+A **cursor** is a bookmark: "I have seen everything up to event number N". Long polling needs one, because there is always a short gap between one reply and the next request, and an event can arrive in that gap.
+
+The server keeps an event log. The client starts with `after = 10`.
+
+1. The client sends `GET /events?after=10`. The log has no event above 10, so the server **parks** the request (keeps it open without answering).
+2. After 8 seconds, event 11 is published. The server wakes the parked request and replies with event 11.
+3. The client shows it, sets `after = 11`, and immediately sends `GET /events?after=11`.
+4. Nothing happens for 25 seconds. The server's timeout fires and it replies `204` (no content, nothing new).
+5. The client reconnects with `after = 11` again.
+6. Meanwhile events 12 and 13 arrive between replies. When the client reconnects, the log already has events above 11, so the server answers straight away with both.
+
+Without the cursor in step 6, events 12 and 13 would have been lost. That is the most important design rule of long polling.
+
+Short polling is simpler: the client sends `GET /status` every 5 seconds. Latency is up to 5 seconds (2.5 on average), and the server holds no state between requests.
+
+### Making each style cheaper
+
+Short polling can be made much cheaper:
+
+- **Conditional requests**: the client sends the last `ETag` (a version label) in `If-None-Match`. If nothing changed, the server replies `304 Not Modified` with no body.
+- **Cursors**: ask `GET /events?after=1042` so you only receive what is new.
+- **Pause when hidden**: stop polling when the tab is not visible.
+
+Long polling needs careful timeouts. Proxies and load balancers close idle connections (60 seconds is a common default), so the server should reply first, for example after 25 seconds. The client should wait a little longer than that (say 35 seconds), and use an `AbortController` so a dead connection cannot hang forever.
+
+### Cost, with numbers
+
+Let C be the number of clients and N the poll interval in seconds.
+
+| | Short polling | Long polling |
+| --- | --- | --- |
+| Requests per second | C / N | about C times the event rate, plus C / timeout for empty replies |
+| Open connections | almost none | about C |
+| Wasted replies | most, when data is rare | few |
+
+With 50,000 clients polling every 5 seconds, that is 50,000 / 5 = 10,000 requests per second, nearly all answering "nothing". With long polling and one event per client per minute, it is about 50,000 / 60 = 833 requests per second, but 50,000 connections held open. Whether that is cheaper depends on your server: event-driven servers (Node.js, Go, Nginx) hold idle connections cheaply, thread-per-request servers do not, and serverless platforms bill you while you wait.
+
+### The retry storm and how to avoid it
+
+If the server restarts, every client retries at the same instant. This is the **thundering herd**. Defences:
+
+- **Jitter**: add random variation to each wait, for example 80 to 120 percent of the interval.
+- **Exponential backoff** after errors: wait 1 s, 2 s, 4 s and so on, up to a cap (such as 30 s), with jitter. Without this, a broken server turns long polling into a tight loop of failing requests.
+- **Server hints**: reply with `Retry-After` so the server can slow clients down centrally.
+
+### How to spot it
+
+- Choose polling when data changes slowly (build status, "is my report ready") or when users are few and you need to ship quickly.
+- It is a good fit on serverless hosts, behind strict proxies, or when the clients are scripts and cron jobs.
+- It is a common fallback: Socket.IO tries HTTP long polling first and upgrades to WebSocket when it can.
+- Move to [[server-sent-events]] or [[websockets-protocol]] when you need sub-second updates for many clients, or frequent messages in both directions.
 
 ## Core idea
 
@@ -110,10 +181,6 @@ If a server restarts, every client retries at the same instant (a **thundering h
 - You need a fallback when WebSockets or SSE are blocked. Socket.IO, for example, started with HTTP long polling and upgraded to WebSocket when possible; in Socket.IO 4.x the default transports list tries polling first and then upgrades.
 
 Prefer [[server-sent-events]] or [[websockets-protocol]] when you need sub-second updates for many clients, frequent bidirectional messages, or lower overhead per message.
-
-## Explained simply
-
-Short polling is checking your mailbox every ten minutes. Most of the time it is empty, but you never need anyone's help. Long polling is asking the post office clerk "tell me when my parcel arrives" and standing at the counter. The clerk calls you when it comes, or after half an hour says "nothing yet, come back". You go away and immediately come back to the counter. The clerk can only manage so many people standing at the counter at once, which is the cost.
 
 ## Example
 

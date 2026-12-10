@@ -5,7 +5,7 @@ parent: arrays-and-strings
 order: 40
 level: advanced
 tags: [dsa, strings, kmp, rolling-hash, palindromes]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://cp-algorithms.com/string/prefix-function.html
   - https://cp-algorithms.com/string/z-function.html
@@ -18,6 +18,81 @@ sources:
 ## TL;DR
 
 Finding a pattern of length m in a text of length n naively costs O(n*m). **KMP** and the **Z-function** do it in O(n + m) by never re-examining text characters; **Rabin-Karp** does it in expected O(n + m) using a **rolling hash**. Palindrome problems are usually solved by **expanding around each centre** in O(n^2), with **Manacher's algorithm** as the O(n) upgrade. In practice you call the language's built-in search, but interviewers ask for these to see how you reason about repeated work.
+
+## Explained simply
+
+### The problem, before any jargon
+
+You want to find a short word (the **pattern**, length m) inside a long piece of writing (the **text**, length n). The obvious method is to line the pattern up at the first letter, compare letter by letter, and if a letter disagrees, slide the pattern one place right and start comparing again from the pattern's first letter. That is the **naive** search.
+
+It works, but after a failure it throws away what it just learned and re-reads text letters it has already seen. On inputs like many `a`s with the pattern `aaaab`, almost every attempt nearly succeeds before failing, so the cost grows like n times m. The algorithms in this topic exist to stop that repeated work. Palindromes (strings that read the same backwards) are the other family here, and they have the same theme: do not recheck what you already know.
+
+### The picture to keep in your head
+
+Picture reading a book with your finger on the page, hunting for a phrase. The rule for the smart reader is simple: **your finger never moves backwards**. Every letter of the book is read once.
+
+- The trick that makes this possible is a small **cheat sheet** you write before you start, built only from the phrase. For every partial match, it answers: "if the next letter disagrees, how many letters of the phrase do I still have matched?" That cheat sheet is the **prefix function** (also called the LPS or failure array), written `pi`.
+- It works because of **borders**. A **prefix** is the first few letters of a string, a **suffix** the last few. A **border** is a piece that is both a prefix and a suffix (but not the whole string). In `abcab`, the piece `ab` is at the start and at the end, so `ab` is a border of length 2.
+- So when you have matched `abcab` and then fail, the last two letters you read are `ab`, which are also the first two letters of the phrase. You keep your finger where it is and carry on as if you had matched 2 letters. Using that cheat sheet while scanning is **KMP** (Knuth-Morris-Pratt).
+
+The second picture is **fingerprints**. Instead of comparing a window of text letter by letter, turn it into a number (a **hash**) and compare numbers. Equal strings always give equal hashes; different strings occasionally give the same number by accident (a **collision**), so on a match you check the real letters. A **rolling hash** updates the number in one step when the window slides by one letter. That is **Rabin-Karp**.
+
+### Step by step: KMP finding `abcaby`
+
+Pattern `P = abcaby`, text `T = abxabcabcaby` (12 letters, positions 0 to 11).
+
+**First, the cheat sheet.** For each prefix of the pattern, find its longest border:
+
+| Prefix | Longest border | pi |
+| --- | --- | --- |
+| a | none | 0 |
+| ab | none | 0 |
+| abc | none | 0 |
+| abca | a | 1 |
+| abcab | ab | 2 |
+| abcaby | none | 0 |
+
+So `pi = [0, 0, 0, 1, 2, 0]`.
+
+**Now the scan.** Keep `k` = how many pattern letters are matched so far. For each text letter: while `k > 0` and it disagrees with `P[k]`, fall back to `k = pi[k-1]`; then if it agrees with `P[k]`, add one.
+
+| i | Text letter | k before | What happens | k after |
+| --- | --- | --- | --- | --- |
+| 0 | a | 0 | matches P[0] | 1 |
+| 1 | b | 1 | matches P[1] | 2 |
+| 2 | x | 2 | x is not c; fall back to pi[1] = 0; x is not a | 0 |
+| 3 | a | 0 | match | 1 |
+| 4 | b | 1 | match | 2 |
+| 5 | c | 2 | match | 3 |
+| 6 | a | 3 | match | 4 |
+| 7 | b | 4 | match | 5 |
+| 8 | c | 5 | c is not y; fall back to pi[4] = 2; P[2] is c, match | 3 |
+| 9 | a | 3 | match | 4 |
+| 10 | b | 4 | match | 5 |
+| 11 | y | 5 | match | 6 = m |
+
+At i = 11, k reaches 6, the whole pattern, so a match starts at 11 - 6 + 1 = **6**. Look at row 8: the naive method would have restarted at position 4 and re-read letters. KMP kept its finger on position 8 and knew it already had `ab` matched. Each text letter is visited once, which is why the cost is O(n + m) instead of O(n*m).
+
+### The rolling hash in plain words
+
+Treat a window of letters like the digits of a number in some base, taken modulo a large prime so it stays small. To slide one letter right, subtract the leading letter's contribution, multiply by the base to shift everything up, and add the new letter: a constant amount of arithmetic per step, however long the pattern is.
+
+Rabin-Karp hashes the pattern once, then rolls across the text. Only when the numbers agree does it compare actual letters. Expected cost is O(n + m); if the hash is weak and collides constantly, it degrades to O(n*m). It is the natural choice when you hunt for **many patterns of the same length** (put all their hashes in a set) or for **duplicate substrings** of a given length.
+
+### Palindromes: the ripple picture
+
+A palindrome is symmetric around a centre. The centre is either a letter (odd length, `aba`) or the gap between two letters (even length, `abba`), giving 2n - 1 centres in a string of length n. **Expand around the centre** means: from each centre, step one letter out on each side while both sides agree, like a ripple in water. The biggest ripple is the longest palindrome. For `cbbd`, the gap between the two `b`s grows to `bb`, then stops because `c` and `d` differ.
+
+This is O(n^2) in the worst case with no extra memory. **Manacher's algorithm** does it in O(n) by reusing mirror-image results, the same "never redo work" idea as KMP.
+
+### When you will meet this
+
+- An interviewer asks you to implement `indexOf` or `strStr` without the built-in: write KMP or Z.
+- A question about "repeated" or "duplicate" substrings of some length: think rolling hash, maybe with binary search on the length.
+- "Is this string a repeated block?": the prefix function's last value answers it.
+- "Longest palindromic substring" or "count palindromic substrings": expand around every centre, both odd and even.
+- Many banned words to find in one text: Aho-Corasick (KMP's idea spread over a trie of all the words).
+- Real code that just needs to find a substring: call the language's built-in and say so.
 
 ## Core idea
 
@@ -137,14 +212,6 @@ Palindrome pairs (336) use a [[tries]] or a hash map of reversed words.
 | Prefix/dictionary queries | Trie | 208, 211, 212; see [[tries]] |
 | Lexicographic order | Sorting with custom comparator, greedy, monotonic stack | 179, 316, 402 |
 | Run-length and compression | Two pointers | 443, 38 |
-
-## Explained simply
-
-Imagine looking for the phrase "abcaby" in a long book. The naive reader, after reading "abcab" and then seeing a wrong letter, goes back to the second letter of the phrase's first occurrence and starts again. KMP notices that having just read "abcab" already contains the beginning "ab" of the phrase, so it keeps the reading position and resumes as if "ab" had just been matched. The prefix function is the cheat sheet that says, for every partial match, "if this fails, you can still count on matching this many characters".
-
-Rabin-Karp is like comparing fingerprints instead of faces. Compute a fingerprint of the phrase, slide a window across the book updating the fingerprint cheaply, and only when two fingerprints agree take the time to compare the actual letters.
-
-Expanding around the centre is like dropping a pebble in water: ripples spread out one step each side as long as both sides show the same letter; when they differ, the ripple stops, and the largest ripple seen is the answer.
 
 ## Example
 

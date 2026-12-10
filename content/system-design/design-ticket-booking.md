@@ -5,7 +5,7 @@ parent: case-studies
 order: 120
 level: advanced
 tags: [system-design, booking, concurrency, case-study]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.postgresql.org/docs/current/explicit-locking.html
   - https://www.postgresql.org/docs/current/sql-select.html
@@ -17,6 +17,80 @@ sources:
 ## TL;DR
 
 Ticket booking is a **contention** problem: many users want the same scarce seats at the same instant, and a seat must never be sold twice. The pattern is: show availability from a cache, let a user **hold** a seat for a short time (for example 5 to 10 minutes) using an atomic claim, take payment, then **confirm**; expired holds are released automatically. Protect the database from flash-sale stampedes with a **virtual waiting room** and queues. Final correctness comes from the database (a unique constraint or locked row), not from the cache.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Selling concert tickets online sounds like a normal shop, but two things make it hard. First, every seat is unique: seat A12 can be sold exactly once, and selling it twice means two angry people at the venue holding the same ticket. Second, demand arrives all at once. A stadium with 60,000 seats might see 1 million people click "buy" in the first minute of the sale, and most of them want the same good seats.
+
+When many people fight over the same scarce thing at the same instant, that is called **contention**. The whole design of a booking system is about handling contention without either selling a seat twice (**double booking** or **overselling**) or collapsing under the crowd.
+
+### The picture to keep in your head
+
+Think of a cinema box office on the opening night of a big film.
+
+- The paper **seat chart** on the wall is the **database**: the single, official record of who has which seat. It has exactly one box per seat, so two names can never be written in the same box. In software that rule is a **unique constraint**: the database itself refuses a second record for the same event and seat.
+- When you point at a seat, the clerk puts a card on it saying "reserved for 8 minutes". That is a **hold**: a temporary claim that blocks others while you pay. The time limit is a **TTL** (time to live). If you do not pay in time, the card is removed automatically and the seat is free again.
+- When you pay, the card becomes a "sold" sticker. That is **confirm**.
+- A screen in the lobby shows which seats look free. It might be a few seconds out of date, and that is fine, because the clerk's card is what really decides. That screen is the **cache**: a fast copy used for browsing, never for the final decision.
+- On a huge night the manager does not let the crowd push through the doors. People take a numbered ticket in the foyer and are let in a few at a time. That is the **virtual waiting room**: a queue in front of the booking system that admits users at a rate the system can handle.
+
+Where the analogy breaks: a human clerk naturally serves one person at a time. Servers handle thousands of requests in parallel, so "only one person can put a card on A12" has to be enforced with an **atomic** operation, meaning one that checks and changes in a single step nobody can interrupt.
+
+### Step by step: two people click seat A12 at the same moment
+
+First, the broken version, where the server checks and then writes in two separate steps:
+
+| Time | Alice's request | Bob's request | Seat A12 |
+| --- | --- | --- | --- |
+| 1 | Reads A12: AVAILABLE | | AVAILABLE |
+| 2 | | Reads A12: AVAILABLE | AVAILABLE |
+| 3 | Writes HELD by Alice | | HELD (Alice) |
+| 4 | | Writes HELD by Bob | HELD (Bob) |
+
+Both were told "you have it". This is the **check-then-act race**: the check and the write were separate, and the other request slipped in between.
+
+Now the fixed version, where the check is part of the write:
+
+```sql
+UPDATE seats SET status = 'HELD', hold_id = 'alice-1'
+ WHERE event_id = 'evt1' AND seat_label = 'A12' AND status = 'AVAILABLE';
+```
+
+1. Alice's statement runs first. A12 is AVAILABLE, so 1 row is updated. Alice gets the hold.
+2. Bob's identical statement runs a moment later. The database applies it to the row as it is now, which is HELD, so the `WHERE` no longer matches and 0 rows are updated.
+3. The server sees "0 rows" and tells Bob "that seat was just taken". No second booking, no lock held, no waiting.
+
+### Step by step: the life of one hold
+
+1. **10:00:00.** Alice holds A12 and A13. The hold expires at 10:08:00. Her screen shows a countdown, but the server's clock is the authority.
+2. **10:03:00.** Alice clicks pay. The server extends the hold a little so the payment cannot outlive it.
+3. **10:03:05.** The payment provider confirms the charge.
+4. **10:03:06.** In one database transaction the server marks both seats SOLD and inserts Alice's order. If either seat is no longer held by Alice, the whole transaction is undone and her payment is refunded.
+5. If Alice had closed the tab instead, at 10:08:00 the hold would simply expire. Queries treat an expired hold as available, so Bob can take the seats at 10:08:01 without waiting for any cleanup job.
+
+### Why the system needs layers
+
+One database row can only be updated so fast, and 1 million people at once would bury any database. So each layer protects the one behind it:
+
+- **The waiting room** limits arrivals. Admitting 500 users per second, it takes 1,000,000 / 500 = 2,000 seconds (about 33 minutes) to let everyone through, but the 60,000 seats are usually gone long before that, and the backend is never overloaded.
+- **Redis**, a very fast in-memory store, takes the holds. The command `SET hold:evt1:A12 alice-1 NX EX 480` succeeds only for the first caller (`NX`) and deletes itself after 480 seconds, which is 8 minutes (`EX`).
+- **The database** with its unique constraint is the final authority. If Redis ever loses a key during a failure, two people might both think they hold a seat, but only one confirmation can succeed in the database.
+
+### The ticket types in one sentence each
+
+- **Reserved seating** (concerts, cinema, flights): one row per seat, and contention is per seat.
+- **General admission** (standing areas): one counter of remaining capacity, decreased atomically with a guard such as `remaining >= 4`.
+- **Best available**: the server picks adjacent free seats for you, then holds them as above.
+
+### How you will use this
+
+- In an interview, name the three layers: waiting room limits arrival rate, Redis makes holds cheap, the database constraint guarantees correctness.
+- In code, look for any "read status, then update later" pattern and turn it into one conditional update or a locked transaction.
+- Never hold a database lock while waiting for a payment provider; use a hold status with an expiry instead.
+- Treat expired holds as free in queries rather than relying on a cleanup job.
+- Plan for "paid, but the hold expired": extend the hold at payment start, and refund automatically if the seat is gone.
 
 ## Core idea
 
@@ -231,10 +305,6 @@ flowchart LR
 - **Idempotency**: a retried hold or checkout request must not create duplicates ([[idempotency-exactly-once]]).
 - **Ticket delivery**: signed QR codes with an id, validated at entry; guard against duplicates and resale fraud (rotating barcodes).
 - **Multi-region**: keep each event's authoritative inventory in one region (a home region per event), with other regions serving reads; avoids cross-region write conflicts.
-
-## Explained simply
-
-Think of a cinema box office with one last ticket and a long line. A fair system: when you pick a seat, the clerk puts a "reserved for 8 minutes" card on it. Nobody else can pick it while the card is there. If you pay in time, the card becomes a sold sticker; if not, the card is removed and the next person can take it. For a huge sale, the box office does not let everyone push through the door at once; it hands out numbered tickets and lets people in a few at a time, so the clerk is never overwhelmed. And as a last safety net, the seat chart itself has only one slot per seat, so two names can never be written in the same box.
 
 ## Example
 

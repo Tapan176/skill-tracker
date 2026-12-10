@@ -5,7 +5,7 @@ parent: null
 order: 10
 level: beginner
 tags: [devops]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://www.gnu.org/software/coreutils/manual/coreutils.html
   - https://refspecs.linuxfoundation.org/FHS_3.0/fhs/index.html
@@ -19,6 +19,83 @@ sources:
 ## TL;DR
 
 Almost every server, container and CI runner you will touch runs **Linux**. You drive it through a **shell** (usually Bash), where everything is a file under one directory tree starting at `/`. Each file has an owner, a group and read/write/execute permissions; each running program is a **process** with an ID you can inspect and signal; software comes from a **package manager** (`apt`, `dnf`); and long-running services are started, restarted and logged by **systemd**. Learn these five areas and most DevOps tooling stops feeling like magic.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Almost every server, container and CI runner you will deploy to runs **Linux**, and usually there is no desktop: no windows, no mouse, no file explorer. You get a text prompt over SSH and have to answer practical questions by typing: where is the config file, why does my script say "Permission denied", is the app still running, why did it stop, how do I install a tool, how do I make the app start again after a reboot?
+
+This topic is the small set of ideas behind those answers: the **shell** you type into, the **filesystem** layout, **users and permissions**, **processes and signals**, **package managers**, and **systemd** for services. Once these click, most DevOps tooling (Docker, CI pipelines, Kubernetes) looks like automation of things you already understand.
+
+### The picture to keep in your head
+
+Think of the server as an office building.
+
+- The **kernel** is building management: it controls power, rooms, memory and who may enter. A **distribution** (Ubuntu, Debian, Fedora, Alpine) is a particular building company's package: the same management, plus its own furniture and supply chain.
+- The **shell** (usually Bash) is the front desk where you type requests. A command looks like `program [options] [arguments]`, for example `ls -l /etc`.
+- The **filesystem** is one giant filing cabinet with a single top drawer, `/` (the **root directory**). Config lives in `/etc`, logs in `/var/log`, personal files in `/home/<user>` (shorthand `~`). Extra disks are attached inside this tree (**mounted**) instead of getting drive letters. A path starting with `/` is **absolute**; anything else is **relative** to where you are now (`pwd` shows that).
+- Every folder and file has a label: which **user** owns it, which **group** (team) it belongs to, and what the owner, the group and everyone else may do. **root** is the building manager with a master key; `sudo` lets you borrow that key for one command.
+- Each worker in the building is a **process** with a badge number, its **PID**. You can tap a worker on the shoulder with a **signal**: `SIGTERM` means "please finish up and leave", `SIGKILL` means security removes them on the spot. When a worker leaves they hand in a number, the **exit code**: `0` means success, anything else means failure.
+- **systemd** is the receptionist (always PID 1, the first process) who knows which workers must always be present. If one collapses, it calls a replacement and writes everything in a logbook, **journald**.
+
+### Step by step: "Permission denied" on a script
+
+You write a two-line script `hello.sh` in `~/demo` and run `./hello.sh`. Bash answers `Permission denied`.
+
+1. **Look at the label.** `ls -l hello.sh` shows something like `-rw-r--r--`. The first character is the type (`-` file, `d` directory). Then three groups of three: owner, group, others. `r` read, `w` write, `x` execute, `-` not allowed.
+2. **Read it.** Owner `rw-`, group `r--`, others `r--`. Nobody has `x`, so nobody may run it. New files start like this because of the **umask** `022`, which gives new files `644` and new directories `755`.
+3. **Decide what you want.** Owner may read, write, run. Group may read and run. Others get nothing.
+4. **Convert to octal.** Each permission has a value: r = 4, w = 2, x = 1. Add them per group:
+
+| Who | Wanted | Sum | Digit |
+| --- | --- | --- | --- |
+| Owner | rwx | 4 + 2 + 1 | 7 |
+| Group | r-x | 4 + 0 + 1 | 5 |
+| Others | --- | 0 | 0 |
+
+5. **Apply it.** `chmod 750 hello.sh`. `ls -l` now shows `-rwxr-x---`.
+6. **Run again.** `./hello.sh` prints `running as` followed by your username.
+
+The tempting shortcut, `chmod 777`, would also work, and would let every user and every process on the machine rewrite your script. Grant only what is needed. For directories, `x` means "may enter" and `r` means "may list the names inside". Secrets such as SSH keys get `600` (owner read and write only).
+
+### Step by step: a pipeline that counts visitors
+
+Each program has three **standard streams**: **stdin** (input), **stdout** (normal output) and **stderr** (errors). A **pipe** `|` connects one program's stdout to the next one's stdin. Given an access log with lines `10.0.0.5 GET /`, `10.0.0.7 GET /api`, `10.0.0.5 GET /login`, `10.0.0.5 GET /`:
+
+```bash
+cut -d' ' -f1 logs/access.log | sort | uniq -c | sort -rn | head -3
+```
+
+1. `cut -d' ' -f1` keeps the first space-separated field: `10.0.0.5`, `10.0.0.7`, `10.0.0.5`, `10.0.0.5`.
+2. `sort` groups equal lines: three `10.0.0.5`, then `10.0.0.7`.
+3. `uniq -c` counts adjacent duplicates: `3 10.0.0.5`, `1 10.0.0.7`. It only merges neighbours, which is why the first `sort` is needed.
+4. `sort -rn` orders by number, largest first. `head -3` keeps the top three.
+
+Related redirections: `>` writes stdout to a file (overwriting), `>>` appends, `2>` sends errors to a file, `2>&1` merges errors into normal output.
+
+### Keeping an app running with systemd
+
+A **service** (or **daemon**) is a program that runs in the background, like a web server. You describe it in a **unit file** such as `/etc/systemd/system/webdemo.service`: which user runs it, which command starts it, and `Restart=on-failure`. Then:
+
+- `sudo systemctl daemon-reload` makes systemd re-read unit files after you edit them.
+- `start` runs it now; `enable` makes it start at boot; `enable --now` does both. Forgetting `enable` means the app is gone after the next reboot.
+- `systemctl status webdemo` shows whether it is active and its PID. `journalctl -u webdemo` shows its logs.
+
+In this topic's example, killing the app with `kill -9` (SIGKILL) makes systemd log `status=9/KILL`, then start it again two seconds later (`RestartSec=2`). That is the same pattern real backends use.
+
+### Installing software
+
+A **package manager** fetches software from trusted online **repositories**, installs its dependencies, and tracks what is installed. Debian and Ubuntu use `apt` (`sudo apt update`, then `sudo apt install nginx`), Fedora and RHEL use `dnf`, Alpine uses `apk`. Always refresh the index (`apt update`) before installing.
+
+### How you will use this
+
+- Reading a Dockerfile or CI log: `apt install`, `chmod +x`, `cd`, `>` and `|` everywhere.
+- "Permission denied": `ls -l` and `id`, then the smallest `chown` or `chmod` that works.
+- "Is it running?": `systemctl status`, `ps aux | grep name`, `journalctl -u name`.
+- Server misbehaving: `df -h` (full disk?), `free -h` (memory), `top` (CPU).
+- Stopping something: `kill` (SIGTERM) first, wait, `kill -9` only as a last resort.
+- Scripts and CI: check `echo $?`; any non-zero exit code fails the job.
 
 ## Core idea
 
@@ -134,16 +211,6 @@ flowchart LR
   A -->|stdout and stderr| J
   J --> Q["journalctl -u myapp"]
 ```
-
-## Explained simply
-
-Imagine the server is an office building. The **kernel** is the building management: it controls electricity, rooms and who gets in. The **filesystem** is one giant filing cabinet starting from a single top drawer `/`; config lives in the `/etc` drawer, logs in `/var/log`, people's personal stuff in `/home`.
-
-Every folder has a little label saying who owns it, which team (group) it belongs to, and what the owner, the team and everyone else may do with it: read, write, or "execute" (run it, or walk into it if it is a folder). The building manager, **root**, has a master key. You borrow that key for a single errand with `sudo`.
-
-Each worker in the building is a **process** with a badge number (PID). You can tap them on the shoulder with a signal: SIGTERM is "please finish up and go home", SIGKILL is security physically removing them. When they leave, they hand in a note with a number: 0 means "job done", anything else means "something went wrong".
-
-**systemd** is the receptionist who knows which workers must always be present. If the "web server" worker collapses, the receptionist calls a replacement (restart policy) and writes everything in the logbook (journald).
 
 ## Example
 

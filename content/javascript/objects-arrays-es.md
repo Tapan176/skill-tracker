@@ -5,7 +5,7 @@ parent: null
 order: 50
 level: beginner
 tags: [javascript, arrays, objects, es6]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/Destructuring
   - https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array
@@ -18,6 +18,78 @@ sources:
 ## TL;DR
 
 Modern JavaScript gives you compact tools to read, transform and copy data: **destructuring** to unpack, **spread/rest** to copy and gather, array methods (`map`, `filter`, `reduce`, `find`, `flatMap`, `toSorted`) to transform without loops, `structuredClone` for deep copies, `Map`/`Set` for real dictionaries and unique collections, and `?.` / `??` for safe access. Most React and Redux code relies on writing updates **immutably** (new object instead of mutating the old one).
+
+## Explained simply
+
+### The problem, before any jargon
+
+Almost every program spends its day moving data around: reading a field out of a server response, making a list of names from a list of users, adding up totals, updating one setting without disturbing the rest. In older JavaScript every one of those jobs took several lines of loops and temporary variables, and a lot of bugs came from one quiet fact: **objects and arrays are shared, not copied**. If two variables point at the same object and you change it through one, the other "changes" too.
+
+Modern JavaScript added short, readable tools for these jobs. They are not exotic; React, Redux, Node APIs and most tutorials use them on every line. The goal of this topic is to make each one feel obvious and to show where the sharing trap hides.
+
+### The picture to keep in your head
+
+Think of a storage room with **labelled boxes** (objects) and **numbered shelves** (arrays). A variable does not hold the box itself; it holds a **slip of paper saying where the box is** (a **reference**). Copying the variable copies the slip, not the box.
+
+- **Destructuring** is unpacking: "give me the item labelled `name` from this box, and the first two items on that shelf", in one line: `const { name } = user` or `const [first, second] = list`.
+- **Spread** (`...` inside `{}` or `[]` when building a value) is photocopying the *contents list* of one box into a new box: `{ ...user }`. **Rest** (`...` when unpacking) is sweeping up whatever is left over: `const { id, ...others } = user`.
+- A **shallow copy** photocopies the top-level list only. If the box contains another box, the new list just says "see that same inner box". Editing the inner box changes it for both.
+- A **deep copy** rebuilds every inner box too. `structuredClone(value)` does this.
+- An **immutable update** means never editing a box in place: you build a new box with the change and leave the old one untouched. Libraries such as React compare the old and new slips with `===`; a new slip means "something changed".
+- **`Map`** is a proper card index that accepts anything as a label (numbers, objects), keeps the order you added things, and knows its own `size`. **`Set`** is a list that refuses duplicates.
+- **`?.`** (optional chaining) means "open this box only if it exists, otherwise just give me `undefined`". **`??`** (nullish coalescing) means "use this fallback only if the value is missing (`null` or `undefined`)".
+
+### Step by step: updating a user without breaking the original
+
+```js
+const state = { user: { name: "Asha", tags: ["a"] }, count: 0 };
+```
+
+1. **Unpack.** `const { count, user: { name } } = state;` reads `count` and, inside `user`, `name`. Now `count` is `0` and `name` is `"Asha"`.
+2. **Shallow copy and change a top-level field.** `const copy = { ...state }; copy.count = 5;` The original still has `state.count === 0`, because `count` is a plain number and was copied.
+3. **Fall into the trap.** `copy.user.tags.push("b");` The copy's `user` is the *same* inner box as `state.user`. So `state.user.tags` is now `["a", "b"]` too. Nothing warned you.
+4. **Do it immutably instead.** Copy each box on the path you change, and only those:
+
+   ```js
+   const next = { ...state, user: { ...state.user, tags: [...state.user.tags, "c"] } };
+   ```
+
+   `state.user.tags` stays `["a", "b"]`; `next.user.tags` is `["a", "b", "c"]`. `next.user === state.user` is `false` (new box), while `next.count === state.count` is `true` (untouched values are reused). Reusing untouched parts is called **structural sharing**.
+5. **Read with a safe fallback.** `state.count || 10` gives `10`, which is a bug, because `||` treats `0` as missing. `state.count ?? 10` gives `0`, correct. `state.user.address?.city ?? "unknown"` gives `"unknown"` instead of crashing, because `address` does not exist.
+
+| Step | `state.user.tags` | `state.count` | Lesson |
+| --- | --- | --- | --- |
+| Start | `["a"]` | 0 | |
+| After `copy.count = 5` | `["a"]` | 0 | Top-level values are copied |
+| After `copy.user.tags.push("b")` | `["a","b"]` | 0 | Nested boxes are shared |
+| After building `next` | `["a","b"]` | 0 | Copy each level you change |
+
+### Array methods: transform instead of loop
+
+Most data work is one of three moves, and each has a method that returns a **new** array and leaves the old one alone:
+
+- **`map(fn)`**: same number of items, each one transformed. `users.map(u => u.name)` gives a list of names.
+- **`filter(fn)`**: keep only the items where `fn` returns true. `orders.filter(o => o.status === "paid")`.
+- **`reduce(fn, start)`**: fold everything into one value, such as a total. Always give a starting value, or an empty array throws an error.
+
+Example: paid orders of 40 and 25 for "asha" and a refunded order of 15 for "ravi". Filter keeps the two paid orders; reduce starting from `{}` adds 40 then 25, giving `{ asha: 65 }`.
+
+Watch out for the methods that **change the original**: `sort`, `reverse`, `splice`, `push`, `pop`. Use the copying versions `toSorted` and `toReversed` when the original must stay intact. Also, `sort()` with no comparison function sorts as text, so `[10, 9, 1].sort()` gives `[1, 10, 9]`; write `sort((a, b) => a - b)` for numbers.
+
+### Picking the right container
+
+- A record with fixed, known fields (a user, a config): a plain object.
+- A lookup table where keys are not strings, or entries are added and removed often (counting words, caching by id): `Map`.
+- Removing duplicates or checking "have I seen this?": `Set`. `[...new Set(list)]` deduplicates an array.
+- Attaching extra data to objects without keeping them alive forever: `WeakMap`, whose entries disappear when the object is no longer used anywhere else.
+
+### How you will use this
+
+- Reading API responses: destructure the fields you need, with `?.` and `??` for optional ones.
+- React or Redux state: never mutate; build new objects and arrays with spread, `map`, `filter` and `toSorted`.
+- A bug where "changing the copy changed the original": a shallow copy shared a nested object; copy that level too or use `structuredClone`.
+- Settings where `0`, `""` or `false` are valid values: use `??`, not `||`.
+- Counting or grouping data: `reduce`, `Map`, or `Object.groupBy`.
 
 ## Core idea
 
@@ -147,12 +219,6 @@ flowchart TD
 - Shorthand properties and methods, computed keys: `{ [key]: value, method() {} }`.
 - Template literals, tagged templates, numeric separators (`1_000_000`), `BigInt`.
 - Iterator helpers (ES2025: `iterator.map().filter().take().toArray()`) shipped in recent engines; check browser support before relying on them in front-end code.
-
-## Explained simply
-
-Imagine a box of labelled items (an object) and a numbered shelf (an array). Destructuring is unpacking: "give me the item labelled `city` and the first two things on the shelf". Spread is photocopying the contents of one box into another; rest is sweeping up whatever is left over. A shallow copy photocopies the top-level list, but nested boxes are still the original boxes, so editing them changes both. A deep copy rebuilds every nested box too.
-
-`Map` is a proper phone book that accepts anything as a "name", while an object is a phone book that only accepts text and comes with a few pre-printed pages (inherited keys). `WeakMap` is a sticky-note board where the note disappears automatically when its subject is thrown away.
 
 ## Example
 

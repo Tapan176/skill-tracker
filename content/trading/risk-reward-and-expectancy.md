@@ -5,7 +5,7 @@ parent: risk-management
 order: 30
 level: beginner
 tags: [trading, risk-management, expectancy, r-multiple]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.cmegroup.com/education/courses/trade-and-risk-management.html
   - https://www.cmegroup.com/education/courses/trade-and-risk-management/the-2-percent-rule
@@ -16,6 +16,77 @@ sources:
 ## TL;DR
 
 Measure every trade in **R**, where 1R is the amount you risked. A trade that makes twice its risk is +2R; a full stop-out is −1R. A strategy's **expectancy** is its average R per trade: win rate × average win − loss rate × average loss. Positive expectancy (after costs) is the only thing that makes a strategy worth trading. A high win rate is not required, and does not guarantee profit: what matters is win rate *and* payoff together. And because losses compound against you, a 50% drawdown needs a 100% gain to recover.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Most new traders judge themselves by two questions: "how often do I win?" and "how much did I make this week?" Both mislead. You can win 7 trades out of 10 and still lose money, if the 3 losses are big. You can lose 6 out of 10 and do well, if the 4 wins are large. And a good week can come from luck, while a bad week can come from a sound plan that hit a normal losing streak.
+
+What you need instead is one number that says whether a way of trading makes money *on average over many trades*, after costs, and a unit that lets you compare a ₹10,000 trade with a $250 trade. This page gives you both, plus the arithmetic of why big losses are so hard to climb out of.
+
+### The picture to keep in your head
+
+Picture a throwing game at a fair, played many times.
+
+- What you put down on each throw is your **risk**. In trading it is the money you lose if the price hits your **stop-loss** (the exit you set in advance): (entry price minus stop price) times quantity. Call that amount **1R**. Every result is then measured in R: a win of twice your risk is **+2R**, a full stop-out is **−1R**. That result is the trade's **R-multiple**.
+- The prize you are hoping for, divided by the stake, is the **reward-to-risk ratio**. Buy at ₹500, stop at ₹490 (risk ₹10), target ₹530 (reward ₹30): a **3:1** plan. It is a plan, not a result; you may exit early or never reach the target.
+- How often you hit is the **win rate**, written **W** (a fraction such as 0.40).
+- What you actually win when you hit, on average, divided by what you actually lose when you miss, is the **payoff**, written **b**.
+- The fair-ground fee taken on every throw, hit or miss, is your **costs**: brokerage, exchange fees, taxes such as India's STT (securities transaction tax), the spread and **slippage** (getting filled at a worse price than planned).
+- The average result per throw over many throws is the **expectancy**:
+
+```text
+Expectancy = W × average win − (1 − W) × average loss
+```
+
+Positive expectancy after costs means the game is worth playing. The size of each stake, compared with your wallet, decides whether you survive the inevitable bad streaks long enough for that average to show up.
+
+### Step by step: ten real-looking trades
+
+Suppose every trade risks ₹5,000, so 1R = ₹5,000. Here are ten closed trades:
+
+| Trade | Profit or loss | R-multiple (P&L ÷ 5,000) | Running total |
+| --- | --- | --- | --- |
+| 1 | +₹10,000 | +2.0R | +2.0R |
+| 2 | −₹5,000 | −1.0R | +1.0R |
+| 3 | −₹5,000 | −1.0R | 0.0R |
+| 4 | +₹12,500 | +2.5R | +2.5R |
+| 5 | −₹5,000 | −1.0R | +1.5R |
+| 6 | −₹2,500 | −0.5R | +1.0R |
+| 7 | +₹7,500 | +1.5R | +2.5R |
+| 8 | −₹5,000 | −1.0R | +1.5R |
+| 9 | −₹6,000 | −1.2R | +0.3R |
+| 10 | +₹15,000 | +3.0R | +3.3R |
+
+1. **Win rate.** 4 winners out of 10, so W = 0.40. You lost more often than you won.
+2. **Average win.** (2.0 + 2.5 + 1.5 + 3.0) ÷ 4 = **2.25R**.
+3. **Average loss.** (1.0 + 1.0 + 1.0 + 0.5 + 1.0 + 1.2) ÷ 6 = **0.95R** (written as a positive number).
+4. **Expectancy.** 0.40 × 2.25 − 0.60 × 0.95 = 0.90 − 0.57 = **+0.33R per trade**. Self-check: the plain average of the R column is 3.3 ÷ 10 = 0.33R. Same answer.
+5. **Spot the rule break.** Trade 9 lost 1.2R, more than the planned 1R. Either the stop slipped through a gap or it was ignored. Measuring in R makes this jump out.
+6. **Breakeven win rate.** The win rate at which this payoff would earn exactly zero is average loss ÷ (average win + average loss) = 0.95 ÷ 3.2 ≈ **29.7%**. At 40% there is a cushion.
+7. **Be humble about the sample.** Ten trades is far too few to trust +0.33R. Treat it as a hypothesis to keep testing over dozens or hundreds of trades.
+
+### Win rate and payoff only matter together
+
+If every loss is exactly 1R and every win is b R, the breakeven win rate is 1 ÷ (1 + b). With b = 1 you need to win 50% of the time; with b = 2, 33.3%; with b = 3, 25%. Flip it around: an intraday strategy that wins 70% of the time with an average win of ₹1,200 and an average loss of ₹3,000 has b = 0.4, needs 71.4% just to break even, and so loses about ₹60 per trade (0.70 × 1,200 − 0.30 × 3,000 = 840 − 900) before costs.
+
+### Costs are charged on every throw
+
+Write costs in R too. If 1R is ₹2,000 and a round trip costs ₹200, every trade loses an extra 0.1R. A strategy with +0.08R before costs is −0.02R after. Strategies with many small trades suffer most, which is part of why SEBI's 2024 study found 93% of individual F&O traders lost money between FY22 and FY24.
+
+### Why big losses are so hard to recover
+
+After losing a fraction L of your account, the gain needed to get back is L ÷ (1 − L). Lose 10% and you need 11.1%. Lose 30% and you need 42.9%: an account that falls from $40,000 to $28,000 must make $12,000 on $28,000. Lose 50% and you need 100%. This asymmetry is why sizing each trade small (for example 1% of the account as 1R) matters as much as finding positive expectancy.
+
+### How you will use this
+
+- Log every trade's planned 1R and its result in R, not just in money.
+- Compute expectancy from closed trades, not from the reward-to-risk you planned.
+- Check the breakeven win rate for your actual payoff before celebrating a high win rate.
+- Subtract costs, expressed in R, before deciding a strategy works.
+- Treat any loss bigger than −1R as a process problem to investigate.
+- Keep 1R small enough that a run of eight or ten losses would not create a drawdown you cannot recover from.
 
 ## Core idea
 
@@ -126,18 +197,6 @@ A related trap is **volatility drag**: +50% followed by −50% does not get you 
 ### Sample size: is the expectancy real?
 
 Expectancy from 20 trades is mostly noise. With a true 50% win rate, a 20-trade sample can easily show anything from about 30% to 70% wins. You need dozens to hundreds of trades (from a [[trading-journal]] or a [[backtesting]] run) before taking a positive number seriously, and even then market conditions change.
-
-## Explained simply
-
-Imagine a carnival game. You pay ₹100 per throw. If you hit, you win ₹300 back (your ₹100 plus ₹200 profit). You hit 1 in 3 throws.
-
-- Win rate W = 1/3. Average win = ₹200. Average loss = ₹100.
-- Expectancy = (1/3 × 200) − (2/3 × 100) = 66.67 − 66.67 = **₹0**. Over many throws you break even.
-- If the stall owner then charges a ₹10 "service fee" per throw (costs), expectancy becomes −₹10. Every extra throw costs you money on average.
-
-Now change it: you hit 1 in 3 throws but win ₹400 profit. Expectancy = 133.33 − 66.67 = +₹66.67 per throw. You'll still miss most throws, and you might miss 6 or 8 in a row, but over hundreds of throws you come out ahead, *as long as* each throw is small enough that a bad streak doesn't empty your wallet.
-
-That is trading in one picture: expectancy decides whether to play; position size decides whether you survive long enough for expectancy to show up.
 
 ## Example
 

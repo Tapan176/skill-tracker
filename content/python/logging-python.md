@@ -5,7 +5,7 @@ parent: errors-exceptions
 order: 20
 level: intermediate
 tags: [python, logging, debugging, observability, errors]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://docs.python.org/3/library/logging.html
   - https://docs.python.org/3/howto/logging.html
@@ -16,6 +16,89 @@ sources:
 ## TL;DR
 
 The standard `logging` module records what your program is doing, with a **level** (DEBUG, INFO, WARNING, ERROR, CRITICAL), a message, and a destination you can change without editing the code that logs. In every module create `logger = logging.getLogger(__name__)` and call `logger.info("user %s logged in", user)`. Configure handlers and formats **once, in the application entry point** (with `basicConfig` or `dictConfig`), never inside a library. Use `logger.exception(...)` inside `except` blocks to capture the traceback.
+
+## Explained simply
+
+### The problem, before any jargon
+
+When a program misbehaves at 3 a.m. on a server, you cannot watch it. All you have is what it wrote down while it ran. Most beginners write those notes with `print`. That works on your laptop, then falls apart in real use:
+
+- Every message looks the same: you cannot tell "user logged in" from "payment failed".
+- There is no time, no file name, no line number.
+- You cannot turn the chatty messages off in production without deleting lines of code, and then you cannot turn them back on when you need them.
+- Everything goes to the screen. You cannot also send it to a file, or to a log service your team searches.
+
+Python's built-in `logging` module solves this by splitting the job in two. Code all over the program **produces** messages, each tagged with how important it is. One central place **decides** which messages to keep, where to send them, and what they look like. You change the second part without touching the first.
+
+### The picture to keep in your head
+
+Think of a newsroom.
+
+- **Reporters** write notes all day. In code, a reporter is a **logger**, the object you call: `logger.info("...")`. Each module gets its own, created with `logging.getLogger(__name__)`, so its name matches the module, such as `app.db`.
+- Every note carries an importance stamp, its **level**. From least to most serious: `DEBUG` (10), `INFO` (20), `WARNING` (30), `ERROR` (40), `CRITICAL` (50). The numbers matter because filtering is just "is this number high enough?".
+- A note, once written, becomes a **LogRecord**: the message plus the time, the logger name, the line number and any error details.
+- Reporters sit in departments that form a tree by name: `app.db` belongs to `app`, which belongs to the top of the building, the **root logger**. A note filed in `app.db` is passed **up** the tree to each department's mail desk. This is **propagation**.
+- The **mail room** is the set of **handlers**. Each handler sends notes to one destination: the console, a file, a file that starts fresh when it gets big (`RotatingFileHandler`), a network service.
+- The **style desk** is a **formatter**: it turns each note into the final line, for example `WARNING:app.db:slow query`, or into JSON.
+- A department head can say "no notes below INFO from my people": a **logger level**. The mail room can say "only ERROR and above go to the pager": a **handler level**. A note must pass both.
+- If a department sets no level of its own (`NOTSET`), it follows its parent's rule. The rule it ends up with is its **effective level**.
+
+Where the picture breaks: propagation is a free ride upward. Once a note passes its own reporter's level check, parent loggers' levels are **not** checked again; only each handler's level is.
+
+### Step by step: which lines actually appear
+
+```python
+import logging, sys
+
+logging.basicConfig(level=logging.INFO,
+                    format="%(levelname)s:%(name)s:%(message)s",
+                    stream=sys.stdout)
+log = logging.getLogger("app.db")
+
+log.debug("cache miss for id %d", 42)
+log.info("connected to %s", "primary")
+log.warning("slow query: %.1f s", 2.5)
+logging.getLogger("app").setLevel(logging.DEBUG)
+log.debug("cache miss for id %d", 42)
+```
+
+`basicConfig` sets the root logger's level to INFO and attaches one console handler to it. Neither `app.db` nor `app` has a level of its own yet.
+
+| Call | Record level | Effective level of `app.db` | Passes? | Printed |
+| --- | --- | --- | --- | --- |
+| `debug` | 10 | 20 (borrowed from root) | no | nothing |
+| `info` | 20 | 20 | yes | `INFO:app.db:connected to primary` |
+| `warning` | 30 | 20 | yes | `WARNING:app.db:slow query: 2.5 s` |
+| set `app` to DEBUG | | now 10 (borrowed from `app`) | | |
+| `debug` | 10 | 10 | yes | `DEBUG:app.db:cache miss for id 42` |
+
+In every row that passed, the record travelled up from `app.db` through `app` to root and was written by root's handler. One line of configuration made a whole package verbose, while other libraries (still borrowing root's INFO) stayed quiet. Notice also the arguments: `"%d", 42` instead of an f-string. The text is only assembled if the record passes, so suppressed DEBUG calls cost almost nothing.
+
+### Who configures, and when
+
+There are two kinds of code. An **application** is the program you run. A **library** is code others import. The rule is simple:
+
+- Libraries create loggers with `getLogger(__name__)`, log freely, and attach at most a `NullHandler` (a handler that discards everything, so nothing appears unless the application asks for it). They never call `basicConfig` or touch the root logger.
+- The application configures logging **once**, at the start of `main()`. `basicConfig(...)` is enough for scripts; it only works the first time it is called, unless you pass `force=True`. Larger programs use `logging.config.dictConfig(...)` with a dictionary that names formatters, handlers and loggers. Always set `"disable_existing_loggers": False` in it, or loggers created during imports are silently switched off.
+
+If a library breaks this rule, users get duplicate lines and settings they cannot override.
+
+### Logging errors with the full story
+
+Inside an `except` block, call `logger.exception("what failed")`. It logs at ERROR and attaches the **traceback**, the chain of function calls that led to the error. Log the exception where you actually handle it. Logging and re-raising at every layer prints the same traceback five times.
+
+### Logs for machines
+
+Log search tools index fields, not sentences. **Structured logging** writes each record as one JSON object per line, such as `{"level": "INFO", "logger": "svc", "msg": "started", "port": 8080}`. You get there with a custom formatter that builds a dictionary, or a library like `structlog`, and pass extra fields through `extra={...}`.
+
+### How to spot it
+
+- `logger.info(...)` prints nothing: nobody configured logging, and the default root level is WARNING.
+- Every line appears twice: a handler attached to both a child logger and root while propagation is on, or `basicConfig` called in a library and again in the app.
+- A module's logs vanished after configuration: `disable_existing_loggers` was left at its default `True`.
+- Error logs with no traceback: `logger.error(str(e))` instead of `logger.exception(...)`.
+- `print(` scattered through production code: move it to `logger.debug` or `logger.info`.
+- Slow hot loops: f-strings in DEBUG calls built even when DEBUG is off.
 
 ## Core idea
 
@@ -148,14 +231,6 @@ A **library** is code others import. It should:
 - **never** call `basicConfig`, add real handlers, or change the root logger or its level.
 
 The application owns the configuration. If a library configures the root logger, it overrides the application's choices, causes duplicate lines and breaks users' tests.
-
-## Explained simply
-
-Imagine a **newsroom**. Reporters (your modules) scribble notes with an importance tag: "trivia", "news", "warning", "emergency". They do not decide where the notes go. A **mail room** (the handlers) then sends them: emergencies go to the editor's phone, everything goes into the archive cabinet, and news goes on the lobby screen. A **style desk** (the formatter) decides how each note looks: with a timestamp, in a table, or as a machine-readable form.
-
-The reporters work in departments (`app.db`, `app.web`). If a department head says "nobody in sports files trivia today", that is a **logger level**. If the mail room only wants emergencies on the phone, that is a **handler level**.
-
-`print` is a reporter shouting across the office: loud, no tags, no archive, and you cannot ask them to be quiet tonight without editing their script.
 
 ## Example
 

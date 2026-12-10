@@ -5,7 +5,7 @@ parent: http-servers-go
 order: 10
 level: intermediate
 tags: [backend]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://pkg.go.dev/database/sql
   - https://go.dev/doc/database/
@@ -20,6 +20,80 @@ sources:
 ## TL;DR
 
 Go's standard `database/sql` package gives one API for every SQL database; a **driver** package plugs in the specific database. `sql.Open` returns a `*sql.DB`, which is not a single connection but a **connection pool** that is safe for concurrent use: create it once and share it. Use `QueryContext` for many rows, `QueryRowContext` for one, `ExecContext` for writes, always with **placeholders** (never string concatenation). Wrap multi-step changes in a **transaction**. For PostgreSQL, **pgx** is the go-to driver, and **sqlc** generates type-safe Go functions from plain SQL.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A web server written in Go might handle hundreds of requests at the same moment, and most of them need to read or write the database. Talking to a database means opening a network connection, logging in, and keeping that connection alive. Opening one takes real time (a handshake and authentication), and the database server only allows a limited number at once.
+
+So a Go program needs answers to a few practical questions. How do I talk to PostgreSQL, MySQL or SQLite without learning three different APIs? How do I share a small number of connections between hundreds of goroutines? How do I send user input to the database without letting a malicious user rewrite my query? And how do I make two updates either both happen or neither happen? Go's standard `database/sql` package, plus a few community tools, answers all four.
+
+### The picture to keep in your head
+
+Picture a bank with a row of teller windows.
+
+- The database is the vault behind the counter. Each teller window is a **connection**: a live, logged-in channel to the database.
+- The bank manager is `*sql.DB`. Despite the name, it is not one connection. It is a **connection pool**: it keeps some windows open, hands a free one to whoever asks, and takes it back when they are done. It is safe to share between goroutines, so you create **one** manager at startup and pass it everywhere.
+- The manager speaks a general language. Each database brand needs a translator, the **driver** (for example `pgx` for PostgreSQL). You register it with a blank import such as `import _ "github.com/jackc/pgx/v5/stdlib"`.
+- Customers fill in printed forms rather than writing free-text letters. A **placeholder** (`$1` in PostgreSQL, `?` in MySQL and SQLite) is a box on the form. Whatever goes in the box is treated as data, never as part of the instruction. That is what blocks **SQL injection**, the attack where input like `x' OR '1'='1` is pasted into the SQL text and changes its meaning.
+- A transfer slip that needs two stamps is a **transaction**: if the second stamp fails, the first is torn up too (**rollback**). If both succeed, the slip is filed (**commit**).
+
+There are three ways to talk at the window, and you pick by what you expect back:
+
+- `ExecContext`: "do this, tell me how many rows changed" (insert, update, delete).
+- `QueryRowContext`: "give me exactly one row" (returns `sql.ErrNoRows` if there is none).
+- `QueryContext`: "give me any number of rows", which hands you a `*sql.Rows` you must read and then **close**.
+
+### Step by step: a pool of two and one leaked window
+
+Say you set `db.SetMaxOpenConns(2)`, so the bank has at most two windows. Three handlers run at once.
+
+```go
+rows, err := db.QueryContext(ctx, "SELECT id, name FROM users")
+if err != nil { return err }
+// bug: no defer rows.Close()
+for rows.Next() { /* scan */ break } // stops after the first row
+```
+
+| Time | Event | Window 1 | Window 2 | Waiting |
+| --- | --- | --- | --- | --- |
+| t1 | Handler A runs the buggy query | A | free | none |
+| t2 | Handler B runs a correct query with `defer rows.Close()` | A | B | none |
+| t3 | B finishes, `rows.Close()` returns window 2 | A (never closed) | free | none |
+| t4 | Handler C arrives and takes window 2 | A | C | none |
+| t5 | Handler D arrives | A | C | D |
+| t6 | C finishes and returns window 2; D takes it | A | D | none |
+
+Window 1 stays stuck until A's `rows` is closed or A's context is cancelled. The garbage collector does not hand it back, and if A used `context.Background()` the context is never cancelled. Repeat the bug a second time and both windows are stuck: every new request waits until its context deadline expires, and the service looks hung even though the database is idle. The fix is one line, `defer rows.Close()` right after the error check, plus checking `rows.Err()` after the loop so a dropped connection mid-read is not mistaken for "no more rows".
+
+### Step by step: a transfer that cannot half-happen
+
+Alice has 100, Bob has 20. Move 30 from Alice to Bob.
+
+1. `tx, err := db.BeginTx(ctx, nil)`: the manager reserves one window for this transaction only.
+2. `defer tx.Rollback()`: a safety net. If anything below returns early, the work is undone. After a successful commit it does nothing.
+3. `tx.QueryRowContext(... "SELECT balance ... WHERE id = ?", 1)`: reads 100. Since 100 is at least 30, continue.
+4. `tx.ExecContext(... "balance = balance - ?" ...)`: Alice is 70, visible only inside the transaction so far.
+5. `tx.ExecContext(... "balance = balance + ?" ...)`: Bob is 50.
+6. `tx.Commit()`: both changes become permanent together. Result: alice=70, bob=50.
+
+Now try to send 500. Step 3 reads 70, the function returns "insufficient funds", the deferred `Rollback` runs, and nothing changed. Every statement inside must use `tx`, not `db`; a call on `db` would grab a different window and run outside the transaction.
+
+### NULLs, pgx and sqlc in one breath each
+
+- A database `NULL` (no value) cannot be scanned into a plain Go `string`. Use `sql.NullString` (it has `.String` and `.Valid`), a pointer such as `*string`, or `COALESCE` in the SQL.
+- **pgx** is the common PostgreSQL driver. You can use it behind `database/sql`, or use its own faster pool, `pgxpool`, which also unlocks PostgreSQL-only features.
+- **sqlc** reads your schema and your SQL queries and generates typed Go functions, so you stop writing `Scan` calls by hand and a wrong column name fails at generation time instead of in production.
+
+### How you will use this
+
+- Open the pool once in `main`, call `PingContext` to fail fast (because `sql.Open` does not actually connect), and pass the `*sql.DB` to your handlers.
+- Set `SetMaxOpenConns` and `SetConnMaxLifetime`; the default number of open connections is unlimited.
+- After every `QueryContext`: `defer rows.Close()`, loop with `Next` and `Scan`, then check `rows.Err()`.
+- Every value from a user goes through a placeholder; never build SQL with `+` or `fmt.Sprintf`.
+- Multi-step writes go in a transaction with `defer tx.Rollback()` and `tx.Commit()` at the end.
+- Requests hanging under load while the database looks idle: suspect leaked rows or unfinished transactions, and look at `db.Stats()`.
 
 ## Core idea
 
@@ -160,14 +234,6 @@ erDiagram
     int amount
   }
 ```
-
-## Explained simply
-
-Think of the database as a bank vault and connections as tellers' windows. Opening a new window is slow (it needs a handshake and authentication), so the bank keeps a few windows staffed: that is the **pool**. `*sql.DB` is the bank manager who hands you a free window and takes it back when you leave. If you walk away from a window without saying you are done (forgetting `rows.Close()`), that window stays blocked, and eventually customers queue forever.
-
-**Placeholders** are filling in a printed form instead of writing a free-text letter: whatever you write in the "amount" box is always treated as an amount, never as an instruction to the teller.
-
-A **transaction** is a transfer slip that needs two stamps: take money from account A, put it into account B. If the second stamp fails, the first is torn up too (rollback), so money never vanishes.
 
 ## Example
 

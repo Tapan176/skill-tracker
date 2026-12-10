@@ -5,7 +5,7 @@ parent: unsupervised-learning
 order: 20
 level: intermediate
 tags: [ml]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://scikit-learn.org/stable/modules/decomposition.html#pca
   - https://scikit-learn.org/stable/modules/manifold.html#t-sne
@@ -17,6 +17,83 @@ sources:
 ## TL;DR
 
 **Dimensionality reduction** turns data with many columns into data with a few new columns that keep most of the useful information. **PCA** rotates the data onto the directions of greatest variance and keeps the top few: it is linear, fast, deterministic and can transform new data, so it is the default for compression and preprocessing. **t-SNE** and **UMAP** are non-linear methods that build 2-D or 3-D maps where similar points stay close; they are great for visual exploration, but distances between clusters and cluster sizes in their plots are not trustworthy.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Many real datasets have far more columns than anyone can picture. A small 8x8 image of a handwritten digit is already 64 numbers (one per pixel); a gene study can have 20,000 columns per patient; a text embedding has hundreds. Each column is called a **dimension** (or a **feature**).
+
+Too many dimensions cause practical trouble. You cannot plot 64 columns to look at the data. Many columns repeat each other (height in centimetres and height in inches) or are mostly noise. Models train more slowly. And with very many columns, points spread so thin that "near" and "far" stop meaning much, which hurts any method based on distance (this is the **curse of dimensionality**).
+
+**Dimensionality reduction** builds a few new columns that keep most of what matters, so you can plot, compress or model the data more easily.
+
+### The picture to keep in your head
+
+Imagine taking a photo of a teapot. A 3-D object becomes a flat 2-D picture, and some information is lost. Shoot from directly above and you see only a circle. Turn it sideways and you see the spout, the handle and the lid. A good photographer picks the angle that shows the most.
+
+- The teapot is your data: points spread out in many dimensions.
+- How spread out the teapot looks in the photo is the **variance** captured: more spread means more information kept.
+- The best camera angle is the **first principal component (PC1)**: the direction along which the data is most spread out. **PCA** (**principal component analysis**) is the photographer who finds it automatically.
+- A second photo taken at right angles to the first, showing the most of what the first missed, is **PC2**. "At right angles" is called **orthogonal**, and it means the two new columns are uncorrelated.
+- Each angle is a recipe mixing the original columns ("half height plus half weight"). The weights in that recipe are the **loadings**; they tell you what a component means.
+- The share of total spread each photo shows is its **explained variance ratio**.
+
+Where the analogy breaks: PCA can only take flat photos (straight-line, or **linear**, combinations of columns). If the data lies on a curved shape, like a rolled-up sheet, no single camera angle unrolls it. That is the job of the non-linear methods below, which work more like a subway map than a photo.
+
+### Step by step: PCA on four students by hand
+
+Four students have maths and physics marks, written as distance from the class average (so each column already averages to 0, which PCA requires; this is called **centring**):
+
+| Student | Maths | Physics |
+| --- | --- | --- |
+| A | -2 | -1 |
+| B | -1 | -2 |
+| C | 1 | 2 |
+| D | 2 | 1 |
+
+1. **Measure the spread of each column.** The variance of maths is (4 + 1 + 1 + 4) / 4 = **2.5**. Physics is the same, **2.5**. Total spread = **5**.
+2. **Measure how they move together.** The covariance is the average of maths x physics: (2 + 2 + 2 + 2) / 4 = **2**. Strongly positive: good at one, good at the other.
+3. **Find the best direction.** Because both columns have equal spread and move together, the best direction is the diagonal "maths and physics together": PC1 = (0.707, 0.707), that is, 1/√2 of each. The other direction, at right angles, is PC2 = (0.707, -0.707): "maths minus physics".
+4. **Compute each student's new score.** PC1 score = 0.707 x maths + 0.707 x physics.
+
+| Student | PC1 score ("overall") | PC2 score ("maths minus physics") |
+| --- | --- | --- |
+| A | -2.12 | -0.71 |
+| B | -2.12 | 0.71 |
+| C | 2.12 | -0.71 |
+| D | 2.12 | 0.71 |
+
+5. **Measure the spread of the new columns.** PC1: average of 2.12² ≈ **4.5**. PC2: average of 0.71² ≈ **0.5**. Together still 5: nothing was lost by rotating.
+6. **Explained variance ratio.** PC1 holds 4.5 / 5 = **90%**, PC2 holds **10%**.
+7. **Drop PC2.** Keep one column instead of two and you keep 90% of the information. To see what was lost, rebuild from PC1 alone: A becomes 2.12 x 0.707 ≈ **(-1.5, -1.5)** instead of (-2, -1). The error of 0.5 per mark is the 10% you threw away.
+
+The topic's own example does the same with 200 people's height and weight: correlation 0.922, and PC1 keeps 96% of the variance.
+
+### Things PCA needs from you
+
+- **Standardise first** when columns use different units. PCA chases spread, and a column in millimetres has a bigger spread than the same thing in metres. Standardising rescales each column to mean 0 and spread 1. Pixel values that all share one scale can be left alone.
+- **Choose how many components.** A common rule is "enough for 95% of the variance". For the 64-pixel digits that takes 29 components.
+- **Fit on training data only**, then apply the same transformation to new data. PCA has a `transform` step that makes this easy.
+
+### t-SNE and UMAP: maps for looking
+
+Sometimes the goal is just a 2-D picture where similar items sit close together. **t-SNE** and **UMAP** do this differently from PCA. They look at each point's nearest neighbours in the original data, then arrange points on a flat map so neighbours stay neighbours.
+
+Think of a subway map. It gets right which stations connect, which is what you need to navigate. But distances and sizes on it are distorted. Likewise:
+
+- On the digits data, a 2-D PCA picture mixes most digits together, while t-SNE and UMAP show ten clean islands, one per digit, without ever seeing the labels.
+- The gap between two islands and the size of an island mean nothing reliable.
+- Each run can produce a different layout; fix the random seed.
+- t-SNE has one main knob, **perplexity** (roughly how many neighbours each point considers, default 30). UMAP has **n_neighbors** (default 15) and **min_dist** (default 0.1). UMAP is usually faster on large data and can place new points on an existing map; scikit-learn's t-SNE cannot.
+
+### How you will use this
+
+- Too many columns slowing a model, or columns that repeat each other: PCA inside a pipeline, keeping 95% of variance.
+- Want to know what drives the variation in your data: look at the PCA loadings.
+- Want to eyeball clusters: t-SNE (after PCA to about 50 columns) for small to medium data, UMAP for large data.
+- See a striking gap or big blob on a t-SNE or UMAP plot: treat it as a hypothesis and check it in the original data.
+- Never feed t-SNE coordinates to a model as features.
 
 ## Core idea
 
@@ -113,12 +190,6 @@ flowchart TD
   V -->|"larger, or need transform"| U["UMAP"]
   G -->|"interpret what drives variation"| L["PCA loadings"]
 ```
-
-## Explained simply
-
-Imagine photographing a teapot. A 3-D object becomes a 2-D picture, and some information is lost. A good photographer turns the teapot so the picture shows as much as possible: the spout, the handle and the lid all visible. Photographing it from directly above would show only a circle. PCA is the photographer who finds the most informative angle automatically: the angle along which the object is most spread out.
-
-t-SNE and UMAP are more like drawing a subway map of a city. The map keeps who is next to whom (which stations connect), and that is what you need to navigate. But the distances on a subway map are distorted: two stations far apart on the map might be close in reality, and a big blob on the map might be a small neighbourhood. Use the map to see connections, not to measure distances.
 
 ## Example
 

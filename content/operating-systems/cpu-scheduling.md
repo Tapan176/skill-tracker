@@ -5,7 +5,7 @@ parent: processes
 order: 20
 level: intermediate
 tags: [os, scheduling, linux, performance]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://pages.cs.wisc.edu/~remzi/OSTEP/cpu-sched.pdf
   - https://pages.cs.wisc.edu/~remzi/OSTEP/cpu-sched-mlfq.pdf
@@ -18,6 +18,75 @@ sources:
 ## TL;DR
 
 A computer usually has more runnable tasks than CPU cores, so the **scheduler** decides who runs, for how long, and on which core. Different algorithms optimize different metrics: SJF minimizes average waiting time, round robin gives fairness and responsiveness, MLFQ approximates SJF without knowing job lengths, and Linux uses a fair scheduler (CFS until kernel 6.5, **EEVDF** from 6.6) plus real-time classes. You judge a scheduler by **turnaround time**, **waiting time**, **response time**, **throughput** and **fairness**.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Your laptop might have 8 processor cores, but right now it is running hundreds of programs and background services. Most of them are asleep, waiting for a key press or a disk read, yet at any moment there are often more programs that *want* to compute than there are cores to compute on. Something has to decide who gets a core, for how long, and who waits. Decide badly and the music stutters, typing lags, or a long video export never finishes. That decision maker is the **scheduler**, a part of the operating system kernel.
+
+There is no single "best" rule, because people want different things. A person typing wants an instant reaction. A batch job wants to finish as early as possible. Everyone wants to be treated fairly. Each scheduling algorithm is a different trade-off between these wishes.
+
+### The picture to keep in your head
+
+Picture one coffee machine (one CPU core) and a line of customers (programs).
+
+- Each customer's order takes some amount of machine time. A stretch of continuous machine use is a **CPU burst**. Some customers order one espresso and leave to read a newspaper (an **I/O-bound** task: short bursts, then waiting on disk or network). Others order twelve custom drinks (a **CPU-bound** task: long bursts).
+- The line of customers who are ready to order is the **run queue** (or ready queue). People reading their newspaper are not in it; they are **blocked**.
+- The barista who decides who is next is the **scheduler**. Physically swapping one customer's cups for the next customer's is a **context switch**, and it costs a little time on every swap.
+- If the barista may interrupt a customer mid-order and send them to the back, the scheduling is **preemptive**. If each customer keeps the machine until they finish or step away, it is **non-preemptive**.
+- A fixed maximum turn ("you get 4 minutes, then back of the line") is a **time slice**, also called a **quantum**.
+- A customer who never gets served because others keep jumping ahead is **starving**.
+
+To judge the barista, you measure: **waiting time** (time spent standing in line), **turnaround time** (from joining the line to walking away with everything), and **response time** (from joining the line to getting your *first* drink). **Throughput** is how many customers finish per hour.
+
+### Step by step: three customers, three rules
+
+Three tasks all arrive at time 0: P1 needs 24 ms, P2 needs 3 ms, P3 needs 3 ms.
+
+**Rule 1: first come, first served (FCFS)**, in the order P1, P2, P3.
+
+1. P1 runs from 0 to 24. It waited 0.
+2. P2 runs from 24 to 27. It waited 24.
+3. P3 runs from 27 to 30. It waited 27.
+4. Average wait = (0 + 24 + 27) / 3 = **17 ms**.
+
+Two quick customers stood behind one huge order. That is the **convoy effect**. If the same jobs had arrived as P2, P3, P1, the waits would be 0, 3, 6 and the average just **3 ms**.
+
+**Rule 2: shortest job first (SJF).** The barista picks the shortest order first: P2, P3, P1. Waits 0, 3, 6, average **3 ms**. This is provably the lowest possible average wait. The catch: the barista must know each order's length in advance, which a real computer does not, and a long job could wait forever if short ones keep arriving.
+
+**Rule 3: round robin (RR) with a 4 ms quantum.** Everyone gets at most 4 ms, then goes to the back.
+
+| Time | Who runs | Why it stops |
+| --- | --- | --- |
+| 0 to 4 | P1 | quantum used, 20 ms left, back of line |
+| 4 to 7 | P2 | finished |
+| 7 to 10 | P3 | finished |
+| 10 to 30 | P1 | alone, keeps getting turns until done |
+
+Waits: P1 = 6 (it sat idle from 4 to 10), P2 = 4, P3 = 7, average about **5.67 ms**. Response times are 0, 4 and 7: everyone got a first sip quickly. Round robin is not the best on average wait, but nobody is ever stuck behind a giant order, which is exactly what an interactive computer needs.
+
+### Choosing the quantum
+
+A tiny quantum means very frequent swaps. If a context switch costs 5 microseconds and the quantum is 10 microseconds, a third of all time goes to swapping cups instead of making coffee. A huge quantum means a long job holds the machine for ages and round robin turns back into FCFS. Real systems use a few to tens of milliseconds, far larger than the switch cost.
+
+### Guessing who is quick: MLFQ
+
+Since the scheduler cannot see order lengths, the **multilevel feedback queue (MLFQ)** learns from behaviour. There are several lines with different priority. Every newcomer starts in the top line. If you use your whole turn, you look like a big order and drop one line lower. If you step away early (to wait for disk or keyboard), you look interactive and stay on top. Every so often the barista moves everyone back to the top line (a **priority boost**), so nobody starves and a task whose behaviour changes gets a fresh chance. The result approximates SJF without knowing the future.
+
+### What Linux actually does
+
+Linux uses a **fair** approach for ordinary programs. Picture the barista keeping a notebook of how much machine time each customer has had, adjusted by how important they are. Importance comes from the **nice value**, from -20 (greedy) to +19 (polite). The notebook number is called **vruntime** (virtual runtime). The older scheduler, **CFS**, always served whoever had the smallest number, meaning whoever was owed the most. Since kernel 6.6 (October 2023), Linux uses **EEVDF**, which keeps the fairness idea but also lets a task ask for shorter turns so it can start sooner without getting more total time. On top of that, special **real-time** classes (`SCHED_FIFO`, `SCHED_RR`) always beat ordinary tasks, which is powerful and dangerous.
+
+With many cores, each core has its own line, and the kernel moves tasks between lines to balance load while trying to keep a task on the same core so its cached data stays warm (**affinity**).
+
+### When you will meet this
+
+- Exam and interview questions that ask you to draw a timeline and compute average waiting, turnaround or response time: always check the job order first.
+- A laptop that stays responsive during a big compile: the scheduler favours tasks that sleep often, like your editor.
+- `nice -n 19 long_job` to make a background job polite, and `top` to see the effect.
+- Kubernetes CPU limits that cause latency spikes even on an idle machine, because a hard quota pauses the container until the next period.
+- Talking about Linux internals: say "CFS before 6.6, EEVDF from 6.6" rather than "Linux uses CFS".
 
 ## Core idea
 
@@ -156,10 +225,6 @@ User code is always preemptible by the timer tick. Kernel code historically was 
 ### Windows and macOS in one paragraph
 
 Windows uses a priority-based preemptive scheduler with 32 priority levels, round robin within a level, and dynamic boosts for foreground windows and I/O completion. macOS (XNU) uses priority bands with a decay-based scheduler and QoS classes (user-interactive, utility, background) to steer Apple silicon performance vs efficiency cores.
-
-## Explained simply
-
-Imagine a single coffee machine and a queue of people. FCFS is "whoever came first goes first", so one person ordering twelve custom drinks blocks everyone (the convoy). SJF is "quick orders first": the average wait drops, but a person with a huge order might never get served if quick orders keep arriving. Round robin is "everybody makes one drink, then goes to the back of the line": nobody waits too long for a start, but big orders take many laps. MLFQ is the barista noticing your behaviour: if you only want a quick espresso you stay near the front, and if you keep asking for large drinks you move to the slow lane, but once in a while everybody is moved back to the front so nobody is forgotten. CFS and EEVDF are a barista with a notebook tracking how much machine time each person has had compared to what is fair, always serving whoever is owed the most.
 
 ## Example
 

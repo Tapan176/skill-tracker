@@ -5,7 +5,7 @@ parent: null
 order: 40
 level: beginner
 tags: [docker]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://docs.docker.com/get-started/docker-overview/
   - https://docs.docker.com/get-started/docker-concepts/the-basics/what-is-a-container/
@@ -19,6 +19,71 @@ sources:
 ## TL;DR
 
 **Docker** packages an application together with everything it needs (runtime, libraries, config) into an **image**, and runs that image as an isolated process called a **container**. The same image runs identically on a laptop, a CI runner and a production server. Images are built from a **Dockerfile** in stacked, cached **layers** and shared through a **registry**. Containers are disposable, so data you care about goes in **volumes**, and containers talk to each other over Docker **networks**.
+
+## Explained simply
+
+### The problem, before any jargon
+
+You write a small web app on your laptop. It needs Python 3.13, two libraries and an environment variable. It works. Then you copy it to a server that has Python 3.10 and a different version of one library, and it crashes. A colleague tries it on their laptop and gets a third error. Every machine is slightly different, and you spend more time fixing machines than writing code. This is the "works on my machine" problem.
+
+The fix is to stop shipping only your code and start shipping your code **together with everything it needs to run**, sealed in one package that behaves the same everywhere. **Docker** is the most common tool for building and running such packages.
+
+### The picture to keep in your head
+
+Think of standard shipping containers in global trade. Before them, barrels, sacks and cars each needed special handling at every port. A steel box of a standard size changed that: a crane does not care what is inside, it just moves boxes.
+
+- An **image** is the sealed box design plus everything packed inside it: your app, the language runtime, the libraries and default settings. It is read-only: once built, it never changes.
+- A **container** is one actual box made from that design and running on a ship (a server). You can run many identical containers from one image. Technically a container is just an ordinary process on the machine that the operating system walls off, so it sees only its own files, its own network and its own process list.
+- A **Dockerfile** is the packing list: a text file of steps ("start from Python 3.13, copy app.py, run it") that Docker follows to build the image.
+- An image is built in **layers**, like a stack of trays. Each step that changes files adds one tray on top. If you rebuild after changing only your code, Docker reuses the lower trays from its **build cache** and only redoes the top one.
+- A **registry** is the warehouse where images are stored so any server can fetch them. **Docker Hub** is the default public one.
+- Anything a worker scribbles inside a box is lost when the box is thrown away. Important records go into a filing cabinet bolted to the dock, outside the box: a **volume**.
+
+Where the analogy breaks: a real box is heavy and isolated. A container is light because it shares the host machine's operating system core (the **kernel**) instead of carrying its own. That is the difference from a **virtual machine**, which boots a full separate operating system and takes tens of seconds to start, while a container starts in milliseconds to seconds.
+
+### Step by step: packing and running a tiny web app
+
+Suppose you have a file `app.py` that answers web requests on port 8000. You write this Dockerfile next to it:
+
+```dockerfile
+FROM python:3.13-slim
+WORKDIR /app
+COPY app.py .
+EXPOSE 8000
+CMD ["python", "-u", "app.py"]
+```
+
+1. **Build.** You run `docker build -t hello-api:1.0 .`. The `.` is the **build context**: the folder whose files the build may copy. Docker downloads `python:3.13-slim` from Docker Hub (layer 1), creates the `/app` folder (layer 2), copies `app.py` in (layer 3), and records that the default command is `python -u app.py`. The result is an image named `hello-api` with the **tag** `1.0`, a label you choose so you can tell versions apart.
+2. **Run.** You run `docker run -d --name api -p 8000:8000 hello-api:1.0`. Docker creates a container from the image, adds a thin writable layer on top of the read-only ones, and starts the command. `-d` runs it in the background.
+3. **Reach it.** The container has its own private network, so by default nothing outside can reach port 8000 inside it. `-p 8000:8000` **publishes** the port: traffic to port 8000 on your machine is forwarded to port 8000 in the container. Now `curl localhost:8000` gets an answer. (`EXPOSE` in the Dockerfile is only a note for humans; it does not publish anything.)
+4. **Change the code.** You edit one line in `app.py` and build again. Layers 1 and 2 are reused from the cache and only the `COPY` layer is rebuilt, so the build takes a second.
+5. **Replace, do not patch.** You remove the old container with `docker rm -f api` and run a new one from the new image. Any file the old container wrote in its writable layer is gone with it.
+
+| Step | What exists afterwards |
+| --- | --- |
+| build | image `hello-api:1.0` (3 layers on top of the Python base) |
+| run | one running container named `api` |
+| -p 8000:8000 | host port 8000 forwards to container port 8000 |
+| rebuild | new image, base and WORKDIR layers reused |
+| rm -f | container and its writable layer deleted; the image remains |
+
+### Keeping data and connecting containers
+
+Because containers are thrown away and replaced all the time, a database inside a container would lose its data on every redeploy. The answer is a **named volume**, a storage area Docker manages outside any container. You attach it with `-v pgdata:/var/lib/postgresql/data`: the database writes to that folder, the data really lives in the volume `pgdata`, and a new container attached to the same volume sees the same data.
+
+Real apps are often several containers: an API and a database, for example. If you create your own **network** with `docker network create appnet` and run both containers on it, they can find each other by name: the API connects to the hostname `db`, and Docker's built-in name lookup points it at the database container. On the default network this lookup by name does not work.
+
+### Who does the work
+
+When you type `docker run`, the `docker` command is only a **client**. It sends a request to a background service on the machine, the **Docker daemon**, which pulls images, builds them and starts containers. On macOS and Windows, Docker Desktop runs a small hidden Linux virtual machine, because Linux containers need a Linux kernel to share. Images follow an open standard (the **OCI** format), so an image you build with Docker also runs on other tools such as Podman and Kubernetes.
+
+### How to spot it
+
+- A project has a file named `Dockerfile` and maybe a `.dockerignore` listing files to leave out of the build.
+- Deployment instructions say "pull `ghcr.io/acme/api:1.4.2`" instead of "install Python and these libraries".
+- A teammate's database lost all its data after a redeploy: it was stored in the container, not in a volume.
+- `curl localhost:8080` fails even though the container is running: the port was not published with `-p`, or the app listens on `127.0.0.1` inside the container instead of `0.0.0.0`.
+- Two servers run "the same" image but behave differently: both used the moving `latest` tag, which pointed at different builds.
 
 ## Core idea
 
@@ -113,16 +178,6 @@ The **build context** is the directory you pass to `docker build` (usually `.`);
 | **tmpfs** | `--tmpfs /tmp` | Memory | Scratch data that must not hit disk |
 
 **Networks**: by default containers join the **bridge** network and can reach the internet. On a **user-defined bridge network** (`docker network create`), containers can also reach each other **by container name** through Docker's built-in DNS. The **host** network driver removes isolation and shares the host's network stack (Linux only); **none** disables networking.
-
-## Explained simply
-
-Think of shipping containers in global trade. Before them, every cargo type (barrels, sacks, cars) needed special handling at every port. Standard steel boxes changed everything: a crane does not care what is inside; it just moves boxes.
-
-A Docker **image** is a sealed, labelled box design with your app and everything it needs inside. A **container** is one actual box built from that design and placed on a ship (a server). You can make many identical boxes from one design.
-
-The design is built in **layers** like a cake: the bottom layer is the base operating system files, the next is Python, the next is your libraries, the top is your code. If you only change your code, the bakery reuses the lower layers and just bakes a new top layer, which is why rebuilds are fast.
-
-The **registry** is the warehouse where designs are stored so any port can fetch them. Anything a worker scribbles inside a box is lost when the box is scrapped, so important records go into a separate filing cabinet bolted to the dock: a **volume**.
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: graphs-basics
 order: 20
 level: intermediate
 tags: [dsa, graph, topological-sort, cycle-detection]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://mitpress.mit.edu/9780262046305/introduction-to-algorithms/
   - https://algs4.cs.princeton.edu/42digraph/
@@ -17,6 +17,78 @@ sources:
 ## TL;DR
 
 A **topological order** lists the nodes of a directed graph so that every edge `u -> v` has `u` before `v`. It exists if and only if the graph has no directed cycle (it is a **DAG**, directed acyclic graph). Two standard algorithms: **Kahn's** (repeatedly remove nodes with in-degree 0, BFS style) and **DFS** (reverse the finishing order). Both run in O(V + E) and both detect cycles for free.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Lots of jobs come as a pile of tasks where some must happen before others. You cannot take Machine learning before Calculus. A build tool cannot compile a file before the files it imports. A spreadsheet cannot recalculate a total before the cells it adds up. Each rule on its own is simple ("A before B"), but with dozens of rules it is easy to pick an order that breaks one of them, and sometimes the rules contradict each other ("A before B" and "B before A"), so no valid order exists at all.
+
+You want a mechanical procedure that either produces an order that respects every rule, or tells you clearly that the rules go round in a circle. That procedure is **topological sort**.
+
+### The picture to keep in your head
+
+Picture a wall of sticky notes, one per task, with arrows drawn between them.
+
+- Each note is a **node**. An arrow from note A to note B means "A must come before B". That arrow is a **directed edge**, and the whole wall is a **directed graph**.
+- The number of arrows pointing **into** a note is its **in-degree**: how many things it is still waiting for. A note with in-degree 0 is free to do right now; it is called a **source**.
+- A set of arrows that leads you back to where you started (A to B to C to A) is a **cycle**. A wall with no cycles is a **DAG** (directed acyclic graph). A valid order exists exactly when the wall is a DAG.
+- A **topological order** is any lineup of all the notes where every arrow points forward, from earlier to later. Most walls allow several valid lineups; which one you get depends on how you break ties.
+
+The simplest way to find one, called **Kahn's algorithm**: take any note nothing is waiting on, do it, peel it off the wall along with its outgoing arrows, and repeat. Peeling a note may drop some neighbours to in-degree 0, which makes them free in turn.
+
+### Step by step: five courses with Kahn's algorithm
+
+The courses and their rules:
+
+- Algebra before Calculus, Algebra before Statistics.
+- Calculus before Machine learning, Statistics before Machine learning, Programming before Machine learning.
+
+So there are 5 nodes and 5 edges. Count the arrows pointing into each course: Algebra 0, Programming 0, Calculus 1, Statistics 1, Machine learning 3.
+
+Keep a **queue** (a first-in, first-out waiting line) of courses whose in-degree is 0. It starts as [Algebra, Programming].
+
+| Step | Take from queue | Result so far | In-degree changes | Queue after |
+| --- | --- | --- | --- | --- |
+| 1 | Algebra | Algebra | Calculus 1 to 0, Statistics 1 to 0 (both join) | [Programming, Calculus, Statistics] |
+| 2 | Programming | + Programming | ML 3 to 2 | [Calculus, Statistics] |
+| 3 | Calculus | + Calculus | ML 2 to 1 | [Statistics] |
+| 4 | Statistics | + Statistics | ML 1 to 0 (joins) | [ML] |
+| 5 | ML | + ML | none | [] |
+
+Final order: Algebra, Programming, Calculus, Statistics, Machine learning. Check every rule: each arrow points from an earlier course to a later one. The result holds all 5 courses, so there was no cycle.
+
+**Now break it.** Three tasks: X needs Y, Y needs Z, Z needs X. Every task has in-degree 1, so the queue starts empty and the result ends with 0 of 3 tasks. Whenever the result is shorter than the number of nodes, the leftovers are stuck on (or behind) a cycle. Cycle detection comes free.
+
+### The other method: depth-first search and finishing times
+
+The second standard approach uses **depth-first search (DFS)**: from a node, follow one arrow as far as it goes before backing up. The trick is to note the moment each node **finishes**, meaning everything reachable from it has been explored. Then reverse the list of finishes.
+
+On the same courses, starting at Algebra:
+
+1. Enter Algebra, follow an arrow to Calculus, then to ML. ML has no outgoing arrows, so it finishes first. Finished: [ML].
+2. Back at Calculus, nothing else to explore: finished [ML, Calculus].
+3. Back at Algebra, follow the other arrow to Statistics. Its only arrow leads to ML, already done. Finished [ML, Calculus, Statistics].
+4. Algebra has nothing left: finished [ML, Calculus, Statistics, Algebra].
+5. Programming has not been visited. Its arrow leads to ML, already done. Finished [ML, Calculus, Statistics, Algebra, Programming].
+
+Reverse it: Programming, Algebra, Statistics, Calculus, ML. A different order from Kahn's, and also valid. It works because a node can only finish after everything it points to has finished, so after reversal it comes first.
+
+To catch cycles, DFS gives each node one of three **colours**: **white** (not visited), **grey** (entered but not finished, so it is on the current path) and **black** (finished). Following an arrow into a grey node means you have walked in a circle back onto your own path: a **back edge**, which proves a cycle. Reaching a black node is harmless; it just means two paths share a destination. A single "visited" flag cannot tell those two cases apart, which is the classic bug.
+
+### Which one to use
+
+- Both visit every node and every edge once, so both cost **O(V + E)** time, where V is the number of nodes and E the number of edges.
+- Kahn's is a plain loop, so it cannot overflow the call stack on a very deep graph, and it naturally works in "waves": everything in the queue at the same moment could be done in parallel, which answers "minimum number of semesters" questions.
+- Swap Kahn's queue for a min-heap and you get the alphabetically or numerically smallest valid order.
+- DFS makes it easy to report the actual cycle (follow the path back from the grey node), and it is the basis of algorithms for **strongly connected components**: groups of nodes that can all reach each other.
+
+### When you will meet this
+
+- Package managers and build systems (make, Bazel) deciding install or compile order, and reporting "circular dependency" errors.
+- Database migrations, task schedulers and spreadsheet recalculation.
+- Interview problems phrased as courses with prerequisites, tasks with dependencies, or an "alien dictionary" where you derive letter order from sorted words.
+- Dynamic programming on a DAG (longest path, number of paths): process nodes in topological order so each node's inputs are already final.
 
 ## Core idea
 
@@ -115,12 +187,6 @@ When a directed graph *has* cycles, the nodes that can all reach each other form
 - **DP over a DAG**: process nodes in topological order so each node's inputs are final. Longest path in a DAG, number of paths, shortest path with negative weights ([[shortest-paths]]).
 - **Compilation and linking order**, database migration ordering, import cycle detection.
 - **Derived constraints**: Alien Dictionary builds edges from adjacent words, then sorts letters.
-
-## Explained simply
-
-Think of getting dressed. Socks go before shoes, underwear before trousers, trousers before belt. Draw an arrow from each item to the things that must come after it. To get dressed, look for any item with no arrows pointing into it (nothing needs to happen first), put it on, then erase its arrows. Repeat. If at some point every remaining item still has an arrow pointing into it, you are stuck: each thing is waiting for another, a loop. That is Kahn's algorithm, and being stuck is the cycle test.
-
-The DFS way: pick an item, and before writing it down, first write down everything that must come after it (recursively). The finished list is built back to front, so you reverse it at the end. If during the recursion you meet an item that you started but have not finished writing, you have gone around a circle.
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: modules-packages
 order: 10
 level: intermediate
 tags: [python, packaging, uv, poetry, pyproject]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://packaging.python.org/en/latest/guides/writing-pyproject-toml/
   - https://packaging.python.org/en/latest/tutorials/packaging-projects/
@@ -18,6 +18,67 @@ sources:
 ## TL;DR
 
 A Python project is described by one file, **`pyproject.toml`**: its name, version, supported Python and **dependencies**, plus which **build backend** turns it into an installable package. Day to day you work in a **virtual environment** and install with `pip`, or let a project manager do it all: **uv** (`uv init`, `uv add`, `uv run`, `uv lock`) is the fast, current default for new projects, and **Poetry** is the long-established alternative. A **lock file** pins exact versions for reproducible installs; `uv build` or `poetry build` makes the files you upload to **PyPI** with `uv publish` or `poetry publish`.
+
+## Explained simply
+
+### The problem, before any jargon
+
+You write a small Python program that uses the `requests` library to fetch web pages. It works on your laptop. A month later a teammate clones it and it fails: they have a different `requests` version, or none at all, or a different Python. Worse, installing `requests` for your project upgraded something another project on the same machine relied on, and that one broke too.
+
+Three questions are hiding here. What does this project need? Where do those things get installed so projects do not trample each other? And which exact versions did we test with, so everyone gets the same thing? A fourth appears if you want others to `pip install` your code: how do you turn a folder of `.py` files into something installable and put it on a public server? Python packaging is the set of files and tools that answer those four questions.
+
+### The picture to keep in your head
+
+Think of your project as a recipe that other cooks must be able to reproduce.
+
+- **`pyproject.toml`** is the **recipe card**. It names the dish (project name and version), states which oven it needs (`requires-python`), and lists ingredients loosely: "flour, version 2.30 or newer". Those listed ingredients are your **direct dependencies**.
+- Ingredients have their own ingredients: the flour brand needs a certain yeast. Those are **transitive dependencies**: packages your dependencies need, which you never listed yourself.
+- The **virtual environment** (a `.venv` folder) is a **private pantry** for this one recipe. Whatever you stock there does not affect any other recipe on the machine.
+- The **lock file** (`uv.lock` or `poetry.lock`) is the **shopping receipt**: the exact brand and batch of every ingredient, direct and transitive, that was actually bought. The card says "flour 2.30 or newer"; the receipt says "flour 2.34.2". A cook with the receipt gets an identical pantry.
+- **uv** and **Poetry** are **kitchen assistants**. You tell them "add flour"; they update the card, work out compatible versions of everything (this is **resolving**), write the receipt, and stock the pantry. Plain **pip** is a shopper with no receipt-keeping habit.
+- To share the dish, you seal it in a labelled box. That box is a **distribution**: a **wheel** (`.whl`, ready to unpack and use) or an **sdist** (`.tar.gz`, raw source the buyer assembles). The machine that does the boxing is the **build backend** (for example `uv_build`, `hatchling` or `poetry-core`). The card's `[build-system]` section names it.
+- **PyPI** is the **public shelf** where boxes go. **TestPyPI** is a practice shelf. Once a box with a given version label is on the shelf, it can never be replaced, only hidden (**yanked**).
+
+Where the analogy breaks: a real receipt describes one shopping trip, but `uv.lock` covers several kitchens at once (Linux, macOS, Windows and every Python version your card allows).
+
+### Step by step: from empty folder to installable package with uv
+
+Suppose you start a library called `demo` that needs `requests`, and you want `pytest` only while developing.
+
+1. `uv python install 3.14` downloads a Python that uv manages. This is the oven.
+2. `uv init --lib demo` creates the folder, a `pyproject.toml` (the card) and `src/demo/` for your code. `--lib` also writes a `[build-system]` section so the project can be boxed later.
+3. `uv add requests` does four things in one go: it writes `"requests>=2.34.2"` into `dependencies` on the card, resolves versions, writes `uv.lock`, and installs into `.venv`. uv reports "Resolved 6 packages": your own project, `requests`, and the four packages `requests` needs (`urllib3`, `idna`, `certifi` and `charset-normalizer`). You listed one; the receipt holds all of them.
+4. `uv add --dev pytest` puts `pytest` in `[dependency-groups]` under `dev`. That group is for you only and is not shipped to users.
+5. `uv run pytest` runs the tests inside the pantry. You never "activate" anything; `uv run` first checks the pantry matches the receipt, then runs the command.
+6. You commit `pyproject.toml` and `uv.lock`. A teammate runs `uv sync` and gets the same six packages at the same versions.
+7. `uv build` produces two boxes in `dist/`: `demo-0.1.0.tar.gz` (sdist) and `demo-0.1.0-py3-none-any.whl` (wheel).
+
+| After step | Card (`pyproject.toml`) | Receipt (`uv.lock`) | Pantry (`.venv`) |
+| --- | --- | --- | --- |
+| 2 | name, version, Python range | none yet | empty |
+| 3 | + `requests>=2.34.2` | 6 exact entries | your project + 5 packages |
+| 4 | + dev group with `pytest` | + pytest and its needs | + pytest and its needs |
+| 7 | unchanged | unchanged | unchanged; boxes appear in `dist/` |
+
+### Ranges on the card, exact versions on the receipt
+
+Beginners often ask why both files exist. The card states what is *compatible* ("anything from 2.30 up"); the receipt states what was *tested*. An application you deploy should install exactly the receipt, so you commit the lock and use `uv sync --locked` in CI, which fails if the receipt is stale. A library is different: other people's projects install it next to their own ingredients, so its card should keep ranges wide (`>=2.30,<3`) and let their resolver pick. Writing `==1.2.3` in a library forces every user onto that one version and causes conflicts.
+
+### Where the src layout fits
+
+With a **src layout** your code lives in `src/demo/` rather than at the top of the repository. Python cannot import it from the top folder by accident, so your tests only pass if the package is properly installed, the same way a user will get it. That catches files you forgot to include before you publish.
+
+### Shipping to the shelf
+
+You test on TestPyPI first, installing your box into a fresh environment. Then `uv publish` (or `poetry publish`) uploads to PyPI. Instead of keeping a secret upload token, **trusted publishing** lets PyPI recognise your GitHub Actions workflow directly and hand it a short-lived token. Every upload needs a new version number, because PyPI never accepts the same version twice.
+
+### How you will use this
+
+- Starting a new project: `uv init` (or `uv init --lib` for something you will publish), then `uv add` for each library.
+- Joining an existing project: look for `uv.lock` (run `uv sync`) or `poetry.lock` (run `poetry install`), and use that tool only.
+- Seeing `externally-managed-environment` from pip: you tried to install into the system Python; use a virtual environment or `uv run`.
+- Something works for you but not for a teammate: check whether the lock file is committed and up to date.
+- Releasing: bump `version`, `uv build`, try TestPyPI, then publish through trusted publishing.
 
 ## Core idea
 
@@ -132,12 +193,6 @@ sequenceDiagram
   GH->>PyPI: uv publish dist files
   PyPI-->>Dev: new version is live
 ```
-
-## Explained simply
-
-Think of your project as a recipe card. `pyproject.toml` is the card: it names the dish, lists the ingredients you want ("flour, any recent version") and says which kitchen tools are needed. The **virtual environment** is a private pantry for this recipe only, so another recipe wanting an older flour does not clash. The **lock file** is the shopping receipt: the exact brand and batch of every ingredient (including the ones your ingredients are made from), so a friend can reproduce the dish exactly tomorrow or next year.
-
-`uv` and Poetry are assistants who read the card, shop, stock the pantry and keep the receipt up to date. To **publish**, you package the dish into a labelled box (wheel and sdist) and put it on a public shelf (PyPI). Trusted publishing means the shelf's owner recognises your delivery truck by its registration, so you do not need to carry a secret key around.
 
 ## Example
 

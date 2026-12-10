@@ -5,7 +5,7 @@ parent: math-for-data-science
 order: 40
 level: beginner
 tags: [statistics]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://pandas.pydata.org/docs/reference/api/pandas.DataFrame.describe.html
   - https://numpy.org/doc/stable/reference/routines.statistics.html
@@ -17,6 +17,84 @@ sources:
 ## TL;DR
 
 **Descriptive statistics** summarise data you already have, without claiming anything about a wider population. A good summary reports a **centre** (mean or median), a **spread** (standard deviation or interquartile range), the **shape** (is it skewed, are there outliers?) and, for pairs of columns, a **correlation**. The mean and standard deviation are pulled around by extreme values, so for skewed data such as salaries or delivery times, report the median and percentiles too. And always plot the data: very different datasets can share identical summary numbers.
+
+## Explained simply
+
+### The problem, before any jargon
+
+You have a column of numbers: delivery times, salaries, test scores. Nobody wants to read all of them, so you want two or three numbers that tell the story. The danger is that a short summary can lie without containing a single wrong number. "The average salary here is 9,000 a month" can be perfectly true and still describe nobody, because the founder earns 58,500 and the nine other staff earn 3,500 each.
+
+**Descriptive statistics** is the craft of summarising the data you actually have, honestly. It does not try to say anything about people or events you did not measure (that is **inferential statistics**, a separate topic). An honest summary answers four questions:
+
+1. What is a **typical** value? (the **centre**)
+2. How far do values usually stray from it? (the **spread**)
+3. Is the pile lopsided, and are there strange values? (the **shape** and **outliers**)
+4. If there are two columns, do they move together? (the **relationship**)
+
+### The picture to keep in your head
+
+Imagine describing the house prices on your street to a friend who has never visited.
+
+- You could say "the **mean** price is X", meaning you add all the prices and divide by how many houses there are. That is the familiar "average".
+- Or "the **median** price is Y": line the houses up from cheapest to most expensive and point at the one in the middle.
+- Now a mansion is built at the end of the street. The mean jumps, because the mansion's huge price is added into the total. The median barely moves, because the mansion just becomes one more house at the expensive end of the line. A value far from the rest, like the mansion, is an **outlier**. A summary that outliers cannot drag around is called **robust**. The median is robust; the mean is not.
+- For spread, you could say "prices typically differ from the mean by about Z". That is the **standard deviation**, and the mansion inflates it as well. Or you could say "the middle half of houses cost between A and B". That gap, B minus A, is the **interquartile range (IQR)**, and like the median it ignores the mansion.
+- "Bigger houses cost more" is a **correlation**: two columns rising together. It does not prove that adding a room raises the price by itself; bigger houses might simply sit on nicer streets.
+
+Keep this street in mind: mean and standard deviation listen to every house, including the mansion; median and IQR describe what you would see walking down the street.
+
+### Step by step: seven coffee orders by hand
+
+You timed how many minutes your coffee order took on seven mornings:
+
+```text
+3, 4, 4, 5, 6, 8, 26
+```
+
+On the last morning the machine broke. Work through the summary on paper.
+
+1. **Mean.** Add them: 3 + 4 + 4 + 5 + 6 + 8 + 26 = 56. Divide by the count, 7: mean = **8 minutes**.
+2. **Median.** The values are already sorted. With 7 values the middle one is the 4th: median = **5 minutes**. Six of the seven mornings took 8 minutes or less, so 5 is a far better "typical" than 8.
+3. **Mode.** The most frequent value: **4** (it appears twice).
+4. **Variance and standard deviation.** For each value, find its distance from the mean (8), square it, add the squares:
+
+| Value | Distance from 8 | Squared |
+| --- | --- | --- |
+| 3 | -5 | 25 |
+| 4 | -4 | 16 |
+| 4 | -4 | 16 |
+| 5 | -3 | 9 |
+| 6 | -2 | 4 |
+| 8 | 0 | 0 |
+| 26 | 18 | 324 |
+| | **Total** | **394** |
+
+Divide by n - 1 = 6 (the reason for n - 1 is below): 394 / 6 = 65.67. That is the **variance**. Its square root, about **8.1 minutes**, is the **standard deviation**. Notice that 324 of the 394 came from the one bad morning.
+5. **Quartiles and IQR.** The 25th **percentile** (called **Q1**) is the value a quarter of the way up the sorted list; the 75th percentile (**Q3**) is three quarters of the way. Using the method pandas uses by default, Q1 = 4 and Q3 = 7, so IQR = 7 - 4 = **3 minutes**. The middle half of your mornings fall in a 3-minute window.
+6. **Flag outliers.** A common rule (**Tukey's fences**) flags anything more than 1.5 × IQR beyond the quartiles: below 4 - 4.5 = -0.5 or above 7 + 4.5 = 11.5. The 26 is above 11.5, so it is flagged.
+7. **Check the effect.** Drop the 26 and the mean falls from 8 to 5, the median moves only from 5 to 4.5, and the standard deviation falls from 8.1 to about 1.8.
+
+An honest one-line summary: "Usually about 5 minutes (middle half between 4 and 7), with one 26-minute morning when the machine broke."
+
+### Why divide by n - 1
+
+When you measure distances from the mean of the same data, those distances come out slightly too small, because the mean was computed to sit in the middle of exactly these values. Dividing by n - 1 instead of n nudges the result up to compensate (**Bessel's correction**). It matters for small samples and almost not at all for large ones. The practical trap: NumPy's `np.std` divides by n by default, while pandas `.std()` divides by n - 1, so the same data gives two different answers.
+
+### Shape and relationships in one sentence each
+
+- **Skew** describes a lopsided pile. Right-skewed data (salaries, delivery times, house prices) has a long tail of big values, and the mean sits above the median, as in the coffee example.
+- A **z-score** says how many standard deviations a value is from the mean; it is another outlier rule, but the outlier itself inflates the standard deviation, so it is less reliable on skewed data than the IQR rule.
+- **Pearson correlation** (r, from -1 to +1) measures how close two columns are to a straight-line relationship. **Spearman correlation** does the same on the ranks of the values, so it catches any steadily rising or falling pattern and shrugs off outliers.
+- **Correlation is not causation**: a hidden third factor (a **confounder**) can drive both columns, as summer heat drives both ice cream sales and drownings.
+- **Simpson's paradox**: a trend inside every group can reverse when the groups are pooled. **Anscombe's quartet**: four datasets with nearly identical summaries that look nothing alike when plotted.
+
+### How you will use this
+
+- Run `df.describe()` first on any new dataset, then compare mean and median for each column: a big gap means skew or outliers.
+- For skewed quantities (incomes, latencies, prices), report the median and percentiles such as the 90th, not just the mean.
+- Report spread next to every centre; a mean with no spread hides most of the story.
+- Investigate flagged outliers before deleting them: they may be typos or the most important rows you have.
+- Always draw a histogram or scatter plot before trusting a correlation number.
 
 ## Core idea
 
@@ -105,17 +183,6 @@ Two famous warnings about summary numbers:
 
 - **Simpson's paradox**: a trend that appears in every subgroup can reverse when the groups are combined, because the groups have different sizes and a confounder decides who lands in which group. Example 3 shows a real case.
 - **Anscombe's quartet** (1973): four small datasets with almost identical means, variances and correlations (`r ≈ 0.82`) that look completely different when plotted: one linear, one curved, one with an outlier, one with a single influential point. Moral: plot before you summarise.
-
-## Explained simply
-
-Imagine describing your neighbourhood's house prices to a friend who has never been there.
-
-- "The average house costs 900,000" sounds expensive, but one mansion worth 30 million pulls the average up. "The middle house costs 350,000" (the median) is a better picture of a typical home.
-- "Prices vary by plus or minus 2 million" (standard deviation) is also distorted by the mansion. "Half the houses cost between 280,000 and 420,000" (the IQR) describes what your friend would actually see walking down the street.
-- "There is one mansion" is worth saying separately: that is the outlier.
-- "Bigger houses cost more" is a correlation. It does not prove that adding a room raises the price by itself; maybe bigger houses are in nicer streets.
-
-Honest description means giving the typical value, the typical spread and the oddities, and choosing statistics that are not fooled by the oddities.
 
 ## Example
 

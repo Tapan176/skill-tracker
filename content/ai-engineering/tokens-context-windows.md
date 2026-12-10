@@ -5,7 +5,7 @@ parent: ai-fundamentals
 order: 20
 level: beginner
 tags: [ai-engineering, llm, tokens, context-window, sampling]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://platform.claude.com/docs/en/build-with-claude/token-counting
   - https://platform.claude.com/docs/en/build-with-claude/context-windows
@@ -18,6 +18,75 @@ sources:
 ## TL;DR
 
 A model never sees letters or words, only **tokens**: integer IDs for chunks of text produced by a **tokenizer** (usually **byte-pair encoding**, BPE). Everything you pay for, and every limit you hit, is measured in tokens: the **context window** caps input plus output together, input and output tokens are billed at different rates, and `max_tokens` caps the reply. **Sampling parameters** such as temperature and top_p control how randomly the next token is picked, and even inside the window, very long contexts make models less reliable (**context rot**).
+
+## Explained simply
+
+### The problem, before any jargon
+
+A language model is a neural network, and neural networks only work with numbers. So before a model can read "Hello, world!", something has to turn that text into a list of numbers, and after it answers, turn numbers back into text. How that conversion works decides three very practical things: how much a request costs, how much text fits in one request, and why the same prompt can cost a different amount on a different model.
+
+Then there is a second question: when the model has scored every possible next piece of text, how does it pick one? That choice is why the same prompt can give different answers, and why some settings make replies more predictable or more varied.
+
+### The picture to keep in your head
+
+Think of a notepad with a fixed number of squares, and a clerk who prepares text for it.
+
+- The clerk is the **tokenizer**. It cuts text into pieces from a fixed catalogue, the **vocabulary**, typically tens of thousands to about 200,000 entries. Each piece is a **token**, and each token has an integer ID. Common words are one token (`the`), rarer words are several (`unbelievably`), and random strings like `x7Qz9` become many tiny ones. For English prose, a token is roughly 4 characters or 0.75 words; code, non-English text and emoji use more.
+- The notepad is the **context window**: the most tokens the model can look at in one request. Everything must fit on it at once: the **system prompt** (standing instructions), tool definitions, the whole conversation so far, pasted documents, *and* the answer being written.
+- The model has no memory beyond the notepad. Each turn of a chat, your code hands over the whole notepad again. The API is **stateless**.
+- You pay per square. Squares you fill (**input tokens**) are cheap because the model reads them all in one pass. Squares the model writes (**output tokens**) cost several times more, because it writes them one at a time.
+- `max_tokens` is a limit on how many squares the model may write. If it hits the limit, the answer is cut off mid-sentence and the response says `stop_reason: "max_tokens"` instead of `end_turn`.
+
+Where the picture breaks: every model family has its own clerk with its own catalogue. The same sentence can be 4 tokens for one model and more for another, so a count from one vendor's tokenizer never applies to another's. Anthropic notes that Claude Opus 4.7 and later models use a newer tokenizer that can produce up to roughly 35% more tokens for the same text.
+
+### Step by step: how the clerk's catalogue is built
+
+Most tokenizers use **byte-pair encoding (BPE)**: start from single characters and repeatedly glue together the pair that appears most often. Take this topic's toy corpus: `low` ×5, `lower` ×2, `newest` ×6, `widest` ×3. Each word is split into letters plus an end-of-word marker `</w>`.
+
+1. **Count every adjacent pair.** `t` followed by `</w>` appears in every `newest` and `widest`: 6 + 3 = 9 times. So do `s t` and `e s` (also 9). `o w` appears 7 times (5 in `low`, 2 in `lower`).
+2. **Merge the winner.** Ties are broken alphabetically in this script, so `t</w>` becomes one token.
+3. **Recount and repeat.** The next winners follow from the new pieces:
+
+| Merge | Pair glued | Count | New token |
+| --- | --- | --- | --- |
+| 1 | `t` + `</w>` | 9 | `t</w>` |
+| 2 | `s` + `t</w>` | 9 | `st</w>` |
+| 3 | `e` + `st</w>` | 9 | `est</w>` |
+| 4 | `o` + `w` | 7 | `ow` |
+| 5 | `l` + `ow` | 7 | `low` |
+| 6 | `w` + `est</w>` | 6 | `west</w>` |
+
+4. **Result.** After six merges, `low` is a single token and `widest` is `w i d est</w>`. The shared ending `est` earned its own token because two different words use it.
+
+Real tokenizers do this over billions of words until the vocabulary hits its target size. To tokenize new text, they replay the merges in the same order. Side effects you will notice: a leading space is part of the token (` world` differs from `world`), and numbers split into odd chunks, one reason models stumble at digit arithmetic and letter counting.
+
+### Step by step: why long chats get expensive
+
+Say every turn of a chat adds 500 tokens (your message plus the reply). Because the whole history is re-sent each turn, turn 1 sends about 500 tokens, turn 2 about 1,000, turn 30 about 15,000. Across all 30 turns that is 500 × (1 + 2 + ... + 30) = 500 × 465 = 232,500 tokens processed, not 15,000. The cost formula itself is simple: input tokens × input rate plus output tokens × output rate (plus cache rates if you use prompt caching). Rates change with each model release, so read them from the provider's pricing page.
+
+To count before sending, use the provider's counter (for Claude, the free `count_tokens` endpoint, given the exact model you will call). After a call, the response's `usage` object is the real number.
+
+### How the next token is picked
+
+At each step the model gives every token in the vocabulary a score, called a **logit**. A **softmax** turns scores into probabilities. Then one token is drawn. In the topic's example, for the next word after a question about France's capital, `Paris` gets 81.4%, `Lyon` 11%, `Berlin` 6.7%, `pizza` 0.9%.
+
+- **Temperature** divides the scores before softmax. At 0.2, Paris is effectively 100%. At 2.0 the odds flatten and `pizza` rises to 6%.
+- **top_p** keeps only the likeliest tokens whose probabilities add up to p. At 0.9, only Paris and Lyon survive, rescaled to 88.1% and 11.9%.
+- **top_k** keeps only the k most likely tokens.
+
+Version note, as of December 2026: current Claude models (Opus 4.7 and later, including the Claude 5 family) reject custom `temperature`, `top_p` and `top_k`; you steer them with prompts and structured output. Many other models still accept these settings, so check the docs for the exact model.
+
+### Bigger is not always better: context rot
+
+A 1M-token window does not mean the model reads every token equally well. **Context rot** is the drop in accuracy as the context grows: facts in the middle of long prompts get missed (**lost in the middle**), near-miss passages distract, and early instructions fade in long agent sessions. Every extra token also adds cost and delay.
+
+### How you will use this
+
+- Estimating cost: count tokens with the right model's counter, then multiply by input and output rates.
+- Truncated JSON or half sentences: check for `stop_reason == "max_tokens"` and raise the cap.
+- Chat apps and agents: trim, summarise or cache old history instead of re-sending it all.
+- A 400 error mentioning `temperature`: remove sampling parameters for that model.
+- Long documents: put documents first and the question last, and send only the relevant parts.
 
 ## Core idea
 
@@ -138,16 +207,6 @@ A big window does not mean uniform quality across it. **Context rot** is the obs
 - **Cost and latency** grow with every token you add.
 
 Anthropic's engineering guidance treats context as a finite resource with diminishing returns: use the smallest set of high-signal tokens that gets the job done. Tactics: documents first and question last, quote relevant passages before answering, retrieve only what is needed (see [[rag]] and [[advanced-rag]]), and summarise old turns.
-
-## Explained simply
-
-Think of a bookshelf-sized notepad with a fixed number of squares. Every square holds one **token**. Before the model reads your text, a clerk (the tokenizer) cuts it into pieces from a standard catalogue of 100,000 or so pieces: common words are one piece, rare words are several. You are charged per square used, and writing squares (the model's answers) costs more than reading squares (your prompt) because writing is done one square at a time.
-
-The notepad is the **context window**. Instructions, chat so far, pasted documents and the answer must all fit on it. The model has no memory outside it, so each turn you hand over the whole notepad again.
-
-**Temperature** is how adventurous the writer is when choosing the next square. At low temperature they always pick the most obvious next piece; at high temperature they sometimes pick a surprising one. **top_p** says "only consider the likeliest pieces that together cover 90% of the odds". **max_tokens** is a timer: stop writing after this many squares.
-
-**Context rot** is what happens when the notepad is crammed: the reader skims, loses track of the middle pages and gets distracted by irrelevant notes. A tidy half-full notepad beats an overstuffed one.
 
 ## Example
 

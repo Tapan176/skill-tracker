@@ -5,7 +5,7 @@ parent: http-module
 order: 40
 level: intermediate
 tags: [nodejs, websockets, realtime]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://github.com/websockets/ws
   - https://socket.io/docs/v4/
@@ -18,6 +18,69 @@ sources:
 ## TL;DR
 
 Plain HTTP is request and response: the browser asks, the server answers, and the server cannot speak first. A **WebSocket** is a long-lived two-way connection that starts as an HTTP request and is **upgraded**, after which either side can send messages at any time. In Node you use the `ws` library for a lean, standards-based server, or **Socket.IO** for extras such as rooms, automatic reconnection and fallbacks. To scale beyond one process you need a shared message bus like Redis. If you only need the server to push updates to the browser, **Server-Sent Events** (SSE) are simpler.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Normal web traffic (**HTTP**) works like a shop counter: the browser asks, the server answers, and the conversation is over. The server can never speak first. That is a problem for anything live: a chat message from a friend, a stock price that just moved, a teammate's cursor in a shared document. The server has the news, but it has no way to tell you until you ask.
+
+The old workaround is **polling**: the browser asks "anything new?" every few seconds. Most answers are "no", which wastes requests, and when something does happen you still wait until the next check. What you actually want is one connection that stays open, where either side can send a message the instant it has one. That is a **WebSocket**.
+
+### The picture to keep in your head
+
+HTTP is like sending letters. A WebSocket is a **phone call**.
+
+- The call starts with a normal letter that says "can we switch to the phone?". In WebSocket terms this is an ordinary HTTP request with an `Upgrade: websocket` header. If the server agrees, it replies with status `101 Switching Protocols`. This exchange is the **upgrade handshake**.
+- After that, the same underlying network connection (a **TCP connection**) stays open, and both sides can talk whenever they like. Each thing said is a **message**; on the wire it travels as one or more **frames**.
+- Your Node server is a **switchboard operator** with many open lines. Speaking the same thing into every open line is **broadcasting**. Speaking only to the lines tagged "room 1" is sending to a **room**.
+- Some lines go silent because the caller's phone died, and nobody hung up properly. The operator says "still there?" every 30 seconds (a **ping**). A live caller automatically answers (a **pong**). Lines with no answer get cut. This routine is the **heartbeat**.
+- If the company has two switchboards in two buildings (two Node processes), an operator in building A cannot reach callers in building B. They need an intercom between buildings. That intercom is usually **Redis pub/sub** (publish and subscribe): each building publishes announcements to it and hears everyone else's.
+
+Where the analogy breaks: a phone call is one person to one person, but a WebSocket server holds thousands of lines at once, and each line is just an open socket object in memory inside one process.
+
+### Step by step: two clients and a broadcast
+
+Here is what happens with a small `ws` chat server listening on port 3000, path `/chat`, when two clients called `a` and `b` connect and `a` says hello.
+
+1. Client `a` sends `GET /chat` with headers `Upgrade: websocket` and a random `Sec-WebSocket-Key`.
+2. Node's built-in HTTP server sees the upgrade header and fires an `'upgrade'` event. The `ws` library handles it, replies `101 Switching Protocols`, and creates a WebSocket object for `a`. The server's `connection` handler runs and sends `a` a greeting.
+3. Client `b` does the same. Now the server's set of clients, `wss.clients`, holds 2 sockets. The greeting sent to `b` says `{"type":"hello","clients":2}`.
+4. `a` calls `send('hi from a')`. On the server, the `message` event fires with the data as a `Buffer` (raw bytes) plus an `isBinary` flag set to false.
+5. The handler loops over `wss.clients`, skips the sender `a`, skips any socket whose `readyState` is not `OPEN`, and sends the text to `b`.
+6. `b`'s `message` handler prints `b got: hi from a`.
+7. Thirty seconds later the heartbeat timer runs. For each socket it checks a custom `isAlive` flag. Both are true, so it sets them to false and sends a ping. Both clients answer with a pong, which sets `isAlive` back to true.
+8. If `b`'s laptop went to sleep, no pong arrives. At the next round `b` is still false, so the server calls `terminate()` and the ghost connection is gone.
+
+| After step | Sockets in `wss.clients` | What `b` has printed |
+| --- | --- | --- |
+| 2 | 1 (a) | nothing |
+| 3 | 2 (a, b) | `{"type":"hello","clients":2}` |
+| 6 | 2 | plus `hi from a` |
+| 8, b asleep | 1 (a) | (connection dropped) |
+
+### ws versus Socket.IO
+
+**`ws`** is a lean library that speaks the standard WebSocket protocol. It gives you sockets, `send`, events and pings, and nothing else: no rooms, no message names. You invent a message format, usually JSON like `{ "type": "chat", "text": "hi" }`.
+
+**Socket.IO** is a bigger library with its own protocol on top. It adds named events (`emit('chat', data)`), **acknowledgements** (the receiver confirms it handled a message), rooms, automatic reconnection, and a fallback to plain HTTP requests if WebSockets are blocked. The catch: a plain WebSocket client cannot talk to a Socket.IO server. Both ends must use Socket.IO.
+
+### Why running two servers breaks broadcasting
+
+A WebSocket is **stateful**: it lives inside one Node process. With two processes behind a **load balancer** (a component that spreads incoming connections across servers), a broadcast on process A only reaches sockets connected to A. The fix is the intercom: every process subscribes to a Redis channel, and a broadcast is published there so every process delivers it to its own local sockets. Socket.IO ships this as a ready-made **adapter**. With `ws` you write a few lines yourself.
+
+### The simpler option: Server-Sent Events
+
+If only the server needs to talk (notifications, live feeds, streaming AI text), use **Server-Sent Events** (SSE). It is a normal HTTP response with type `text/event-stream` that never finishes; the server keeps writing `data:` lines. The browser's `EventSource` reads them and reconnects on its own, telling the server the last event ID it saw. Think radio broadcast instead of phone call: one direction, no special setup, works through ordinary proxies and cookies.
+
+### How to spot it
+
+- The app shows things that change without a page refresh (chat, live scores, collaborative cursors): WebSockets or SSE.
+- Code with `new WebSocketServer`, `wss.clients`, `ws.on('message')`: the `ws` library.
+- Code with `socket.emit`, `socket.join(room)`, `io.to(room)`: Socket.IO.
+- A response header `Content-Type: text/event-stream`, or `new EventSource(...)` in the browser: SSE.
+- Memory slowly growing and broadcasts getting slower: probably missing heartbeats and piling-up ghost sockets.
+- Messages "sometimes" not arriving after adding a second server: missing Redis pub/sub.
 
 ## Core idea
 
@@ -118,12 +181,6 @@ Socket.IO ships this as `@socket.io/redis-adapter`; with `ws` you write the few 
 | Best for | Chat, games, collaboration | Notifications, live feeds, progress bars, AI token streaming |
 
 Rule of thumb: if the client only listens and sends occasional normal HTTP requests, use SSE. If both sides send frequent messages with low latency, use WebSockets. Over HTTP/1.1 browsers allow only about 6 connections per host, which limits many SSE streams; HTTP/2 removes that limit.
-
-## Explained simply
-
-HTTP is like sending letters: you write, post it, wait for a reply, and the other person can never write first. Polling is walking to the mailbox every five minutes to check.
-
-A WebSocket is a **phone call**. The call starts with a normal letter (the upgrade request) that says "can we switch to phone?", and once the other side picks up, both can talk at any moment. The server is a switchboard operator: to **broadcast**, the operator speaks into every open line. A **heartbeat** is the operator saying "still there?" every half minute and hanging up on lines where nobody answers. When there are two switchboards in two buildings (two Node instances), they need an intercom between them. That is Redis pub/sub. SSE is a radio broadcast: the station talks, listeners cannot talk back on the same channel, but it needs no phone line and listeners can tune back in on their own.
 
 ## Example
 

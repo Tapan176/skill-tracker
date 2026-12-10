@@ -5,7 +5,7 @@ parent: relational-model
 order: 10
 level: beginner
 tags: [dbms, keys, constraints, integrity]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.postgresql.org/docs/current/ddl-constraints.html
   - https://dev.mysql.com/doc/refman/8.4/en/create-table-foreign-keys.html
@@ -16,6 +16,71 @@ sources:
 ## TL;DR
 
 A **key** is a set of attributes that identifies rows. A **super key** is any such set, a **candidate key** is a minimal super key, and the **primary key** is the candidate you choose as the main identifier. A **foreign key** points at a key in another table to link rows. **Integrity constraints** (`NOT NULL`, `UNIQUE`, `PRIMARY KEY`, `FOREIGN KEY`, `CHECK`) let the database itself reject invalid data, which is far more reliable than checking in application code.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A database table is a grid of rows. Without rules, nothing stops two rows describing the same student, a row with no name, a grade of 5 on a scale that ends at 4, or an enrolment record for student number 99 when no such student exists. Each of these is a small lie in your data, and lies spread: reports double-count, emails go to the wrong person, and a deleted student leaves behind enrolments that point at nothing.
+
+Two ideas fix this. **Keys** answer "how do I tell rows apart, and how do rows in different tables point at each other?". **Integrity constraints** are rules you declare once on the table, which the database system (the **DBMS**) then checks on every insert, update and delete, rejecting anything that breaks them. Because the database sees every change from every program, it is the one place where these rules cannot be bypassed.
+
+### The picture to keep in your head
+
+Think of a school register and the sports club's membership list.
+
+- Each pupil in the register has a **roll number** that is never reused and never blank. That is the **primary key (PK)**: the one column (or set of columns) chosen to identify each row. It must be unique and can never be **NULL** (SQL's marker for "no value").
+- Each pupil also has a unique school email. It could have served as the identifier too. Every column set that could identify rows with nothing unnecessary in it is a **candidate key**. The candidates you did not pick (email) are **alternate keys**, and you protect them with a `UNIQUE` constraint.
+- "Roll number plus name" also never repeats, but the name adds nothing, since the roll number alone is enough. Any identifying set, wasteful or not, is a **super key**. A candidate key is a super key you cannot shrink.
+- The club's list says "roll 17 plays football". The club's roll-number column must refer to a pupil who really exists in the register. That column is a **foreign key (FK)**: it points at the key of another table. The register is the **parent** table and the club list is the **child**.
+- When a pupil leaves the school, the club must decide: refuse the departure while they are still a member (**RESTRICT**), strike them from the club list automatically (**CASCADE**), or keep the club row but blank the roll number (**SET NULL**). These are **referential actions**.
+- Rules on the door, such as "no blank names" (`NOT NULL`) and "marks between 0 and 100" (`CHECK`), are the other constraints. The DBMS is the guard who checks them every time.
+
+A roll number is invented by the school and means nothing by itself: a **surrogate key**. An email or a passport number comes from the real world: a **natural key**.
+
+### Step by step: inserts and deletes hitting the rules
+
+Take two tables. `department(dept_id PK, code UNIQUE NOT NULL, name NOT NULL)` and `student(sid PK, email UNIQUE NOT NULL, name NOT NULL, gpa CHECK (gpa BETWEEN 0 AND 4), dept_id FK to department ON DELETE SET NULL)`. Both PKs are generated automatically.
+
+1. Insert department `('CS', 'Computer Science')`. It gets `dept_id = 1`. Accepted.
+2. Insert student `('a@example.com', 'Asha', gpa 3.9, dept 1)`. Email is new, GPA is within 0 to 4, department 1 exists. Accepted, `sid = 1`.
+3. Insert student `('a@example.com', 'Dup', 3.0, dept 1)`. The email already exists, so the `UNIQUE` rule fails: *duplicate key value violates unique constraint*. Rejected.
+4. Insert student `('b@example.com', 'Ben', 5.0, dept 1)`. 5.0 is outside 0 to 4: *violates check constraint*. Rejected.
+5. Insert student `('c@example.com', 'Cy', 3.1, dept 99)`. No department 99 exists: *violates foreign key constraint*. Rejected.
+6. Delete department 1. Asha still points at it, and the FK says `ON DELETE SET NULL`, so the delete goes through and Asha's `dept_id` becomes NULL.
+
+| Step | Statement | Rule checked | Result |
+| --- | --- | --- | --- |
+| 1 | insert CS | PK, UNIQUE code | accepted |
+| 2 | insert Asha | UNIQUE email, CHECK, FK | accepted |
+| 3 | duplicate email | UNIQUE | rejected |
+| 4 | GPA 5.0 | CHECK | rejected |
+| 5 | dept 99 | FK | rejected |
+| 6 | delete CS | referential action | accepted, Asha's dept set to NULL |
+
+The application code did not have to check any of this. Even a buggy script or a second service writing to the same tables gets the same answers.
+
+### Composite keys
+
+Sometimes no single column identifies a row. In `enrolled(sid, cid, grade)` one student takes many courses and one course has many students, so only the pair `(sid, cid)` is unique. A key made of several columns is a **composite key**. Its column order matters for speed: the index behind `PRIMARY KEY (sid, cid)` helps searches by `sid`, but searches by `cid` alone need their own index.
+
+### Surprises around NULL and indexes
+
+- `UNIQUE` usually allows many NULLs, because SQL does not treat one "no value" as equal to another (SQL Server is the exception and allows only one).
+- A `CHECK` passes when its result is unknown, so `CHECK (age > 0)` lets NULL through. Add `NOT NULL` if the value is required.
+- A PK or `UNIQUE` constraint automatically builds an index (a sorted lookup structure). In PostgreSQL a foreign key does not, so index the child column yourself or deletes on the parent get slow.
+- SQLite ignores foreign keys unless you run `PRAGMA foreign_keys = ON;` on each connection.
+
+### Choosing keys
+
+Pick keys from real-world rules, not from whatever happens to be unique in today's sample data. A common pattern is a surrogate PK (an auto-increment number or a time-ordered UUID) for joins, plus a `UNIQUE` constraint on the natural key so real duplicates are still impossible.
+
+### How you will use this
+
+- Designing a table: decide the PK, list the other candidate keys and mark them `UNIQUE`, mark required columns `NOT NULL`, add `CHECK` for value ranges.
+- Linking tables: add a foreign key and choose `RESTRICT` (records you must keep, like invoices) or `CASCADE` (parts with no meaning alone, like order lines).
+- Preventing duplicate sign-ups: rely on a `UNIQUE` constraint and handle the error, because "check then insert" in application code races under load.
+- Exams: find candidate keys as minimal identifying sets, and explain why a super key with extra columns is not a candidate.
 
 ## Core idea
 
@@ -126,14 +191,6 @@ A **composite key** is needed when no single attribute identifies a row. In the 
 ### Where to enforce rules
 
 Enforce invariants **in the database** because applications have bugs, there are multiple writers (scripts, admin tools, other services) and races between "check then insert" steps. Application-level validation is still needed for friendly error messages, but the DB constraint is the last line of defence. A `UNIQUE` constraint is the *only* race-free way to guarantee uniqueness.
-
-## Explained simply
-
-Think of a school register. Every pupil has a **roll number** (primary key) and also a unique **email** (alternate key). The pair "roll number + name" would also never repeat, but it is wasteful because the roll number alone is enough, so it is a super key but not a candidate key.
-
-The sports club keeps its own list that says "Roll 17 plays football". Roll 17 must exist in the school register: that is a **foreign key**. If a pupil leaves the school, the club has three choices: refuse to let them leave while they are still in the club (`RESTRICT`), automatically strike them from the club list (`CASCADE`), or keep the row but write "unknown pupil" (`SET NULL`).
-
-Constraints are the school's rules written on the door: no blank names (`NOT NULL`), no two pupils with the same roll number (`PRIMARY KEY`), marks between 0 and 100 (`CHECK`). The door guard (DBMS) checks them every time, so nobody can sneak in bad data.
 
 ## Example
 

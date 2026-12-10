@@ -5,7 +5,7 @@ parent: math-for-data-science
 order: 50
 level: intermediate
 tags: [statistics]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://docs.scipy.org/doc/scipy/reference/stats.html
   - https://www.statsmodels.org/stable/stats.html
@@ -18,6 +18,83 @@ sources:
 ## TL;DR
 
 You almost never see a whole population, only a **sample**. **Inferential statistics** estimates population values from the sample and says how uncertain those estimates are. A **confidence interval** gives a range of plausible values; a **hypothesis test** asks whether an observed difference is bigger than chance alone would usually produce, summarised by a **p-value**. An **A/B test** applies this to a randomised experiment: decide the metric and sample size in advance, randomly split users, run to the planned size, then report the effect with a confidence interval, not just "significant or not".
+
+## Explained simply
+
+### The problem, before any jargon
+
+You change the checkout page of a shop. Out of 4,000 visitors who saw the old page, 200 bought (5.0%). Out of 4,000 who saw the new page, 248 bought (6.2%). Is the new page better?
+
+Maybe. But if you ran the same two pages again next week with different visitors, the numbers would come out a little different, just by luck of who happened to visit. So the real question is: is a gap of 1.2 percentage points bigger than the wobble you would get from luck alone? **Inferential statistics** is the toolkit for answering that. It lets you go from the handful of people you measured to a careful statement about everyone, including how unsure you are.
+
+### The picture to keep in your head
+
+Think of tasting soup from a big pot.
+
+- The whole pot is the **population**: everything you want to know about (all future visitors). You never get to drink all of it.
+- A spoonful is the **sample**: the part you actually measured (these 4,000 visitors).
+- How salty the whole pot really is, is a **parameter**, such as the true conversion rate `p`. You cannot see it directly.
+- How salty your spoonful tastes is the **estimate**, such as `p̂` ("p hat") = 200 / 4,000 = 5.0%.
+- You must stir before you taste. If you only sip from the top, where the oil floats, you get a biased answer. Stirring is **random sampling**, and the skimmed-top mistake is **selection bias** (for example, surveying only users who opened your email).
+- Two spoonfuls from the same pot taste slightly different. The typical size of that spoon-to-spoon difference is the **standard error (SE)**. A bigger spoon makes it smaller, but slowly: the SE shrinks with the **square root** of the sample size, so halving it needs **four times** as much data.
+
+Comparing two pages is then like tasting spoonfuls from two pots. The question "is pot B saltier?" becomes "is the difference between my two spoonfuls bigger than normal spoon-to-spoon wobble?"
+
+Where the analogy breaks: soup tasting is one quick judgement. In statistics you must decide in advance how big the spoon is and when you will stop tasting, or you will fool yourself (more on that below).
+
+### Step by step: is the new checkout page better?
+
+Use the numbers above: A (old) 200 of 4,000, B (new) 248 of 4,000.
+
+1. **Write down the boring default.** The **null hypothesis** `H0` says "no real difference: both pages convert at the same rate". The **alternative** `H1` says "they differ".
+2. **Pick your threshold before looking.** The **significance level** `α` (alpha) is usually 0.05.
+3. **Compute the two rates.** `p̂_A` = 0.050, `p̂_B` = 0.062. Difference = **0.012** (1.2 points).
+4. **Measure the wobble you would expect if `H0` were true.** If both pages were the same, the best single guess for the shared rate pools everyone: 448 / 8,000 = **0.056**. The standard error of the difference is √(0.056 × 0.944 × (1/4,000 + 1/4,000)) ≈ **0.00514**.
+5. **Count how many wobbles the gap is.** The **test statistic** z = 0.012 / 0.00514 ≈ **2.33**. The gap is about 2.3 standard errors wide.
+6. **Turn that into a p-value.** The **p-value** is the probability of seeing a gap at least this big, in either direction, if `H0` were true. For z = 2.33 it is about **0.02**.
+7. **Decide.** 0.02 is below 0.05, so you **reject `H0`** and call the result **statistically significant**.
+8. **Say how big the effect is, with a range.** Without assuming `H0`, the SE is about 0.00514, so a 95% **confidence interval** is 0.012 ± 1.96 × 0.00514, roughly **0.2 to 2.2 points**.
+
+| Quantity | Value |
+| --- | --- |
+| Difference B − A | 1.2 points |
+| Pooled SE | 0.00514 |
+| z | 2.33 |
+| p-value | 0.02 |
+| 95% CI | 0.2 to 2.2 points |
+
+Step 8 is the most useful line. The new page is probably better, but the true lift could be as small as 0.2 points. If launching it is expensive, that low end matters.
+
+### What a confidence interval and a p-value really say
+
+A **95% confidence interval** comes from a recipe that, if you repeated the whole study many times, would capture the true value 95% of the time. In practice, read it as "the range of values compatible with the data". The number 1.96 shows up because, by the **central limit theorem**, estimates like means and proportions follow a roughly normal (bell-shaped) curve for decent sample sizes, and 95% of a normal curve lies within 1.96 standard errors of its centre.
+
+A p-value is **not** the probability that `H0` is true, and it does not say how big or important the effect is. With millions of users, a tiny, worthless lift becomes "significant".
+
+### Two ways to be wrong, and power
+
+- A **Type I error** is a false alarm: rejecting `H0` when nothing is going on. Its rate is `α`.
+- A **Type II error** is a miss: failing to spot a real effect.
+- **Power** is the chance of catching a real effect of a given size. A common target is 80%.
+
+Power depends on the effect size, the sample size, the noise and `α`, so you solve for the sample size before starting. To detect a lift from 5% to 6% with 80% power needs about **8,155 users per group**. To detect half that lift (5% to 5.5%) needs about **31,231**, roughly four times as many. With 4,000 per group, the test above was underpowered for a 1-point effect, so it got somewhat lucky.
+
+### Running an A/B test without fooling yourself
+
+An **A/B test** shows the old version (the **control**) to one random group and the new one (the **treatment**) to another. Because a coin flip decides who sees what, the groups differ only by chance and by your change, so a real difference can be blamed on the change. That is evidence of cause, not just correlation. The rules:
+
+- Choose one primary metric, the smallest effect you care about, `α`, power and sample size before you start.
+- Randomise by user, not page view, so each person always sees the same version.
+- Do not peek and stop early. Checking every day and stopping at the first p below 0.05 can push the false alarm rate to 20% or more.
+- If a planned 50/50 split comes out lopsided on large numbers, assignment or logging is broken.
+- Report the effect with its confidence interval, not just "significant or not".
+
+### When you will meet this
+
+- Product and marketing teams asking "did the new design work?"
+- A model evaluation claiming one model beats another on a test set.
+- Survey results reported as "52% ± 3%".
+- Any time someone says "significant": ask how big the effect is and what the interval is.
 
 ## Core idea
 
@@ -133,14 +210,6 @@ Design checklist:
 4. **No peeking**: checking the p-value every day and stopping as soon as it dips below 0.05 inflates the false positive rate far above 5%. Either wait for the planned size or use a method designed for continuous monitoring (sequential testing).
 5. **Sample ratio mismatch (SRM) check**: if you planned 50/50 but got 52/48 with large numbers, something is broken in assignment or logging; do not trust the result.
 6. **Report the effect size with a confidence interval**, and whether it is practically meaningful, not just the p-value.
-
-## Explained simply
-
-Imagine tasting soup to decide whether it needs salt. You do not drink the whole pot: one spoonful (a sample) tells you about the whole pot (the population), as long as you stirred first (random sampling). A single spoonful might be a bit off, so your judgement has some wobble; that wobble is the standard error. A bigger spoon, or more spoonfuls, reduces the wobble.
-
-A hypothesis test is like a courtroom. The null hypothesis is "innocent" (no effect). You only convict (reject `H0`) if the evidence would be very surprising for an innocent person. The p-value measures that surprise. Convicting an innocent person is a Type I error; letting a guilty one go is a Type II error. Power is how good your investigation is at catching the guilty; more evidence (a larger sample) makes for a better investigation.
-
-An A/B test is a fair race. Flip a coin for each visitor to decide which website they see, so neither version gets all the keen shoppers. Decide in advance how long the race lasts, and do not stop it the moment your favourite is ahead.
 
 ## Example
 

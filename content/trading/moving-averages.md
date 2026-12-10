@@ -5,7 +5,7 @@ parent: technical-analysis
 order: 70
 level: beginner
 tags: [trading, technical-analysis, moving-averages, sma, ema]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://chartschool.stockcharts.com/table-of-contents/technical-indicators-and-overlays/technical-overlays/moving-averages-simple-and-exponential
   - https://www.cmegroup.com/education/courses/technical-analysis/understanding-moving-averages.hideSubnav.educationIframe.html
@@ -17,6 +17,83 @@ sources:
 ## TL;DR
 
 A **moving average (MA)** is the average closing price over the last N bars, recalculated every bar, drawn as a smooth line over the chart. It filters out noise so you can see the trend. The **SMA** weights every bar equally; the **EMA** weights recent bars more, so it turns sooner. Traders use MAs to define trend direction (price above a rising 200-day MA = uptrend), as **dynamic support/resistance**, and for **crossover** signals. Every MA **lags** price, which is the unavoidable price of smoothing: short MAs are quick but noisy, long MAs are smooth but late.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Daily prices jump around. A stock can rise 2%, fall 1.5%, rise 0.5%, fall 1%, and after two weeks you still cannot say whether it is going up, going down or going nowhere. Most of those small moves are noise: random orders, headlines, someone selling to pay a bill. What you actually want to know is the underlying direction, the **trend**.
+
+A **moving average** smooths the noise away by replacing each day's price with the average of the last few days. The result is a calmer line you can read at a glance. The cost is that the calm line is always a little behind the real price.
+
+### The picture to keep in your head
+
+Think of the weather in spring.
+
+- A single day's temperature jumps around: 14 °C, 9 °C, 16 °C. That is the daily **closing price**: noisy.
+- The weather report says "the average over the last 5 days was 13 °C". That is a **simple moving average (SMA)**: add up the last N values and divide by N. Each day the newest day joins and the oldest drops out, so the window "moves". N is called the **period**.
+- A forecaster who thinks "yesterday matters more than last week" gives the latest day a bigger weight. That is an **exponential moving average (EMA)**. It reacts to a warm spell sooner.
+- When spring really arrives, the 5-day average only rises after several warm days have already happened. That delay is **lag**. Every average lags, because it is built from the past.
+- A 5-day average swings with every cold snap. A 30-day average barely moves, but when it turns up, the season really has changed. That is the trade-off between a **short period** (fast but noisy) and a **long period** (smooth but late).
+- When the 7-day average climbs above the 30-day average, people say "it is warming up". In trading, a fast average crossing above a slow one is a **crossover**. A 50-day average crossing above a 200-day one even has a name: the **golden cross**. Crossing below is a **death cross**.
+
+Where the analogy breaks: the weather does not care what forecasters think, but prices do. Common periods like 50 and 200 days partly work because so many traders watch the same lines and act at them.
+
+### Step by step: SMA, EMA and a crossover by hand
+
+Take twelve hypothetical daily closes for a US stock (in $): 100, 102, 101, 103, 105, 104, 106, 108, 107, 104, 101, 99. Days are numbered from 0.
+
+**5-day SMA.** You need five closes before the first value exists.
+
+1. Day 4: (100 + 102 + 101 + 103 + 105) / 5 = 511 / 5 = **102.2**.
+2. Day 5: drop 100, add 104: (102 + 101 + 103 + 105 + 104) / 5 = 515 / 5 = **103.0**.
+
+**5-day EMA.** The weight for the newest close is **alpha** = 2 / (N + 1) = 2 / 6 = 1/3. Each day the EMA moves one third of the way from its old value to the new close. It needs a starting value (the **seed**); here we start at the first close, 100, as the pandas library does.
+
+3. Day 1: 100 + (102 minus 100) / 3 = **100.67**.
+4. Day 2: 100.67 + (101 minus 100.67) / 3 = **100.78**.
+5. Day 3: 100.78 + (103 minus 100.78) / 3 = **101.52**.
+6. Day 4: 101.52 + (105 minus 101.52) / 3 = **102.68**.
+
+On day 4 the EMA (102.68) is above the SMA (102.2), because the newest and highest close, 105, gets more weight.
+
+**Crossover of a 3-day SMA (fast) and the 5-day SMA (slow).**
+
+| Day | Close | SMA 3 | SMA 5 | Fast above slow? |
+| --- | --- | --- | --- | --- |
+| 7 | 108 | 106.00 | 105.2 | yes |
+| 8 | 107 | 107.00 | 106.0 | yes |
+| 9 | 104 | 106.33 | 105.8 | yes |
+| 10 | 101 | 104.00 | 105.2 | **no: bearish cross** |
+| 11 | 99 | 101.33 | 103.8 | no |
+
+7. The highest close was 108 on day 7.
+8. The fast average only fell below the slow one on day 10, three days and $7 later. That is lag you can count.
+
+### How long is the lag?
+
+For an N-day SMA, the data inside it is on average (N minus 1) / 2 days old. A 20-day SMA is centred about 9.5 days in the past; a 200-day SMA about 100 days. An EMA with the same N has the same average age, but because the latest day carries the most weight, it turns sooner after a reversal. There is no free lunch: anything that cuts lag also lets more noise through.
+
+### Three ways traders use the line
+
+- **Trend filter.** Price above a rising 200-day average suggests a long-term uptrend; below a falling one, a downtrend. The slope matters as much as which side price is on.
+- **Moving floor or ceiling.** In a steady uptrend, pullbacks often stall near the 20- or 50-day average and bounce. Because the line rises with the trend, this is called **dynamic support** (or **dynamic resistance** in a downtrend). Treat it as a zone, not an exact line.
+- **Crossovers.** Price crossing the average, or a fast average crossing a slow one, as signals to enter or exit.
+
+Crossovers catch big trends late and give some profit back at the end. In sideways markets the averages go flat, price keeps crossing them, and you get a string of small losing signals called **whipsaws**. That is normal behaviour, not a bug.
+
+### What the evidence says, in one paragraph
+
+A famous 1992 study found that simple moving-average rules on the Dow Jones index from 1897 to 1986 seemed to predict returns. A 1999 follow-up showed that once you correct for having tested many rules and kept the best (**data snooping**), the edge did not hold up in later years. Moving averages are great for describing a trend and making rules objective; a plain crossover is not a money machine, especially after trading costs.
+
+### How you will use this
+
+- Add a 50-day and a 200-day average to a daily chart to see the intermediate and long-term trend at a glance.
+- Use a 9 to 21 period average for short-term swings, knowing it will give many false signals in a range.
+- Check whether the slow average is sloping or flat before trusting any crossover.
+- Load several hundred bars of history before comparing your EMA with your broker's; the seed affects early values.
+- Use prices adjusted for splits and bonus issues, or a split will create a fake crash and a fake crossover.
+- In a backtest, act on a signal at the next bar, not the bar that produced it.
 
 ## Core idea
 
@@ -105,15 +182,6 @@ indicators: [sma 20, sma 50]
 ### What the evidence says
 
 Brock, Lakonishok and LeBaron (1992, *Journal of Finance*) found that simple MA rules on the Dow Jones index from 1897 to 1986 had predictive power. Sullivan, Timmermann and White (1999) then showed that once you account for **data snooping** (testing many rules and keeping the best), the best rule did not keep its edge in the following decade. The honest summary: MAs are excellent for *describing* trend and building systematic rules, but a naive crossover is not a reliable money machine, especially after costs. Trend-following with MAs is discussed further in [[trend-following-and-mean-reversion]].
-
-## Explained simply
-
-Picture a dog on a long lead walking beside its owner. The dog (price) darts left and right, chasing smells. The owner (the moving average) walks in a steady line in the general direction the dog is going.
-
-- A **short lead** (short period) means the owner follows the dog closely and also zigzags a lot.
-- A **long lead** (long period) means the owner walks calmly and only changes direction when the dog has clearly gone somewhere new, but by then the dog is already far ahead. That delay is **lag**.
-- An **EMA** owner pays more attention to where the dog is *right now*; an **SMA** owner gives equal attention to everything the dog did over the last N steps.
-- When the dog keeps coming back to the owner and then running ahead again, the owner is acting as **dynamic support**.
 
 ## Example
 

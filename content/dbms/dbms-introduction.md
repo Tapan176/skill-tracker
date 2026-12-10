@@ -18,6 +18,74 @@ sources:
 
 A **database** is an organised collection of data; a **database management system (DBMS)** is the software that stores it, lets many programs query and change it at once, keeps it correct, and survives crashes. Compared with plain files, a DBMS gives you a declarative query language, integrity rules, transactions, concurrency control, recovery and **data independence** (changing how data is stored without rewriting applications). Internally it is a pipeline: query processor on top, storage manager and buffer pool underneath, with transaction and recovery managers alongside.
 
+## Explained simply
+
+### The problem, before any jargon
+
+Imagine a small online shop that keeps its orders in a spreadsheet file, `orders.csv`. At first this works. Then the shop grows. The website, the warehouse script and the accounting script all read and write the same file. To find one order, a script has to read the whole file from the top. Two scripts save at the same moment and one overwrites the other's work. The power cuts out halfway through "take 10 from customer A, give 10 to customer B", and now 10 has vanished. Someone types an age of `-5` and nothing complains. And when the warehouse team adds a column, every other script that counted columns breaks.
+
+Each of these problems can be solved by hand, in every program, every time. A **database management system (DBMS)** solves them once, in one piece of software that sits between your programs and the data. The data itself is the **database**. The software that guards it (PostgreSQL, MySQL, SQLite, MongoDB and so on) is the DBMS.
+
+### The picture to keep in your head
+
+Think of a library with a professional librarian.
+
+- The books on the shelves are the **database**: the actual data.
+- The librarian, plus the building's systems, is the **DBMS**. Visitors (your programs) never walk the shelves themselves. They hand the librarian a request slip.
+- The request slip says *what* you want, not *how* to find it: "all books by author X after 2015". This is a **declarative query**, and the language for writing slips is usually **SQL**.
+- The librarian decides whether to use the card catalogue (an **index**, a lookup structure that finds rows without reading everything) or to walk every shelf (a **scan**). The part of the DBMS that makes this choice is the **optimizer**.
+- Books are stored in the basement (**disk**), which is slow to reach. Recently used books stay on the front desk. That desk is the **buffer pool**: a region of memory that caches fixed-size chunks of the data files called **pages**.
+- Before moving any book, the librarian writes the move in a logbook. After a blackout, the logbook says which moves to finish and which to undo. That logbook is the **write-ahead log (WAL)**.
+- A rule sheet at the desk refuses impossible requests, like lending to someone with no membership card. These are **integrity constraints**.
+- When two visitors ask for the same book at once, the librarian makes sure neither sees the other's half-finished work. That is **concurrency control**, and a group of changes that must all happen or none happen is a **transaction**.
+
+Where the analogy is thin: a real librarian handles one visitor at a time, while a DBMS serves thousands of requests at once. The picture still holds for what each part is responsible for.
+
+### Step by step: one query through the DBMS
+
+A program sends this to PostgreSQL. The table `book` has 100,000 rows and a primary-key index on `id`.
+
+```sql
+SELECT * FROM book WHERE id = 42;
+```
+
+1. **Parser.** Checks the grammar. A typo like `SELEC` would stop here with a syntax error before any data is touched.
+2. **Analyzer.** Looks up names in the **system catalog**, the DBMS's own tables that describe all other tables. Does `book` exist? Does it have a column `id`? Yes.
+3. **Rewriter.** If `book` were a view (a saved query that looks like a table), this step would replace it with the real query. Here there is nothing to rewrite.
+4. **Optimizer.** Compares options using **statistics** (stored counts and value distributions). Reading all 100,000 rows to find one would be wasteful. Using the index on `id` reaches the row in a few page reads. It picks an "Index Scan using book_pkey".
+5. **Executor.** Runs that plan. It asks the index for the location of row 42, then asks for the page holding that row.
+6. **Buffer pool.** If the page (8 KB in PostgreSQL) is already in memory, it is returned immediately. If not, the storage manager reads it from the data file on disk and keeps a copy in memory for next time.
+7. **Result.** One row goes back to the program.
+
+Now the interesting part. Drop the index and run the same text again. The optimizer now chooses a "Seq Scan" that reads every page. The query text did not change and the answer did not change. Only the speed changed. Being able to change *how* data is stored without changing *what* programs ask is called **physical data independence**.
+
+If the statement had been an `UPDATE`, two more parts would join in: the **transaction manager** (using locks or keeping several versions of a row so readers and writers do not block each other) and the **log manager**, which writes the change to the WAL before the changed page itself is saved.
+
+### Three layers of description
+
+A **schema** is the description of the data (tables, columns, types, rules). The **instance** is the data actually stored right now. Schemas change rarely; instances change constantly.
+
+The classic design describes the schema at three levels:
+
+- **External level**: what one program or user sees, often a view. Billing might see only `invoice(id, total)`.
+- **Conceptual level**: the full logical design, every table, key and constraint.
+- **Internal level**: the physical layout on disk, such as files, pages and indexes.
+
+Changing the internal level without touching the conceptual one is physical data independence, shown in the walkthrough above. Changing the conceptual level (say, moving `salary` into its own table) while a view keeps showing programs the old shape is **logical data independence**. The physical kind is almost automatic in practice. The logical kind breaks easily if programs use `SELECT *` or depend on column order.
+
+### Not every DBMS is relational
+
+A **relational** DBMS stores data in tables linked by keys and is queried with SQL. It is the default choice for structured business data and the focus of most of this roadmap. Other families exist for other shapes of data: **document** stores keep JSON-like records (MongoDB), **key-value** stores look up one value by one key (Redis), **graph** databases store nodes and the links between them (Neo4j), and **wide-column** stores spread huge write volumes across many machines (Cassandra). They are all DBMSs. Separately, some DBMSs run as a library inside your program with a single file (SQLite), while others run as a server your programs connect to over the network (PostgreSQL, MySQL).
+
+### When you will meet this
+
+- In interviews: "Why use a DBMS instead of files?" Answer with sharing, integrity, transactions, recovery, security and data independence.
+- When you add an index and a query gets faster without any code change: physical data independence at work.
+- When you read an `EXPLAIN` output: you are seeing the optimizer's chosen plan.
+- When a query is fast the second time you run it: the pages are now in the buffer pool.
+- When you query `information_schema` to list columns: you are reading the system catalog with ordinary SQL.
+- When you choose SQLite for a phone app and PostgreSQL for a busy web service: embedded versus client-server.
+
 ## Core idea
 
 ### Database, DBMS, database system
@@ -157,18 +225,6 @@ By workload, systems are also split into **OLTP** (many small transactions, curr
 | Wide-column | Partitioned sparse rows | Partition-key queries | Write scale | Limited ad hoc queries |
 | Graph | Nodes and edges | Traversal | Relationship queries | Poor for bulk aggregation |
 | NewSQL | Tables, distributed | SQL | SQL plus scale-out | Latency and operational cost |
-
-## Explained simply
-
-Think of a **library**. Without a librarian (files only), every visitor wanders the shelves, books are filed however the last person felt like, two people grab the same book, and if the lights go out while someone is re-shelving, nobody knows where anything is.
-
-The DBMS is the librarian plus the building's systems:
-
-- You ask "all books by author X after 2015" (declarative query); the librarian knows whether to use the card catalogue (index) or walk the shelves (scan).
-- The reading room (buffer pool) keeps recently used books on the desk so you do not fetch them from the basement (disk) each time.
-- A logbook (WAL) records every move before it happens, so after a blackout the librarian can finish or undo moves.
-- A rule sheet (constraints) refuses to check a book out to someone who has no membership.
-- Different visitors get different views: students see the public catalogue, staff see the borrowing history. If the library reorganises its shelves (physical change), visitors still ask the same questions. That is data independence.
 
 ## Example
 

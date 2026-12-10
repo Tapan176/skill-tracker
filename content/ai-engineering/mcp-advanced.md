@@ -5,7 +5,7 @@ parent: mcp
 order: 20
 level: advanced
 tags: [mcp]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://modelcontextprotocol.io/specification/2026-07-28/changelog
   - https://modelcontextprotocol.io/specification/2026-07-28/basic/security_best_practices
@@ -23,6 +23,77 @@ sources:
 ## TL;DR
 
 Once a basic server works, the hard parts are transport, interaction and trust. The **2026-07-28** spec made MCP stateless: no handshake, no sessions, and servers that need input return an "input required" result instead of calling back into the client. Sampling and roots still work but are deprecated. Remote servers act as **OAuth 2.1 resource servers**: they verify bearer tokens issued for them and publish discovery metadata. In production you also need a Host allowlist, shared keys across workers, and observability.
+
+## Explained simply
+
+### The problem, before any jargon
+
+**MCP** (Model Context Protocol) is a standard way for an AI application to use outside tools and data. The AI app (the **host**, such as Claude Desktop or an IDE) contains a **client** that talks to an **MCP server**, a small program that offers **tools** like "delete a note" or "list invoices". The model decides to call a tool, the client sends the request, the server does the work and replies.
+
+A first server usually runs on your own laptop, started by the host and talking through standard input and output (**stdio**). That is simple because there is one user and one connection. Things get harder when the server becomes a web service used by many people:
+
+- Many copies of the server run behind a load balancer. If the server remembers each conversation in memory, the next request may land on a copy that has never heard of it.
+- Sometimes a tool needs to stop and ask the human something ("really delete this?") before continuing.
+- Anyone on the internet can reach a web service, so the server must know who is calling and refuse everyone else.
+
+This topic is about those three problems, and about how the **2026-07-28** revision of the MCP specification solves them.
+
+### The picture to keep in your head
+
+Picture a bakery with many cashiers serving a long queue.
+
+- **Each cashier is one worker process** of your server. A load balancer sends each customer to whichever cashier is free.
+- **The old way (sessions):** older spec revisions started every connection with a handshake called `initialize` and gave it a session ID. Only the cashier who started your order remembered it, so you had to return to that same cashier. That is called **sticky sessions**, and it makes scaling awkward.
+- **The new way (stateless):** in 2026-07-28 there is no handshake and no session. Every request carries everything needed, including the protocol version and what the client can do, in a small metadata field called `_meta`. Any cashier can serve any request.
+- **Asking the customer a question** is **elicitation**: the server asks the *user* (not the model) for a confirmation, a choice or a missing value. The user can `accept` (with an answer), `decline` or `cancel`.
+- **The sealed note** is how a stateless server asks a question. Instead of holding the order open while it waits, the cashier hands back a sealed envelope containing the question and the order details, called `requestState`. The customer answers and returns with the envelope to *any* cashier, who opens it and finishes the order. This pattern is the **Multi Round-Trip Request (MRTR)**. The seal is a secret key, so every cashier (every worker) needs the same key.
+- **The membership card** is an **OAuth 2.1** access token. A separate trusted office, the **authorization server** (your identity provider, such as Auth0 or Entra ID), signs people in and issues cards. The bakery, here called the **resource server**, only checks cards. It must check that the card was issued *for this bakery* (the token's **audience**), and it must never hand your card to its suppliers (**no token passthrough**).
+
+### Step by step: a refund that needs confirmation
+
+A support agent asks the AI to refund 120 to a customer. The server has two workers, A and B, sharing one sealing key.
+
+1. **Client to worker A:** `tools/call refund 120`. The request has an `Authorization: Bearer ...` header with the user's token.
+2. **Worker A checks the token:** valid signature, audience is this server, scope allows refunds. It passes.
+3. **Worker A needs a confirmation.** It does not wait. It replies at once with an "input required" result: the question "Refund 120 to this customer?" plus a sealed `requestState`. Worker A now forgets everything.
+4. **Client to user:** the host shows the question in a dialog. The user clicks Yes.
+5. **Client to worker B** (the load balancer picked B this time): the same `tools/call refund 120`, now with the answer (`inputResponses`) and the sealed `requestState` echoed back.
+6. **Worker B opens the seal** with the shared key, sees that it matches this exact call, re-checks the token and runs the refund.
+7. **Worker B replies:** complete, refunded 120.
+
+| Leg | From | To | Holds state? |
+| --- | --- | --- | --- |
+| 1 | Client | Worker A | No |
+| 3 | Worker A | Client | Sealed in `requestState` |
+| 5 | Client | Worker B | Client echoes the seal |
+| 7 | Worker B | Client | No |
+
+Every leg is an ordinary client-to-server request. Before 2026-07-28 the server instead sent its own request back to the client (`elicitation/create`) while the first call stayed open, which needed a two-way connection and a sticky worker. If worker B had a different key, step 6 would fail with "Invalid or expired requestState".
+
+### How a client finds out where to get a token
+
+A remote server talks over **Streamable HTTP**: the client POSTs JSON to one endpoint, usually `/mcp`, and gets back either one JSON reply or a stream of events if the server sends progress first. The first time, the client has no token:
+
+1. It POSTs without a token and gets `401 Unauthorized` with a header pointing to a discovery document.
+2. It reads that document, **Protected Resource Metadata**, served under `/.well-known/oauth-protected-resource`, which names the authorization server and the scopes.
+3. The user signs in there and the client receives a token.
+4. The client retries with `Authorization: Bearer <token>`.
+
+**Scopes** are permissions written into the token, such as `notes:read`. Ask for the smallest set and request more only when a privileged tool is first used.
+
+### What else changed
+
+- **Explicit handles for real state.** If a tool truly needs memory across calls (a shopping cart), the server returns a random ID and accepts it as a normal tool argument. It must be tied to the signed-in user, so a guessed ID is useless.
+- **Deprecated features.** **Sampling** (the server borrowing the host's model) and **roots** (the client telling the server which folders it may use) still work but are deprecated. Call a model provider's API directly and pass paths as tool arguments instead.
+- **Host checks.** A trick called **DNS rebinding** lets a malicious web page reach servers on your machine, so the SDKs accept only `localhost` in the `Host` header by default. When you deploy under a real hostname, you must allowlist it, or every request gets `421 Misdirected Request`.
+
+### How you will use this
+
+- Deploying an MCP server with several workers: share the `requestState` key across all of them and keep the server name identical.
+- A tool that deletes, pays or sends something: put a confirmation in front of it with elicitation.
+- Building a remote server: verify tokens, check the audience, publish the discovery metadata, never forward client tokens downstream.
+- A fresh deployment returns 421 on everything: add your hostname to the allowed hosts.
+- Supporting older hosts: many still speak 2025-11-25, so test both versions and keep sticky sessions for legacy clients.
 
 ## Core idea
 
@@ -113,14 +184,6 @@ Key rules from the spec and its security guidance:
 | Observability | Use OpenTelemetry; trace context can travel in `_meta` (`traceparent`). |
 | Limits | Cap request body size, add timeouts and rate limits per user. |
 | Supply chain | Pin dependencies, review third-party servers, run local ones with least privilege. |
-
-## Explained simply
-
-Imagine ordering at a busy bakery with many cashiers. In the old system you had to stay with the same cashier for your whole order, because only they remembered it. In the new system, every time you walk up you hand over a ticket that says who you are and what you can do, so any cashier can serve you.
-
-If the cashier needs to ask you something ("this cake needs two days, still want it?"), they do not chase you around the shop. They hand you a sealed note with the question and your order details. You answer, come back to any cashier with the sealed note and your answer, and they finish the order. If the bakery has several branches, they all need the same seal so any branch can open the note.
-
-Paying works like showing a membership card issued by a bank the bakery trusts. The bakery checks the card was issued for *this* bakery, not for the shop next door, and never hands your card to its suppliers.
 
 ## Example
 

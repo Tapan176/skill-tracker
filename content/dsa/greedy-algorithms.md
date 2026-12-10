@@ -5,7 +5,7 @@ parent: null
 order: 140
 level: intermediate
 tags: [dsa, greedy, exchange-argument]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://mitpress.mit.edu/9780262046305/introduction-to-algorithms/
   - https://www.cs.princeton.edu/~wayne/kleinberg-tardos/
@@ -17,6 +17,80 @@ sources:
 ## TL;DR
 
 A **greedy algorithm** builds a solution step by step, always taking the choice that looks best right now, and never revisits it. It is fast (usually O(n log n) from a sort, or O(n)) and simple, but only correct when the problem has the **greedy-choice property** and **optimal substructure**. You justify it with an **exchange argument**. When you cannot, or when a small counterexample exists, use [[dynamic-programming]] or search instead.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Many problems ask for the best answer among a huge number of possibilities: the most meetings that fit in one room, the fewest coins that make a sum, the fewest jumps to reach the end of an array. Trying every combination is correct but far too slow: with 30 meetings there are over a billion subsets.
+
+Often there is a shortcut. You look at the options, take the one that looks best right now by some simple rule, and never reconsider it. That is a **greedy algorithm**. It usually costs one sort plus one pass, so O(n log n) or O(n). The catch is that the "obvious" rule is sometimes wrong, and a wrong greedy algorithm still returns a reasonable-looking answer. So the real skill is knowing when the shortcut is safe.
+
+### The picture to keep in your head
+
+Picture a cashier giving change who is not allowed to take a coin back once it is on the counter.
+
+- The cashier's rule, "always hand over the largest coin that still fits", is the **greedy choice**: a fixed rule applied at each step.
+- Putting the coin down for good is **committing**: no backtracking, no trying alternatives later.
+- After handing over one coin, what is left is the same kind of problem, just smaller (give change for a smaller amount). When the best answer for the whole is "my choice plus the best answer for what is left", the problem has **optimal substructure**.
+- The rule is only safe if some best possible answer starts with the cashier's choice. That is the **greedy-choice property**. With coins {1, 5, 10, 25}, it holds. With coins {1, 3, 4} and a target of 6, it does not: the cashier hands over 4, then 1, then 1 (3 coins), but 3 + 3 uses only 2. One small example where the rule loses is a **counterexample**, and it is enough to prove the rule wrong.
+- To argue the rule is right, you use an **exchange argument**: take any best answer; if it does not start with the greedy choice, swap the greedy choice in and show nothing gets worse. Repeat until the best answer is the greedy one.
+
+Where the analogy breaks: in most greedy problems the hard part is not following the rule but finding it. The rule often comes from sorting the input by the right key (earliest end, best ratio), and picking the wrong key gives a wrong algorithm.
+
+### Step by step: fitting the most meetings into one room
+
+Eight meeting requests, each as (start, end). A meeting can start exactly when the previous one ends.
+
+A (1, 4), B (3, 5), C (0, 6), D (5, 7), E (3, 9), F (5, 9), G (6, 10), H (8, 11)
+
+The rule: sort by **earliest end time**, then take each meeting that starts at or after the end of the last one taken.
+
+| Order | Meeting | Starts at or after last end? | Action | Last end |
+| --- | --- | --- | --- | --- |
+| 1 | A (1, 4) | nothing taken yet | take | 4 |
+| 2 | B (3, 5) | 3 < 4 | skip | 4 |
+| 3 | C (0, 6) | 0 < 4 | skip | 4 |
+| 4 | D (5, 7) | 5 >= 4 | take | 7 |
+| 5 | E (3, 9) | 3 < 7 | skip | 7 |
+| 6 | F (5, 9) | 5 < 7 | skip | 7 |
+| 7 | G (6, 10) | 6 < 7 | skip | 7 |
+| 8 | H (8, 11) | 8 >= 7 | take | 11 |
+
+Answer: A, D, H, three meetings. Why this rule is safe: ending earliest leaves the most room for everything after. If some best schedule started with a different meeting, that meeting ends no earlier than A, so swapping A in cannot clash with anything later. That one sentence is the exchange argument.
+
+Two tempting rules that fail, with tiny counterexamples:
+
+- **Shortest meeting first.** Meetings (0, 5), (4, 6), (5, 10). The shortest is (4, 6), which overlaps both others, so you get 1 meeting. Earliest end takes (0, 5) then (5, 10): 2 meetings.
+- **Earliest start first.** Meetings (0, 10), (1, 2), (3, 4). Earliest start takes (0, 10) and blocks the rest: 1 meeting. The right answer is 2.
+
+### Step by step: fewest jumps (Jump Game II)
+
+Array `[2, 3, 1, 1, 4]`: from index i you may jump up to `nums[i]` steps forward. Greedy keeps two numbers: `cur_end` (the farthest index reachable with the jumps made so far) and `farthest` (the farthest index reachable with one more jump). When the scan reaches `cur_end`, you must jump, and the new window ends at `farthest`.
+
+| i | nums[i] | farthest = max(farthest, i + nums[i]) | i == cur_end? | jumps | cur_end |
+| --- | --- | --- | --- | --- | --- |
+| start | | 0 | | 0 | 0 |
+| 0 | 2 | 2 | yes | 1 | 2 |
+| 1 | 3 | 4 | no | 1 | 2 |
+| 2 | 1 | 4 | yes | 2 | 4 |
+| 3 | 1 | 4 | no | 2 | 4 |
+
+The loop stops before the last index. Answer: 2 jumps (index 0 to 1, then 1 to 4). It is a level-by-level search compressed into two variables.
+
+### How to decide: greedy or something else
+
+- Try to break your rule with a tiny example for two minutes before coding. If you find one, switch approaches.
+- If items can be split (take half a bag of rice), the best-ratio-first rule works (**fractional knapsack**). If each item is all or nothing (**0/1 knapsack**), greedy fails and you need **dynamic programming**, which solves every smaller subproblem and combines them.
+- If the question asks for the **number of ways** or every solution, greedy cannot help; that is dynamic programming or backtracking.
+
+### When you will meet this
+
+- Interval problems: maximum non-overlapping meetings, minimum meeting rooms, merging ranges.
+- Reachability scans: Jump Game, Gas Station (restart the start point whenever the running fuel goes negative).
+- Scheduling: Task Scheduler (most frequent task first), deadlines.
+- Classic algorithms that are greedy at heart: Huffman coding (merge the two rarest symbols), Dijkstra's shortest paths (only with non-negative edges), Kruskal and Prim for minimum spanning trees.
+- Interviews: state the rule, give a one-line exchange argument, and mention a counterexample to the obvious wrong rule.
 
 ## Core idea
 
@@ -112,12 +186,6 @@ flowchart TD
   D -->|yes| E["Dynamic programming"]
   D -->|no| F["Backtracking or search"]
 ```
-
-## Explained simply
-
-You are packing for a trip with a scale and want the most useful items under the weight limit. If you can break items into pieces (rice, sand), simply take the best usefulness per kilogram first, then the next best, until the bag is full. That is greedy and it is optimal.
-
-If you cannot break items (a laptop either goes in or not), the best-per-kilogram item might leave awkward empty space that a different combination would use better. Now greedy can lose and you must consider combinations (DP). Whether a problem allows "just take the best now" is the whole question, and the exchange argument is how you convince yourself: "if the real best answer did not start with my pick, I can swap my pick in and nothing gets worse."
 
 ## Example
 

@@ -18,6 +18,103 @@ sources:
 
 A **window function** computes a value for each row over a related set of rows (its **window**) without collapsing rows the way `GROUP BY` does: ranks, running totals, previous-row comparisons. A **CTE** (`WITH name AS (...)`) names a subquery so complex queries read top to bottom, and a **recursive CTE** walks hierarchies and graphs. Together they solve most interview queries: top-N per group, nth highest, deduplication, gaps and islands, and pivoting.
 
+## Explained simply
+
+### The problem, before any jargon
+
+Plain SQL is good at two things: listing rows (`SELECT ... WHERE`) and summarising them (`GROUP BY dept` gives one line per department with a total or average). Many everyday questions sit awkwardly between the two:
+
+- "Show every employee, and next to each one, their rank within their department."
+- "For each day, show sales and the change from the previous day."
+- "Who are the top 2 earners in each department?"
+- "List everyone in the CEO's reporting chain, however deep it goes."
+
+With `GROUP BY` you lose the individual rows. Without it you cannot see neighbouring rows. **Window functions**, **CTEs** and **recursive CTEs** are the modern tools for exactly these questions, and they are the backbone of most SQL interview problems.
+
+### The picture to keep in your head
+
+Think of employees standing in a hall.
+
+- `GROUP BY dept` sends everyone home and keeps one summary card per department. Rows collapse.
+- A **window function** keeps everyone in the hall and hands each person a card with extra information computed from people around them: "you are 2nd in your department", "the person before you sold 5 fewer". Every row survives and gains a new column.
+- **`PARTITION BY dept`** splits the hall into rooms, one per department. Each room is handled separately. (Leave it out and the whole hall is one room.)
+- **`ORDER BY` inside `OVER (...)`** lines people up inside each room, for example by salary from highest to lowest.
+- The **frame** is which neighbours a person can see when computing their card: "everyone from the front of the line up to me" gives a **running total**.
+- A **CTE** (`WITH name AS (...)`) is a named whiteboard: you compute an intermediate result, give it a name, and the next step reads from it. Queries then read top to bottom like a story.
+- A **recursive CTE** is a whiteboard that keeps adding rows to itself: start with a first row (the **anchor**), then repeatedly add rows linked to the rows added last time, until a round adds nothing new.
+
+### Step by step: ranking inside departments
+
+Table `emp`:
+
+| name | dept | salary |
+| --- | --- | --- |
+| Asha | Eng | 100 |
+| Ben | Eng | 100 |
+| Chen | Eng | 90 |
+| Dev | Ops | 80 |
+| Eli | Ops | 70 |
+| Fay | Ops | 70 |
+
+Query: `RANK() OVER (PARTITION BY dept ORDER BY salary DESC)`, plus `ROW_NUMBER()` and `DENSE_RANK()` over the same window.
+
+1. **Partition.** Two rooms: Eng (Asha, Ben, Chen) and Ops (Dev, Eli, Fay).
+2. **Order inside each room.** Eng: 100, 100, 90. Ops: 80, 70, 70.
+3. **Number people.** `ROW_NUMBER` just counts 1, 2, 3, picking an arbitrary order between ties. `RANK` gives tied people the same number and then skips: 1, 1, 3. `DENSE_RANK` gives ties the same number without skipping: 1, 1, 2.
+4. **Keep every row.** All six employees come back, each with the new columns.
+
+| name | dept | salary | ROW_NUMBER | RANK | DENSE_RANK |
+| --- | --- | --- | --- | --- | --- |
+| Asha | Eng | 100 | 1 | 1 | 1 |
+| Ben | Eng | 100 | 2 | 1 | 1 |
+| Chen | Eng | 90 | 3 | 3 | 2 |
+| Dev | Ops | 80 | 1 | 1 | 1 |
+| Eli | Ops | 70 | 2 | 2 | 2 |
+| Fay | Ops | 70 | 3 | 2 | 2 |
+
+5. **Filter by rank.** You want "top 2 salary levels per department", so you try `WHERE DENSE_RANK() ... <= 2`. That fails: SQL computes `WHERE` *before* window functions, so the rank does not exist yet at that point. The fix is a CTE: compute the rank in `WITH ranked AS (...)`, then `SELECT * FROM ranked WHERE d <= 2`. Here all six qualify, since each department has only two salary levels.
+
+"Second highest salary overall" works the same way: `DENSE_RANK() OVER (ORDER BY salary DESC)` with no partition gives 100 rank 1, 90 rank 2, so the answer is 90. With `RANK` the 90 would get rank 3, and "rank 2" would not exist. That is why interviews care about the difference.
+
+### Step by step: comparing with the previous row
+
+Daily sales: 10, 15, 12, 20 for 1 to 4 December 2026.
+
+| day | amount | `LAG(amount)` | change | running total |
+| --- | --- | --- | --- | --- |
+| Dec 1 | 10 | NULL | NULL | 10 |
+| Dec 2 | 15 | 10 | 5 | 25 |
+| Dec 3 | 12 | 15 | -3 | 37 |
+| Dec 4 | 20 | 12 | 8 | 57 |
+
+**`LAG(amount)`** reads the value from the previous row in the window's order (and `LEAD` reads the next one). The first day has no previous row, so it gets NULL. The running total is `SUM(amount) OVER (ORDER BY day ROWS UNBOUNDED PRECEDING)`: each row sums from the first row up to itself. Write `ROWS` explicitly: the default frame lumps rows with equal sort values together.
+
+### Step by step: walking a hierarchy
+
+`manager_id` links each employee to their boss: Asha has none, Ben, Chen and Dev report to Asha, Eli and Fay report to Dev.
+
+1. **Anchor:** select people with no manager. Result so far: Asha (depth 1).
+2. **Round 1:** join `emp` to the rows added in the last round on `manager_id`. Adds Ben, Chen, Dev (depth 2).
+3. **Round 2:** adds Eli and Fay, whose manager Dev was added in round 1 (depth 3).
+4. **Round 3:** nobody reports to Ben, Chen, Eli or Fay, so no new rows. Recursion stops.
+
+The two parts are glued with `UNION ALL`. If the data could contain a loop (A manages B, B manages A), the recursion would never stop, so real queries add a depth limit or track the path already visited.
+
+### Other moving parts in one sentence each
+
+- **Deduplication**: number rows with `ROW_NUMBER() OVER (PARTITION BY the columns that define a duplicate ORDER BY id)` and delete those numbered above 1.
+- **Pivot** (rows into columns): `SUM(CASE WHEN status = 'paid' THEN amount ELSE 0 END) AS paid`, one such expression per new column.
+- **Gaps and islands** (runs of consecutive values): for ids 1, 2, 3, 7, 8, 10, `id - ROW_NUMBER()` gives 0, 0, 0, 3, 3, 4, and grouping by that difference finds the runs 1 to 3, 7 to 8 and 10.
+
+### How to spot it
+
+- The question says "per group" but also wants individual rows: window function with `PARTITION BY`.
+- "Top N per", "nth highest", "rank": `ROW_NUMBER`, `RANK` or `DENSE_RANK`, chosen by how ties should behave.
+- "Compared with the previous", "growth", "time since last": `LAG` or `LEAD`.
+- "Running", "cumulative", "moving": an aggregate with `OVER (ORDER BY ... ROWS ...)`.
+- "Tree", "chain", "all descendants", "reporting line": a recursive CTE.
+- You need to filter on a computed rank: wrap it in a CTE first.
+
 ## Core idea
 
 ### Window functions
@@ -129,12 +226,6 @@ Frame bounds are `UNBOUNDED PRECEDING`, `n PRECEDING`, `CURRENT ROW`, `n FOLLOWI
 | `CUBE (region, product)` | every combination of the columns | all cross-tab subtotals |
 
 `GROUPING(col)` returns 1 on subtotal rows where `col` is rolled up, to tell them apart from real NULLs. MySQL supports `WITH ROLLUP` only.
-
-## Explained simply
-
-`GROUP BY` is like asking each department to send one summary line: you lose the individual people. A window function is like handing every person a card that also shows their department's information: "you are 2nd highest paid in your department; the person ranked just above you earns 5,000 more; the department total so far is 270,000". Everyone is still there; each row just gets extra context computed from its neighbours.
-
-A **CTE** is giving a sub-calculation a name so you can read the query as a story: "first compute monthly revenue (call it `monthly`), then compare each month to the previous". A **recursive CTE** is "start with the CEO; then repeatedly add everyone who reports to someone already on the list, until nobody new appears".
 
 ## Example
 

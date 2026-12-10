@@ -5,7 +5,7 @@ parent: null
 order: 20
 level: intermediate
 tags: [nodejs]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://nodejs.org/en/learn/asynchronous-work/javascript-asynchronous-programming-and-callbacks
   - https://nodejs.org/en/learn/asynchronous-work/discover-promises-in-nodejs
@@ -20,6 +20,104 @@ sources:
 ## TL;DR
 
 Asynchronous code starts an operation now and handles the result later. Node evolved three styles: **error-first callbacks** (`fs.readFile(path, (err, data) => ...)`), **promises** (objects that settle later, chained with `.then`), and **async/await** (promises written to look like normal sequential code). Use `async/await` with `try/catch` by default, `Promise.all` to run independent work in parallel, `Promise.allSettled` when you need every result even if some fail, **AbortSignal** to cancel or time out, and a **concurrency limit** so "parallel" never means "10,000 requests at once".
+
+## Explained simply
+
+### The problem, before any jargon
+
+Node runs your JavaScript on a single thread: one worker doing one thing at a time. Reading a file, querying a database or calling an API can take milliseconds to seconds. If that single worker stood and waited for each one, a server would freeze for every user while one request waited on the disk. So Node's I/O functions return immediately and deliver the result *later*. Code written this way is **asynchronous**.
+
+That raises three practical questions: how does your code receive the result later, how do errors reach you, and how do you run several slow things at once without losing control? Node answered the first question three different ways over the years, and you will meet all three in real code.
+
+### The picture to keep in your head
+
+Picture ordering food at a busy food court.
+
+- **Callbacks** are leaving your phone number: "call me when it's ready". You pass a function, and Node calls it when the work finishes. Node's convention is the **error-first callback**: the first argument is an error (or `null` if all went well), the rest are the results, as in `fs.readFile(path, (err, data) => ...)`. When one order depends on another, you leave instructions inside instructions inside instructions. That deep nesting is called **callback hell**, and every level must remember to check `err` by hand.
+- A **promise** is the **buzzer** the counter hands you. It is a real object you can hold, pass around or combine with other buzzers. It starts **pending**, then lights up green (**fulfilled**, with a value) or red (**rejected**, with an error). Once it has lit up (**settled**), it never changes. You react with `.then(...)` for green and `.catch(...)` for red.
+- **`async`/`await`** is sitting at a table reading until your buzzer goes off. An **`async` function** always returns a promise. Inside it, **`await somePromise`** pauses *that function* until the buzzer lights up, then hands you the value, or throws the error so an ordinary `try/catch` can handle it. The food court (Node's **event loop**) keeps serving everyone else while you wait.
+
+Where the analogy breaks: at a food court, ordering from three counters at once is obvious. In code, writing `await` inside a loop quietly orders from one counter, waits for the food, and only then goes to the next.
+
+### Step by step: one after another versus all at once
+
+Take a fake API call that always takes 100 ms:
+
+```js
+import { setTimeout as sleep } from 'node:timers/promises';
+
+async function fetchUser(id) {
+  await sleep(100);
+  if (id === 3) throw new Error(`user ${id} not found`);
+  return { id, name: `user-${id}` };
+}
+```
+
+**Version A, sequential:** `for (const id of [1, 2]) await fetchUser(id);`
+
+| Time (ms) | What is happening |
+| --- | --- |
+| 0 | Start user 1, `await` pauses the loop |
+| 100 | User 1 arrives; start user 2, pause again |
+| 200 | User 2 arrives; loop ends |
+
+Total about **200 ms**.
+
+**Version B, parallel:** `await Promise.all([1, 2].map(fetchUser));`
+
+| Time (ms) | What is happening |
+| --- | --- |
+| 0 | `map` starts user 1 and user 2 immediately; two buzzers exist |
+| 0 | `Promise.all` waits for both buzzers |
+| 100 | Both arrive; result is `[user-1, user-2]`, in input order |
+
+Total about **100 ms**. The rule: if steps do not depend on each other, start them all first, then wait for them together.
+
+**Version C, one failure:** `await Promise.all([1, 2, 3].map(fetchUser));`
+
+1. All three calls start at 0 ms.
+2. At about 100 ms user 3 rejects with `user 3 not found`.
+3. `Promise.all` rejects with that error, so the `await` throws and your `catch` block runs.
+4. The successful results for users 1 and 2 are thrown away.
+
+If you want every result even when some fail, use `Promise.allSettled` instead. It never rejects; it gives one report per item:
+
+```text
+fulfilled user-1
+fulfilled user-2
+rejected user 3 not found
+```
+
+### The four ways to wait on many buzzers
+
+- **`Promise.all`**: wait for all; fail fast on the first error. For steps that must all succeed.
+- **`Promise.allSettled`**: wait for all; report each success or failure. For batch jobs where partial success is fine.
+- **`Promise.race`**: take whichever settles first, success or error. For simple timeouts or "whichever answers first".
+- **`Promise.any`**: take the first *success*; fail only if every one fails. For fallbacks, such as a backup data source.
+
+One important catch: none of these stop the losers. When `Promise.all` rejects early or `race` picks a winner, the other operations keep running; their results are simply ignored.
+
+### Cancelling, limiting and retrying
+
+**Cancelling.** An **`AbortController`** gives you an **`AbortSignal`**, a "cancel my order" button you pass to operations as `{ signal }`. Calling `controller.abort()` makes them stop and reject with an `AbortError`. `AbortSignal.timeout(2000)` is a ready-made button that presses itself after 2 seconds. `fetch`, `fs` reads and `timers/promises` all accept a signal.
+
+**Limiting.** "Parallel" can go too far. `Promise.all(tenThousandIds.map(fetch))` opens ten thousand connections at once and can run out of sockets, file handles or the remote API's patience. A **concurrency limit** (a **pool**) keeps at most N operations in flight and starts the next one each time one finishes. The food court says "two orders per customer at a time". Libraries such as `p-limit` do this.
+
+**Retrying.** Some failures are temporary: a timeout, a `503 Service Unavailable`, a dropped connection. Retry those with **exponential backoff**, waiting longer each time (for example 50 ms, then 100 ms, then 200 ms), up to a maximum number of attempts. Only retry operations that are safe to repeat (**idempotent**): retrying a payment request might charge the customer twice.
+
+### When nobody handles the red light
+
+A promise that rejects with no `.catch` and no surrounding `try/catch` is an **unhandled rejection**. Since Node 15, the default is to print the error and **exit the process**. That is deliberate: it is better to crash loudly than to lose an error silently. The fix is to add the missing handler, not to silence the crash.
+
+### How to spot it
+
+- `(err, data) => { if (err) ... }` passed as the last argument: old-style callback API. Wrap it with `util.promisify`, or use the promise version (`node:fs/promises`).
+- `await` inside a `for` loop over independent items: probably accidentally sequential. Consider `Promise.all`, with a limit if the list is long.
+- `items.forEach(async (x) => await save(x))`: nothing waits for the saves, because `forEach` ignores returned promises. Use `for...of` or `Promise.all(items.map(save))`.
+- A variable that logs as `Promise { <pending> }`: a missing `await`.
+- An empty `catch {}`: an error is being swallowed.
+- `EMFILE: too many open files` or rate-limit errors from an API: unbounded parallelism; add a concurrency limit.
+- A process that exits with an "unhandled rejection" message: some promise has no error handler.
 
 ## Core idea
 
@@ -130,16 +228,6 @@ A **retry** re-runs a failed operation, usually with **exponential backoff** (wa
 ### Unhandled rejections
 
 A promise that rejects with no `.catch` and no surrounding `try/catch` is an **unhandled rejection**. Since Node 15 the default is to treat it like an uncaught exception: print the error and **exit the process** with a non-zero code. That is a good default; fix the missing handler rather than silencing it.
-
-## Explained simply
-
-Imagine ordering food at a counter.
-
-- **Callbacks** are like leaving your phone number: "call me when it's ready". If your order depends on another order, you leave instructions with the cook to call someone else, who calls someone else... and if anything goes wrong, each person must remember to tell you.
-- A **promise** is the **buzzer** they hand you. It is a real object you can hold, pass to a friend or combine with other buzzers. It will either light up green (fulfilled, food is ready) or red (rejected, they ran out).
-- **async/await** is simply standing at the side reading a book until the buzzer goes off. You (the function) wait, but the restaurant (the event loop) keeps serving everyone else.
-- **`Promise.all`** is ordering a burger, fries and a drink at three counters at once and leaving when all three buzzers have gone off. **`Promise.race`** is ordering at two places and taking whichever is ready first. **`Promise.allSettled`** is collecting all three buzzers and checking which ones turned red.
-- An **AbortSignal** is the "cancel my order" button. A **concurrency limit** is the restaurant saying "only two orders per customer at a time".
 
 ## Example
 

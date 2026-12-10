@@ -5,7 +5,7 @@ parent: technical-analysis
 order: 160
 level: advanced
 tags: [trading, technical-analysis, elliott-wave, fibonacci]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://chartschool.stockcharts.com/table-of-contents/market-analysis/elliott-wave-analysis-articles/introduction-to-elliott-wave-theory
   - https://en.wikipedia.org/wiki/Elliott_wave_principle
@@ -16,6 +16,92 @@ sources:
 ## TL;DR
 
 The **Elliott Wave Principle** (Ralph N. Elliott, 1938) says crowd psychology makes markets move in repeating patterns: a trend advances in **five waves** (1-2-3-4-5) and corrects in **three waves** (A-B-C), and each wave is itself made of smaller waves of the same shape. An impulse count must obey three hard rules: wave 2 never retraces more than 100% of wave 1, wave 3 is never the shortest of waves 1, 3 and 5, and wave 4 never overlaps wave 1's price territory. Everything else (Fibonacci ratios, alternation, typical targets) is a guideline. The method is a useful way to organise *scenarios and invalidation levels*, but counts are notoriously subjective and there is little evidence that it predicts prices.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Price charts look messy. Traders want a way to say "where are we in this move, and what would prove me wrong?" In the 1930s an American accountant, Ralph Nelson Elliott, studied decades of US stock index data and claimed that the mess has a repeating shape. He argued that crowd mood swings in a regular rhythm, so a trend moves forward in five steps and gives some back in three. He published this as *The Wave Principle* in 1938. Today it is called the **Elliott Wave Principle**.
+
+The honest summary before we start: the shape is a handy way to organise scenarios and decide where a trade idea is clearly wrong. It is not a proven way to predict prices.
+
+### The picture to keep in your head
+
+Picture a crowd climbing a hill.
+
+1. A few pioneers start up. This is **wave 1**.
+2. Some get nervous and walk back down a little, but not all the way to the bottom. This is **wave 2**.
+3. Everyone notices the path is good and the whole crowd charges up. This is **wave 3**, usually the biggest and fastest leg.
+4. People get tired and rest on a ledge. This is **wave 4**.
+5. A final group of latecomers pushes to the top. This is **wave 5**.
+
+Then the crowd slides back in three parts: down (**wave A**), a hopeful bounce (**wave B**), and down again (**wave C**).
+
+The five steps that go with the trend together are called an **impulse** (one type of **motive wave**, meaning a move in the direction of the bigger trend). Waves 1, 3 and 5 push forward; waves 2 and 4 are short pauses. The three-step slide is a **corrective wave**, a move against the bigger trend. One full cycle is 5 + 3 = 8 waves.
+
+The twist: the hill is made of smaller hills. If you zoom into wave 1 on a shorter chart, it is itself a five-step climb. This "same shape at every zoom level" is called **fractal**. Elliott named nine sizes, or **degrees**, from Grand supercycle (decades or more) down to Subminuette (minutes). A degree is decided by the pattern, not by a clock.
+
+Where the analogy breaks: real crowds do not label their steps. Two people looking at the same slope can disagree about which bump is "wave 3", and both stories can stay consistent for weeks.
+
+### The three hard rules
+
+Almost everything in Elliott Wave is a tendency. Only three statements about an impulse are rules. Break one and the count is wrong. For a rising market:
+
+- **Wave 2 never goes below the start of wave 1.** It never retraces more than 100% of wave 1.
+- **Wave 3 is never the shortest** of waves 1, 3 and 5, measured in price.
+- **Wave 4 does not overlap wave 1.** The low of wave 4 stays above the high of wave 1.
+
+The one exception to the third rule is a **diagonal**, a wedge-shaped five-wave pattern where wave 4 may overlap wave 1. As a beginner, treat an overlap as "this is not a normal impulse".
+
+### Step by step: checking a count by hand
+
+Here is a made-up price path. Write down the turning points first:
+
+| Point | Price | Wave ending here |
+| --- | --- | --- |
+| Start | 100 | |
+| P1 | 110 | 1 |
+| P2 | 104 | 2 |
+| P3 | 125 | 3 |
+| P4 | 118 | 4 |
+| P5 | 130 | 5 |
+| PA | 121 | A |
+| PB | 126 | B |
+| PC | 112 | C |
+
+1. **Measure each wave.** Wave 1 = 110 − 100 = 10. Wave 3 = 125 − 104 = 21. Wave 5 = 130 − 118 = 12.
+2. **Rule 1.** Wave 2 ended at 104, above the start at 100. Pass. It gave back 110 − 104 = 6 of wave 1's 10, a **retracement** (the share of the previous move given back) of 60%.
+3. **Rule 2.** The three lengths are 10, 21 and 12. Wave 3 is the longest, so certainly not the shortest. Pass.
+4. **Rule 3.** Wave 4 ended at 118, above wave 1's high of 110. Pass. Wave 4 gave back 125 − 118 = 7 of wave 3's 21, which is 33.3%.
+5. **Verdict.** All three rules hold, so 100 to 130 is a valid five-wave impulse, followed by an A-B-C correction down to 112.
+6. **Now the useful part.** Imagine you were at 118 believing wave 4 had just finished and wave 5 was next. The count itself tells you where you are wrong: if price drops below 110 (wave 1's high), wave 4 would overlap wave 1, so the label is invalid. That level is your **invalidation level**, a natural place for a stop.
+
+Notice what the check cannot do. It can reject bad counts, but when two different counts both pass, nothing in the rules picks the right one.
+
+### Guidelines, not rules
+
+Everything else is a tendency: read "often", never "must".
+
+- **Fibonacci ratios.** Numbers from the Fibonacci sequence (0.382, 0.5, 0.618, 1.618 and so on) are used as rough guides: wave 2 often retraces about 50% to 61.8% of wave 1, wave 3 is often about 1.618 times wave 1, wave 4 often retraces about 38.2% of wave 3, and wave 5 is often about equal to wave 1. In the example above, wave 2's 60% and wave 4's 33.3% are near those guides; wave 3 at 2.1 times wave 1 is not.
+- **Alternation.** If wave 2 is sharp, wave 4 tends to be sideways, and the other way round.
+
+A formal study of the Dow Jones index (Batchelor and Ramyar) found Fibonacci ratios no more common in real prices than in random series.
+
+### The three correction shapes in one sentence each
+
+- A **zigzag** is a sharp drop, a small bounce and a second drop that goes past the first; it is common in wave 2.
+- A **flat** is sideways: the bounce (B) recovers most or all of the drop (A), and C ends near A's end; it is common in wave 4.
+- A **triangle** is five small swings (A to E) inside narrowing or widening lines, usually just before the final move.
+
+Most arguments happen here: the same wiggle can look like a flat or a triangle until it is over.
+
+### How you will use this
+
+- Write a **primary count** and an **alternate count** before the move, each with the price that would invalidate it.
+- Use the three rules for stops and "I was wrong" levels, and size the trade with normal risk rules, not with confidence in the count.
+- Start from a higher timeframe so you know which degree you are counting.
+- Distrust anyone who relabels the waves whenever price disagrees: a count that can never be wrong tells you nothing.
+- When the structure is messy and overlapping, stand aside rather than forcing a count.
 
 ## Core idea
 
@@ -125,14 +211,6 @@ Elliott practitioners use ratios from the Fibonacci sequence (0.382, 0.5, 0.618,
 | Wave C | About equal to wave A (or 1.618 × A) |
 
 These are tendencies reported by practitioners. A study of the Dow Jones Industrial Average by Batchelor and Ramyar ("Magic numbers in the Dow") found no significant difference between the frequency of Fibonacci ratios in price and time and what random series produce.
-
-## Explained simply
-
-Think of a crowd climbing a hill. A few pioneers start up (wave 1). Some of them get nervous and walk back a bit, but not all the way to the bottom (wave 2). Then everyone notices the path is good, and the whole crowd charges up: the biggest, fastest leg (wave 3). People get tired and pause for a rest on a ledge, staying above where the pioneers first stopped (wave 4). A final group of latecomers pushes to the top (wave 5). Then the crowd slides back down in a three-part stumble: down (A), a hopeful bounce (B), and down again (C).
-
-The three rules just say: the nervous walk-back can't go below the start (wave 2), the main charge can't be the smallest climb (wave 3), and the rest stop can't sink into the first pioneers' ground (wave 4). If any of those happen, you have mis-described the climb.
-
-The trouble is that the hill is made of smaller hills, and those of smaller hills still. Two hikers looking at the same slope can disagree about which little bump is "wave 3", and both stories can stay consistent for weeks.
 
 ## Example
 

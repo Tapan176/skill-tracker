@@ -5,7 +5,7 @@ parent: null
 order: 40
 level: intermediate
 tags: [design-patterns, oop, lld]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://refactoring.guru/design-patterns/behavioral-patterns
   - https://www.oreilly.com/library/view/design-patterns-elements/0201633612/
@@ -16,6 +16,82 @@ sources:
 ## TL;DR
 
 **Behavioural patterns** describe how objects interact and divide responsibility, so behaviour can change without rewriting the callers. The eleven classic ones are **Strategy**, **Observer**, **Command**, **State**, **Template Method**, **Iterator**, **Chain of Responsibility**, **Mediator**, **Memento**, **Visitor** and **Interpreter**. The most common in interviews and real code are Strategy, Observer, State, Command and Chain of Responsibility.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Picture a parking garage app. On day one there is one way to charge: 20 per hour. Then the owner adds a flat day rate, then a member discount, then a weekend price. Each time, a developer opens the same function and adds another `if`. Soon the same `if (type === ...)` chain appears in five places, every new rule risks breaking an old one, and nobody dares touch the file.
+
+The same kind of mess appears whenever objects need to talk to each other: a price change must update three screens, an editor needs undo, a request must pass through login checks and logging before it reaches the real code. Written by hand, each of these turns into tangled calls where every object knows too much about every other object.
+
+**Behavioural design patterns** are eleven named, proven ways to organise that communication. They come from the 1994 "Gang of Four" (GoF) book. Each one answers a recurring question of the form "who decides what happens, and who needs to know about it?" Their shared goal: let you add or change behaviour by **adding** a new piece, not by **editing** a growing pile of conditions.
+
+### The picture to keep in your head
+
+Think of a restaurant kitchen that runs smoothly because everyone follows a few rules about who talks to whom.
+
+- The head chef does not care *how* a sauce is made, only that "the sauce station" makes one. Swap the cook, keep the station. That is **Strategy**: the object that needs the work (the **context**) holds a replaceable worker behind a fixed **interface** (a promise of which methods exist, such as `fee(hours)`).
+- An order slip carries everything needed to cook a dish. It can wait in a queue, be logged or be torn up. That is **Command**: a request turned into an object.
+- When a dish is ready, a bell rings and every waiter who cares hears it. The kitchen does not keep track of which waiters are listening. That is **Observer**: a **subject** keeps a list of **observers** (subscribers) and notifies all of them on a change.
+- A complaint goes to the waiter, then the manager, then the owner, until someone deals with it. That is **Chain of Responsibility**: a request passes along a line of **handlers**.
+- The kitchen behaves differently when it is "open", "closing" or "closed", and the same request ("one burger") gets a different answer in each mode. That is **State**.
+
+Two ideas sit underneath all of them. **Polymorphism** means many different classes can stand behind one interface, so the caller treats them the same. **Delegation** means one object hands a job to another instead of doing it itself. Every behavioural pattern is a particular arrangement of those two moves.
+
+### Step by step: replacing an `if` chain with Strategy
+
+Start with the parking fee. A `Ticket` needs a price for a number of hours. Instead of an `if` inside `Ticket`, define an interface `FeeStrategy` with one method, `fee(hours)`, and two implementations:
+
+- `HourlyFee(20)`: round the hours up, multiply by 20.
+- `FlatDayFee(100, 6)`: if you stayed 6 hours or more, pay 100; otherwise round up and pay 10 per hour.
+
+The ticket just holds "some strategy" and calls `strategy.fee(hours)`.
+
+1. Create a ticket with `HourlyFee(20)`.
+2. Ask for the total for 2.5 hours. The ticket forwards to the strategy (delegation).
+3. The strategy rounds 2.5 up to 3 and computes 3 × 20 = **60**.
+4. Swap in `FlatDayFee(100, 6)` with one line, `setStrategy(...)`. The ticket's code has not changed.
+5. Ask for 8 hours. 8 is at least 6, so the answer is **100**.
+6. Ask the same strategy for 4 hours: 4 is under 6, so 4 × 10 = **40**.
+
+| Call | Strategy in use | Rule applied | Result |
+| --- | --- | --- | --- |
+| total(2.5) | HourlyFee(20) | ceil(2.5) = 3, 3 × 20 | 60 |
+| total(8) | FlatDayFee(100, 6) | 8 ≥ 6, flat | 100 |
+| total(4) | FlatDayFee(100, 6) | 4 < 6, 4 × 10 | 40 |
+
+Adding a member discount next month means writing one new class. Nothing that already works is opened again. That is the payoff every behavioural pattern is chasing.
+
+### The eleven patterns in one sentence each
+
+- **Strategy**: swap a whole algorithm at runtime by passing a different object (or just a function).
+- **Observer**: one object announces changes; any number of listeners react, and the announcer does not know who they are.
+- **Command**: wrap "do this, to that, with these arguments" in an object so it can be queued, retried, logged or undone.
+- **State**: give each mode of an object its own class; the object hands every call to its current mode, and modes switch themselves.
+- **Template Method**: a base class fixes the order of steps (read, transform, write) and subclasses fill in individual steps.
+- **Iterator**: walk through a collection one item at a time without knowing whether it is an array, a tree or a database cursor.
+- **Chain of Responsibility**: pass a request through a line of handlers, each of which may handle it, change it, or pass it on.
+- **Mediator**: objects talk to one central coordinator instead of to each other, like planes talking only to the control tower.
+- **Memento**: take a sealed snapshot of an object's state so you can restore it later (a save-game slot).
+- **Visitor**: add new operations over a fixed set of types (for example, "compute area" over circles and squares) without editing those types.
+- **Interpreter**: represent a tiny language as one class per grammar rule and evaluate it by walking the resulting tree.
+
+### The pairs people mix up
+
+- **State vs Strategy**: the code shape is identical. The difference is who chooses. With Strategy the *caller* picks the algorithm and it rarely changes. With State the *object itself* moves from one mode to the next (a vending machine goes from Idle to HasMoney when a coin is inserted).
+- **Template Method vs Strategy**: Template Method uses inheritance and varies *parts* of an algorithm; Strategy uses composition (holding another object) and swaps the *whole* algorithm.
+- **Observer vs publish/subscribe**: in Observer the subject calls its listeners directly, in the same program. Pub/sub puts a broker in between so senders and receivers never know each other and can run on different machines.
+
+### How to spot them
+
+- You see the same `switch(type)` in several files: think **Strategy**.
+- "When X changes, update A, B and C": **Observer**.
+- Someone asks for undo, redo, retry or a job queue: **Command**, often with **Memento**.
+- A method starts with `if (status === ...)` and the status changes over time: **State**.
+- A request passes through auth, logging and rate limiting before the real handler (Express middleware with `next()`): **Chain of Responsibility**.
+- You write `for (const x of collection)` or a generator with `yield`: you are using **Iterator**.
+- In an interview, listen for the trigger phrase ("swap algorithm", "notify many", "undo", "depends on state", "pipeline of handlers") rather than trying to recall class diagrams.
 
 ## Core idea
 
@@ -152,20 +228,6 @@ flowchart TD
   G -- yes --> CR["Chain of Responsibility"]
   G -- no --> H["Iterator, Mediator, Visitor or Interpreter by need"]
 ```
-
-## Explained simply
-
-- **Strategy**: choosing how to get to work. Bus, bike or car are interchangeable ways to reach the same goal; you pick one each day.
-- **Observer**: subscribing to a YouTube channel. The creator does not know who you are; when a video is posted, every subscriber is notified.
-- **Command**: a restaurant order slip. The waiter (invoker) does not cook; the slip carries the request, can wait in a queue, and can be cancelled.
-- **State**: a phone that behaves differently when locked, unlocked or in airplane mode. The same power button does different things.
-- **Template Method**: a recipe card with fixed steps (prep, cook, plate) where each cook chooses ingredients for a step.
-- **Iterator**: a "next page" button. You do not need to know whether pages come from a book, a database or the network.
-- **Chain of Responsibility**: customer support escalation. Level 1 tries; if they cannot help, level 2, then a manager.
-- **Mediator**: an air-traffic controller. Planes talk to the tower, not to each other.
-- **Memento**: a save game slot.
-- **Visitor**: a tax inspector visiting different kinds of buildings; the inspection depends on the building type and the inspector.
-- **Interpreter**: a calculator reading "2 + 3 * 4".
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: null
 order: 20
 level: intermediate
 tags: [api]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://ics.uci.edu/~fielding/pubs/dissertation/rest_arch_style.htm
   - https://www.rfc-editor.org/rfc/rfc9110
@@ -19,6 +19,73 @@ sources:
 ## TL;DR
 
 A **REST API** exposes your data as **resources** with stable URLs (`/orders/981`) and lets clients act on them with standard HTTP methods (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`). Good design means plural nouns in URLs, correct status codes, one consistent JSON shape for data and errors, cursor-based pagination for big lists, an explicit versioning strategy, and idempotency keys so clients can safely retry `POST`. Describe the API in an **OpenAPI** document so humans and tools agree on the contract.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A mobile app, a website and a partner's server all need to read and change the same data on your backend: orders, customers, payments. They talk to it over HTTP, the same protocol a browser uses. If every team invents its own style (`/getOrders` here, `/order_list?id=` there, errors as plain text in one place and JSON in another), every client has to learn every endpoint as a special case, and every change risks breaking someone.
+
+**REST API design** is a set of conventions that makes an HTTP API predictable. Once a developer has learned how one part of your API works, they can guess how the rest works: where things live, how to create them, what a failure looks like, how to get the next page, and how to retry safely.
+
+### The picture to keep in your head
+
+Think of a large library.
+
+- Every book has a fixed shelf address. In an API that thing is a **resource** (any named thing you expose: an order, a customer) and its address is a **URL** such as `/orders/981`. The drawer that lists all books is a **collection**: `/orders`. URLs are **nouns**, plural for collections.
+- At the desk you can do only a few things, and they are the same for every book. These are the **HTTP methods**: `GET` (look at it), `POST` (hand in something new, sent to the collection), `PUT` (replace the whole thing), `PATCH` (change a few details), `DELETE` (remove it). Because the method is the verb, URLs never need verbs like `/createOrder`.
+- The librarian always answers with a numbered slip, the **status code**: `200 OK`, `201 Created`, `404 Not Found`, `422` for "your form is filled in wrong", `500` for "our fault".
+- What you receive is not the book itself but a description of it, usually JSON. That is the **representation**.
+- Ask for "all crime novels" and you get 20 at a time plus a bookmark saying where to continue. That bookmark is a **cursor**, and handing out lists in pieces is **pagination**.
+- Something wrong? You always get the same kind of complaint slip: category, short title, what exactly went wrong. That standard slip is **Problem Details** (RFC 9457).
+- When the library reorganises, it keeps the old catalogue working for a while and posts notices. That is **versioning** and **deprecation**.
+
+One more rule from the original REST style: the library keeps no memory of you between visits. Each request carries everything needed to handle it. This is called being **stateless**.
+
+### Step by step: creating, reading and listing orders
+
+Here is a realistic sequence a client goes through with a small shop API under the `/v1` version prefix.
+
+1. **Create.** The client sends `POST /v1/orders` with body `{"product_id": 7, "quantity": 2}`. The server stores it and answers `201 Created`, a header `Location: /v1/orders/1` saying where the new order lives, and the order itself: `{"product_id":7,"quantity":2,"id":1,"status":"new"}`.
+2. **Read.** `GET /v1/orders/1` returns `200 OK` and the same JSON.
+3. **Ask for something missing.** `GET /v1/orders/99` returns `404`, with a Problem Details body:
+   `{"type":".../problems/404","title":"Request failed","status":404,"detail":"Order not found","instance":"/v1/orders/99"}`.
+4. **Send bad data.** A quantity of 0 breaks the rule "1 to 100", so the server replies `422` and lists which field failed. Nothing was created.
+5. **List.** After four orders exist, `GET /v1/orders?limit=2` returns orders 1 and 2 plus `"next_cursor": "eyJpZCI6IDJ9"`. That string is just base64 for `{"id": 2}`, the last item seen, but the client treats it as an opaque token.
+6. **Next page.** The client sends the cursor back: `GET /v1/orders?limit=2&cursor=eyJpZCI6IDJ9`. The server reads "after id 2" and returns orders 3 and 4 with `"next_cursor": null`, meaning there is nothing more.
+7. **Delete.** `DELETE /v1/orders/1` returns `204 No Content`. Deleting it again changes nothing, which is fine.
+
+| Step | Request | Status |
+| --- | --- | --- |
+| 1 | `POST /v1/orders` | 201 + Location |
+| 2 | `GET /v1/orders/1` | 200 |
+| 3 | `GET /v1/orders/99` | 404 |
+| 4 | `POST` with quantity 0 | 422 |
+| 5, 6 | `GET /v1/orders?limit=2` then with cursor | 200, 200 |
+| 7 | `DELETE /v1/orders/1` | 204 |
+
+### Why cursors beat page numbers on big lists
+
+The simple alternative is **offset pagination**: `?limit=20&offset=40` means "skip 40, give me 20". The database still has to walk past all the skipped rows, so page 5,000 is slow. Worse, if someone inserts a row while you page, everything shifts by one and you see an item twice or miss one. A cursor says "give me items after id 961", which the database answers directly from its index, so it stays fast and stable. Offsets are fine for small admin tables where jumping to page 7 matters.
+
+### Retrying safely: idempotency keys
+
+An operation is **idempotent** if doing it twice has the same effect as doing it once. `GET`, `PUT` and `DELETE` are; `POST` is not. That matters because networks drop responses. Suppose a phone sends `POST /payments`, the server charges the card, and the reply is lost. The phone cannot tell whether it worked. Retrying might charge twice.
+
+The fix: the client makes up a unique value (a UUID) for this one payment and sends it in an `Idempotency-Key` header. The server stores the key together with the result. When the retry arrives with the same key, the server returns the stored result instead of charging again. Both attempts show the same payment ID.
+
+### Versioning and the written contract
+
+Once apps depend on your API, removing or renaming a field, changing its type, or making an optional parameter required will break them. These are **breaking changes**, and they go into a new version such as `/v2`. Adding an optional field or a new endpoint is normally safe. Teams describe every endpoint, field and error in an **OpenAPI** document (a YAML or JSON file) that generates docs and client code, and they review changes to it like code.
+
+### How you will use this
+
+- Naming endpoints: plural nouns, one ID level of nesting (`/customers/42/orders`), no verbs.
+- Picking a status: `201` plus `Location` on create, `204` on delete, `404` for missing, `422` or `400` for invalid input, `429` when rate limited.
+- Returning any list: always cap `limit` on the server and prefer cursors.
+- Writing error handling: one Problem Details shape everywhere, never stack traces.
+- Any endpoint that moves money or creates something a client may retry: accept `Idempotency-Key`.
+- Changing a response: ask "would an old app break?" before shipping.
 
 ## Core idea
 
@@ -175,17 +242,6 @@ flowchart LR
     E[openapi.yaml] -.->|"docs, SDKs, validation"| A
     E -.-> C
 ```
-
-## Explained simply
-
-Think of a library.
-
-- Every book has a fixed shelf location: that is the **resource URL** (`/books/123`). The catalogue drawer is the **collection** (`/books`).
-- You do a small set of things at the desk: look up (`GET`), donate a new book (`POST` to the collection), swap a book for a new edition (`PUT`), fix a typo on its label (`PATCH`), withdraw it (`DELETE`). The librarian does not need a special form for each book.
-- When you ask for "all crime novels", the librarian brings 20 at a time and gives you a bookmark saying where to continue: that is a **cursor**.
-- If something is wrong, you always get the same kind of slip: a category, a short title, and what exactly was wrong. That is **Problem Details**.
-- When the library reorganises, it keeps the old catalogue working for a while and puts up notices: that is **versioning and deprecation**.
-- If you hand in a donation form and the fire alarm goes off before you get a receipt, you hand it in again with the same reference number. The librarian sees the number and says "already done": that is an **idempotency key**.
 
 ## Example
 

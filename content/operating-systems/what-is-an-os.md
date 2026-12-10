@@ -5,7 +5,7 @@ parent: null
 order: 10
 level: beginner
 tags: [os, kernel, linux, fundamentals]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://pages.cs.wisc.edu/~remzi/OSTEP/intro.pdf
   - https://www.kernel.org/doc/html/latest/admin-guide/index.html
@@ -17,6 +17,66 @@ sources:
 ## TL;DR
 
 An **operating system (OS)** is the software layer between programs and hardware. It does three jobs: **virtualize** hardware (every program believes it owns the CPU and memory), **share** it fairly and safely between programs, and **abstract** it (you open a "file", not a disk sector). The privileged core is the **kernel**; programs run in **user space** and ask the kernel for services through **system calls**.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A bare computer is a pile of hardware: a processor, memory chips, a disk, a network card, a screen. Imagine every program had to drive all of that by itself. Your browser would need code for your exact disk model. Your music player would need to share the processor with the browser by politely taking turns, and one bug or one greedy program could overwrite the other program's memory, or simply never give the processor back. The whole machine would freeze.
+
+The **operating system (OS)** is the software that sits between programs and hardware and fixes this. It does three jobs. It **shares** the hardware safely between many programs. It **virtualizes** it, so every program behaves as if it had the processor and memory all to itself. And it **abstracts** it, so a program says "open the file `notes.txt`" instead of "read sector 81,920 of disk 2".
+
+### The picture to keep in your head
+
+Think of a busy restaurant.
+
+- The **kitchen** is the hardware. It has dangerous equipment: knives, ovens, the freezer. Customers must not walk in and use the stove themselves.
+- The **customers** are programs (browser, shell, database). They want food, but they stay in the dining room. The dining room is **user space**, and being there means the processor runs them in **user mode**, where it refuses dangerous instructions and blocks access to memory that is not theirs.
+- The **manager** is the **kernel**: the core of the OS, always present, and the only one allowed in the kitchen. The kernel runs in **kernel mode**, where the processor allows everything.
+- To get food, a customer writes an order slip and hands it through a hatch. That order slip is a **system call** (syscall): the only official doorway from a program into the kernel. The manager checks the slip ("are you allowed to read that file?"), does the work, and passes back the result.
+- A **kitchen timer** rings every few milliseconds whatever is happening. This is the hardware **timer interrupt**. Each ring forces the processor back to the manager, who can decide that one customer has had the stove long enough and serve someone else. Without that timer, a program stuck in an endless loop would keep the processor forever.
+
+Where the analogy is a little off: the kernel is not a separate person. When your program makes a syscall, the *same* thread of execution keeps going, just at higher privilege, running kernel code. It is more like the customer being briefly handed a chef's badge for one supervised task.
+
+### Step by step: what happens when you run `cat /etc/hostname`
+
+`cat` just prints a file. Here is the conversation it has with the kernel (you can watch it yourself with the tool `strace`):
+
+1. `cat` cannot touch the disk, so it makes the syscall `openat("/etc/hostname")`. The processor switches to kernel mode. The kernel checks permissions, finds the file through the file system, and returns the number **3**. That small integer is a **file descriptor**, a ticket meaning "the file you opened".
+2. `cat` calls `read(3, buffer, 131072)`, meaning "fill my buffer from ticket 3". The kernel copies the file's contents, `myhost\n`, into the program's memory and returns **7** (seven bytes).
+3. `cat` calls `write(1, "myhost\n", 7)`. Descriptor **1** is standard output, which is your terminal. The kernel puts the text on screen and returns 7.
+4. `cat` calls `read(3, ...)` again. The kernel returns **0**, which means end of file.
+5. `cat` calls `close(3)`. The kernel frees the ticket and returns 0.
+
+| Syscall | Argument that matters | Returned |
+| --- | --- | --- |
+| `openat` | `/etc/hostname` | 3 (new descriptor) |
+| `read` | descriptor 3 | 7 (bytes read) |
+| `write` | descriptor 1 | 7 (bytes written) |
+| `read` | descriptor 3 | 0 (end of file) |
+| `close` | descriptor 3 | 0 (success) |
+
+Five round trips through the hatch, each one a switch from user mode into kernel mode and back. Even a tiny program depends on the kernel for every interaction with the outside world. That idea of treating files, terminals, pipes and network sockets all as numbered descriptors with the same `read` and `write` calls is the Unix motto "**everything is a file**".
+
+### How much belongs in the kitchen: kernel designs
+
+OS designers argue about how much code should run with full kitchen privileges.
+
+- A **monolithic kernel** puts everything in the kitchen: the scheduler, memory manager, file systems, network stack and all device **drivers** (the code that controls specific hardware). Parts talk by ordinary function calls, so it is fast. But a bug in one driver can corrupt the whole kernel and crash the machine. Linux works this way, with **loadable modules** so drivers can be added without rebooting.
+- A **microkernel** keeps only the bare minimum in the kitchen (memory spaces, scheduling, message passing). Drivers and file systems run as separate programs outside it and talk by passing messages. If the disk driver crashes, it is restarted like any program. The cost is extra message passing. QNX and seL4 are examples, popular where failure is expensive (cars, aircraft, medical devices).
+- A **hybrid kernel** is a compromise: a modular structure, but many services still inside the kernel for speed. Windows and macOS are hybrids.
+
+### How the OS gets started
+
+At power-on there is no OS in memory yet, so a chain of ever larger programs hands over control. Firmware on the motherboard (**UEFI**, the successor of BIOS) checks the hardware and loads a **bootloader** such as GRUB from a special disk partition. The bootloader loads the kernel plus a small temporary file system (the **initramfs**, holding drivers needed to reach the real disk). The kernel sets up memory, scheduling and drivers, mounts the real disk, and starts the first program, **PID 1** (usually systemd on Linux). PID 1 starts every service and eventually the login screen.
+
+### When you will meet this
+
+- Interview questions such as "what is the difference between the kernel and the OS?" (the kernel is the privileged core; the OS also includes libraries, shell and tools).
+- `strace` output, where each line is one syscall into the kernel.
+- A whole system crash caused by a bad driver, which happens because drivers in a monolithic kernel run with full privilege.
+- Choosing a platform: Linux for general servers, a microkernel RTOS when a crash must never take down the device.
+- Boot problems, where knowing the chain (firmware, bootloader, kernel, PID 1) tells you which stage failed.
 
 ## Core idea
 
@@ -166,12 +226,6 @@ On ARM, embedded boards and phones the chain is similar but uses different firmw
 ### Shells, libraries and the "OS" boundary
 
 People say "the OS" and mean different things. The **kernel** is the core. The **distribution** (Ubuntu, Fedora, Debian) bundles a kernel with libc, shell, init system, package manager and utilities. The **C library** (glibc, musl) wraps syscalls into functions like `fopen`. Windows and macOS ship the kernel and system libraries together; on Linux they come from different projects, which is why "GNU/Linux" is sometimes used.
-
-## Explained simply
-
-Think of a restaurant. The **kitchen** (hardware) has dangerous equipment: knives, ovens, a freezer. **Customers** (programs) want food but must not wander in and use the stove. The **manager** (the kernel) is the only person allowed in the kitchen. Customers hand a written order (a system call) to a waiter; the manager checks it is allowed (do you have permission for that table?), cooks it and returns the plate. The manager also decides whose order is cooked next (scheduling) and makes sure no one takes all the plates (resource limits). A **ringing kitchen timer** (the timer interrupt) reminds the manager to check on every order so nobody monopolises the stove.
-
-A **microkernel** is a manager who only passes notes, while specialists (cooks, dishwashers) work in separate rooms. If the dishwasher faints, the restaurant keeps running, but every request now needs more note passing. A **monolithic kernel** has everyone in one kitchen: fast, but a fire in one corner affects all.
 
 ## Example
 

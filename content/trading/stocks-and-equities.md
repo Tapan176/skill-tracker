@@ -5,7 +5,7 @@ parent: trading-basics
 order: 20
 level: beginner
 tags: [trading, stocks, equities, indices, etf]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.investor.gov/introduction-investing/investing-basics/how-stock-markets-work/stock-purchases-and-sales-long-and
   - https://www.investor.gov/introduction-investing/investing-basics/glossary/short-sales
@@ -18,6 +18,77 @@ sources:
 ## TL;DR
 
 A **share** (or **stock**, or **equity**) is a small slice of ownership in a company. Its price moves with what buyers and sellers think the company's future profits are worth. An **index** such as the Nifty 50, Sensex or S&P 500 tracks a basket of shares, usually weighted by **market capitalisation**, and an **ETF** lets you buy the whole basket in one trade. **Corporate actions** (splits, bonus issues, dividends, buybacks) change share counts or pay cash and can make a chart look like it crashed when nothing happened. **Short selling** lets you profit from falling prices, but with unlimited theoretical loss and extra rules.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A company that wants to grow needs money. It can borrow, but loans must be repaid with interest whether the business does well or not. The other option is to sell pieces of the company itself. Buyers of those pieces get no promise of repayment. Instead they own part of the business and share in whatever it earns in future.
+
+Those pieces are **shares**, also called **stocks** or **equity**. Once a company is **listed** on an exchange (NSE and BSE in India, NYSE and Nasdaq in the US), its shares change hands all day between strangers, and the price moves with what buyers and sellers think the company's future profits are worth. For a beginner the confusing parts are not the idea of ownership but the side effects: why a share price can halve overnight without anyone losing money, why "the market" can rise when most stocks fell, and how people make money when prices drop.
+
+### The picture to keep in your head
+
+Imagine a pizza shop worth ₹10 lakh (₹10,00,000), cut into 1,000 equal slices.
+
+- Each slice is a **share**. At ₹1,000 a slice, owning 10 slices means owning 1% of the shop.
+- The value of the whole pizza is the **market capitalisation** (**market cap**): price per share × number of shares. Here 1,000 × ₹1,000 = ₹10 lakh. Market cap, not the price of one slice, tells you how big a company is.
+- Some slices are held by the founders and never offered for sale. The slices the public can actually buy make up the **free float**.
+- An **index** (such as the Nifty 50, Sensex or S&P 500) is a food-court score that blends the value of many shops into one number. Most indices are **cap-weighted**: bigger shops count for more.
+- An **ETF** (exchange-traded fund) is a combo box with a slice from every shop in the food court, sold as a single item you can buy like a share.
+- Events where the company changes the slices or hands out cash are **corporate actions**: **splits**, **bonus issues**, **dividends** and **buybacks**.
+- **Short selling** is borrowing someone else's slice, selling it today, and hoping to buy one back cheaper later to return it.
+
+The analogy is simpler than reality in one way: a real shop's value is not fixed. The market reprices it every second based on news and expectations.
+
+### Step by step: one holding through a split and a dividend
+
+You own 10 slices of the shop at ₹1,000 each.
+
+1. **Starting point.** 10 × ₹1,000 = ₹10,000.
+2. **A 5-for-1 split.** The company cuts every slice into 5 smaller ones. Shares outstanding go from 1,000 to 5,000, and the price divides by 5 to ₹200. You now hold 50 shares × ₹200 = ₹10,000. Market cap is still 5,000 × ₹200 = ₹10 lakh. Nothing of value changed.
+3. **What a careless chart shows.** If the price data is not **adjusted** for the split, the chart drops from ₹1,000 to ₹200, which looks like an 80% crash. Trading tools fed that data will fire false signals.
+4. **A dividend.** The shop pays ₹4 per share from its profits. You receive 50 × ₹4 = ₹200 in cash.
+5. **The ex-date.** The **ex-date** is the first day the share trades without the right to that dividend. Since ₹4 per share has left the company, the price opens around ₹200 − ₹4 = ₹196.
+6. **Your total.** 50 × ₹196 = ₹9,800 in shares, plus ₹200 cash = ₹10,000. Again, unchanged, and the cash is taxable. Buying just before the ex-date "to collect the dividend" is not free money.
+
+| Step | Shares you hold | Price | Shares value | Cash | Total |
+| --- | --- | --- | --- | --- | --- |
+| Start | 10 | ₹1,000 | ₹10,000 | ₹0 | ₹10,000 |
+| After split | 50 | ₹200 | ₹10,000 | ₹0 | ₹10,000 |
+| After ex-date | 50 | ₹196 | ₹9,800 | ₹200 | ₹10,000 |
+
+A **bonus issue** (common in India, for example 1:1) behaves like a split: you get free extra shares and the price adjusts down. A **buyback** is the company buying its own shares, which leaves fewer slices for everyone else.
+
+### How an index can rise when most stocks fall
+
+Take three companies and their free-float market caps (in ₹ crore): AlphaCo 7,50,000, BetaBank 4,80,000 and GammaPower 2,40,000. The total is 14,70,000, so AlphaCo carries 7,50,000 / 14,70,000 = 51.0% of the index, BetaBank 32.7% and GammaPower 16.3%.
+
+If AlphaCo rises 4%, BetaBank falls 2% and GammaPower rises 1%, the index moves by 0.510 × 4% + 0.327 × (−2%) + 0.163 × 1%, about +1.55%. Most of that came from one company. Flip it around: one giant falling can drag the index down while most members rise. (A few indices, like the Dow Jones Industrial Average, weight by share price instead, so a high-priced stock moves them more.)
+
+### Long and short
+
+**Going long** is the usual trade: buy, then sell later. If the price rises you profit; the worst case is losing what you paid.
+
+**Going short** reverses the order. You sell shares you do not own (borrowed), then buy them back later. Short 50 shares at ₹1,200:
+
+- Price falls to ₹1,150: profit (1,200 − 1,150) × 50 = ₹2,500, before costs.
+- Price jumps to ₹1,320: loss (1,320 − 1,200) × 50 = ₹6,000. If it kept rising, the loss would keep growing. There is no ceiling.
+
+Rules differ by market. In India an ordinary cash-market short must be closed the same day; holding a short overnight needs securities lending and borrowing (SLB) or futures. In the US your broker must first locate shares to borrow, and you pay a borrowing fee.
+
+### Sizes and sectors in one breath
+
+Companies are grouped by size (**large cap**, **mid cap**, **small cap**; in India, ranks 1 to 100, 101 to 250 and 251 onward by market cap) and by **sector** (banks, energy, IT and so on). Stocks in one sector tend to move together, so five bank stocks are closer to one big bet than five separate ones.
+
+### When you will meet this
+
+- A stock "crashes" 80% on a chart overnight: check for a split or bonus before panicking.
+- A share drops by roughly its dividend on the ex-date: normal, not bad news.
+- The Nifty 50 or S&P 500 is up while your watchlist is down: the largest companies drove the index.
+- A ₹50 share is not "cheaper" than a ₹5,000 share: compare market caps and valuations.
+- An ETF quote differs from its NAV (the value of the fund's holdings per unit): check liquidity before trading.
+- Any short position: set a hard stop, because losses are open-ended.
 
 ## Core idea
 
@@ -115,17 +186,6 @@ How shorting works in practice:
 | Failure to deliver | Exchange **auction** at a penalty price | Forced buy-in |
 
 A **short squeeze** happens when a heavily shorted stock rises and short sellers rush to buy back, pushing the price up further. A short seller also owes any dividend paid while short.
-
-## Explained simply
-
-Imagine a pizza shop worth ₹10 lakh that is cut into 1,000 slices (shares). Each slice is worth ₹1,000. If you own 10 slices, you own 1% of the shop.
-
-- **Market cap** is the value of the whole pizza: 1,000 slices × ₹1,000 = ₹10 lakh.
-- A **split** cuts each slice into 5 smaller slices: now 5,000 slices at ₹200 each. Same pizza, same ₹10 lakh. You are not richer.
-- A **dividend** is the shop handing you some cash from its profits. The shop now has less cash, so each slice is worth a bit less.
-- An **index** is like a food-court rating that blends the value of the 50 biggest shops, with bigger shops counting more.
-- An **ETF** is a ready-made combo box containing a slice from each of those 50 shops.
-- **Short selling** is borrowing a friend's slice, selling it today for ₹1,000, and hoping to buy one back next week for ₹900 to return it. If the price jumps to ₹2,000, you still have to buy it back and return it.
 
 ## Example
 

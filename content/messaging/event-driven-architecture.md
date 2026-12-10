@@ -5,7 +5,7 @@ parent: null
 order: 80
 level: advanced
 tags: [event-driven, architecture, events, microservices]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://martinfowler.com/articles/201701-event-driven.html
   - https://cloudevents.io/
@@ -18,6 +18,70 @@ sources:
 ## TL;DR
 
 In an **event-driven architecture (EDA)**, components communicate by publishing **events** (facts that something happened) which other components react to, instead of calling each other directly. This decouples services in time and knowledge, enabling independent scaling, extension and resilience, at the price of eventual consistency, harder debugging, and the need for careful event design, schema versioning, idempotent consumers and distributed tracing.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Picture an online shop. When a customer places an order, several things must happen: stock is reserved, the card is charged, a confirmation email goes out, the analytics dashboard is updated. The obvious design is for the order code to call each of those services in turn, one after another.
+
+That works until it does not. If the email service is down, the order fails even though email has nothing to do with taking money. If analytics is slow, every checkout is slow. And every time a team adds something new (a loyalty-points service, a fraud check), someone has to edit the order code to call it. The order service ends up knowing about, and depending on, everyone.
+
+**Event-driven architecture (EDA)** flips this around. The order service does not call anyone. It announces "an order was placed" and carries on. Whoever cares listens and reacts on their own schedule.
+
+### The picture to keep in your head
+
+Think of a shared notice board in an office building.
+
+- When something happens, a team pins a notice: "Order o-1001 was placed at 09:30, total 49.90 EUR". That notice is an **event**: a fact about something that already happened, named in the past tense (`OrderPlaced`). It cannot be argued with or refused; it is history.
+- The team that pins it is the **producer** (or publisher). It does not know or care who reads the board.
+- The teams who read the board and act are **consumers** (or subscribers). Billing, email and analytics each watch for the notices they care about.
+- The board itself is the **broker**: the software that stores events and delivers them (Kafka, RabbitMQ, Amazon SNS and SQS, and so on).
+- Compare this with walking to someone's desk and saying "please charge this card". That is a **command**: a request to do something, sent to exactly one handler, named as an instruction (`ChargeCard`). The sender depends on the receiver. With an event, the dependency runs the other way: readers depend on the notice's format, but the writer depends on nobody.
+
+Where the analogy breaks: a real broker may deliver the same notice twice, and notices about different orders can arrive in a different order than they were pinned. Consumers must be built to cope with both.
+
+### Step by step: one order through an event-driven shop
+
+1. The customer clicks "Buy". The order service saves the order in its own database and publishes `OrderPlaced` with an event ID (say `e-1`), the order ID `o-1001`, the customer and the total. It replies "order received" to the customer straight away.
+2. The broker stores the event and hands a copy to each subscriber: inventory, payment, email, analytics.
+3. Inventory reserves two units of `sku-1` and publishes `StockReserved`.
+4. Payment, which listens for `StockReserved`, charges the card and publishes `PaymentCaptured`.
+5. Email sends "Thanks for your order". At the same moment, analytics adds 49.90 EUR to today's sales. Neither waited for the other.
+6. The email service crashes before telling the broker it finished, so the broker redelivers `e-1`. The email service checks a small table of event IDs it has already handled, finds `e-1`, and skips it. The customer gets one email, not two. A consumer that can safely receive the same event twice is called **idempotent**.
+7. Next month a loyalty team wants to award points. They subscribe to `PaymentCaptured`. Nobody touches the order, payment or email code.
+
+Notice what changed for the customer. For a few hundred milliseconds the order exists but the dashboard does not show it yet. The parts of the system agree *eventually*, not instantly. That is **eventual consistency**, and it is the main price of EDA.
+
+### Who runs a multi-step process?
+
+The walkthrough above has no boss: each service reacts to the previous service's event. That style is **choreography**, like dancers who each know their cue. It is easy to extend, but nobody can see the whole dance in one place, so "why did this order get stuck?" means reading several services' logs.
+
+The alternative is **orchestration**: one coordinator (the **orchestrator**) holds a checklist and sends commands step by step: "reserve stock", then "charge card", and if the charge fails, "release the stock". Undoing an earlier step like that is a **compensating action**. A long business process with steps and compensations is called a **saga**. Orchestration is easier to follow and audit; choreography keeps services more independent. Many systems use both.
+
+### What goes into a good event
+
+A notice is only useful if readers can rely on its format, so its design matters:
+
+- A unique **event ID**, so consumers can spot duplicates.
+- A **type with a version**, such as `order.placed.v1`, so the format can change later without breaking old readers.
+- A **timestamp**, and a **correlation ID** that ties together every event from one customer action, so you can trace the whole flow.
+- Either a thin pointer ("order o-1001 changed, ask me for details") or the full data readers need. Thin events keep notices small but make readers call back; full events let readers work alone but copy data around.
+
+Changing an event's format is risky because you do not control every reader. The safe rule is: add new optional fields, never remove or rename existing ones.
+
+### The traps that come with it
+
+- **Saving and announcing are two separate steps.** If the order is saved but the publish fails, nobody hears about it. The usual fix is the **transactional outbox**: write the event into the same database transaction as the order, and let a separate process publish it.
+- **Order is only guaranteed per key.** Events for the same order can be kept in sequence; events for different orders cannot.
+- **Debugging spans many services.** You need tracing that follows an event across the broker, plus metrics on how far behind each consumer is.
+
+### When you will meet this
+
+- A design review where one service calls five others in a row, and a single slow one drags down the rest.
+- Adding a feature that only needs to *react* to something (send a receipt, update a search index, record an audit trail).
+- Absorbing traffic spikes: the broker holds events while consumers catch up.
+- When it is the wrong tool: a simple app with one database, or a user action that needs an immediate, definite answer. A plain function call is simpler there.
 
 ## Core idea
 
@@ -176,10 +240,6 @@ See [[backend/observability]] for the three signals in general.
 ### Benefits, costs and when to avoid
 
 Benefits: loose coupling, independent deployability, easy extension (add a consumer), buffering of spikes, resilience to downstream outages, audit trail and replay. Costs: eventual consistency, complexity of debugging, many moving contracts, operational load of brokers, duplicate and ordering handling, and difficulty understanding the whole flow. Avoid EDA for simple CRUD apps with one database, strictly synchronous user flows needing an immediate answer, and teams without the tooling to observe async flows. Prefer a modular monolith with in-process events before distributing.
-
-## Explained simply
-
-Imagine a restaurant. In a command-driven kitchen the manager shouts instructions at each cook: "You, chop onions; you, grill the steak." If one cook is away, the whole line stalls. In an event-driven kitchen, a waiter pins a ticket to the rail ("Table 5 ordered steak"). The grill cook, the salad cook and the cashier each watch the rail and act on what concerns them; nobody told them to. Adding a dessert chef means giving them a view of the rail, not rewriting everyone's instructions. The cost: you can no longer see the whole process at a glance, tickets can be read twice or out of order, and you need a head chef (an orchestrator) when the order of steps really matters.
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: null
 order: 10
 level: beginner
 tags: [messaging, queues, pubsub, architecture]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.enterpriseintegrationpatterns.com/patterns/messaging/
   - https://kafka.apache.org/documentation/#intro_concepts_and_terms
@@ -17,6 +17,80 @@ sources:
 ## TL;DR
 
 **Messaging** means programs talk by sending small self-contained **messages** through an intermediary called a **broker**, instead of calling each other directly and waiting. There are three basic shapes: a **queue** (each message handled by one consumer), **publish/subscribe** (each message copied to every interested subscriber) and a **log** (an append-only history that consumers read at their own pace and can replay). Everything else in this roadmap, from RabbitMQ to Kafka, is a variation or combination of these three.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Imagine a sign-up page. When a new user signs up, your code must create the account, send a welcome email, tell the analytics system and notify the sales tool. The simple way is to call each of those services one after another and wait for each answer. That is a **synchronous** call: the caller stops and waits until the other side replies.
+
+It works until one of them is slow or down. If the sales tool takes 4 seconds, every sign-up takes 4 seconds. If the email service crashes, does the sign-up fail too? And a spike of 50,000 users hits every service at once.
+
+**Messaging** fixes this by putting a middleman in between. Instead of calling the email service, your code writes a short note ("user 42 signed up") and hands it to a dedicated server, then carries on. The note is a **message**, the server holding it is a **broker**, and the email service picks the note up whenever it is ready. This is **asynchronous** communication: sender and receiver no longer need to be awake, fast or even running at the same time.
+
+### The picture to keep in your head
+
+Picture a busy restaurant, where waiters never shout at cooks directly. Everything goes through a back-office clerk.
+
+- The waiters who write things down are **producers** (programs that create messages). The staff who act on them are **consumers** (programs that process messages).
+- The clerk is the **broker**: the server that stores messages, decides where they go and remembers what has been handled.
+- Each note is a **message**: a small body (usually JSON or another compact format) plus **headers**, a few labelled facts such as an id, a timestamp and where it should go.
+- The clerk can organise notes in three different ways, and those three are the whole subject:
+
+1. **The ticket rail (a queue).** Order tickets are clipped onto a rail. Several cooks stand at the rail, and each ticket is taken by exactly one cook, cooked, and thrown away. Cooks sharing a rail like this are called **competing consumers**. When a cook says "done", that is an **acknowledgement** (ack), and only then does the clerk throw the ticket away.
+2. **The announcement board (publish/subscribe, or pub/sub).** The clerk pins up "Table 5 has paid". Billing, the email team and the manager each get their own copy of the announcement. The producer writes to a named board called a **topic** without knowing who reads it. Each reader group that signed up is a **subscription**. A reader who was on break may miss it, unless the clerk keeps a personal tray for them (a durable subscription, which is really a private queue).
+3. **The order book (a log).** Every order is written on the next line of a book that nobody tears pages out of. Each line has a number, its **offset**. Each reader keeps their own bookmark and reads forward at their own pace. A new manager can start at page one and read the whole history (**replay**). Old pages are only removed by a rule such as "keep 7 days", called **retention**.
+
+Where the analogy breaks: real brokers are clusters of machines that can occasionally deliver a message twice or late (see [[delivery-guarantees]]).
+
+### Step by step: three sign-ups, three models
+
+Three users sign up, producing messages M1, M2 and M3 in that order. Follow them through each model.
+
+**Queue "welcome-email" with two workers, W1 and W2:**
+
+1. M1 arrives. The broker hands it to W1. W1 sends the email and acks. M1 is deleted.
+2. M2 arrives. W1 is still busy, so the broker hands M2 to W2.
+3. M3 arrives. W1 is free again and gets it.
+4. Result: each email is sent exactly once in normal operation, and the work is split between two workers. If 50,000 messages arrive, they wait in the queue and the workers drain them at their steady pace (**load levelling**).
+
+**Topic "user-signed-up" with subscriptions Email and Analytics:**
+
+1. M1 arrives. The broker copies it: one copy for Email, one for Analytics.
+2. Same for M2 and M3.
+3. Result: Email has processed 3 messages, Analytics has processed 3 messages, 6 deliveries in total. Neither team knows the other exists. Adding a third team means adding a subscription, not changing the producer.
+
+**Log "signups" with two reader groups:**
+
+| Step | Log contents (offsets) | Group A bookmark | Group B bookmark |
+| --- | --- | --- | --- |
+| M1, M2, M3 appended | 0, 1, 2 | 0 | 0 |
+| A reads all three | 0, 1, 2 | 3 | 0 |
+| B reads one | 0, 1, 2 | 3 | 1 |
+| A finds a bug and rewinds | 0, 1, 2 | 0 | 1 |
+
+Nothing was deleted at any step. A could replay because reading only moves a bookmark. With the queue, M1 to M3 are gone once acked, so there is nothing to replay.
+
+### Push or pull: how messages reach the consumer
+
+There are two ways for the clerk to hand out notes.
+
+- **Push**: the broker sends messages to the consumer as soon as they arrive. This is the fastest, but the broker must not bury a slow consumer. So push systems use a **prefetch** limit: "never give this consumer more than 10 un-acked messages at once".
+- **Pull**: the consumer asks "give me up to N messages" when it is ready. The consumer sets its own pace, which gives natural **backpressure** (the slow side holding back the fast side). To avoid asking over and over when the queue is empty, consumers use **long polling**: the request waits at the broker until a message arrives or a timeout passes.
+
+### What you gain and what you pay
+
+Gains: slow or failing consumers no longer slow or break the producer, spikes become backlogs, and one event can feed many teams.
+
+Costs: results are visible "soon" rather than "now" (**eventual consistency**), the sender gets no direct reply, the broker is one more system to run and secure, and following one request across several services and queues is harder to debug. If a caller truly needs an immediate answer from a reliable service, a plain synchronous call is still the simpler choice.
+
+### When you will meet this
+
+- A background job system (send emails, resize images, charge cards): that is a queue. Amazon SQS and RabbitMQ queues are typical.
+- "When an order is placed, billing, email and analytics all react": that is pub/sub. Amazon SNS, Google Pub/Sub and RabbitMQ fanout exchanges are typical.
+- "We need to rebuild the search index from all past events" or "stream millions of events per second": that is a log. Apache Kafka is the best-known one (see [[kafka]]).
+- Product words are confusing: a Kafka "topic" is a log, an SNS "topic" is a pub/sub board with no storage. Always ask which of the three models a product's term really means.
+- A `jobs` table in a database polled by workers is a home-made queue. It is a fine start at low volume.
 
 ## Core idea
 
@@ -132,16 +206,6 @@ A broker is more than a pipe. It provides:
 ### Messaging vs a database as a queue
 
 Teams often start with a `jobs` table in PostgreSQL polled by workers (`SELECT ... FOR UPDATE SKIP LOCKED`). That is a legitimate choice at low volume, and it gives you transactional enqueue (insert the job in the same transaction as your business data). It becomes painful when you need fan-out, high throughput, long-polling efficiency or per-message TTLs. Know both options; [[choosing-a-broker]] helps decide.
-
-## Explained simply
-
-Think of a restaurant.
-
-- The **queue** is the order ticket rail in the kitchen. Waiters (producers) clip tickets on it. Each cook (consumer) takes a ticket, cooks it and throws it away. No ticket is cooked twice, and if there are too many tickets you hire another cook.
-- **Pub/sub** is the announcement "Table 5's order is ready" broadcast to every waiter, the manager and the dishwasher. Each decides separately what to do. If a waiter was on a break, in a simple setup they missed it, unless they have a personal notepad (a durable queue) where announcements are written for them.
-- The **log** is the restaurant's order book kept for the year. Nobody tears out pages. The accountant reads it once a week, a new manager reads it from page one to learn the history, and each reader keeps a bookmark (the offset).
-
-The broker is the staff member who runs the rail and the book so that cooks and waiters never have to talk to each other directly.
 
 ## Example
 

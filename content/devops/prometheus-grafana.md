@@ -5,7 +5,7 @@ parent: monitoring-alerting
 order: 20
 level: intermediate
 tags: [devops, monitoring, prometheus, grafana]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://prometheus.io/docs/concepts/data_model/
   - https://prometheus.io/docs/prometheus/latest/querying/basics/
@@ -18,6 +18,65 @@ sources:
 ## TL;DR
 
 **Prometheus** stores every metric as a **time series**: a name plus **labels** (key-value pairs), sampled at each **scrape** from an HTTP `/metrics` endpoint. You ask questions in **PromQL**, mostly with `rate()` on counters, `sum by (label)` to aggregate and `histogram_quantile()` for latency percentiles. **Recording rules** precompute expensive queries, **alerting rules** fire alerts to **Alertmanager** (which groups and routes them), and **Grafana** turns the same queries into dashboards.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Your web service is running on five servers. Is it healthy right now? Was it slower this morning than yesterday? Are customers seeing errors, and if so, should someone be woken up? Logging into each server and reading log files cannot answer those questions quickly, and nobody can stare at screens all night.
+
+What you need is a system that, every few seconds, collects a handful of numbers from every machine and program (requests handled, errors, response times, memory used), stores them with timestamps so you can look back, lets you ask questions across all of them at once ("error percentage per service over the last 5 minutes"), and raises an alarm when a number stays bad. **Prometheus** is that collector, store and alarm-checker. **Alertmanager** decides who gets told about alarms. **Grafana** draws the numbers as dashboards.
+
+### The picture to keep in your head
+
+Think of a hospital ward.
+
+- **The nurse doing rounds** is Prometheus. Every few seconds (the **scrape interval**, often 15 seconds) the nurse visits each bed and reads its chart. In practice, Prometheus makes a web request to each program's `/metrics` page, which lists numbers as plain text. This visit is a **scrape**, and each bed visited is a **target**. Because Prometheus fetches the data rather than programs sending it, this is called a **pull** model.
+- **Each line written in the logbook** is a data point in a **time series**: one measured thing over time, identified by a **metric name** (like `http_requests_total`) plus **labels**, which are key-value tags such as `service="api"` and `status="500"`. Every distinct combination of labels is its own series.
+- **A technician who rigs a sensor onto a patient who cannot wear a standard one** is an **exporter**: a small adapter that exposes metrics for software you cannot change, such as `node_exporter` for a Linux machine's CPU, memory and disk.
+- **Standing orders on the wall** are **rules**. A **recording rule** says "work out this figure every minute and write it on the whiteboard, so doctors do not recompute it". An **alerting rule** says "if this condition stays true for 10 minutes, sound the alarm".
+- **The switchboard** is **Alertmanager**: it batches related alarms into one call (**grouping**), ignores duplicate calls, and picks who to ring by the alarm's labels (**routing**), for example pages to the on-call phone and minor issues to a chat channel.
+- **The big screen above the nurses' station** is **Grafana**. It stores nothing itself; it asks Prometheus questions and draws the answers.
+
+Numbers come in a few **metric types**. A **counter** only goes up, like a car's odometer (total requests since the program started; it resets to 0 on restart). A **gauge** goes up and down, like a speedometer (memory in use, queue length). A **histogram** sorts observations into buckets ("how many requests took under 0.1 s, under 0.5 s, ...") so you can estimate percentiles.
+
+### Step by step: from a counter to an alert
+
+The question language is **PromQL**. Its most important function is `rate()`: it turns an ever-growing counter into "per second, lately". The nurse reads the odometer, but what you care about is speed.
+
+Prometheus scrapes the `api` service every 15 seconds. Here are five scrapes covering one minute:
+
+| Time | `http_requests_total` (all) | `http_requests_total{status=~"5.."}` (errors) |
+| --- | --- | --- |
+| 0 s | 1000 | 50 |
+| 15 s | 1030 | 52 |
+| 30 s | 1066 | 55 |
+| 45 s | 1090 | 56 |
+| 60 s | 1120 | 59 |
+
+1. **Total request rate.** The counter rose from 1000 to 1120, an increase of 120 over 60 seconds: 120 / 60 = **2 requests per second**. That is what `rate(http_requests_total[1m])` returns (Prometheus also extrapolates slightly to the window edges, so real results differ a little).
+2. **Error rate.** Errors rose from 50 to 59: 9 / 60 = **0.15 errors per second**.
+3. **Error ratio.** Divide: 0.15 / 2 = **0.075, or 7.5%**. In PromQL this is the error `rate` divided by the total `rate`, each wrapped in `sum by (service)` to add up all servers while keeping the service label.
+4. **Rule check.** An alerting rule says: error ratio above 0.05 (5%) `for: 10m`. 7.5% is above 5%, so the alert becomes **pending**. A one-minute blip would stop here.
+5. **Firing.** If the ratio stays above 5% at every evaluation for 10 minutes, the alert becomes **firing** and Prometheus sends it to Alertmanager with its labels, including `severity="page"`.
+6. **Routing.** Alertmanager matches `severity="page"`, waits a few seconds to group any related alerts, then sends one notification to the on-call tool. If it is still firing hours later, it reminds people.
+7. **Restart in the middle.** Had the service restarted after 45 s, the counter would drop from 1090 to, say, 12. `rate()` recognises a drop in a counter as a reset and counts from zero, so the result is not a nonsense negative number. This is why you always use `rate()` on counters and never graph them raw.
+
+### Percentiles from buckets
+
+Averages hide pain: if 98 of 100 requests take 50 ms and 2 take 4 seconds, the average is about 0.13 s and looks fine, while 2 users in 100 wait 4 seconds. So teams track **percentiles**: the **95th percentile (p95)** is the time that 95% of requests beat, and here the p99 would be 4 seconds. A histogram stores counts per bucket, each with a label `le` ("less than or equal" to the bucket's upper bound). `histogram_quantile(0.95, sum by (le, service) (rate(..._bucket[5m])))` estimates p95 per service. Keep `le` in the `sum by`, or the function has nothing to work with. You cannot average percentiles from different servers; you sum the buckets first, then compute the percentile.
+
+### The one way to break Prometheus
+
+Every unique label combination is a separate series, and each costs memory. A label with a few values (`status`, `method`, `service`) is cheap. A label whose values never repeat, such as a user ID, an email or a full URL, creates millions of series and can bring the server down. The number of unique series is called **cardinality**, and keeping it low is the main rule of good metrics. Per-user detail belongs in logs or traces.
+
+### How you will use this
+
+- Checking `up`: it is 1 for every target that was scraped successfully and 0 for one that failed.
+- Dashboards in the **RED** pattern: request **R**ate, **E**rror ratio, and **D**uration (p50, p95, p99) for each service, with CPU, memory and queue depth below.
+- Writing alerts on what users feel (errors, latency) with a `for:` clause, rather than on every CPU spike.
+- Grafana **variables**: one dashboard with a `$service` dropdown instead of a copy per service.
+- On Kubernetes, the **kube-prometheus-stack** Helm chart installs all of these pieces together.
 
 ## Core idea
 
@@ -201,12 +260,6 @@ receivers:
 - Start from community dashboards (grafana.com/grafana/dashboards, for example **Node Exporter Full**) and then trim.
 
 A good service dashboard follows RED: a row for **request rate**, one for **error ratio**, one for **latency p50/p95/p99**, then saturation (CPU, memory, queue depth) underneath.
-
-## Explained simply
-
-Think of a hospital ward. Every few seconds a nurse (Prometheus) walks round to each bed, reads the chart numbers (scrape), and writes them in a big logbook with the bed's name on every line (labels). Some patients cannot wear a standard sensor, so a technician (an exporter) rigs one up. The nurse never asks "how many heartbeats in total since birth?" but "how many beats per minute lately?", which is exactly what `rate()` does to a running total.
-
-Rules are the ward's standing orders. A **recording rule** says "calculate the average for the whole floor each minute and write it on the whiteboard so doctors do not recompute it". An **alerting rule** says "if a patient's temperature stays high for 10 minutes, raise an alarm". The alarm goes to the switchboard (Alertmanager), which batches calls, avoids ringing five doctors for the same incident, and picks who gets the call by specialty (routing). Grafana is the big status screen above the nurses' station, drawing the logbook's numbers as charts.
 
 ## Example
 

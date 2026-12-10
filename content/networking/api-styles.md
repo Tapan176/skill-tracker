@@ -5,7 +5,7 @@ parent: null
 order: 95
 level: intermediate
 tags: [networking, api, rest, graphql, grpc]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.rfc-editor.org/rfc/rfc9110
   - https://spec.graphql.org/
@@ -19,6 +19,75 @@ sources:
 ## TL;DR
 
 An **API style** is a convention for how a client asks a server to do something and what shape the messages take. **REST** (resources over HTTP) is the default for public APIs, **GraphQL** lets clients pick exactly the fields they need, **gRPC** gives fast typed binary RPC between services, and **WebSockets**, **SSE** and **webhooks** cover push and real-time. **SOAP**, **XML-RPC**, **JSON-RPC**, **tRPC**, **AsyncAPI**-described message brokers and **OData** fill special niches. Choose by who the clients are, how data flows (pull, push, stream) and the cost of change.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Two programs need to work together: a phone app needs order data from a server, or one company's system must tell another that a payment went through. They cannot share memory, so they talk by sending messages over a network. Before they can talk, they must agree on three things: how the bytes travel, what the messages look like, and who speaks first.
+
+An **API** (application programming interface) is that agreement: the set of requests one program accepts from another. An **API style** is a well-known recipe for making the agreement, so every team does not invent its own. There are many styles because there are many situations: a public API used by thousands of strangers, two internal services that exchange millions of calls, a browser that needs live updates, a partner that must be told when something happens. Pick the wrong style and you pay in slow pages or fragile integrations.
+
+### The picture to keep in your head
+
+Think of a restaurant, where the client is the customer and the server is the kitchen.
+
+- **REST** is a printed menu where every dish has a fixed address ("order 42") and you use a few set phrases: get it, add one, change it, remove it. Those phrases are the HTTP verbs `GET`, `POST`, `PUT`/`PATCH` and `DELETE`, and each "dish" is a **resource** identified by a URL. Because the phrases are standard, anyone can order, and a dish already served can be reused (that is **caching**).
+- **GraphQL** is telling the waiter exactly which parts of which dishes you want on one plate: "the status of order 42, the item codes, and the customer's name". There is one counter (one URL), a printed list of everything the kitchen can make (the **schema**), and your request is a **query**.
+- **gRPC** is the kitchen staff using a shorthand code pad between themselves: compact, fast and strict, but unreadable to a customer. The code pad's definitions live in a `.proto` file (**Protocol Buffers**), and it is a form of **RPC** (remote procedure call): calling a function that runs on another machine as if it were local.
+- **SOAP** is a formal, notarised order form in XML with a long official contract (**WSDL**). Banks and governments still use it.
+- **JSON-RPC** is shouting a function name and arguments across the pass, in JSON: `{"method":"orders.get","params":{"id":42}}`.
+- **WebSockets** is an open phone line between table and kitchen where either side can speak at any time (**full-duplex**).
+- **SSE** (server-sent events) is a radio broadcast from the kitchen: you only listen.
+- A **webhook** is the restaurant calling your number when your table is ready, instead of you asking every five minutes.
+- A **message broker** (Kafka, RabbitMQ, SQS) is the ticket rail: orders are pinned up and whichever cook is free takes the next one. Nobody waits for anybody.
+
+Every style answers the same three questions: the **transport** (how bytes move, usually HTTP), the **contract** (how both sides agree on the shape, from "just docs" to a strict schema file), and the **interaction model**: **request/response** (client asks, server answers), **streaming** (a long-lived flow of messages), or **event push** (the server starts the conversation).
+
+### Step by step: one task in four styles
+
+The task: show order 42 with its item codes and the customer's name.
+
+1. **REST.** The client calls `GET /v1/orders/42`. The server returns the whole order: id, status, items, a customer id of 7, totals, addresses, and more. The client only needed two things, so most of that is wasted (**over-fetching**). The customer's name is not there, so the client makes a second call, `GET /v1/customers/7` (**under-fetching**). Result: 2 round trips, extra bytes, but both responses are plain JSON you can read in a browser and cache.
+2. **GraphQL.** The client sends one `POST /graphql` with the query `{ order(id:42){ items{sku} customer{name} } }`. The server runs a small function per field (a **resolver**) and returns exactly `{"order":{"items":[{"sku":"KB-1"}],"customer":{"name":"Asha"}}}`. Result: 1 round trip, no waste. The cost: every request is a `POST` to the same URL, so ordinary HTTP caching no longer helps.
+3. **gRPC.** An internal service calls `Orders/GetOrderWithCustomer` with `{"id":42}`. The message travels as compact binary over HTTP/2, and both sides use code generated from the same `.proto` file, so a misspelled field fails at compile time. Result: fast and type-safe, but you cannot call it from a plain browser without a translation layer.
+4. **JSON-RPC.** The client posts `{"jsonrpc":"2.0","method":"orders.get","params":{"id":42},"id":1}` and gets back `{"jsonrpc":"2.0","result":{...},"id":1}`. Result: dead simple, but every call is a `POST` that returns 200, so HTTP's built-in meaning (cacheable reads, status codes) is gone.
+
+| Style | Round trips | Bytes wasted | Readable by eye | HTTP caching |
+| --- | --- | --- | --- | --- |
+| REST | 2 | Yes | Yes | Yes |
+| GraphQL | 1 | No | Yes | Hard |
+| gRPC | 1 | No | No (binary) | No |
+| JSON-RPC | 1 or 2 | Depends on method | Yes | No |
+
+Each style trades something away.
+
+### When the server needs to speak first
+
+Everything above is the client asking. Sometimes the server has news: an order shipped, a chat message arrived, an AI model produced the next word. Options, from simplest:
+
+- **Polling**: the client asks again every few seconds. Wasteful but works everywhere, and often good enough.
+- **SSE**: the client opens one normal HTTP request and the server keeps writing events into it. One way only, the browser reconnects automatically, and it is the common way LLM answers stream word by word.
+- **WebSockets**: the HTTP connection is upgraded into a two-way pipe. Ideal for chat, games and collaborative editing, but each open connection is state the server must keep, so scaling and reconnecting are your job.
+- **Webhooks**: between servers, the provider sends a `POST` to a URL you registered. Because anyone could post to that URL, you must check a **signature** (an HMAC, a code computed with a shared secret) and handle duplicates, because providers retry until you answer.
+- **Message brokers**: producers publish events to a topic and any number of consumers read them later, even after downtime. **AsyncAPI** is a spec for documenting these, the way OpenAPI documents REST.
+
+### The niche styles in one sentence each
+
+- **tRPC**: a TypeScript library where the client imports the server's types directly, so calls are autocompleted; only works when you own both ends in TypeScript.
+- **XML-RPC**: the 1998 ancestor of SOAP; you will meet it only in old systems.
+- **OData**: REST plus a standard query language in the URL (`$filter`, `$select`, `$top`), used by Microsoft and SAP data tools.
+
+Real systems mix styles: REST or GraphQL facing clients, gRPC between internal services, a broker for events, webhooks to partners and SSE for live screens.
+
+### How you will use this
+
+- Building a public API for outside developers: start with REST and an OpenAPI description; add webhooks for events.
+- Web and mobile apps that each need different slices of related data: consider GraphQL, and add query depth and cost limits.
+- Two internal services trading many calls with a strict contract: gRPC.
+- A page that must update live: SSE if only the server talks, WebSockets if both do, plain polling if a few seconds of delay is fine.
+- Integrating with a bank, insurer or government system that sends XML envelopes: that is SOAP; wrap it behind an adapter.
+- Reading an AI tool protocol such as MCP or the Language Server Protocol: the messages are JSON-RPC 2.0.
 
 ## Core idea
 
@@ -279,10 +348,6 @@ GET /odata/Orders?$filter=Status eq 'paid' and Total gt 100&$select=Id,Total&$ex
 7. **Legacy partner mandates XML?** SOAP; keep it behind an adapter.
 
 Styles combine: a typical system has a REST or GraphQL edge for clients, gRPC between services, a broker for events, webhooks to partners and SSE for live UI.
-
-## Explained simply
-
-Imagine ordering food. **REST** is a menu where each dish has a fixed name and you use set phrases ("get", "add", "remove"). **GraphQL** is telling the waiter exactly which parts of which dishes you want on one plate. **gRPC** is the kitchen staff using a shorthand code pad between themselves. **SOAP** is a formal, notarised order form. **JSON-RPC** is shouting a function name and arguments across the pass. **WebSockets** is an open phone line where either side can speak any time, **SSE** is a radio broadcast you only listen to, **webhooks** are the restaurant calling you when your table is ready, and **message queues** are order tickets pinned on a rail for whichever cook is free.
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: backtesting
 order: 20
 level: intermediate
 tags: [trading, backtesting, statistics, python, risk]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.investopedia.com/terms/s/sharperatio.asp
   - https://www.investopedia.com/terms/s/sortinoratio.asp
@@ -17,6 +17,84 @@ sources:
 ## TL;DR
 
 No single number tells you whether a strategy is good. Look at **return** (CAGR), **risk** (volatility, maximum drawdown), **risk-adjusted return** (Sharpe, Sortino, Calmar) and **trade quality** (win rate, average win and loss, profit factor, expectancy) together, and always compare against a buy-and-hold benchmark. A high win rate can still lose money; a high return can come with a drawdown you could never sit through; and any metric from a short or heavily tuned backtest is mostly noise.
+
+## Explained simply
+
+### The problem, before any jargon
+
+You test a trading idea on past data, or you have a few months of real trades, and you want to know: is this any good? The obvious question, "did it make money?", is not enough. Two strategies can both end up 30% higher and be completely different experiences. One climbed steadily. The other fell 40% halfway through, and you would probably have quit at the bottom. One made its money from 200 trades, the other from two lucky ones.
+
+**Performance metrics** are a small set of numbers that split "is it good?" into separate questions: how much did it earn, how bumpy was the ride, how bad was the worst stretch, and how good is each individual trade. No single number answers all of them, which is why you always look at several together.
+
+### The picture to keep in your head
+
+Think of judging a cricket batter for selection. You would never pick on one statistic, and each statistic maps onto a trading metric.
+
+- **Win rate** is how often the batter gets a decent score: winning trades divided by total trades. It says how often you are right, not how much you make.
+- **Average win** and **average loss** are the size of a typical good innings and a typical failure. Their ratio is the **payoff ratio**.
+- **Expectancy** is the batting average: the average profit per trade, counting wins and losses together. This is what actually wins matches.
+- **Profit factor** is total runs scored divided by total runs given away: gross profit divided by gross loss. Above 1 means the strategy made more than it lost.
+- **Maximum drawdown** is the worst slump: the biggest fall in your account from a previous high, as a percentage of that high.
+- **Sharpe ratio** is consistency: return above a safe alternative (the **risk-free rate**, such as a government Treasury bill yield) divided by how much returns jump around (**volatility**, measured as standard deviation). Steady 40s beat wild swings between 0 and 100 with the same average.
+- **Sortino ratio** is Sharpe that forgives upside surprises: it only counts the bad innings as risk.
+- **CAGR** (compound annual growth rate) is the steady yearly growth rate that would turn your starting money into your ending money.
+- **Calmar ratio** is CAGR divided by maximum drawdown: yearly return per unit of worst pain.
+
+Two families exist. Win rate, averages, profit factor and expectancy come from the **list of closed trades**. CAGR, volatility, drawdown, Sharpe, Sortino and Calmar come from the **equity curve**, which is your account value recorded every day.
+
+### Step by step: ten trades by hand
+
+Here are ten hypothetical closed trades, in rupees: +4,000, −2,000, −2,000, +6,000, −2,000, +3,000, −2,000, −2,000, +8,000, −2,000. Each trade risked Rs 2,000.
+
+1. Count winners and losers: 4 winners, 6 losers. **Win rate** = 4 / 10 = 40%.
+2. Add up the winners: 4,000 + 6,000 + 3,000 + 8,000 = Rs 21,000 gross profit. **Average win** = 21,000 / 4 = Rs 5,250.
+3. Add up the losers: 6 × 2,000 = Rs 12,000 gross loss. **Average loss** = Rs 2,000.
+4. **Payoff ratio** = 5,250 / 2,000 = 2.6. Winners are about two and a half times the size of losers.
+5. **Profit factor** = 21,000 / 12,000 = 1.75. For every rupee lost, Rs 1.75 came back.
+6. **Expectancy** = 0.40 × 5,250 − 0.60 × 2,000 = 2,100 − 1,200 = Rs 900 per trade. Check: total net profit is 21,000 − 12,000 = 9,000, and 9,000 / 10 = 900.
+7. In units of risk ("R"), expectancy is 900 / 2,000 = +0.45R per trade.
+
+So a strategy that is wrong 60% of the time is still profitable, because its wins are big and its losses are small. The opposite also happens: a 90% win rate can lose money if one rare loss wipes out ten wins.
+
+One warning: ten trades is far too few to prove anything. Two fewer winners would flip this to a loss.
+
+### Step by step: drawdown on a tiny equity curve
+
+Take an account recorded at five moments: 100, 120, 90, 105, 130 (thousands of rupees).
+
+| Value | Highest so far | Drawdown = value / highest − 1 |
+| --- | --- | --- |
+| 100 | 100 | 0% |
+| 120 | 120 | 0% |
+| 90 | 120 | −25% |
+| 105 | 120 | −12.5% |
+| 130 | 130 | 0% (new high) |
+
+The **maximum drawdown** is −25%. Notice that from 90 you need to get back to 120, a gain of 30 / 90 = 33.3%, just to break even. Losses hurt more than equal-sized gains help: in general a drawdown of D needs a gain of D / (1 − D) to recover, so a 50% loss needs a 100% gain.
+
+### Putting the ratios together
+
+Suppose a strategy grows $10,000 to $13,310 in exactly 3 years.
+
+- CAGR: 13,310 / 10,000 = 1.331, and the number that cubes to 1.331 is 1.10, so CAGR is 10% a year.
+- Along the way it peaked at $14,000 and later fell to $11,200: maximum drawdown = 11,200 / 14,000 − 1 = −20%.
+- Calmar = 10% / 20% = 0.5. You earned half your worst fall each year.
+- If volatility was 14% a year and the risk-free rate 4%, Sharpe ≈ (10% − 4%) / 14% ≈ 0.43. Subtracting the risk-free rate matters: if a safe deposit pays 4%, only the extra 6% is your reward for taking risk.
+
+As rough rules of thumb on long daily backtests, a Sharpe under 0.5 is weak, 1 to 2 is very good and rare after costs, and above 3 usually means a bug or a very short sample.
+
+### Why luck makes all of this shaky
+
+Every metric is measured on one particular stretch of history. The same strategy run over a different three years can look brilliant or terrible purely by chance. The more trades and the longer the period, the more you can trust the numbers, and the more variations you tried before picking the best, the less you should trust its Sharpe.
+
+### How you will use this
+
+- Read expectancy and profit factor first: if expectancy is not positive after costs, stop there.
+- Never judge by win rate alone; always pair it with the payoff ratio.
+- Ask "could I sit through that maximum drawdown, and for how long did it last?" before asking about returns.
+- State the risk-free rate and the annualisation you used whenever you quote a Sharpe or Sortino.
+- Compare every metric against simply buying and holding an index (Nifty 50, S&P 500) over the same period, with similar costs.
+- Before going live, write down the worst drawdown and losing streak the backtest showed. Live results beyond that are a reason to stop and re-check.
 
 ## Core idea
 
@@ -80,20 +158,6 @@ flowchart LR
   V --> SH["Sharpe"]
   E --> SO["Sortino via downside deviation"]
 ```
-
-## Explained simply
-
-Think of judging a cricket batter.
-
-- **Win rate** is how often they score at least 30. A batter who scores 31 every innings and one who scores 0, 0, 0, then 200 have very different win rates but similar totals.
-- **Expectancy** is their batting average: runs per innings. That is what actually wins matches.
-- **Profit factor** is runs scored divided by runs "given away" through dismissals and dot balls.
-- **Maximum drawdown** is their worst slump. Would the selectors (or you) keep faith during it?
-- **Sharpe** is consistency: steady 40s score higher than wild swings between 0 and 100 with the same average.
-- **Sortino** forgives a batter for being "inconsistent" upward (big centuries) and only counts the bad innings.
-- **Calmar** compares the average season's runs with the worst slump.
-
-You would never pick a batter on one stat, and the same holds for strategies.
 
 ## Example
 

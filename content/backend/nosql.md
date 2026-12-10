@@ -5,7 +5,7 @@ parent: databases-relational
 order: 30
 level: intermediate
 tags: [database]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://redis.io/docs/latest/develop/data-types/
   - https://www.mongodb.com/docs/manual/core/data-modeling-introduction/
@@ -20,6 +20,78 @@ sources:
 ## TL;DR
 
 **NoSQL** ("not only SQL") is a family of databases that drop the relational table model for something shaped around specific access patterns: **key-value** stores (Redis, DynamoDB) look up a value by key extremely fast; **document** stores (MongoDB) keep nested JSON-like records; **wide-column** stores (Cassandra) spread huge write-heavy datasets across many machines by partition key; **graph** databases (Neo4j) follow relationships. They trade joins, flexible queries and sometimes strong consistency for scale, speed or flexibility. Model data around the queries you will run, and keep PostgreSQL as the default unless one of these strengths is a clear, real need.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A relational database such as PostgreSQL stores data in tables with fixed columns and lets you ask almost any question with SQL, joining tables together as needed. That flexibility has costs that start to hurt in a few situations:
+
+- You need answers in well under a millisecond, millions of times a minute (login sessions, rate limits, caches).
+- You write billions of rows a day, more than one machine can hold, possibly across several continents.
+- Every record has a different shape (a laptop has RAM and CPU fields, a shirt has size and colour).
+- Your questions are about chains of relationships ("friends of friends who like this post"), which in SQL means joining a table to itself again and again.
+
+**NoSQL** ("not only SQL") is the name for databases that give up some of SQL's flexibility to be very good at one of these jobs. The catch, and the single most important idea on this page: with these databases you decide your questions *first*, then shape the data to answer them.
+
+### The picture to keep in your head
+
+Four ways to store things in a building.
+
+- A **key-value store** (Redis, DynamoDB) is a coat check. You hand in a coat, get ticket 42, and later say "42" to get it back instantly. The **key** is the ticket, the **value** is the coat. The attendant never looks inside, so you cannot ask "show me every red coat".
+- A **document store** (MongoDB) is a folder per order. Everything about order 981 (customer number, items, shipping address) sits in one folder, a **document**: a JSON-like record with nested fields. Folders sit in drawers called **collections**, and two folders may contain different kinds of pages.
+- A **wide-column store** (Cassandra) is a giant post office with one pigeonhole per customer. The thing that picks the pigeonhole is the **partition key**; everything in one pigeonhole is a **partition** and lives on the same machines. Inside, letters are kept sorted by a **clustering column**, such as date. Filing mail is extremely fast, but "all letters from Tuesday, any customer" means opening every pigeonhole.
+- A **graph database** (Neo4j) is a corkboard of photos joined by strings: "Asha FOLLOWS Ben", "Ben LIKES Post 7". The photos are **nodes**, the strings are **relationships**. "Who is two strings from Asha?" is answered by following strings, not by searching everything.
+
+How do these scale to huge sizes? By **horizontal scaling**: adding machines instead of buying a bigger one. Data is split across machines by key (**partitioning** or **sharding**), and each piece is copied to several machines (**replication**) so one failure loses nothing.
+
+### Step by step: designing for one question in Cassandra
+
+The question: "show user 42's latest activity, newest first".
+
+1. **Pick the partition key from the question.** The question always names one user, so `user_id` is the partition key. All of user 42's activity lands in one partition.
+2. **Pick the sort order from the question.** "Newest first" means clustering by `created_at` descending.
+   ```sql
+   PRIMARY KEY ((user_id), created_at)
+   ) WITH CLUSTERING ORDER BY (created_at DESC);
+   ```
+3. **Insert four events**: user 42 logs in at 10:00, views product 7 at 10:05, buys order 981 at 10:07; user 7 logs in at 09:00.
+
+| Partition | Rows, in stored order |
+| --- | --- |
+| user_id 42 | 10:07 purchase, 10:05 view, 10:00 login |
+| user_id 7 | 09:00 login |
+
+4. **Ask the question.** `SELECT ... WHERE user_id = 42 LIMIT 2` goes to one partition, already sorted, and returns the 10:07 purchase and the 10:05 view. Fast at any scale.
+5. **Ask a different question.** `SELECT * ... WHERE kind = 'purchase'` names no partition. Cassandra refuses it with an error suggesting `ALLOW FILTERING`, because it would have to scan every machine.
+6. **The NoSQL answer** is not to force it, but to add a second table, for example `purchases_by_day`, and write each purchase into both tables. Duplicating data on purpose like this is **denormalisation**, and it is normal here.
+7. **Plan for growth.** A very active user's partition keeps growing. Adding a time bucket, `PRIMARY KEY ((user_id, month), created_at)`, keeps each partition small.
+
+Compare with PostgreSQL: one `activity` table and an index would answer both questions, and any future one. That is exactly the flexibility you trade away.
+
+### Embed or reference: the document store decision
+
+In MongoDB, order 981 can **embed** its items and address, because they are always read with the order and belong only to it. One read returns everything, and a single-document write is always atomic (all or nothing). But the order should **reference** the customer by `customerId` instead of copying the whole customer, because the customer is shared by many orders and changes independently. Never embed something that grows forever, such as all of a user's events: a MongoDB document is capped at 16 MB.
+
+### Consistency: why reads can be stale
+
+With copies on several machines, a read might hit a copy that has not received the latest write yet. **Eventual consistency** means all copies agree once writes stop, but not instantly. The **CAP theorem** says that when the network splits machines apart (a **partition** in the network sense), a database must either refuse some requests to stay correct (**consistency**) or answer with possibly stale data (**availability**). Most NoSQL systems let you choose per request. In Cassandra, if reads and writes both use `QUORUM` (a majority of the copies), every read overlaps with the latest write, so you get up-to-date answers at the cost of a little speed.
+
+### Picking one
+
+- Lookup by key, very fast, often expiring after a while (sessions, counters, locks): Redis or Valkey. Treat it as a cache, not your only copy of important data, unless you configured and tested its persistence.
+- Self-contained records read and written whole, with varying shape: MongoDB or DynamoDB.
+- Huge write volume, time series, several regions: Cassandra or ScyllaDB.
+- Questions that hop across many relationships: Neo4j.
+- Joins, ad-hoc questions, transactions across many records, or you cannot list your queries yet: PostgreSQL, which also stores flexible JSON in `jsonb` columns.
+
+### How to spot it
+
+- Someone says "we need NoSQL to scale" for an app one PostgreSQL server could handle: push back.
+- A design document lists access patterns before tables: that is NoSQL thinking done right.
+- A query needs `ALLOW FILTERING` or scans a whole collection: a table or index is missing for that question.
+- Most traffic hits one partition key (by country, by today's date): a **hot partition**; choose a key with many distinct values, such as user ID.
+- Reads right after writes sometimes show old data: check the consistency setting.
 
 ## Core idea
 
@@ -138,16 +210,6 @@ flowchart TD
 ```
 
 Many systems use **polyglot persistence**: PostgreSQL as the source of truth, Redis as a cache and for rate limiting, maybe a search engine (OpenSearch, Elasticsearch) for full-text search. Remember PostgreSQL alone covers many "NoSQL" needs: `jsonb` columns with GIN indexes for flexible documents, `UNLOGGED` tables or Redis for ephemeral data, and partitioning for large tables. Each new database adds operational cost: backups, upgrades, monitoring and expertise.
-
-## Explained simply
-
-Imagine four ways to store things at home.
-
-- **Key-value** is a coat check: you hand over a coat, get ticket 42, and later say "42" to get it back instantly. The attendant never looks inside the pockets, and you cannot ask "show me every red coat".
-- **Document** is a folder per customer: everything about one order (items, address, notes) goes in one folder. Grab the folder and you have the whole story. But if the customer changes their address, every folder that copied it must be updated.
-- **Wide-column** is a giant post office with a pigeonhole per postcode (the partition key). Letters inside each pigeonhole are sorted by date (clustering column). Sorting mail into it is lightning fast and you can add more post offices, but asking "all letters from last Tuesday, any postcode" means visiting every pigeonhole.
-- **Graph** is a corkboard with photos connected by strings: "Asha follows Ben", "Ben likes Post 7". Questions like "who is two strings away from Asha?" are answered by following strings with your finger.
-- A **relational database** is a well-indexed filing cabinet with cross-references, which can answer almost any question, but is harder to spread across many buildings.
 
 ## Example
 

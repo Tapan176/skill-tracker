@@ -5,7 +5,7 @@ parent: auth
 order: 10
 level: intermediate
 tags: [backend, security, oauth, oidc]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://datatracker.ietf.org/doc/html/rfc6749
   - https://datatracker.ietf.org/doc/html/rfc7636
@@ -18,6 +18,77 @@ sources:
 ## TL;DR
 
 **OAuth 2.0** lets an application act on a user's behalf at another service using a short-lived **access token**, without ever seeing the user's password. **OpenID Connect (OIDC)** is a thin layer on top that adds an **ID token** so the app also learns *who* signed in. For browser and mobile apps use the **authorization code flow with PKCE**; for server-to-server use **client credentials**; for TVs and CLIs use the **device flow**.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A photo-printing website wants to read your pictures from your cloud storage account. The naive way is to type your storage password into the printing site. That is a bad deal for you:
+
+1. The printing site now holds your full password and can do anything you can do, including deleting everything.
+2. You cannot limit it to "read photos only".
+3. The only way to cut it off is to change your password, which also breaks every other app you use.
+
+What you actually want is to tell the storage service, in person, "let this one site read my photos for a while", and have the site receive a limited pass that you can cancel on its own. That idea is called **delegated authorization**, and **OAuth 2.0** is the standard way to do it. OAuth does not answer "who just signed in?"; **OpenID Connect (OIDC)**, a thin layer on top, does.
+
+### The picture to keep in your head
+
+Think of a hotel.
+
+- You are the guest who owns the room. In OAuth you are the **resource owner**: the user who owns the data.
+- The front desk checks your passport and decides what to hand out. That is the **authorization server (AS)**: it logs you in, asks for your consent and issues passes.
+- A cleaning company wants to enter your room. That is the **client**: the app that wants access (the printing site).
+- The room's door lock only checks cards; it never sees passports. That is the **resource server (RS)**: the API that holds the data and accepts passes.
+- The key card is the **access token**: a short-lived credential, usually lasting minutes, that the client shows to the API in an `Authorization: Bearer <token>` header.
+- The card only opens your room and the gym, not the safe. Those limits are **scopes**, a list of permissions such as `photos:read` that you agree to.
+- A separate voucher lets the cleaning company get a fresh card from the desk tomorrow without waking you. That is the **refresh token**: longer lived, shown only to the AS, never to the API.
+
+OIDC adds one more item: a name badge, the **ID token**, addressed to the cleaning company, saying "this guest is Ada, checked in at 9:00". It is proof of who signed in, meant for the client only. Where the analogy breaks: access tokens deliberately expire within minutes, so a stolen one is soon useless.
+
+Clients come in two kinds. A **confidential client** runs on a server and can keep a secret password of its own. A **public client** (a single-page web app or a mobile app) ships its code to the user's device, so any "secret" inside it is readable by anyone. That difference decides which flow you use.
+
+### Step by step: signing in with authorization code and PKCE
+
+The standard flow for any app with a user is the **authorization code flow with PKCE** (Proof Key for Code Exchange, pronounced "pixy"). The trick: the browser only ever carries a one-time **authorization code**, not tokens, and PKCE makes that code useless to anyone who steals it.
+
+1. **The client invents a secret.** It generates a random **code verifier** of 43 to 128 characters, for example the published test value `dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk`.
+2. **It hashes the secret.** SHA-256 of that string, in URL-safe base64, is the **code challenge**: `E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM`. A hash cannot be reversed.
+3. **It also invents a `state` value**, a random string such as `af0ifjsldkj`, and remembers it.
+4. **It sends the browser to the AS** with `client_id=my-spa`, `scope=openid profile photos:read`, the `redirect_uri` (where to come back to, registered in advance), the `state` and the code challenge.
+5. **You log in at the AS and approve** "my-spa wants to read your photos and know your name".
+6. **The AS redirects back** to `https://app.example.com/cb?code=XYZ&state=af0ifjsldkj`. The client checks that `state` matches what it stored. If it does not, someone forged the callback (a **CSRF** attack), so it stops.
+7. **The client exchanges the code** with a direct HTTPS call to the AS's **token endpoint**, sending `code=XYZ` and the original verifier.
+8. **The AS checks the proof.** It hashes the verifier, gets `E9Melhoa...-cM`, sees it matches the challenge from step 4, and returns an access token (for example `expires_in: 300`, five minutes), a refresh token and, because `openid` was in the scope, an ID token.
+9. **The client calls the API** with `Authorization: Bearer <access token>` and gets the photos.
+
+| Step | Travels through the browser? | What an attacker could grab |
+| --- | --- | --- |
+| 4 | Yes | Only the challenge (a hash) |
+| 6 | Yes | The code, but not the verifier |
+| 7 to 8 | No, direct server call | Nothing visible |
+
+That table is the whole point: the browser address bar (the **front channel**) never carries anything that is useful on its own, and tokens move only over the direct **back channel**.
+
+### The other flows, one sentence each
+
+- **Client credentials**: no user at all; a backend service proves its own identity to the AS and gets a token for itself. Use it for cron jobs and service-to-service calls.
+- **Device flow**: a smart TV or CLI shows "go to example.com/device and enter WDJB-MJHT", you approve on your phone, and the device keeps asking the AS until tokens arrive.
+- **Implicit flow and password flow**: old flows that put tokens in the URL or hand your password to the app. Do not use them; the draft OAuth 2.1 removes both, and as of December 2026 OAuth 2.1 is still a draft, so the published RFC 9700 security guidance is what you follow.
+
+### Why the ID token is separate from the access token
+
+They answer different questions for different readers. The access token says "the holder may read photos" and is checked by the API. The ID token says "this is user `248289761001`, Ada" and is checked once by the client. Before trusting it, the client verifies its signature using the AS's published public keys, and checks the issuer (`iss`), that it was made for this client (`aud`), that it has not expired (`exp`), and that its `nonce` matches a random value the client sent at login (which stops an old token being replayed). Sending an ID token to an API, or treating "I have an access token" as proof of login, are the two classic mistakes.
+
+### How tokens stay fresh
+
+When the access token expires, the client posts the refresh token to the token endpoint and gets a new pair. With **refresh token rotation**, each refresh token works once; if an old one is ever presented again, the AS concludes it was copied and cancels the whole chain.
+
+### When you will meet this
+
+- A "Sign in with Google" button: authorization code with PKCE plus OIDC.
+- A `401 Unauthorized` from an API: missing or invalid token. A `403 Forbidden`: valid token, wrong scope.
+- An enterprise customer asking for SSO: OIDC, or the older XML-based **SAML** standard.
+- A CLI that prints a short code and a URL: the device flow.
 
 ## Core idea
 
@@ -135,14 +206,6 @@ Two approaches: for JWT access tokens, verify the signature locally using the AS
 ### SAML, briefly
 
 **SAML 2.0** (Security Assertion Markup Language) is an older XML-based standard for single sign-on, still common in enterprises. The user is redirected to an **identity provider (IdP)**, which returns a signed XML **assertion** to the **service provider (SP)**. It does the same job as OIDC for login, but it is heavier, built for browsers only, and not suited to mobile apps or APIs. New projects choose OIDC; you meet SAML when a corporate customer says "we need SSO with our IdP".
-
-## Explained simply
-
-Think of a hotel. You (resource owner) check in at the front desk (authorization server) with your passport. The desk gives you a key card (access token) that opens only your room and the gym (scopes), and stops working tomorrow. You hand a cleaning service (client) a temporary card; they never see your passport. If you lose trust, the desk disables that card alone.
-
-PKCE is like writing a secret word on a slip, sealing the hash of it in an envelope with your order, and only revealing the word at pickup. A thief who grabs the claim ticket (the code) cannot collect the order without the word.
-
-OIDC adds a name badge (ID token) issued to the cleaning service saying "this guest is Ada, checked in at 9:00", so the service knows who it is dealing with.
 
 ## Example
 

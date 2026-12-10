@@ -5,7 +5,7 @@ parent: null
 order: 60
 level: advanced
 tags: [cassandra, nosql, wide-column, distributed]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://cassandra.apache.org/doc/latest/
   - https://cassandra.apache.org/doc/latest/cassandra/architecture/dynamo.html
@@ -18,6 +18,68 @@ sources:
 ## TL;DR
 
 **Apache Cassandra** is a distributed database built for huge write volumes, linear horizontal scaling and no single point of failure. Every node is equal; data is placed on a hash **ring** by **partition key**; you pick how many replicas must answer each request (**tunable consistency**). The price: you must design tables around your queries, joins and ad-hoc filtering are not available, and deletes create **tombstones** that need care.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Imagine an app that records a reading from millions of sensors every few seconds, or stores every chat message ever sent. That is far more writes than one machine can absorb, and the app must keep working when a server, or a whole data centre, goes down. A classic single-server SQL database hits a wall: you can buy a bigger machine for a while, but there is always one machine at the centre, and when it fails, everything waits.
+
+**Apache Cassandra** is built for this situation. It spreads data across many ordinary machines (called **nodes**), keeps several copies of every piece of data, and has no master node that everyone depends on. Adding machines adds capacity roughly in proportion. The price is that it gives up flexible querying: no joins, no searching on arbitrary columns, and you must design your tables around the exact questions your app will ask.
+
+### The picture to keep in your head
+
+Picture a library run by librarians standing in a circle, with no head librarian.
+
+- Each **book** is a group of related rows, called a **partition**. Every partition has a **partition key**, for example "sensor 42 on 9 December".
+- The key is turned into a number by a hash function. That number is the **token**, and the circle of possible numbers is the **ring**. Each librarian (node) owns some stretches of the circle, so the token decides who keeps the book.
+- The library keeps several copies of each book on neighbouring librarians. The number of copies is the **replication factor (RF)**, commonly 3.
+- You can ask any librarian for a book. Whoever you ask becomes the **coordinator** for that request and phones the librarians who hold the copies.
+- Each time you ask, you choose how many copies must answer before you trust the result. That choice is the **consistency level**: `ONE` is fast but might return an old edition; `QUORUM` means a majority (2 of 3); `ALL` means every copy. Being able to pick per request is called **tunable consistency**.
+- Inside each book the pages are kept in a fixed order, for example newest reading first. The columns that decide that order are the **clustering columns**. Together, partition key plus clustering columns form the **primary key**.
+- There is no catalogue that lets you search books by any topic. So the library keeps one shelf per question people ask ("orders by customer", "orders by product per day"), with the same facts copied onto each. That is **query-first modelling**, and the copying is deliberate **denormalisation**.
+
+Where the analogy breaks: real librarians would notice a book is missing. Cassandra replicas can quietly drift apart and need scheduled **repair** jobs to compare and fix copies.
+
+### Step by step: one write and one read with a node down
+
+Setup: RF = 3, so each partition lives on three nodes. Call the three replicas for our key A, B and C. Node C is down.
+
+1. The app writes a reading for partition `(sensor 42, 2026-12-09)` at consistency `QUORUM`. Majority of 3 is floor(3/2) + 1 = **2**.
+2. The driver hashes the partition key, gets the token, and sends the write to node A, which coordinates.
+3. A forwards the write to A, B and C. A and B acknowledge. C is down, so A keeps a note to deliver later (a **hint**).
+4. Two acknowledgements meet `QUORUM`, so the write succeeds. The app keeps running despite a dead node.
+5. Now the app reads the same partition at `QUORUM`. The coordinator asks two replicas, say A and C (C has come back but has not yet received its hint).
+6. A returns the new value; C returns the older one. Each value carries a **timestamp**, and the newest timestamp wins (**last-write-wins**). The coordinator returns A's value and fixes C on the spot (**read repair**).
+
+| Write level | Read level | W + R | Greater than RF = 3? | Read sees latest write? |
+| --- | --- | --- | --- | --- |
+| QUORUM (2) | QUORUM (2) | 4 | Yes | Always |
+| ONE (1) | ONE (1) | 2 | No | Not guaranteed |
+| ALL (3) | ONE (1) | 4 | Yes | Always, but writes fail if any replica is down |
+
+The rule in the table is **R + W > RF**: if the set of replicas that took the write and the set that answered the read must overlap, at least one reader holds the newest value.
+
+### Why writes are so fast
+
+Cassandra never edits data in place. Each write is appended to a **commit log** on disk (for crash safety) and added to a sorted in-memory table, the **memtable**. When the memtable fills up, it is written out as an immutable file called an **SSTable**. A background process called **compaction** later merges SSTables so reads do not have to open too many files. Appending is cheap, which is why writes are quick. Reads cost more, because they may need to merge the memtable with several SSTables; a small per-file filter (a **Bloom filter**) quickly says "this key is definitely not in this file" to skip most of them.
+
+### Why deletes are tricky
+
+Because files are never edited, deleting a row writes a marker called a **tombstone** that says "this is gone". Tombstones are only purged by compaction after a grace period (`gc_grace_seconds`, ten days by default), which gives repair time to copy the marker to every replica. If a replica missed the delete and the tombstone vanishes first, the old data comes back to life (a **zombie**). Setting a column to null and data expiring via TTL also create tombstones, so tables used like queues (insert, then delete) slowly choke on them.
+
+### How to size a partition
+
+The partition key decides both where data lives and how big each book gets. A key of just `sensor_id` makes one book that grows forever. Adding the day (`(sensor_id, day)`) caps each book at one day of readings, a trick called **bucketing**. Rough guidance: keep partitions under about 100 MB and 100,000 rows. Also avoid a **hot partition**, one key that receives most of the traffic, because only its three replicas can serve it no matter how many nodes you add.
+
+### How to spot it
+
+- A design starts from a list of queries, and each query gets its own table with the data duplicated.
+- Tables have a primary key like `PRIMARY KEY ((sensor_id, day), ts)`: double parentheses mark a composite partition key, and the rest are clustering columns.
+- Every request carries a consistency level such as `LOCAL_QUORUM`.
+- Someone mentions `nodetool repair`, tombstone warnings, or compaction strategies (STCS, LCS, TWCS).
+- The workload is heavy writes, time-ordered data, or several regions that must keep serving through outages.
+- A query uses `ALLOW FILTERING`: that is a warning sign, since it scans instead of reading one partition.
 
 ## Core idea
 
@@ -174,10 +236,6 @@ Tombstone sources people miss: explicit `DELETE`, setting a column to `null` (it
 ### ScyllaDB and other differences
 
 **ScyllaDB** reimplements the Cassandra model in C++ on the Seastar framework with a **shard-per-core** architecture: each CPU core owns a slice of data and its own memory, with no shared locks and no JVM garbage collection. It speaks CQL and the DynamoDB API and aims for lower tail latency and fewer nodes for the same load. Cassandra advantages: Apache governance, large ecosystem, many managed offerings. Choose on measured workload, not slogans. **Bigtable/HBase** differ in being strongly consistent per row with a master and tablet servers, not a leaderless ring.
-
-## Explained simply
-
-Imagine a library with 100 librarians in a circle. Every book has a code; the code decides which three librarians keep a copy. To find a book, you ask any librarian, who calls the right three. Asking all three is slow but certain; asking one is fast but might give an old edition. You choose each time. Because there is no card catalogue that lets you search by arbitrary topic, the library keeps a separate shelf per question people ask ("books by author", "books by year"), duplicating the books. Throwing a book away means putting a "discarded" slip in its place; slips are removed only after every librarian has seen them.
 
 ## Example
 

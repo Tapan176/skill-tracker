@@ -5,7 +5,7 @@ parent: trading-basics
 order: 10
 level: beginner
 tags: [trading, market-structure, order-book, settlement]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.investor.gov/introduction-investing/general-resources/news-alerts/alerts-bulletins/investor-bulletins/new-t1-settlement-cycle-what-investors-need-know-investor-bulletin
   - https://www.investor.gov/introduction-investing/investing-basics/glossary/stock-market-circuit-breakers
@@ -17,6 +17,67 @@ sources:
 ## TL;DR
 
 Most stocks and listed derivatives trade on an **exchange**, where a computer called the **matching engine** pairs buy and sell orders from a central **order book** by price, then time. The highest price a buyer will pay is the **bid**, the lowest price a seller will accept is the **ask**, and the gap is the **spread**, a cost you pay every time you trade immediately. **Liquidity** (how much is offered near the best prices) decides how much **slippage** you suffer. After the trade, a **clearing corporation** guarantees it and **settlement** moves shares and cash: **T+1** (one business day later) in both India (since January 2023) and the US (since 28 May 2024).
+
+## Explained simply
+
+### The problem, before any jargon
+
+When you tap "Buy" in a trading app, it feels as if you bought from the app. You did not. Your order travelled to a marketplace where thousands of other people's buy and sell orders were waiting, a computer paired yours with someone else's, and a day later an organisation you never see moved the shares into your account and the money out of it. Knowing this plumbing explains things that otherwise look like the app cheating you: why you paid a little more than the price you saw, why a large order filled at several different prices, why trading sometimes stops for 15 minutes, and why your shares show up the next day.
+
+### The picture to keep in your head
+
+Think of an auction hall for one item, say shares of one company.
+
+- The hall is the **exchange** (NSE, BSE, NYSE, Nasdaq): one central place where everyone sees the same prices. The alternative, buying from a dealer who quotes you their own price, is called **OTC** (over the counter); spot forex and CFDs work this way.
+- On the left, buyers queue with signs showing the most they will pay. The highest sign is at the front: the **bid**. On the right, sellers queue with signs showing the least they will accept. The lowest sign is at the front: the **ask** (or offer).
+- The gap between the best ask and the best bid is the **spread**. It is the cost of trading *right now*: buy immediately and you pay the ask; sell immediately and you get the bid.
+- The full list of waiting signs on both sides is the **order book**. How many shares wait at each price is the **depth**. A hall with long queues near the front is **liquid**: you can trade a lot without moving the price.
+- The auctioneer is the **matching engine**, a computer that does a deal whenever a buyer's price meets a seller's. Its rule is **price-time priority**: the best price goes first, and among equal prices, whoever arrived first goes first.
+- A **limit order** is holding up a sign with your price and waiting in the queue. A **market order** is shouting "I'll buy at any price", which takes whatever the front of the other queue offers.
+- **Market makers** are professional stallholders standing on both sides all day, buying a little cheaper and selling a little dearer, earning the spread.
+- The **clearing corporation** is the hall's guarantor. Once the hammer falls, it stands between buyer and seller and makes sure each gets what they are owed, even if the other disappears. This removes **counterparty risk**, the risk that the other side of your trade fails to pay.
+
+### Step by step: a market buy for 600 shares
+
+A hypothetical NSE stock has this order book (prices in rupees):
+
+| Bid qty | Bid | Ask | Ask qty |
+| --- | --- | --- | --- |
+| 300 | **249.90** | **250.10** | 100 |
+| 450 | 249.85 | 250.20 | 150 |
+| 800 | 249.70 | 250.35 | 200 |
+| 1,200 | 249.50 | 250.60 | 300 |
+
+1. **Read the quote.** Best bid ₹249.90, best ask ₹250.10. Spread = 250.10 − 249.90 = **₹0.20**. The **mid price**, halfway between, is ₹250.00, so the spread is 0.20 ÷ 250.00 = **0.08%**.
+2. **Send the order.** You place a market buy for 600 shares. Your broker first checks you have the funds, then forwards the order to the exchange.
+3. **The engine walks the book.** Only 100 shares wait at the best ask, so the order keeps taking the next price level up until 600 are filled:
+
+   | Level | Price | Shares taken | Cost |
+   | --- | --- | --- | --- |
+   | 1 | 250.10 | 100 | 25,010 |
+   | 2 | 250.20 | 150 | 37,530 |
+   | 3 | 250.35 | 200 | 50,070 |
+   | 4 | 250.60 | 150 of 300 | 37,590 |
+   | Total | | 600 | 150,200 |
+
+4. **Work out your real price.** Average fill = 150,200 ÷ 600 = **₹250.33**. You saw ₹250.10 when you clicked, so you paid about ₹0.23 more per share, about **₹140** in total. That gap between the expected and actual price is **slippage**.
+5. **Consider the alternative.** A limit buy at ₹250.10 would have filled only 100 shares and waited for the rest. A limit order gives certainty of price; a market order gives certainty of getting filled.
+6. **Count the round trip.** If you sold all 600 immediately with a market order, you would hit the bids at ₹249.90 and below, paying the spread and slippage a second time, plus fees.
+7. **Settlement.** The trade happened on day T. The clearing corporation works out who owes what (**clearing**), and on the next business day (**T+1**) the shares arrive in your **demat account** (the electronic account that holds Indian shares) and the cash leaves. India has used T+1 since January 2023 and the US since 28 May 2024.
+
+### When the hall opens and when it stops
+
+Markets run in **sessions**. Indian equities trade from 09:15 to 15:30 IST, preceded by a **pre-open call auction** from 09:00: orders are collected, then one opening price is calculated that lets the most shares trade, which calms the open after overnight news. US stocks trade from 09:30 to 16:00 Eastern time, with thinner, wider-spread pre-market and after-hours sessions.
+
+If prices move too fast, **circuit breakers** pause trading so people can absorb the news. In India a 10%, 15% or 20% move in the Nifty 50 or Sensex triggers halts whose length depends on the time of day; at 20% trading stops for the rest of the day. In the US, S&P 500 falls of 7% and 13% pause trading for 15 minutes (if before 15:25 ET), and 20% stops it for the day. Individual stocks also have their own price limits.
+
+### When you will meet this
+
+- Before every trade: look at the spread. A wide spread on a small-cap stock or a far out-of-the-money option is a cost you pay twice per round trip.
+- Large orders in thin markets: check depth and consider limit orders to avoid walking the book.
+- Fast news moments and market opens: expect wider spreads, gaps and more slippage.
+- Offshore forex, CFD or crypto platforms: these are often OTC, so the platform itself is your counterparty, with no clearing corporation behind it.
+- After buying: shares appear one business day later, which matters for when you can move them or sell certain positions.
 
 ## Core idea
 
@@ -131,18 +192,6 @@ flowchart LR
   CL --> S["Settlement (T+1)"]
   S --> D["Shares in demat / brokerage account"]
 ```
-
-## Explained simply
-
-Think of an auction hall for one item, say Reliance shares.
-
-- On the left, buyers stand in a queue holding signs with the price they are willing to pay. The highest sign is at the front: that is the **bid**.
-- On the right, sellers hold signs with the price they want. The lowest sign is at the front: that is the **ask**.
-- The auctioneer (**matching engine**) only does a deal when a buyer's price meets a seller's price. If two sellers ask the same price, the one who arrived first goes first.
-- If you walk in and shout "I'll buy 600 at any price!" (a **market order**), the auctioneer sells you the 100 from the front seller, then the next seller's shares at a slightly higher price, and so on. Your average price ends up worse than the front sign: that is **slippage**.
-- **Market makers** are professional stallholders standing on both sides all day, happy to buy a little cheaper and sell a little dearer.
-- The **clearing house** is the hall's guarantor: once the hammer falls, it makes sure the seller gets paid and the buyer gets the goods, even if one of them disappears.
-- If prices crash too fast, the hall manager rings a bell and stops the auction for a while (**circuit breaker**).
 
 ## Example
 

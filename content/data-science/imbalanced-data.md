@@ -5,7 +5,7 @@ parent: feature-engineering
 order: 10
 level: intermediate
 tags: [data-science, ml, imbalanced-data, classification, smote]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://imbalanced-learn.org/stable/user_guide.html
   - https://scikit-learn.org/stable/modules/generated/sklearn.utils.class_weight.compute_class_weight.html
@@ -17,6 +17,76 @@ sources:
 ## TL;DR
 
 In **imbalanced data** one class (the **minority**, often the one you care about: fraud, disease, churn) is far rarer than the other (the **majority**). Accuracy then hides failure, so you judge with precision, recall, F1 and precision-recall curves. To help the model, you can reweight classes, resample the training data (undersample the majority, oversample the minority, or synthesise points with SMOTE), and tune the decision threshold. Resample only inside training folds, never before splitting, and always keep the validation and test sets at the real class ratio.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Many of the things worth predicting are rare. Most card payments are honest, most machines do not break today, most patients screened do not have the disease. In data terms, one outcome (the **majority class**) massively outnumbers the other (the **minority class**), and the minority is usually the one you care about. That situation is **imbalanced data**.
+
+Two things go wrong. First, the usual score, **accuracy** (the share of predictions that are correct), stops meaning anything. If 1 payment in 100 is fraud, a "model" that says "not fraud" to everything is 99% accurate and catches nothing. Second, a learning algorithm tries to make as few mistakes as possible on average, and with 99 honest examples for every fraud, the cheapest way to do that is to get good at "honest" and mostly ignore fraud.
+
+So this topic has two halves: measure the model honestly, then nudge it to pay attention to the rare class.
+
+### The picture to keep in your head
+
+Imagine a security guard at a shop door. On a typical day 1,000 people walk in and 10 of them are thieves. For each person, the guard looks at them and forms a gut **score** of how suspicious they seem, from 0 to 1. The guard stops anyone whose score is above a chosen bar, the **threshold**.
+
+Every decision lands in one of four boxes, together called the **confusion matrix**. Treat "thief" as **positive**.
+
+- **True positive (TP)**: stopped a real thief.
+- **False negative (FN)**: let a thief walk in. A miss.
+- **False positive (FP)**: stopped an honest customer. A false alarm.
+- **True negative (TN)**: let an honest customer in.
+
+From these boxes come two questions that matter far more than accuracy:
+
+- **Recall** = TP ÷ (TP + FN): of all the thieves, how many did the guard catch?
+- **Precision** = TP ÷ (TP + FP): of everyone the guard stopped, how many were really thieves?
+
+**F1** combines the two into one number (their harmonic mean, 2 × P × R ÷ (P + R)), which is high only when both are reasonable.
+
+The shop manager has three ways to change the guard's behaviour, and each maps onto a technique:
+
+- Tell the guard "missing a thief is 100 times worse than bothering a customer". Same visitors, new priorities. That is **class weights**.
+- Train the guard on a curated set of examples with fewer honest customers, or more thief examples. That is **resampling**.
+- Move the bar for stopping people up or down. That is **threshold tuning**.
+
+### Step by step: one day at the door
+
+1,000 visitors, 10 thieves, 990 honest customers.
+
+1. **The lazy guard** stops nobody. TP = 0, FN = 10, FP = 0, TN = 990. Accuracy = 990 ÷ 1,000 = **99.0%**. Recall = 0 ÷ 10 = **0**. High accuracy, zero usefulness.
+2. **A trained guard with the bar at 0.5.** They stop 10 people: 4 thieves and 6 customers. TP = 4, FN = 6, FP = 6, TN = 984. Accuracy = 988 ÷ 1,000 = 98.8%. Precision = 4 ÷ 10 = **0.40**. Recall = 4 ÷ 10 = **0.40**. F1 = 0.40.
+3. **Same guard, bar lowered to 0.2.** Now they stop 40 people: 8 thieves and 32 customers. TP = 8, FN = 2, FP = 32, TN = 958. Accuracy = 966 ÷ 1,000 = 96.6%. Precision = 8 ÷ 40 = **0.20**. Recall = 8 ÷ 10 = **0.80**. F1 = 2 × 0.2 × 0.8 ÷ 1.0 = 0.32.
+
+| Guard | Accuracy | Precision | Recall |
+| --- | --- | --- | --- |
+| Lazy | 0.990 | 0 | 0 |
+| Bar at 0.5 | 0.988 | 0.40 | 0.40 |
+| Bar at 0.2 | 0.966 | 0.20 | 0.80 |
+
+Read the table carefully. The useless guard has the best accuracy. Lowering the bar doubled the thieves caught but made accuracy *worse*. Whether step 2 or step 3 is better depends on costs: if a missed thief costs far more than an annoyed customer, step 3 wins. That is a business decision, not a statistics one, and accuracy cannot make it for you.
+
+### How each fix works
+
+**Class weights.** The common "balanced" rule gives each class the weight total ÷ (number of classes × class count). Here that is 1,000 ÷ (2 × 990) ≈ 0.505 for honest customers and 1,000 ÷ (2 × 10) = 50 for thieves, so each thief example counts about 99 times as much during training. The data does not change. One side effect: the model's scores stop being honest probabilities (a "0.7" no longer means 70%), so if you need real probabilities you **recalibrate** afterwards.
+
+**Resampling** changes the training set itself. **Undersampling** throws away majority rows (for example, keep 50 customers per 10 thieves); it is fast but loses information. **Oversampling** repeats minority rows; it keeps everything but the model may memorise those exact rows. **SMOTE** creates new, in-between minority examples: take a thief example, pick one of its nearest thief neighbours, and place a new point part-way along the line between them. With two features, a point at (2, 4), a neighbour at (4, 8) and a random fraction 0.25, the new point is (2 + 0.25 × 2, 4 + 0.25 × 4) = (2.5, 5).
+
+**Threshold tuning** keeps the model and moves the bar, exactly as in steps 2 and 3. The default 0.5 assumes the classes are balanced and the two mistakes cost the same, which is rarely true. It is often the simplest fix that works.
+
+### The one rule you must not break
+
+Split your data into training and test sets *first*, and resample only the training part. The test set must keep the real 1-in-100 mix, because that is what the model will face. If you run SMOTE before splitting, new points built from a test-set thief end up in training, the model has effectively seen the answer, and your scores look better than they are. This mistake is called **leakage**. Pick the threshold on validation data, never on the test set.
+
+### How to spot it
+
+- The positive class is a few percent or less of your rows: check the class counts before anything else.
+- A model reports 98 to 99% accuracy on a rare-event problem: compare it with "always predict the majority" before celebrating.
+- A model with an impressive ROC-AUC still floods you with false alarms: look at precision and the precision-recall curve instead.
+- Results that collapse in production after looking great offline: check whether resampling happened before the split.
+- Someone asks "is this model good?": ask back which mistake costs more, a miss or a false alarm.
 
 ## Core idea
 
@@ -108,18 +178,6 @@ Use **validation** data (or cross-validated predictions), never the test set, to
 ### Putting it together
 
 A sensible order of attack: (1) stratified splits and the right metric; (2) a strong baseline with and without `class_weight`; (3) threshold tuning; (4) only then try resampling variants inside a pipeline; (5) consider collecting more minority data or better features, which beats any trick. Also remember **stratification** so every fold has minority examples (see [[cross-validation-tuning]]).
-
-## Explained simply
-
-A security guard watches 10,000 visitors a day, and on average one is a thief. If the guard just waves everyone through, they are right 99.99% of the time and the shop still gets robbed. That is why accuracy lies.
-
-Now the manager can do several things:
-
-- **Class weights**: tell the guard "missing a thief is 100 times worse than annoying an honest customer". Same visitors, new priorities.
-- **Undersampling**: train the guard using a sample with only 50 honest customers per thief, so the thief is not drowned in boring cases.
-- **Oversampling / SMOTE**: show the guard more training photos of thieves, including blended "in-between" faces made from real ones.
-- **Threshold tuning**: decide how suspicious someone must look before the guard steps in. Lower the bar and you catch more thieves but stop more honest customers.
-- **PR curve**: a chart of "if I step in this often, how many of my interventions are right, and how many thieves do I catch?"
 
 ## Example
 

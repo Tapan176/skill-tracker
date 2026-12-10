@@ -5,7 +5,7 @@ parent: null
 order: 190
 level: advanced
 tags: [dsa, design, lru-cache, hash-map, interviews]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://leetcode.com/problems/lru-cache/
   - https://leetcode.com/problems/lfu-cache/
@@ -18,6 +18,77 @@ sources:
 ## TL;DR
 
 "Design a data structure" questions give you a set of operations with required time bounds (usually O(1) or O(log n)) and ask you to combine basic structures so every operation meets its bound. The recurring recipe: a **hash map** for fast lookup by key, plus an **ordered structure** (doubly linked list, array, heap, sorted list) that tracks order, recency, frequency or time, with the two kept in sync.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Some interview questions do not ask you to solve a puzzle once. They ask you to build a small machine that answers several kinds of request over and over, each within a speed limit. For example: "build a cache of fixed size where looking up an item and adding an item both take constant time, and when it is full, throw out the item used longest ago."
+
+The catch is that no single basic structure can do everything. A dictionary (hash map) finds any key instantly but has no idea which key is oldest. A list keeps order but finding a key in it means scanning. The whole skill in these questions is pairing two simple structures so that each one covers the other's blind spot, and keeping them in agreement after every operation.
+
+Two terms first. **O(1)** means "takes the same small amount of time no matter how many items there are". **O(log n)** means "grows very slowly", like binary search: a million items take about 20 steps.
+
+### The picture to keep in your head
+
+Think of a small desk that holds only a few books, plus an index card.
+
+- The books sit in a pile. Every time you read one, you move it to the top. So the book at the bottom is always the one you have not touched for longest. That pile is a **doubly linked list**: each book knows the book above and the book below it, so you can pull one out and put it on top in a single move without disturbing the rest.
+- The index card says exactly where each book is in the pile, so you never search through it. That card is a **hash map** from key to the book's place (a reference to its list node).
+- When the desk is full and you need a new book, you return the one at the bottom. That rule is **LRU** (least recently used) eviction, and the whole thing is an **LRU cache**.
+- Two permanent placeholder books sit at the very top and bottom of the pile and are never returned. They are **sentinel** (dummy) nodes; they mean "the first book" and "the last book" never need special handling.
+- Each book has its title written on its spine as well as on the index card. When you return the bottom book, you read its title and cross it off the card. That is why each list node stores its **key**, not only its value.
+
+The general lesson behind the picture: one structure answers "where is it?", the other answers "what order are things in?", and every operation updates both. The statement of what must always be true ("the card lists exactly the books on the desk, and the pile is ordered most recent first") is called the **invariant**.
+
+### Step by step: an LRU cache with room for 2
+
+Here is the topic's test sequence. The list is written most recent first.
+
+| Call | What happens | Pile after | Returns |
+| --- | --- | --- | --- |
+| `put(1, 1)` | New key, room available, add on top | 1 | |
+| `put(2, 2)` | New key, room available, add on top | 2, 1 | |
+| `get(1)` | Card finds 1; move it on top | 1, 2 | 1 |
+| `put(3, 3)` | Full. Bottom is 2: remove it from pile and card. Add 3 on top | 3, 1 | |
+| `get(2)` | Card has no 2 | 3, 1 | -1 |
+| `put(4, 4)` | Full. Bottom is 1: evict it. Add 4 on top | 4, 3 | |
+| `get(1)` | Not on card | 4, 3 | -1 |
+| `get(3)` | Move 3 on top | 3, 4 | 3 |
+| `get(4)` | Move 4 on top | 4, 3 | 4 |
+
+Every step is a card lookup plus at most two pointer moves, so each `get` and `put` is O(1). The list must be *doubly* linked because unlinking a book means telling the book above and the book below about each other; with links in only one direction you would have to walk the pile to find the book above.
+
+### Step by step: deleting from an array without shifting
+
+A second classic asks for `insert`, `remove` and "give me a random element" all in O(1). An array (Python list) gives random picks instantly, but removing from the middle normally shifts everything after it. The trick: fill the hole with the last element, then shrink by one. A map `pos` remembers each value's index so you can find it.
+
+Start with 10, 20, 30, 40 inserted, so `a = [10, 20, 30, 40]` and `pos = {10: 0, 20: 1, 30: 2, 40: 3}`. Now `remove(20)`:
+
+1. Look up `pos[20]`: index 1. The last element is 40.
+2. Copy 40 into slot 1: `a = [10, 40, 30, 40]`.
+3. Update the moved value's index: `pos[40] = 1`.
+4. Drop the last slot: `a = [10, 40, 30]`.
+5. Delete 20 from the map: `pos = {10: 0, 40: 1, 30: 2}`.
+
+Order changed, but nobody promised order. `get_random` just picks a uniform index from 0 to 2. Steps 3 and 5 must happen in that order: if the value being removed is itself the last element, deleting first and updating second would put it back in the map.
+
+### The same recipe, other machines
+
+Once you see the pairing idea, the other designs in this topic follow it:
+
+- **LFU cache** (least *frequently* used): a map from key to value, a map from key to use count, and for each count an ordered group of keys, oldest first. Keep a `min_freq` number. Evict the oldest key in the lowest-count group, so ties go to the least recently used.
+- **Min stack**: store, next to each pushed value, the smallest value in the stack at that moment. The current minimum is always on top. Push -2, 0, -3: the stored minimums are -2, -2, -3.
+- **Time-based key-value store**: for each key keep a list of (timestamp, value) pairs. New timestamps only increase, so the list stays sorted and a lookup "value at time t" is a binary search, O(log n).
+
+### How to spot it
+
+- The question lists operations with required speeds, such as "get and put in O(1)": you are designing a combination, not running one algorithm.
+- "Evict the oldest / least recently used": hash map plus doubly linked list.
+- "Remove any element and pick a random one": array plus value-to-index map, swap with last.
+- "Value as of time t": sorted list per key plus binary search.
+- "Minimum (or maximum) at any moment while pushing and popping": store the running minimum alongside each element.
+- Before coding, say the invariant out loud and check that every operation restores it, including the edge cases: empty structure, capacity 0 or 1, updating a key that already exists.
 
 ## Core idea
 
@@ -133,12 +204,6 @@ Need: `insert(val)`, `remove(val)`, `getRandom()` (uniform) all O(1) average.
 ### Thread safety and scaling follow-ups
 
 Interviewers often ask "what if multiple threads call this?" Mention that the LRU `get` mutates the list, so a plain read lock is not enough: use one mutex for the whole structure for simplicity, or lock striping/sharding by key hash for throughput (then each shard has its own list and capacity), or approximate LRU such as the clock algorithm. For "what if it does not fit on one machine", move to consistent hashing and a distributed cache (see [[system-design/consistent-hashing]]).
-
-## Explained simply
-
-An LRU cache is a small desk that only fits a few books. Whenever you read a book you put it on top of the pile. When the desk is full and you need a new book, you return the book at the bottom, the one you have not touched longest. The hash map is an index card that says where each book currently is, so you never search the pile; the linked list is the pile itself, which you can rearrange in one move because every book knows its neighbours.
-
-Random-pick-with-delete is a raffle drum with an array of tickets and a notebook recording where each ticket is. To remove a ticket from the middle, you take the last ticket, put it into the empty slot, and fix the notebook entry. No shifting needed.
 
 ## Example
 

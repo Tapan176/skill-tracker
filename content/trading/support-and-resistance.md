@@ -5,7 +5,7 @@ parent: technical-analysis
 order: 30
 level: beginner
 tags: [trading, technical-analysis, support-resistance, pivot-points]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://chartschool.stockcharts.com/table-of-contents/chart-analysis/support-and-resistance
   - https://chartschool.stockcharts.com/table-of-contents/technical-indicators-and-overlays/technical-overlays/pivot-points
@@ -17,6 +17,78 @@ sources:
 ## TL;DR
 
 **Support** is a price area where falling prices have tended to stop because buyers step in; **resistance** is an area where rising prices have tended to stall because sellers appear. They are **zones**, not exact lines. When a level breaks decisively, it often flips role: old resistance becomes new support and vice versa (**role reversal**). Traders use levels to place entries, stops and targets, and to judge whether a move has room to run. Many breakouts fail (**fakeouts**), so require a close beyond the zone, and plan what you'll do if price comes back inside. **Pivot points** are a formula-based alternative that turns yesterday's high, low and close into today's reference levels.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A price chart looks like random wiggles, but if you stare at a few months of it you notice something odd: price keeps turning around near the same prices. It falls to roughly ₹1,000 and bounces, again and again. It climbs to roughly ₹1,200 and stalls, again and again. If you buy or sell without knowing where those turning areas are, you end up buying just under a ceiling that has stopped every rally, or selling in panic just above a floor where buyers have always appeared.
+
+This topic gives names to those turning areas, explains why they form, and shows how traders use them to decide where to enter, where to exit, and where to admit they were wrong.
+
+### The picture to keep in your head
+
+Picture a ball bouncing in a room.
+
+- The **floor** is **support**: a price area below the current price where falling prices have tended to stop, because buyers step in.
+- The **ceiling** is **resistance**: a price area above the current price where rising prices have tended to stall, because sellers appear.
+- The floor and ceiling are not thin lines. They are thick boards, so think of them as **zones** (for example ₹985 to ₹1,000), because each bounce stops at a slightly different price.
+- Each time the ball comes back to a board, that is a **test** of the level.
+- If the ball smashes through the ceiling and keeps going, that is a **breakout**. A real breakout means price *closes* beyond the zone, not just touches it.
+- If the ball pokes through a crack and drops straight back into the room, that is a **fakeout** (false breakout). Anyone who ran through the gap early is trapped on the wrong side.
+- After a breakout, the broken ceiling becomes the floor of the room above. The ball lands on it and bounces. That switch is **role reversal**, and the moment price comes back to check the old level is the **retest**.
+
+Where the analogy breaks: a real ceiling is solid. A price level is only a crowd of people with orders and memories, so it can wear thin as those orders get used up, and it can vanish if the crowd changes its mind.
+
+### Why the crowd gathers at the same prices
+
+- **Breakeven sellers.** Imagine you bought a phone for ₹30,000, watched its resale price drop to ₹22,000, and felt bad about it. When it climbs back to ₹30,000, you sell, relieved to get your money back. Thousands of people in that situation create resistance at their purchase price.
+- **Regret buyers.** If price pushes through and keeps rising, those same sellers regret it and want back in on any dip to ₹30,000. That creates the new support.
+- **Big unfilled orders.** A fund that bought heavily at ₹1,000 and wants more will place buy orders there again.
+- **Everyone sees the same chart.** An obvious high or low attracts orders, including stop orders placed just beyond it.
+- **Round numbers.** People like round prices (Nifty 25,000, a $100 stock), so orders cluster there.
+
+### Step by step: one stock, one ceiling
+
+Take a hypothetical stock with a ceiling in the zone $98.50 to $100.00. It has turned down there three times in two months, and $100 is also a round number. Its **ATR** (Average True Range, the typical daily price swing) is $2.00.
+
+1. **Set a breakout rule before anything happens.** A breakout needs a daily close above $100.00 plus half an ATR: 100.00 + 0.5 × 2.00 = **$101.00**.
+2. **Watch the days unfold.**
+
+| Day | What happened | Close | Verdict |
+| --- | --- | --- | --- |
+| A | Spikes to $101.80 intraday | $99.60 | Fakeout: closed back inside the zone |
+| B | Rallies on 1.8x average volume | $101.70 | Breakout: close above $101.00 |
+| C, D | Pulls back toward the old ceiling | about $100.60 | Retest: is the ceiling now a floor? |
+
+3. **Plan the entry on the retest.** Buy around $100.60 if a bullish candle shows buyers defending the old ceiling.
+4. **Place the stop below the zone, with a buffer.** $98.50 − 0.5 × 2.00 = **$97.50**. If price gets there, role reversal has failed.
+5. **Measure the risk.** 100.60 − 97.50 = **$3.10** per share.
+6. **Find the target and compare.** The next ceiling is the 52-week high at $109.00. Reward = 109.00 − 100.60 = **$8.40**. Reward divided by risk = 8.40 / 3.10 ≈ **2.7**, so you stand to make about 2.7 times what you risk.
+
+Notice that the level did three jobs: it told you when to act (the breakout close), where to get in (the retest), and where you were wrong (below the zone).
+
+### Not all floors are equally strong
+
+A level is more trustworthy when it is visible on a daily or weekly chart rather than only a 5-minute one, when price turned sharply and on heavy volume there, when it is recent, and when several kinds of level agree at the same price (an old high, a round number and a moving average together, called **confluence**). Two or three clean tests are a good sign. Many tests can mean the waiting orders are being used up, so the board is wearing thin.
+
+### Pivot points: levels from a formula
+
+Some traders skip chart-reading and calculate levels from yesterday's high (H), low (L) and close (C). The **pivot** is their average, and the other levels are built around it. With a hypothetical Nifty 50 day of H = 24,350, L = 24,050, C = 24,290:
+
+1. P = (24,350 + 24,050 + 24,290) / 3 = 72,690 / 3 = **24,230**
+2. R1 (first resistance) = 2 × 24,230 − 24,050 = **24,410**
+3. S1 (first support) = 2 × 24,230 − 24,350 = **24,110**
+
+If the index trades above 24,230, pivot users treat the day as leaning bullish and watch 24,410 as the first upside reference. Pivots work, when they do, mainly because many people watch the same numbers.
+
+### How you will use this
+
+- Before entering a trade, mark the nearest support below and resistance above. If the ceiling is just overhead, there may be little room to profit.
+- Wait for a candle close beyond a zone, not just a wick, before calling a breakout.
+- Put stops beyond the zone plus a buffer, not exactly at the obvious line where everyone else's stops sit.
+- Decide in advance: if price closes back inside the zone, the breakout failed and you exit.
+- Keep only a few obvious levels. If you draw 15 lines, price is always "at a level" and the lines tell you nothing.
 
 ## Core idea
 
@@ -139,14 +211,6 @@ Pivot points were popularised by floor traders, who computed them each morning f
 - **R3** = H + 2(P − L), **S3** = L − 2(H − P)
 
 Day traders use daily pivots; swing traders sometimes use weekly or monthly pivots calculated from the previous week or month. Other variants exist (Fibonacci, Woodie, Camarilla, DeMark), and platforms label them differently, so check which formula your chart uses. Pivots are popular partly because so many people watch them, which can make them self-fulfilling on liquid index futures and forex; there is no deeper reason they should work.
-
-## Explained simply
-
-Picture a ball bouncing in a room. The floor is support and the ceiling is resistance. The ball keeps bouncing between them. Now imagine the ceiling is actually a weak wooden board. If the ball hits it hard enough, it smashes through into the room above. Now the broken board is the *floor* of the new room: the ball lands on it and bounces up again. That's role reversal.
-
-A different picture for why it happens: you bought a phone for ₹30,000. Its resale price falls to ₹22,000 and you feel bad. Months later, its price climbs back to ₹30,000. Many people in your situation sell right there, relieved to break even. That cluster of relieved sellers is resistance. If buyers absorb all of them and the price goes higher, those sellers often regret it and want back in on a dip to ₹30,000. That cluster of regretful buyers is the new support.
-
-And a fakeout is like a crowd pushing on a gate that creaks open an inch and slams shut: everyone who ran through the gap early gets stuck on the wrong side.
 
 ## Example
 

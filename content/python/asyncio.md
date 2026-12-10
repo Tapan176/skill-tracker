@@ -5,7 +5,7 @@ parent: concurrency
 order: 10
 level: advanced
 tags: [python]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://docs.python.org/3/library/asyncio.html
   - https://docs.python.org/3/library/asyncio-task.html
@@ -19,6 +19,87 @@ sources:
 ## TL;DR
 
 `asyncio` runs many I/O-bound tasks concurrently on **one thread**. You write **coroutines** with `async def`; inside them, `await` marks the points where a task pauses while waiting (for the network, a timer, a database) and hands control back to the **event loop**, which runs another task that is ready. Start everything with `asyncio.run(main())`, run things concurrently with `asyncio.gather` or, better, `asyncio.TaskGroup`, bound waits with `asyncio.timeout`, and never call blocking functions (like `time.sleep` or `requests.get`) inside a coroutine: use async libraries or `asyncio.to_thread`.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Many programs spend most of their time waiting. A scraper sends a request and waits for the web server. An API server asks the database for a row and waits. While a normal Python function waits, it does nothing else: ask for ten pages one after another, each taking 1 second, and the program takes 10 seconds, of which almost all is idle.
+
+One fix is threads: give each request its own thread so the waits overlap. That works, but every thread costs memory, the operating system can switch between them at any instruction, and shared data then needs locks. Ten threads are fine; ten thousand are not. asyncio is Python's other answer: keep a **single thread**, and let each piece of work politely say "I am about to wait, someone else can run now". Because switches only happen at those announced points, one process can juggle thousands of waiting connections cheaply.
+
+### The picture to keep in your head
+
+Picture a restaurant with a **single waiter** and many tables.
+
+- The waiter is the **event loop**: the scheduler that decides what runs next. There is only one, and it can do one thing at a time.
+- Each table's order is a **task**: one piece of work the loop is juggling.
+- The recipe for serving a table is a **coroutine**: a function defined with `async def`. Calling it does not serve anyone; it only hands you a paused, ready-to-go **coroutine object**. Something has to drive it.
+- **`await`** is the waiter handing the order to the kitchen and saying "I will come back". The current task pauses at that line, and the waiter goes to serve another table. When the kitchen rings the bell (the network replied, a timer expired), the paused task becomes ready again and the waiter resumes it exactly where it stopped. Things you can `await` are called **awaitables**.
+- A **blocking call**, like `time.sleep(5)` or `requests.get(...)`, is the waiter deciding to cook the steak personally. Every other table waits until it is done. This is the one thing you must never do inside a coroutine.
+- **`asyncio.run(main())`** opens the restaurant: it creates the loop, runs `main()` until it finishes, and closes up.
+
+Where the picture breaks: a real waiter can be interrupted. The event loop cannot. It only switches tasks at an `await`, so code between two `await`s always runs uninterrupted.
+
+### Step by step: two tables, one waiter
+
+```python
+import asyncio, time
+
+async def order(table, cook_time):
+    print(f"{time.perf_counter() - t0:.1f}s table {table}: order sent")
+    await asyncio.sleep(cook_time)
+    print(f"{time.perf_counter() - t0:.1f}s table {table}: food served")
+    return table
+
+async def main():
+    results = await asyncio.gather(order(1, 2), order(2, 1))
+    print(results)
+
+t0 = time.perf_counter()
+asyncio.run(main())
+```
+
+1. `asyncio.run(main())` starts the loop and begins running `main`.
+2. `order(1, 2)` and `order(2, 1)` are called. Neither prints anything yet: each just returns a coroutine object.
+3. `asyncio.gather(...)` wraps both in tasks and schedules them. `main` then awaits the gather, so `main` pauses.
+4. The loop runs table 1's task. It prints `0.0s table 1: order sent`, reaches `await asyncio.sleep(2)`, and pauses. The loop notes "wake table 1 at 2 s".
+5. The loop runs table 2's task. It prints `0.0s table 2: order sent`, reaches `await asyncio.sleep(1)`, and pauses until 1 s.
+6. Nothing is ready, so the loop sleeps until the earliest timer.
+7. At 1 s, table 2 wakes, prints `1.0s table 2: food served`, and returns 2.
+8. At 2 s, table 1 wakes, prints `2.0s table 1: food served`, and returns 1.
+9. Both tasks are done, so `gather` hands `main` the results **in the order they were passed in**, not the order they finished: `[1, 2]`.
+
+```text
+0.0s table 1: order sent
+0.0s table 2: order sent
+1.0s table 2: food served
+2.0s table 1: food served
+[1, 2]
+```
+
+Total time: 2 seconds, the slowest wait, not 3. Now replace `asyncio.sleep` with `time.sleep`: the waiter would stand in the kitchen for 2 s on table 1 before even taking table 2's order, and the run would take 3 s. And if `main` had written `await order(1, 2)` then `await order(2, 1)` on two lines, that would also take 3 s: each `await` waits for its coroutine to finish before the next line runs. Concurrency needs tasks.
+
+### Ways to run several tasks
+
+- **`asyncio.gather(a, b, c)`**: run them all, get results in argument order. With `return_exceptions=True`, a failure comes back as a value in the list instead of being raised, which is handy when you want partial results.
+- **`asyncio.TaskGroup`** (Python 3.11+): an `async with` block that waits for every task created inside it. If one task fails, the others are **cancelled** and you get all the errors together in an `ExceptionGroup`. Tasks cannot outlive the block, which is called **structured concurrency**. Prefer it for new code.
+- **`asyncio.create_task(coro)`**: start a task in the background and await it later. Keep a reference to it, or it may be garbage-collected.
+
+### Stopping, limiting and escaping
+
+- **Cancellation**: `task.cancel()` makes a `CancelledError` appear inside the task at its next `await`, so `finally` blocks can clean up. If you catch it, re-raise it.
+- **Timeouts**: `async with asyncio.timeout(5):` cancels whatever is inside after 5 seconds and raises `TimeoutError`.
+- **Limits**: an `asyncio.Semaphore(3)` lets at most 3 tasks into a block at once, for example to respect an API's rate limit.
+- **Blocking code you cannot avoid**: `await asyncio.to_thread(func, arg)` runs it in a helper thread so the loop keeps serving. For heavy computation, use a process pool; asyncio itself never speeds up CPU work.
+
+### How you will use this
+
+- Web frameworks like FastAPI: your `async def` route handlers are coroutines on a loop the framework runs for you.
+- Calling many APIs or URLs at once: `gather` or a `TaskGroup`, with a `Semaphore` to cap how many are in flight.
+- Choosing libraries: use async ones (`httpx.AsyncClient`, `aiohttp`, `asyncpg`, `asyncio.sleep`) inside coroutines.
+- Warning `coroutine '...' was never awaited`: you called an `async def` without `await`.
+- A whole async server freezing: look for a blocking call (`time.sleep`, `requests`, a synchronous database driver) in some coroutine. Debug mode (`asyncio.run(main(), debug=True)`) logs anything that holds the loop for more than 100 ms.
 
 ## Core idea
 
@@ -119,12 +200,6 @@ sequenceDiagram
 | Shared-state bugs | rare (switches are visible) | common, need locks |
 | Library needs | async-aware libraries | any blocking library works |
 | CPU-bound work | no help | no help with the GIL |
-
-## Explained simply
-
-Imagine a **single waiter** in a restaurant (the event loop) serving many tables (tasks). The waiter takes table 1's order and hands it to the kitchen. Instead of standing at the kitchen door until the food is ready (blocking), the waiter goes to table 2, then table 3. When the kitchen rings the bell (I/O ready), the waiter brings out table 1's food. One waiter, many tables, nobody idle.
-
-`await` is the waiter saying "I've handed this to the kitchen; I'll come back". A blocking call is the waiter deciding to cook the steak personally: every other table waits until it's done. `asyncio.to_thread` is calling in a helper cook for that one job so the waiter can keep moving. A Semaphore is the rule "never more than 3 orders with the kitchen at once". A TaskGroup is a party booking: everyone's food goes out together, and if one dish is impossible, the whole order is cancelled and the table is told why.
 
 ## Example
 

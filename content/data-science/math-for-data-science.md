@@ -5,7 +5,7 @@ parent: null
 order: 20
 level: beginner
 tags: [math]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://mml-book.github.io/
   - https://www.statlearning.com/
@@ -16,6 +16,66 @@ sources:
 ## TL;DR
 
 Data science rests on four areas of maths. **Linear algebra** stores data and models as vectors and matrices. **Calculus** tells a model which way to adjust itself to reduce its error. **Probability** describes randomness and uncertainty. **Statistics** turns samples of data into conclusions you can trust. You do not need to be a mathematician: you need to understand what each tool does, read the formulas, and recognise when a result is nonsense. The child topics go into each area in depth.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Modern libraries let you train a model in one line: `model.fit(X, y)`. That line hides a lot of maths, and while everything works you never see it. The trouble starts when something goes wrong. The model refuses to improve, two columns in your data say almost the same thing and the results become unstable, an experiment shows a 2% improvement that might just be luck, or your manager asks "how sure are you?". Each of those questions has a mathematical answer. Without the maths you can only guess.
+
+The good news is that you do not need to be a mathematician. Data science leans on four areas of maths, and for most work you need **reading fluency**: you can look at a formula, say in plain words what it does, and compute it with a few lines of NumPy (Python's library for arrays of numbers).
+
+### The picture to keep in your head
+
+Think of training a model as learning to throw darts at a board.
+
+- **Linear algebra is the bookkeeping.** Where did each dart land, where is the bullseye, how far apart are they? With a thousand darts you want a compact way to store all those positions and do arithmetic on them in one go. A **vector** is an ordered list of numbers (one dart's position, or one row of a dataset). A **matrix** is a grid of numbers (every dart, or a whole dataset with one row per observation and one column per **feature**, meaning a measured property such as size or price).
+- **Calculus is the coach.** After each round the coach says "a bit more to the left, a bit lower". A **derivative** is exactly that: which direction to adjust and how strongly. When the model has many knobs, the list of all those directions together is the **gradient**.
+- **Probability is your shaking hand.** Even with perfect aim, darts scatter. Probability describes that scatter: most darts land near the aim point, a few land far away.
+- **Statistics is the honest scorekeeper.** You tried a new grip for 20 throws and your average improved a little. Is the grip really better, or was that a lucky round? Statistics answers with a number plus a range, such as a **confidence interval**.
+
+Two more words complete the picture. The knobs the model adjusts are its **parameters** (also called **weights**). The single number that says how badly the current throws missed is the **loss**. Training means turning the knobs until the loss is small. The analogy breaks in one place: a dart player aims at a visible bullseye, while a model never sees the "true" answer directly. It only sees noisy examples, which is why probability and statistics are needed at all.
+
+### Step by step: one round of training by hand
+
+Take four data points where `y` is roughly twice `x`. The model is `prediction = w × x`, with one weight `w` to learn.
+
+| x | 1 | 2 | 3 | 4 |
+| --- | --- | --- | --- | --- |
+| y | 2.1 | 3.9 | 6.2 | 7.8 |
+
+1. **Store the data (linear algebra).** `x = [1, 2, 3, 4]` and `y = [2.1, 3.9, 6.2, 7.8]` are two vectors.
+2. **Make a bad first guess.** Start with `w = 0`. Every prediction is `0 × x = 0`, so predictions are `[0, 0, 0, 0]`.
+3. **Measure the miss (the loss).** Errors are prediction minus truth: `[-2.1, -3.9, -6.2, -7.8]`. Square them so negatives do not cancel: `[4.41, 15.21, 38.44, 60.84]`. Their average is **29.725**. This is the **mean squared error**.
+4. **Ask the coach (calculus).** The derivative of that loss with respect to `w` is the average of `2 × error × x`: `[-4.2, -15.6, -37.2, -62.4]`, average **-29.85**. A negative value means "increasing `w` will lower the loss".
+5. **Take a small step.** Move `w` against the gradient, scaled by a **learning rate** of 0.02 (how big each step is): `w = 0 - 0.02 × (-29.85) = 0.597`.
+6. **Check again.** With `w = 0.597` the predictions are `[0.597, 1.194, 1.791, 2.388]`, and the loss drops to about **14.578**. Half the error is gone after one step.
+7. **Repeat.** The next gradient is about -20.895, so `w` moves to about 1.015. After 200 rounds `w` settles near **1.990**, very close to the 2 hidden in the data.
+
+You have just done gradient descent with a pencil: linear algebra to hold the numbers, calculus to choose the direction, and a loss to keep score.
+
+### Where probability and statistics come in
+
+Two questions remain after step 7.
+
+**Why squared error, and not something else?** This is where probability sneaks in. Choosing the mean squared error is the same as assuming the leftover noise (how far real points scatter around the line) follows a bell-shaped **normal distribution**. For yes/no outcomes (did the customer buy?) the matching loss is **log loss**, which assumes a coin-flip style outcome. The loss is not an arbitrary choice; it is a statement about how the randomness behaves.
+
+**Is the result real?** Suppose 500 website visitors arrive and 12.2% of them buy. That 12.2% is an **estimate** from one **sample** (the data you happened to collect). A different 500 visitors would give a slightly different number. Statistics measures that wobble: here the 95% confidence interval runs from about 9.3% to 15.1%, so the honest answer is "about 12%, give or take 3 points". With ten times more visitors the range shrinks by about √10, roughly 3.2 times.
+
+### Symbols you will keep meeting
+
+- `ŷ` ("y hat") is a predicted value; plain `y` is the real one.
+- `Σ` means "add these up".
+- `∂L/∂w` reads "how the loss L changes when only w changes".
+- `μ` and `σ` describe the whole population (usually unknown). `x̄` and `s` are the mean and spread you compute from your sample. Mixing them up leads to overconfidence.
+
+### How you will use this
+
+- When a model will not train, look at the loss and the learning rate: a step that is too big makes `w` overshoot and the loss explode.
+- When multiplying arrays, write the shapes down first. A `(rows, features)` matrix times a `(features,)` vector gives one prediction per row; most linear algebra bugs are shape mismatches.
+- When reporting any number from data, add a range (a standard error or confidence interval).
+- When choosing a test or model, ask what it assumes (independent rows, a roughly straight-line relationship) and check with a plot.
+- When studying, learn each idea as you need it and code it immediately in NumPy; the code makes the formula concrete.
 
 ## Core idea
 
@@ -87,17 +147,6 @@ This roadmap aims for **working fluency**. A reasonable study order is: descript
 | `E[X]` | expected value of X | The long-run average |
 | `μ`, `σ` | mu, sigma | Population mean, population standard deviation |
 | `x̄`, `s` | x bar, s | Sample mean, sample standard deviation |
-
-## Explained simply
-
-Think of training a model like learning to throw darts at a board.
-
-- **Linear algebra** is the bookkeeping. Where is each dart, where is the bullseye, and how far apart are they? With a thousand darts you want a compact way to write all those positions and do arithmetic on them at once. Vectors and matrices are that compact way.
-- **Calculus** is the coaching. After each throw, the coach says "a bit more to the left and a bit lower". The derivative is exactly that: which direction to adjust, and how strongly.
-- **Probability** is accepting that your hand shakes. Even with perfect aim, darts scatter. Probability describes that scatter: most darts near the aim point, a few far away.
-- **Statistics** is judging your progress honestly. You threw 20 darts with a new grip and your average improved slightly. Is the new grip really better, or was it a lucky round? Statistics answers that with numbers such as confidence intervals.
-
-You need all four to improve at darts systematically, and you need all four to build models you can trust.
 
 ## Example
 

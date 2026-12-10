@@ -5,7 +5,7 @@ parent: null
 order: 100
 level: advanced
 tags: [system-design, transactions, saga, distributed-systems]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://microservices.io/patterns/data/saga.html
   - https://microservices.io/patterns/data/transactional-outbox.html
@@ -18,6 +18,70 @@ sources:
 ## TL;DR
 
 A single database gives **ACID** transactions. Once an operation spans several services or databases (create order, charge card, reserve stock), there is no single commit. **Two-phase commit (2PC)** gives atomicity but blocks if the coordinator dies. **Sagas** replace one big transaction with a chain of local transactions plus **compensating** actions. The **transactional outbox** (with CDC) reliably turns "update the database and publish an event" into one atomic step.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Inside one database, "do these three changes together or not at all" is easy. You wrap them in a **transaction**: `BEGIN`, create the order, reduce the stock, record the payment, `COMMIT`. If anything fails, the database undoes everything. Those all-or-nothing guarantees are called **ACID**.
+
+Now split the shop into three separate services, each with its own database: Orders, Stock and Payments. Placing an order touches all three, and there is no single `COMMIT` that covers three databases. If the card is charged but the stock reservation fails, a customer pays for something you cannot ship. Even inside one service, "save to my database, then send a message to other services" has the same hole: if the process crashes between the two steps, one happens and the other does not. This is the **dual write problem**. This topic is about the tools for keeping data consistent when one business action spans several places.
+
+### The picture to keep in your head
+
+Think of booking a holiday: a flight, a hotel and a hire car, from three different companies.
+
+- **Two-phase commit (2PC)** is a conference call run by an organiser, the **coordinator**. Phase one: "Can you each hold this booking?" Each company (a **participant**) holds the room, writes down a firm promise, and says "ready". Phase two: if everyone said ready, the organiser says "confirm all"; otherwise "cancel all". It is truly all-or-nothing. The weakness: once a company has said "ready", it may not decide alone. If the organiser's phone dies before the final word, every company sits on the line holding the room, unable to sell it, unable to release it. That stuck state is called **in doubt**, and it is why 2PC is said to **block**.
+- A **saga** is booking one company at a time, each booking final on its own (a **local transaction**). If the car hire fails, you phone the hotel and the airline to cancel. Each cancel is a **compensating transaction**: a business action that undoes the effect, not a magic rewind. The airline might charge a fee, and an email already sent cannot be unsent.
+- In between, other people can see the half-finished trip (the hotel shows a booking while the car is still pending). Sagas give up **isolation**, the guarantee that nobody sees intermediate states. Apps cope by marking records `PENDING` until the saga finishes.
+- Sagas come in two styles. **Orchestration**: one travel agent, the **orchestrator**, calls each company in turn and handles failures. **Choreography**: no agent; each company, on finishing, announces it, and the next one reacts to that announcement.
+- The **transactional outbox** is writing "tell the hotel" as a to-do note on the same notebook page as your booking, in one go. You can never have the booking without the note. A helper (the **relay**) reads the notebook and makes the calls, and if unsure whether a call went through, calls again.
+
+### Step by step: an orchestrated order saga where payment fails
+
+Order 42 needs 2 units of item X (stock: 5) and a 50.00 charge. The orchestrator runs three steps, recording a compensation after each success.
+
+| Step | Action | Orders DB | Stock DB | Payments DB | Undo list |
+| --- | --- | --- | --- | --- | --- |
+| 1 | Create order | order 42 `PENDING` | X = 5 | none | cancel order |
+| 2 | Reserve stock | `PENDING` | X = 3 (2 reserved for 42) | none | release stock, cancel order |
+| 3 | Charge card | `PENDING` | X = 3 | declined | (unchanged) |
+| 4 | Compensate in reverse: release stock | `PENDING` | X = 5 | declined | cancel order |
+| 5 | Compensate: cancel order | `CANCELLED` | X = 5 | declined | done |
+
+1. Each step is a normal local transaction inside one service, so each is individually ACID.
+2. The `PENDING` status is a **semantic lock**: other parts of the system know not to ship or email a receipt yet.
+3. When step 3 fails, the orchestrator walks its undo list backwards.
+4. Messages between services can be delivered more than once (a retry after a timeout), so "reserve stock for order 42" and "release stock for order 42" must be **idempotent**: doing them twice has the same effect as once. Keying them by order id achieves that.
+5. Had payment succeeded, the last step "confirm order" must be one that can be retried until it works, because by then the card is charged. The step after which you only go forward is called the **pivot**. Put the steps most likely to fail before it.
+
+### Step by step: 2PC getting stuck
+
+1. The coordinator sends "prepare" to databases A and B.
+2. A debits an account, writes a durable "ready" record, keeps its row locks, replies yes. B does the same.
+3. The coordinator crashes before sending "commit".
+4. A and B are in doubt: they cannot commit (maybe the other said no) or abort (maybe the coordinator decided commit). Their locks stay held, and any other transaction touching those rows waits.
+5. Only when the coordinator recovers and reads its log do they learn the outcome.
+
+This, plus extra round trips and every participant needing to be up, is why most microservice systems avoid 2PC. Distributed SQL databases such as Spanner and CockroachDB still use it internally, but replicate the coordinator's state with a consensus protocol so a single crash does not block.
+
+### The outbox in practice
+
+In one local transaction, the Payments service updates the order to `PAID` **and** inserts a row into an `outbox` table describing the event `OrderPaid`. A relay then publishes each new outbox row to the message broker and marks it sent. It either polls the table or tails the database's change log, which is called **change data capture (CDC)** (Debezium is a common tool). If the relay crashes after publishing but before marking, it publishes again on restart, so delivery is **at least once** and consumers must ignore duplicates, often by recording processed message ids (an **inbox**).
+
+### Other names you will hear
+
+- **TCC (Try, Confirm, Cancel)**: each service offers "hold", "finalise" and "release" operations, with holds that expire. Common in payments and ticket booking.
+- **Reconciliation**: a scheduled job that compares systems and fixes drift. A safety net for any saga, especially with money.
+- **Avoiding the problem**: draw service boundaries so data that must change together lives in one database.
+
+### When you will meet this
+
+- Any microservice flow touching two or more services' data: orders, payments, bookings, account sign-up.
+- Code that saves to a database and then publishes to Kafka or a queue in the next line: a dual write waiting to bite.
+- Interview question "why not just use 2PC?": answer with the in-doubt blocking, locks held across the network and lower availability, then offer saga plus outbox.
+- Workflow engines such as Temporal or AWS Step Functions: they are saga orchestrators that persist state so a crash resumes the saga.
+- Records stuck in `PENDING` for hours: a saga that failed mid-way with no reconciliation.
 
 ## Core idea
 
@@ -130,10 +194,6 @@ flowchart LR
 | Saga | Eventual, compensated | None | High | High | Microservices, long-lived flows |
 | TCC | Eventual, reserved | Business-level | High | High | Payments, bookings |
 | Outbox + CDC | Atomic DB + event | n/a | High | Medium | Reliable event publication |
-
-## Explained simply
-
-Booking a holiday: flight, hotel and car from three companies. 2PC is a conference call where each company says "I am holding it, ready", the organiser says "confirm all", and everyone is stuck on the line, rooms held, if the organiser's phone dies. A saga is booking one by one and, if the car fails, calling the hotel and airline to cancel (maybe with a cancellation fee: compensation is not a perfect undo). The outbox is writing your to-do note "tell the hotel" in the same notebook page as the booking itself, so you can never book without the note, and a helper reads the notebook and makes the calls, repeating a call if unsure.
 
 ## Example
 

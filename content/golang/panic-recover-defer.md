@@ -5,7 +5,7 @@ parent: error-handling-go
 order: 10
 level: intermediate
 tags: [golang, errors, defer, panic, recover]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://go.dev/blog/defer-panic-and-recover
   - https://go.dev/ref/spec#Defer_statements
@@ -17,6 +17,98 @@ sources:
 ## TL;DR
 
 `defer f()` schedules a function call to run when the surrounding function returns, which is how Go guarantees cleanup such as closing files and unlocking mutexes. Deferred calls run last-in-first-out, and their arguments are evaluated at the `defer` statement, not when they run. `panic` aborts normal execution and unwinds the stack running deferred calls; `recover`, called directly inside a deferred function, stops the panic. Use ordinary `error` values for expected failures and keep panics for programmer bugs and impossible states; at boundaries such as HTTP handlers and goroutines, recover so one failure does not crash everything.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Most functions grab something and must give it back: open a file and close it, lock a mutex and unlock it. Write the cleanup at the bottom of the function and it is easy to miss. A function with five `return` statements needs the cleanup five times, and one forgotten copy leaks a file handle or leaves a lock held forever.
+
+A second problem is the truly unexpected: indexing past the end of a slice, writing to a nil map, dividing an integer by zero. The program cannot sensibly carry on, but you still want files closed on the way out, and you may not want one bad web request to kill a server handling thousands of others.
+
+Go answers both with three small tools: `defer` for guaranteed cleanup, `panic` for "something is badly wrong, stop", and `recover` for "I will handle this one here".
+
+### The picture to keep in your head
+
+Think of a kitchen in a large building.
+
+- As you start each task, you stick a note on the wall: "turn off the stove", "wash the pan". That note is a **deferred call**. Writing `defer f.Close()` sticks up a note saying "close this file when I leave".
+- When you leave the kitchen, for any reason, you follow the notes from the **newest to the oldest**. This is **LIFO** (last in, first out) order.
+- A note records exactly what was written when you stuck it up. If it says "put out 3 plates", it stays 3 even if you later lay out 5. In Go: **arguments are evaluated at the `defer` line**. A note that says "count the plates now" is read fresh when you leave: that is a deferred **closure** (`defer func() { ... }()`), which reads variables when it runs.
+- A **panic** is the fire alarm. You stop your task immediately, follow your sticky notes on the way out, then the floor below does the same, and so on down the building. Leaving floor by floor like this is called **unwinding** the call stack.
+- **`recover`** is a fire marshal at one floor's exit who says "false alarm, I have this". Everyone below that floor carries on with their normal day. The marshal only works if they are standing in a deferred function, the only place still running during a panic.
+- If no marshal is found, the alarm reaches the street: the program prints the panic and a **stack trace** (the list of floors it passed through) and exits with status 2.
+- An ordinary **error** is someone saying "we are out of milk": an expected event you plan for, not a reason to evacuate.
+
+Where the analogy breaks: each **goroutine** (a lightweight thread) is its own building. A marshal in `main` cannot stop an alarm in a goroutine you started, and if that alarm reaches the street, the whole program dies, not just that goroutine.
+
+### Step by step: when do the notes run?
+
+```go
+func main() {
+	i := 1
+	defer fmt.Println("deferred arg:", i)
+	defer func() { fmt.Println("closure sees:", i) }()
+	i = 2
+	for n := 1; n <= 3; n++ {
+		defer fmt.Println("loop defer", n)
+	}
+	fmt.Println("main body done, i =", i)
+}
+```
+
+1. `i` is 1. The first `defer` evaluates its arguments now, so the note reads "print deferred arg: 1". Stack: [arg 1].
+2. The second `defer` sticks up a closure. Nothing is evaluated yet. Stack: [arg 1, closure].
+3. `i` becomes 2.
+4. The loop sticks up three notes with `n` = 1, 2, 3, each evaluated at its own `defer` line. Stack: [arg 1, closure, loop 1, loop 2, loop 3].
+5. The body prints `main body done, i = 2`.
+6. `main` returns, and the notes run newest first:
+
+| Order | Note | Prints |
+| --- | --- | --- |
+| 1 | loop 3 | `loop defer 3` |
+| 2 | loop 2 | `loop defer 2` |
+| 3 | loop 1 | `loop defer 1` |
+| 4 | closure | `closure sees: 2` (reads `i` now) |
+| 5 | arg 1 | `deferred arg: 1` (captured earlier) |
+
+If you can reproduce that table on paper, you understand `defer`.
+
+### Step by step: turning a panic into an error
+
+```go
+func safeDivide(a, b int) (result int, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("recovered: %v", r)
+		}
+	}()
+	return a / b, nil
+}
+```
+
+1. `safeDivide(10, 2)`: the closure is stuck up, `10 / 2` is 5, the function returns `5, nil`. The closure runs, `recover()` returns `nil` (no alarm), nothing changes.
+2. `safeDivide(1, 0)`: the closure is stuck up, then `1 / 0` raises a runtime panic before `return` finishes.
+3. The function stops. Its deferred closure runs. `recover()` returns the panic value, "runtime error: integer divide by zero", and the alarm stops here.
+4. The closure sets the **named result** `err`. Because `result` and `err` have names, deferred code can change them after the panic.
+5. The caller receives `0, recovered: runtime error: integer divide by zero`, an ordinary error.
+
+### Panic or error?
+
+The Go rule: **expected failures are errors; bugs are panics.** Bad user input, a missing file or a network timeout are normal, so return an `error` and let the caller decide. Panic only for states that should be impossible, or at startup when a hard-coded value is broken (`regexp.MustCompile` with a typo). Libraries should not let panics escape their public functions.
+
+### Two traps worth knowing early
+
+- **`defer` in a loop.** Notes run when the *function* returns, not at the end of each loop pass. Opening 10,000 files in a loop with `defer f.Close()` keeps all 10,000 open until the end. Move the loop body into its own small function.
+- **`recover` in the wrong place.** It only works when called directly inside the deferred function. `defer recover()` or a helper called from the deferred function does not stop the panic.
+
+### When you will meet this
+
+- Every `os.Open`, `mu.Lock()` or `rows, err := db.Query(...)` is followed by a `defer` to close or unlock.
+- Wrapping errors on every return path with a deferred closure and a named `err` result.
+- HTTP servers: `net/http` already recovers handler panics and logs them; you add middleware to return a clean 500.
+- Background workers started with `go`: each needs its own deferred `recover`, or one bug crashes the process.
+- Reading a crash log: "panic: ... goroutine 1 [running]" followed by a stack trace tells you which floor the alarm started on.
 
 ## Core idea
 
@@ -127,12 +219,6 @@ Goroutines you start yourself get no such protection. A panic in a goroutine you
 ### Re-panicking and runtime errors
 
 A recovered value is `any`. For a runtime panic it is a `runtime.Error`, so you can test `if re, ok := r.(runtime.Error)`. A common pattern is to recover, handle only the panics you expected, and **re-panic** anything else with `panic(r)`. Do not swallow panics silently: you can hide data corruption. Always log the stack, available with `debug.Stack()` from `runtime/debug`.
-
-## Explained simply
-
-Think of a kitchen. `defer` is a sticky note you put on the wall as you start each task: "turn off the stove", "wash the pan". When you leave the kitchen, for any reason, you follow the notes from the newest to the oldest. The note records exactly what was written when you stuck it up: if it said "put out 3 plates", it is 3 even if you later laid out 5. A note that says "check how many plates there are" (a closure) is read fresh at the time.
-
-A `panic` is the fire alarm. Everyone in the building stops what they are doing, but each room still follows its sticky notes on the way out, floor by floor. `recover` is a fire marshal standing at a door who says "false alarm, I have this", at which point the people behind that door resume their normal day. If nobody is standing there, the alarm reaches the building exit and the whole building closes. A normal error is just someone saying "we are out of milk": an ordinary event you plan for, not a reason to evacuate.
 
 ## Example
 

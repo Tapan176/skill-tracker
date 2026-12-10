@@ -5,7 +5,7 @@ parent: security-devsecops
 order: 10
 level: intermediate
 tags: [devops, security, secrets, vault, kubernetes, sops]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://developer.hashicorp.com/vault/docs
   - https://docs.aws.amazon.com/secretsmanager/latest/userguide/intro.html
@@ -19,6 +19,64 @@ sources:
 ## TL;DR
 
 A **secret** is any value that grants access: passwords, API keys, tokens, private keys, certificates. Never put them in Git, Docker images or plain environment files. Store them in a dedicated **secret manager** (HashiCorp Vault, AWS Secrets Manager, SSM Parameter Store), or commit them only in **encrypted** form (SOPS). Deliver them to workloads at run time with a narrow identity-based permission, prefer short-lived credentials, **rotate** them regularly, and run **secret scanning** to catch the leaks that will happen anyway.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Your app needs a database password to start. The quickest thing is to type it into a config file next to the code and push it to Git. It works. Months later the repository is made public for a demo, or a contractor gets a copy, or a laptop is stolen. The password is now in every copy of the repository and in its history forever, even if someone deleted the file last week. Automated bots scan public GitHub constantly, and exposed cloud keys are often abused within minutes.
+
+A **secret** is any value that grants access: a password, an API key, a token, a private key. Configuration such as a port number is not a secret. **Secrets management** is the set of habits and tools that keep secrets out of code and images, give each program only the secrets it needs, and let you change them quickly when something leaks.
+
+### The picture to keep in your head
+
+Think of keys to the rooms of an office building.
+
+- The bad system is a sticky note with the safe's combination on the front door. Everyone who walks past can read it, and photocopies of it end up in drawers for years. That is a password committed to Git or baked into a Docker image.
+- The good system is a **key cabinet at reception**, run by a manager. That cabinet is the **secret manager**: a dedicated service that stores secrets encrypted, such as HashiCorp **Vault** or **AWS Secrets Manager**.
+- To get a key you show your staff badge. A program's badge is its **identity**: for example an AWS **IAM role** attached to the server, or a Kubernetes service account. No password is needed to prove who you are, because the platform vouches for you.
+- The manager checks a list of who may take which key. That list is a **policy**. Giving each program access to only the keys it needs is **least privilege**.
+- Every handover is written in a logbook: the **audit log**.
+- Some keys expire at the end of the day. A credential with a built-in expiry time is **short-lived** (Vault calls the time limit a **TTL**, and the borrowed credential a **lease**). If it is stolen, it soon stops working by itself.
+- When a key may have been copied, the locks are changed and new keys are issued: **rotation**.
+- A security guard walks the corridors looking for forgotten sticky notes: **secret scanning**, tools that search code and history for things that look like credentials.
+
+### Step by step: one app gets its database password
+
+A small web app runs on AWS. Here is the path from "password in a file" to "password from the cabinet".
+
+1. **Before.** The repository contains `.env` with `DB_PASSWORD=...`. You add `.env` to `.gitignore` and commit an `.env.example` that lists the variable names with no values, so newcomers know what to set locally.
+2. **Store it.** An administrator saves the production password in AWS Secrets Manager under the name `prod/myapp/db`. It is encrypted with a key held by AWS's key service (KMS).
+3. **Give the app a badge.** The server or container runs with an IAM role. No access key is stored anywhere; AWS hands the role temporary credentials automatically.
+4. **Write the policy.** The role may call `GetSecretValue` on exactly `prod/myapp/db` and nothing else. The staging app has its own role and its own secret.
+5. **Read at start-up.** When the app starts, it asks Secrets Manager for `prod/myapp/db` and keeps the value in memory. The audit log records which role read it and when.
+6. **Rotate.** Every 30 days Secrets Manager creates a new password while the old one still works, updates the database, and then retires the old one. The app picks up the new value the next time it reads the secret.
+7. **A leak happens anyway.** A developer pastes the password into a public issue. The order of actions matters: first revoke the old password and issue a new one, then check the audit logs for misuse, and only then clean up the text and find out how it happened. Deleting the paste without rotating fixes nothing, because the value may already be copied.
+
+| Step | Where the password lives | Who can read it |
+| --- | --- | --- |
+| Before | `.env` in Git, history and every clone | Anyone with the repository |
+| After | Secrets Manager, encrypted | Only the prod app's role, logged |
+| After a leak | New value in Secrets Manager; old one revoked | Same as above; the leaked copy is useless |
+
+### Other ways to deliver secrets
+
+- **Dynamic secrets.** Vault can create a brand-new database user for each app instance on request, with a TTL, and delete it when the lease ends. There is no long-lived password to steal or rotate.
+- **Encrypted files in Git.** Sometimes teams want secrets versioned with the code. **SOPS** encrypts only the values in a YAML or JSON file and leaves the names readable, so changes can still be reviewed. Only someone holding the right key (an **age** key or cloud KMS access) can decrypt. The catch: the encrypted values stay in history, so a key stolen later can open old versions too.
+- **Kubernetes.** A Kubernetes **Secret** object looks protected but is only **base64-encoded**, a reversible text format, not encryption. Anyone who can read the object can read the value. The **External Secrets Operator** acts like a courier: it fetches secrets from Vault or AWS and creates or refreshes the Kubernetes Secret, so Git only holds a reference.
+
+### Why environment variables are not enough
+
+Passing a secret to a program through an **environment variable** is fine as a way of delivering it, but not as a place to keep it. Environment variables are copied to child processes, show up in `docker inspect` and crash dumps, and are often printed by debugging tools. Docker image layers are worse: a value set with `ENV` is readable by anyone who can pull the image.
+
+### How to spot it
+
+- A `.env`, `credentials.json` or private key file appears in `git log`, or a Dockerfile contains `ENV API_KEY=`.
+- Ten services share one admin password, so nobody can say which service used it or revoke it for just one.
+- A pre-commit hook such as `gitleaks`, or GitHub's push protection, blocks your push because it found something that looks like a token.
+- A CI log prints a connection string because a script ran with `set -x`.
+- Cloud code reads keys from `$AWS_SECRET_ACCESS_KEY` on a server that could simply use an IAM role instead.
+- A team cannot answer "who read the production database password last week?": there is no audit log.
 
 ## Core idea
 
@@ -139,12 +197,6 @@ Dynamic secrets sidestep rotation: every client gets its own short-lived credent
 - **Everywhere else**: scan container images (Trivy, Grype with secret detection), CI logs and artefacts, and Terraform state files, which often hold secrets in plain text, so store state in an encrypted backend with tight access. See [[infrastructure-as-code]] and [[ci-cd-pipelines]].
 
 CI secrets themselves deserve care: use the CI platform's encrypted secret store and mask values in logs, prefer **OIDC federation** (the pipeline gets a short-lived cloud token for a role, with no stored key at all), and restrict secrets to protected branches so a pull request from a fork cannot exfiltrate them.
-
-## Explained simply
-
-Think of an office building. A bad system writes the safe's combination on a sticky note on the front door (an env file in Git). Everybody who walks past can read it, and copies of the note stay in drawers for years. A good system has a **key cabinet manager** (the secret manager) at reception. You show your staff badge (your identity), the manager checks a list of who may take which key (policy), hands you a key that expires at the end of the day (a short-lived lease), and writes your name in the logbook (audit).
-
-If a key goes missing, the manager changes the lock and hands out new keys (rotation). **SOPS** is putting the combination into a sealed envelope that you may leave on the shelf, because only people with the right stamp can open it. **External Secrets Operator** is a courier who takes the key from the cabinet and delivers it to the right room automatically, refreshing it whenever the cabinet gets a new one. **Secret scanning** is the security guard walking the building looking for forgotten sticky notes.
 
 ## Example
 

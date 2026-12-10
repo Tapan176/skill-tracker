@@ -5,7 +5,7 @@ parent: null
 order: 10
 level: beginner
 tags: [ai-tools, productivity, claude]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://academy.claude.com/courses/claude-101
   - https://academy.claude.com/courses/ai-capabilities-and-limitations
@@ -16,6 +16,75 @@ sources:
 ## TL;DR
 
 There are dozens of AI products, but they fall into a small number of **categories** defined by what the tool can touch (your chat only, your editor, your whole repo, the web, your calendar) and how much it does on its own. Pick the category first, then the product. For most engineers the useful stack is one general chat assistant, one coding tool, one research tool and a few automations. Product names and prices change monthly; categories do not. This is a snapshot as of December 2026.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Every week another AI product launches, each claiming to be the one you need. If you try to keep up with brand names, you end up with six subscriptions, half-learned habits in each, and no clear idea which tool to open for a given job. Worse, you may hand a tool far more power than the task needs (letting it send emails when you only wanted a draft) or far less (pasting files one at a time into a chat window when a tool could read the whole project).
+
+The way out is to stop sorting by brand and start sorting by **what a tool can see and do**. Almost every product is the same kind of engine wrapped in a different shell, and the shell is what matters for your choice. The product list below is a snapshot as of December 2026; the categories change much more slowly.
+
+### The picture to keep in your head
+
+Think of AI tools as helpers you hire, all with the same well-read brain but different job descriptions.
+
+- The brain is a **large language model (LLM)**: a program trained on huge amounts of text that predicts and generates text, code and, increasingly, images and audio. Claude, GPT and Gemini models are LLMs.
+- The job description is the **harness**: the app around the model that decides three things:
+  - **Context**: what the helper can see. Only what you say in the room? Your files? Your whole code repository? The web? Your email?
+  - **Action**: what the helper can do. Only talk back, or also edit files, run commands, browse and send messages?
+  - **Autonomy**: how long the helper works before checking with you. After every sentence, or for an hour on its own?
+
+With that picture, the main categories become easy to name:
+
+- A **chat assistant** (Claude, ChatGPT, Gemini) is a colleague in a meeting room: sees only what you bring, answers turn by turn. An **assistant** in general is anything you drive one turn at a time.
+- An **IDE assistant** (GitHub Copilot, JetBrains AI) sits over your shoulder in the code editor (the IDE) and suggests the next lines as you type, called **inline completion**.
+- A **coding agent** (Claude Code, Codex CLI, Cursor's agent) is a contractor given access to the repository. An **agent** is a tool that loops: it picks a step, uses a **tool** (read a file, run tests, search), looks at the result, and continues until the job is done.
+- A **research tool** (deep research modes, Perplexity, NotebookLM) is a librarian who reads twenty sources and hands back a summary with citations.
+- An **automation** (Zapier, Make, n8n) is a conveyor belt: when a trigger happens, the same steps run, often with an LLM step in the middle to classify or draft.
+- Meeting, writing, image, voice and spreadsheet tools are specialists for one kind of material.
+
+Two more words you will see: **copilot** is mostly marketing for an assistant built into another product, and **MCP (Model Context Protocol)** is an open standard for plugging extra tools and data sources into AI apps, which widens a helper's context and actions.
+
+### Step by step: choosing a tool for one real task
+
+Task: "Rename a function that is used in 40 files and update the tests."
+
+1. **Context question.** What must the helper see? All 40 files plus the tests, so the whole repository. A chat assistant only sees what you paste, so it is out. Inline completion only sees the open file, so it is out.
+2. **Action question.** What must it do? Edit files and run the test suite to confirm nothing broke. That needs a tool that can act, which means a coding agent (in the terminal or an agentic editor).
+3. **Autonomy question.** How much freedom? The change is reversible if it happens on a separate git branch: you can throw the branch away. So medium autonomy is fine: let it run, then review.
+4. **Set the safety net.** Create a new branch, tell the agent to run the existing tests, and read the diff before merging.
+5. **Verify the result.** Tests pass and the diff only touches the expected call sites.
+
+Compare a second task, "explain what this error message means": context is one pasted message, action is a text reply, autonomy is one turn. A chat assistant is the right tool, and a coding agent would be overkill.
+
+### Matching freedom to risk
+
+The rule that holds across every brand: **match autonomy to reversibility**. Let a tool run freely when you can undo its work (a branch, a sandbox, a draft) and keep a human approval step when you cannot (sending email, deploying, deleting, spending money). You would not give a new contractor production keys on day one; the same goes for agents. Widen trust after the work has earned it.
+
+Two related habits:
+
+- For factual work, prefer tools that **cite or show their work**. All LLMs can **hallucinate**, meaning state false things confidently, so you want a source you can click.
+- Before pasting anything from work, check the plan's **data policy**: does it train on your data, where is it stored, and is the tool approved by your employer?
+
+### A sensible starting stack
+
+For most engineers, a small stack covers almost everything:
+
+- one general chat assistant for thinking, drafting and explaining;
+- one coding tool (IDE completion for typing speed, a coding agent for multi-file work);
+- one research tool for cited answers;
+- a few automations for chores that repeat every week.
+
+Depth with two or three tools beats shallow use of ten, because prompting, context and review habits are what actually make you faster.
+
+### When you will meet this
+
+- You are about to subscribe to something new: ask the three questions (context, action, autonomy) and see if a tool you already have covers it.
+- A tool asks for access to your email, calendar or repository: decide how reversible its actions are before saying yes.
+- A chat answer contains a fact you will act on: switch to a research tool or check a source.
+- You keep pasting files into a chat one by one: that is a sign the job belongs to a coding agent.
+- Your team debates brands: reframe it as a category choice, then trial the candidates on your own tasks for a week.
 
 ## Core idea
 
@@ -141,18 +210,6 @@ Selection rules that hold across brands:
 3. **Standardise on few tools.** Depth with two tools beats shallow use of ten.
 4. **Check data policy** before pasting anything work-related: does the plan train on your data, where is it stored? See [[ai-safety-privacy-users]].
 5. **Trial on your own tasks** for a week, not on benchmarks. See [[choosing-models]].
-
-## Explained simply
-
-Think of AI tools as hiring helpers.
-
-- A **chat assistant** is a very well-read colleague you can talk to, but who only knows what you tell them in the room.
-- An **IDE assistant** is someone looking over your shoulder suggesting the next word.
-- A **coding agent** is a contractor you give access to the repository: you describe the job, they open files, change things, run the tests and report back.
-- A **research tool** is a librarian who reads twenty sources and hands you a cited summary.
-- An **automation** is a conveyor belt: when a package arrives, the same steps happen without anyone asking.
-
-You would not give a new contractor the keys to production on day one. Same rule for agents: start with narrow access, review the work, and widen trust once it has earned it.
 
 ## Example
 

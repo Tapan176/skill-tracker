@@ -5,7 +5,7 @@ parent: monitoring-alerting
 order: 10
 level: intermediate
 tags: [devops]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://grafana.com/docs/loki/latest/
   - https://grafana.com/docs/loki/latest/query/
@@ -22,6 +22,89 @@ sources:
 ## TL;DR
 
 A **log** is a timestamped record of something that happened. On one server you can `tail` a file, but with dozens of containers that come and go, logs must be **shipped** by an **agent** to a central store where you can search across everything. The common stacks are **Grafana Loki** (cheap: indexes only a few labels, then scans text) and **Elasticsearch/OpenSearch** (the "ELK" stack: indexes every word, faster search, more expensive). Write logs as **structured JSON** to stdout, keep labels low-cardinality, and set a **retention** period so storage costs stay under control.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Every program writes short notes about what it is doing: "order received", "payment failed after 3 retries". Each note is a **log line**, and the whole stream of them is the program's **log**. On one server, reading the log is easy: open the file and look.
+
+Now run the same shop on 40 containers spread over 10 machines, where containers are replaced several times a day. A customer says "my order 812 failed". Which machine handled it? Which container? That container may already be deleted, and its notes with it. Searching by hand is slow, and often impossible.
+
+**Centralised logging** fixes this: every log line from every machine is copied, as it is written, to one central place where you can search all of them at once and keep them for as long as you choose.
+
+### The picture to keep in your head
+
+Picture a chain of shops, each keeping a notebook of everything unusual.
+
+- **The app writes on the notebook's front page, nowhere else.** In practice this means the program prints to **stdout** (standard output, the plain text stream every program has) instead of managing its own files. The platform (Docker, Kubernetes) captures that stream into files on the machine, called the **node**.
+- **A courier sits in every shop.** This is the **agent** (also called a shipper): a small program running once per machine that reads new lines as they appear, tidies them up and sends them to head office. Common ones are **Grafana Alloy**, **Fluent Bit** and the **OpenTelemetry Collector**.
+- **The courier adds a label to every envelope**: which shop, which department, how urgent. These are **labels** such as `app="checkout"`, `namespace="prod"`, `level="error"`.
+- **Head office is the store**, where pages are kept and searched. Two designs dominate:
+  - **Loki** files envelopes into folders by label only. To search, you pick folders by label, then skim the pages inside. Cheap to store, slower for "search everything".
+  - **Elasticsearch** (or its fork **OpenSearch**) builds a full index listing every word and where it appears. Any search is fast, but building and storing that index costs much more.
+- **A shredding rule** says how long pages are kept: the **retention period**.
+
+The analogy is good for one important warning. If the courier labelled each envelope with the *customer's name*, head office would need a separate folder for every customer: millions of tiny folders. In Loki those folders are called **streams**, and the number of different values a label can take is its **cardinality**. Labels must have few possible values.
+
+### Step by step: finding order 812
+
+The checkout service logs **structured** lines: JSON with fixed field names, rather than free sentences.
+
+```json
+{"ts":"2026-12-06T10:15:02Z","level":"error","msg":"payment failed","order_id":812,"retries":3,"trace_id":"4bf92f3577b34da6"}
+```
+
+1. **The app prints the line** to stdout. Kubernetes writes it to a file under `/var/log/pods/` on that node.
+2. **The agent on that node** notices the new line within a second or two. It reads `level` out of the JSON and attaches labels: `app="checkout"`, `namespace="prod"`, `level="error"`. It does *not* make `order_id` a label, because it has thousands of possible values.
+3. **The agent pushes** the line to Loki. Loki adds it to the stream `{app="checkout", namespace="prod", level="error"}`, compresses it into a **chunk**, and later writes chunks to cheap object storage such as S3.
+4. **The container is deleted** an hour later. Its local file goes with it, but the copy in Loki remains.
+5. **You search** in Grafana with Loki's query language, **LogQL**:
+
+```text
+{app="checkout", namespace="prod"} | json | order_id="812"
+```
+
+Reading it left to right: the part in braces picks streams by label (fast, uses the index); `| json` parses each line's fields; the last part keeps lines where `order_id` is 812 (a scan of the text in those streams).
+
+6. **You find the error**, copy its `trace_id`, and search for `|= "4bf92f3577b34da6"` across *all* apps. Now you see the same request passing through the API gateway, checkout and the bank adapter, in time order. That is why every line should carry a trace ID.
+7. **Thirty days later** (if retention is 30 days), the compactor deletes those chunks and storage stops growing.
+
+| Step | Where the line is | Who handles it |
+| --- | --- | --- |
+| 1 | stdout, then a node file | app, container runtime |
+| 2 to 3 | in flight with labels | agent |
+| 3 | stream chunk, then object storage | Loki |
+| 5 to 6 | query result | Grafana with LogQL |
+| 7 | deleted | Loki compactor |
+
+### Why structured logs matter
+
+With free text like `Payment failed for order 812 after 3 retries`, every search needs a fragile pattern, and one developer writing "order #812" breaks it. With JSON fields, you can ask precise questions: `level="error"`, `retries > 2`, `duration_ms > 500`. Always include a level (`debug`, `info`, `warn`, `error`), a UTC timestamp, the service name and a trace ID.
+
+### Turning logs into numbers
+
+LogQL can count lines over time, which turns logs into a graph:
+
+```text
+sum by (level) (count_over_time({app="checkout"} | json [5m]))
+```
+
+This gives one line per level, for example how many errors per 5 minutes. You can alert on it, but metrics are usually the better first alarm. A useful division: **metrics tell you that something is wrong; logs tell you what happened in one specific case**.
+
+### Loki or Elasticsearch, in one sentence each
+
+- **Loki**: indexes only labels, scans text at query time, stores cheaply in object storage; a natural fit if you already use Prometheus and Grafana.
+- **Elasticsearch/OpenSearch**: indexes every word for fast free search and aggregations; suits security analysis and heavy searching, at higher CPU, memory and disk cost.
+
+### How you will use this
+
+- Make apps write JSON to stdout, never to files inside the container.
+- Add a trace ID to every line so one request can be followed across services.
+- Keep labels to a handful of bounded values (`app`, `namespace`, `level`, `cluster`); filter IDs at query time.
+- Drop noise such as health-check lines in the agent before it costs storage.
+- Set retention explicitly; in Loki, also turn on the compactor's retention or nothing is ever deleted.
+- Never log passwords, tokens or card numbers, and mask personal data, because logs are read by many people and kept for months.
 
 ## Core idea
 
@@ -121,17 +204,6 @@ Logs grow fast: a busy service can emit gigabytes per day. Control cost by:
 - Not logging huge payloads.
 
 Logs often contain **personal data** (emails, IPs) and sometimes leaked secrets, so treat them as sensitive: mask at the source, restrict access, and respect data-protection rules such as GDPR.
-
-## Explained simply
-
-Imagine a chain of 50 shops, each with a paper notebook where staff write down everything unusual. When a customer complains "my refund never arrived", you would have to drive to every shop and read every notebook. And when a shop closes (a container is deleted), its notebook goes in the bin.
-
-Centralised logging puts a courier (the **agent**) in every shop who photocopies each new page and sends it to head office every few seconds. At head office:
-
-- **Loki** files the pages in folders labelled only by shop and department. To find "refund 812" you open the right folders and skim quickly. Cheap to run, a bit slower for wild searches.
-- **Elasticsearch** builds a full index at the back of a book, listing every word and every page it appears on. Instant lookups of anything, but making and storing that index takes a lot of staff and shelf space.
-
-**Retention** is the rule that head office shreds pages after 30 days, so the archive room does not overflow.
 
 ## Example
 

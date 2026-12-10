@@ -5,7 +5,7 @@ parent: case-studies
 order: 20
 level: intermediate
 tags: [system-design, case-study, rate-limiting, redis]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://redis.io/docs/latest/develop/interact/programmability/eval-intro/
   - https://datatracker.ietf.org/doc/html/rfc6585#section-4
@@ -17,6 +17,62 @@ sources:
 ## TL;DR
 
 A **rate limiter** caps how many requests a client may make in a time window, protecting services from abuse, bugs and overload. Pick an algorithm (token bucket is the usual default), keep counters in a shared fast store like Redis, make each check-and-update **atomic** with a Lua script, and run it at the API gateway or a sidecar. At multi-region scale you trade accuracy for latency by allowing small overshoot or splitting quotas per region. This page designs the whole system; for the single-service basics see [[backend/rate-limiting]].
+
+## Explained simply
+
+### The problem, before any jargon
+
+An API is shared by many clients. Most behave, but some do not: a script with a bug that retries in a tight loop, a scraper downloading everything, an attacker guessing passwords on the login page. Any of them can send thousands of requests per second and slow the service down for everyone else, or run up a large bill. A **rate limiter** is the gatekeeper that says "this client may make at most N requests per time window" and turns away the excess with an HTTP **429 Too Many Requests** response.
+
+On a single server this is easy: keep a counter in memory. The hard part, and the reason this is a system design question, is that real APIs run on dozens of servers behind a **load balancer** (a component that spreads requests across servers). If each server counts on its own, a client whose requests land on 10 servers gets 10 times the limit. So the counters must live in one shared, very fast store, usually **Redis** (an in-memory key-value database), and every server must check and update them without stepping on each other.
+
+### The picture to keep in your head
+
+Picture a nightclub with several doors and one shared clipboard.
+
+- Each guest is a request, and the guest's identity (user ID, API key or IP address) decides whose quota they count against. That identity is the **key**.
+- The bouncers at the doors are your app servers or **API gateway** (the front door service that all traffic passes through).
+- The clipboard is the shared counter store, Redis.
+- The house rule ("this guest may bring at most 10 people in, then 5 per second") is the **rule**, stored as configuration so it can change without redeploying code.
+- The way the bouncer decides is the **algorithm**. The most common one is the **token bucket**: each guest has a bowl that holds at most **capacity** wristbands, and a staff member drops in new wristbands at a fixed **refill rate**. Every entry costs one wristband; an empty bowl means "wait". A full bowl lets a group burst in at once, after which entries slow to the refill pace.
+
+The danger with several bouncers: two of them read "1 wristband left" at the same moment, both let someone in, and both write "0". Two people entered on one wristband. This is a **race condition**. The fix is to let only one bouncer hold the clipboard while reading, deciding and writing. In Redis that is done with a **Lua script**: a small program Redis runs as one **atomic** step, meaning no other command can run in the middle of it.
+
+### Step by step: a token bucket with capacity 3, refill 1 per second
+
+The bucket stores two numbers: `tokens` and `ts` (the time of the last update). On each request: add `(now - ts) * rate` tokens, cap at capacity, then spend one if at least one is available.
+
+| Time (s) | Tokens before | Refill added | Tokens after refill | Decision | Tokens left |
+| --- | --- | --- | --- | --- | --- |
+| 0.0 | 3 (new bucket) | 0 | 3 | allow | 2 |
+| 0.0 | 2 | 0 | 2 | allow | 1 |
+| 0.0 | 1 | 0 | 1 | allow | 0 |
+| 0.0 | 0 | 0 | 0 | reject (429) | 0 |
+| 1.5 | 0 | 1.5 | 1.5 | allow | 0.5 |
+| 2.0 | 0.5 | 0.5 | 1.0 | allow | 0.0 |
+| 2.2 | 0.0 | 0.2 | 0.2 | reject (429) | 0.2 |
+
+The first three requests burst through, the fourth is refused, and from then on the client gets roughly one request per second. Notice that nothing runs in the background to add tokens: the refill is calculated lazily from elapsed time whenever a request arrives, which is why only two numbers per key are needed. The topic's Lua script does exactly these steps, using Redis's own clock (`TIME`) so servers with slightly different clocks agree.
+
+### The other algorithms in one sentence each
+
+- **Leaky bucket**: requests join a queue that drains at a fixed rate, so output is perfectly smooth but bursts wait in line (or are dropped when the queue is full).
+- **Fixed window**: count requests per calendar minute and reset at the boundary. Cheap, but 100 requests at 12:00:59 plus 100 at 12:01:00 means 200 in two seconds under a "100 per minute" rule.
+- **Sliding window log**: store a timestamp for every request and count those in the last 60 seconds. Exact but memory grows with the limit.
+- **Sliding window counter**: estimate the last 60 seconds from two fixed-window counts. With 84 requests last minute, 36 so far this minute, and 25% of the way into this minute: 36 + 84 x 0.75 = 99, so one more request fits under a limit of 100.
+
+### Where the limiter sits and what happens when it breaks
+
+Limits are usually layered: rough per-IP limits at the CDN edge, per-user or per-API-key limits at the gateway (so rejected requests never reach your services), and limits on expensive operations inside the service. When Redis is unreachable you must choose: **fail open** (let traffic through, so the limiter cannot cause an outage) for normal endpoints, or **fail closed** (block) for sensitive ones like login, where letting attackers through is worse. Every counter key gets an expiry time so idle users do not fill memory.
+
+Across several geographic **regions**, one global Redis is too slow (a round trip across an ocean adds tens of milliseconds to every request). Systems instead give each region its own share of the quota or sync counts every few seconds, and accept that a client can slightly overshoot the global limit.
+
+### How you will use this
+
+- In an interview: state requirements, pick token bucket as the default and say why, then cover shared state in Redis, atomic Lua, placement, fail-open versus fail-closed, and multi-region trade-offs.
+- When you build an API: return 429 with a `Retry-After` header so clients know how long to wait.
+- When you call an API and get 429: back off exponentially with random jitter instead of retrying immediately.
+- When reviewing limiter code: look for a separate `GET` then `SET`, which is the classic race; it should be one atomic operation.
 
 ## Core idea
 
@@ -133,12 +189,6 @@ Most products choose regional limits plus loose global reconciliation. State the
 - **Hot keys:** one abusive IP or one huge tenant concentrates load on one shard. Apply cheap local limits first (a per-server pre-check) and shed before hitting Redis.
 - **Clock skew:** use Redis `TIME` inside the script, not client clocks.
 - **Memory growth:** every key needs a TTL (for example 2x the window) so idle users are evicted.
-
-## Explained simply
-
-Imagine a nightclub with a bouncer. A **token bucket** is a bowl of wristbands: one wristband is handed out per guest, and a staff member adds one wristband every few seconds up to the bowl's capacity. A quiet night means a full bowl, so a group of 20 can all enter at once (burst), but after that guests enter at the refill pace. A **leaky bucket** is a single door where one person is let in every 2 seconds, however long the line. A **fixed window** counts heads each hour on the hour (people sneak in right before and after the reset). A **sliding window** always counts heads in the last 60 minutes.
-
-The **distributed** twist: several bouncers at different doors share one clipboard. If two bouncers read "99 inside" at the same time and both wave someone in, you have 101. The Lua script is a rule that only one bouncer may hold the clipboard at a time while reading and writing.
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: null
 order: 60
 level: intermediate
 tags: [networking, sockets, tcp, linux]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://man7.org/linux/man-pages/man7/socket.7.html
   - https://man7.org/linux/man-pages/man2/listen.2.html
@@ -18,6 +18,67 @@ sources:
 ## TL;DR
 
 A **socket** is the operating system's handle that lets a program send and receive network data. An IP address finds the machine and a **port** (0-65535) finds the program on it; a TCP connection is uniquely identified by the **5-tuple** protocol, source IP, source port, destination IP, destination port. Servers `bind`, `listen` and `accept`; clients `connect`. Most production problems here come from backlog overflow, too many connections in TIME_WAIT, or running out of ephemeral ports.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A server machine might be running a web server, a database and an SSH daemon at the same time, all reachable over one network card. A packet arrives. Which program should get it? And the web server alone may be talking to thousands of browsers at once: when a packet arrives for it, which of those thousands of conversations does it belong to?
+
+The network address of the machine (its **IP address**) cannot answer either question, because it is the same for all of them. Two extra ideas solve this. A **port** is a number that picks the program on the machine. A **socket** is the handle the operating system gives a program so it can send and receive on one particular conversation. Almost every networked program you will ever write, from a Python script calling an API to a database driver, sits on top of sockets.
+
+### The picture to keep in your head
+
+Think of a large office building with one street address and a reception desk.
+
+- The street address is the machine's **IP address**, for example `203.0.113.10`.
+- Each department has a numbered door: door 443 is the web team, door 5432 is the database team, door 22 is SSH. Those door numbers are **ports**, any number from 0 to 65535. `IP:port`, like `203.0.113.10:443`, says "this building, this door".
+- Low door numbers (0 to 1023) are the **well-known ports**, reserved for standard services, and on Linux a program needs extra privileges to open one. 1024 to 49151 are **registered ports** (PostgreSQL 5432, Redis 6379). The highest numbers are used for temporary purposes.
+- When a visitor walks in, the receptionist does not lump everyone at door 443 together. Each visitor gets their own meeting room, and the receptionist keeps a register of who is in which room. A meeting room is a **connected socket**. The register entry that identifies it is the **5-tuple**: protocol, visitor's address, visitor's return door, building address, door. Two visitors can both walk through door 443 because their return addresses differ.
+- The visitor also needs a return door number on their own building so replies can find them. Their operating system picks one automatically from a pool of temporary numbers, an **ephemeral port**.
+- The web team does not greet visitors at the door themselves. They tell reception "we take visitors at door 443" (**bind** and **listen**). Reception completes the introductions and seats finished arrivals in a waiting area. The waiting area is the **accept queue**, and its maximum size is the **backlog**. Whenever the web team is free, it calls the next person in (**accept**), and gets a fresh meeting room for them while the door stays open for others.
+
+Where the analogy breaks: a "room" is just a few kilobytes of kernel memory and an integer called a **file descriptor**, so one machine can hold tens of thousands of them.
+
+### Step by step: one server, two browsers
+
+A web server on `203.0.113.10` serves HTTPS. Two clients connect.
+
+1. **Server starts.** It calls `socket()` and gets descriptor 3. It calls `bind("0.0.0.0", 443)`: `0.0.0.0` means "on every network interface of this machine". It calls `listen(backlog)`. Descriptor 3 is now a **listening socket**. It never carries data; it only produces new connections.
+2. **Laptop connects.** On `198.51.100.7`, the browser calls `connect("203.0.113.10", 443)`. The laptop's kernel picks a free ephemeral port, say 52814, and does TCP's three-message handshake with the server.
+3. **The server's kernel finishes the handshake** without the program doing anything and puts the new connection in the accept queue. The connection is identified by `(TCP, 198.51.100.7, 52814, 203.0.113.10, 443)`.
+4. **Server calls `accept()`.** It gets a new descriptor, 4, for exactly that conversation. Descriptor 3 keeps listening.
+5. **Phone connects** from `192.0.2.50`, ephemeral port 40112. New 5-tuple `(TCP, 192.0.2.50, 40112, 203.0.113.10, 443)`. After `accept()`, the server holds descriptor 5.
+
+| Descriptor | Role | 5-tuple |
+| --- | --- | --- |
+| 3 | listening | none, waits on port 443 |
+| 4 | connected | TCP, 198.51.100.7:52814 to 203.0.113.10:443 |
+| 5 | connected | TCP, 192.0.2.50:40112 to 203.0.113.10:443 |
+
+6. **A packet arrives** from `192.0.2.50:40112` to port 443. The kernel looks up the full 5-tuple, finds descriptor 5, and hands the bytes to it. That is the answer to the opening question.
+7. **Laptop finishes** and closes. Descriptor 4 is released. The side that closed first keeps that 5-tuple reserved in a state called **TIME_WAIT** for 60 seconds on Linux, so a late, delayed packet from the old conversation cannot be mistaken for a new one.
+
+With 1,000 clients the server holds 1,001 sockets: one listening, one per client.
+
+### Bytes, not messages
+
+TCP sockets carry a **byte stream**. If the laptop sends 100 bytes in one call, the server may receive 60 bytes and then 40, or two sends may arrive glued together. Your program has to mark where each message ends, for example with a length prefix or a newline. UDP sockets are the other common type: each send is a separate, self-contained message that may be lost but is never split. Local programs on the same machine can also use **Unix domain sockets**, which use a file path instead of an IP and port.
+
+### What goes wrong in production
+
+- **"Works locally, not in Docker"**: the server bound to `127.0.0.1`, which only accepts connections from the same machine. Bind to `0.0.0.0`.
+- **"Address already in use" after a restart**: old connections are still in TIME_WAIT. Setting the `SO_REUSEADDR` option before `bind` fixes it.
+- **Connect timeouts while the server "is up"**: the program is too slow to call `accept`, the waiting area fills, and new arrivals are dropped.
+- **Port exhaustion**: a client making many short connections to one destination uses a new ephemeral port each time, and each stays reserved for 60 seconds. Linux's default ephemeral range (as of December 2026) is 32768 to 60999, which is 28,232 ports, so 28,232 / 60 is about 470 new connections per second before `connect()` fails with "Cannot assign requested address". The real fix is reusing connections (keep-alive, connection pools).
+- **"Too many open files"**: the process hit its file descriptor limit, separate from ports.
+
+### How you will use this
+
+- `ss -ltnp` on Linux lists listening sockets and which program owns each port.
+- Choose a port in tests by binding to port 0 and letting the kernel pick a free one.
+- Use connection pools for databases and HTTP clients instead of opening a new connection per request.
+- When a service handles thousands of idle connections in one process (nginx, Node.js, Python asyncio), it is using an event loop that asks the kernel "which sockets are ready?" (`epoll` on Linux) rather than one thread per socket.
 
 ## Core idea
 
@@ -136,10 +197,6 @@ Beyond that, `connect()` fails with `EADDRNOTAVAIL` ("Cannot assign requested ad
 5. Let the **server** close first so TIME_WAIT lands there (only if it has few clients).
 
 Servers can also exhaust **file descriptors** (`ulimit -n`, `EMFILE: too many open files`), a separate limit from ports.
-
-## Explained simply
-
-Think of a large office building. The **IP address** is the street address of the building; the **port** is the room number. A web server is the receptionist in room 443. When you call, the switchboard (the OS) gives your call a temporary extension, the ephemeral port, so replies come back to you and not to the other 500 callers. `bind` is "this receptionist sits in room 443", `listen` is "open the doors and form a waiting line of at most N visitors", `accept` is "call the next visitor in", and `connect` is "walk up to the building and ask for room 443". The **5-tuple** is the full description of one conversation: protocol, who is calling from where, and who is being called where. TIME_WAIT is the building keeping the visitor's badge number reserved for a minute after they leave so a late message cannot reach the wrong person.
 
 ## Example
 

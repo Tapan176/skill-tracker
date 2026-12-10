@@ -5,7 +5,7 @@ parent: durable-skills-map
 order: 40
 level: beginner
 tags: [career, communication, writing, soft-skills]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://developers.google.com/tech-writing
   - https://www.writethedocs.org/guide/
@@ -17,6 +17,77 @@ sources:
 ## TL;DR
 
 Communication is how your work becomes other people's decisions. It has four modes: **writing**, **speaking**, **listening** and **async coordination**, plus the special case of **explaining to non-engineers**. Prompts, specs and reviews are also writing, so writing well directly improves how well you direct AI tools.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Most delays in software are not caused by hard code. They come from misunderstanding: a ticket that means different things to two people, an assumption nobody said out loud, a decision made in a chat thread that nobody can find three weeks later. AI tools do not fix this. They make it worse in one way: a vague ticket now produces the wrong feature faster.
+
+Communication is how your work turns into other people's decisions. A manager decides whether to fund your idea from what you wrote. A teammate decides whether your pull request is safe to merge from your description. An AI agent decides what to build from your prompt, and a prompt is just writing aimed at a model.
+
+### The picture to keep in your head
+
+Think of communication as a delivery service. The code is the package. If the address on the package is vague, the delivery fails no matter how good the package is.
+
+- **Writing** is a letter. It can be read anywhere, at any time, by anyone, and searched later.
+- **Speaking** is a phone call. Fast and flexible, but gone once it ends unless someone writes it down.
+- **Listening** is reading the address correctly before you set off.
+- **Async communication** is the postal system. **Asynchronous** means people do not need to be present at the same moment, so messages, documents and recorded videos work across time zones.
+- **Explaining to non-engineers** is writing the address in the recipient's language, not yours.
+
+Where it breaks: a package does not argue back. Real readers have limited time and different goals, so you must also decide what they should do after reading.
+
+### Step by step: fixing one bad message
+
+Here is a realistic case. It is Thursday, and a payment bug has been found. You write to your manager and the product manager:
+
+> "Hi, so there's an issue with the retry thing in payments, I'm looking into it, might take a while, let me know if you have questions."
+
+What is wrong with it? The reader cannot tell the impact, how long "a while" is, what you need, or what happens if they do not reply. Rewrite it in five moves:
+
+1. **Lead with the point.** Put the conclusion and the ask first, details after.
+2. **Know the reader.** The product manager cares about customers and dates, not the retry queue.
+3. **Be concrete.** Replace adjectives with numbers and dates.
+4. **State what you need and by when.**
+5. **Say what happens next.**
+
+Result:
+
+> "Payment retries are failing for about 3% of card payments since Tuesday's deploy (impact: roughly 1 in 30 customers sees a false 'payment failed' message). Cause is likely a timeout setting; I will confirm by 3pm today. If confirmed, the fix is a one-line config change shipped tonight in a normal 10-minute deploy. Decision needed from you by 4pm: ship tonight, or wait until Monday and accept two more days of failures. I recommend tonight."
+
+The second version can be read in 20 seconds and acted on without a follow-up question. It also separates a fact ("3% since Tuesday") from a guess ("likely a timeout") and gives a recommendation. Notice that it needed no jargon at all.
+
+### The kinds of writing, in one sentence each
+
+- **README or how-to:** helps a new person get started or finish a task. Use copy-paste commands, and test them.
+- **Reference docs:** facts to look up (API, config). Complete and accurate.
+- **Design doc or RFC (request for comments):** proposes a change and collects feedback: the problem, options, trade-offs, a decision, open questions.
+- **ADR (architecture decision record):** a short, fixed note on one decision, for future maintainers.
+- **Status update:** progress, risks, asks and next steps, short.
+- **Pull request description and commit message:** explains why a change exists. A common style is Conventional Commits (`feat:`, `fix:`) with a subject line under about 72 characters and a body saying why.
+- **Bug report:** steps, expected result, actual result, environment, so someone else can reproduce it.
+- **Postmortem:** a blameless review of a failure. See [[production-ownership]].
+- **Prompt or spec for AI:** context, constraints, acceptance criteria. See [[ai-leverage-skill]].
+
+### Listening and async habits
+
+Listening is an active skill. Ask "Do you mean X or Y?" before proposing a fix. Paraphrase back ("So the deadline is driven by the audit, not the launch?"). Ask open questions ("What happens today when this fails?"). When you receive feedback, note it, thank the person, think, then respond.
+
+For async work, write messages that stand alone: context, ask, deadline, and what happens if nobody replies. Avoid a bare "hi". Put decisions in a durable place (a document or issue), not only in chat. Default to public channels, because private messages hide knowledge. Choose the medium to match the situation: a live incident needs a call or incident channel, a complex disagreement needs a short call followed by a written summary, and a decision with many stakeholders needs a document with comments.
+
+### Explaining to non-engineers
+
+Product, sales, legal and executives care about impact, risk, cost and time, not mechanism. Start with the impact ("checkout may be down for 20 minutes tonight"). Define jargon once or avoid it. Give estimates as a range with a confidence level and say what could change them. Offer two or three options with trade-offs and your recommendation. To check understanding, ask "What would you tell your team?", which is stronger than "Any questions?".
+
+### How you will use this
+
+- Before sending any message, ask: what should the reader do after this, and is it in the first two lines?
+- Replace adjectives with numbers ("p95 latency, the time 95% of requests beat, fell from 800 ms to 300 ms" beats "much faster").
+- Write pull request descriptions as what, why, how tested, risks.
+- Use AI as an editor (find ambiguity, shorten), not a ghostwriter, and check facts yourself.
+- Edit: cut a third, read it aloud, and ask someone to summarise it back to you.
+- When disagreeing, say "I see it differently because..." with evidence, then commit once a decision is made.
 
 ## Core idea
 
@@ -123,10 +194,6 @@ Non-engineers (product, sales, legal, executives, customers) care about impact, 
 - State **options with trade-offs** and your recommendation.
 - Distinguish **facts, assumptions, and guesses**.
 - Check understanding: "What questions do you have?" is weaker than "What would you tell your team?"
-
-## Explained simply
-
-Think of communication like a delivery service. The code is the package, but if the address is vague, the delivery fails no matter how good the package. Writing is a letter that can be read anywhere, any time. Speaking is a phone call: fast but gone. Listening is reading the address correctly. Async is the postal system that works across time zones. Explaining to non-engineers is writing the address in the recipient's language.
 
 ## Example
 

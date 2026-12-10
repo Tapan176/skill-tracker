@@ -5,7 +5,7 @@ parent: rest-api-design
 order: 20
 level: intermediate
 tags: [backend]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://www.rfc-editor.org/rfc/rfc6455
   - https://www.rfc-editor.org/rfc/rfc8441
@@ -19,6 +19,71 @@ sources:
 ## TL;DR
 
 Plain HTTP is "client asks, server answers", so the server cannot speak first. To push updates you can **poll** (ask repeatedly), **long poll** (ask and let the server hold the request until there is news), use **Server-Sent Events** (one long HTTP response the server keeps writing events to, one direction only) or open a **WebSocket** (an upgraded connection where both sides send messages at any time). Use SSE for server-to-client feeds such as notifications and streaming AI tokens, WebSockets for two-way interaction such as chat and games. To run more than one server you need a **pub/sub backplane** (for example Redis) so a message reaches users connected to any instance.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Ordinary web traffic follows one rule: the browser asks, the server answers. The server can never speak first. That is fine for loading a page, but many features need the opposite: a chat message from a friend, a goal in a live match, a progress bar for a long upload, or an AI answer appearing word by word. In each case something happens **on the server**, and the user should see it within a fraction of a second, without pressing refresh. The delay between "it happened" and "the user sees it" is called **latency**.
+
+So the question this topic answers is: how does a server **push** news to a browser when the web was built for the browser to **pull**? There are four answers, each a different trade-off, and then a second problem once you run more than one server.
+
+### The picture to keep in your head
+
+You are waiting for a parcel, and the courier company is the server.
+
+- **Short polling**: you walk to the front door every five minutes to check. Most trips find nothing, and the parcel can sit outside for almost five minutes. In web terms, the browser sends a normal request every few seconds asking "anything new?".
+- **Long polling**: you phone the courier and say "stay on the line until there is news". When they finally speak, you hang up and immediately call again. The browser sends a request, the server **holds** it open until there is something to say (or a timeout, say 30 seconds), answers, and the browser asks again.
+- **Server-Sent Events (SSE)**: you subscribe to the courier's text updates. They message you whenever something happens; you cannot reply on that channel. If your phone loses signal, it reconnects and says "the last update I got was number 5". Technically, the browser makes one ordinary request, and the server answers with a response that never ends, writing small text **events** into it whenever it likes. The browser's built-in `EventSource` reconnects automatically and sends the last event ID it saw.
+- **WebSocket**: you and the courier open a walkie-talkie channel. Either side can talk at any moment, in both directions. But if the line drops, nobody calls back for you; you must reconnect yourself.
+
+A WebSocket begins life as a normal web request that asks to **upgrade**: "can we switch this connection to walkie-talkie mode?". The server replies with status `101 Switching Protocols`, and from then on the same connection carries small messages called **frames** both ways. Some frames carry data (text or binary); others are housekeeping: **ping** ("are you still there?"), **pong** ("yes"), and **close** (with a code such as `1000` for a normal goodbye). Use `wss://` (encrypted) in production, never plain `ws://`.
+
+### Step by step: one chat message across two servers
+
+Asha and Ben are in the same chat room, but the load balancer happened to connect Asha to server A and Ben to server B. Both servers subscribe to a shared channel `chat:lobby` in Redis.
+
+1. Asha's browser sends `GET /chat` with `Upgrade: websocket` and a random `Sec-WebSocket-Key`. Server A checks the `Origin` header (is this our own website?), checks her login cookie, and replies `101 Switching Protocols`. The socket is open.
+2. Ben does the same with server B.
+3. Asha types "hello". Her browser sends one text frame: `{"name":"Asha","text":"hello"}`.
+4. Server A validates and trims the message, then **publishes** it to `chat:lobby` in Redis instead of only sending it to its own users.
+5. Redis delivers the message to every subscriber: servers A and B.
+6. Server A forwards it to its local connections (Asha sees her own message). Server B forwards it to Ben.
+7. Twenty seconds of silence pass. Server A sends a **ping**; Asha's browser answers **pong**. The connection is known to be alive, and the load balancer sees traffic, so it does not cut the "idle" connection.
+8. Server B is restarted for a deploy. It sends close code `1001` ("going away"). Ben's client starts reconnecting.
+
+Without step 4 and 5 (the shared channel), Ben would never see Asha's message, because server A only knows its own connections. That shared channel is called a **pub/sub backplane**: every server publishes what it receives and relays whatever it hears.
+
+### Step by step: reconnecting politely
+
+When server B restarted, it was not just Ben who got disconnected; perhaps 20,000 users were. If they all reconnect instantly, they hit the servers at the same moment and can knock them over again (a **thundering herd**). So clients use **exponential backoff with jitter**: wait 1 second, then 2, 4, 8, 16, capped at 30, adding a random extra delay to each so clients spread out.
+
+| Attempt | Base wait | With jitter (example) | Result |
+| --- | --- | --- | --- |
+| 1 | 1 s | 1.4 s | failed, server still starting |
+| 2 | 2 s | 2.3 s | failed |
+| 3 | 4 s | 4.9 s | connected to server A |
+
+Once connected, Ben's client **resyncs**: it asks "give me everything after message 812", the last ID it processed. That only works if messages are stored somewhere (a database or Redis Streams), because plain Redis Pub/Sub is fire-and-forget: anything published while a server was down is simply gone.
+
+### Choosing between them
+
+- **SSE** fits one-way feeds: notifications, dashboards, progress, and streaming AI tokens. It is plain HTTP, reconnects by itself, and passes through proxies easily, but it is text only and server-to-client only.
+- **WebSocket** fits genuinely two-way, frequent traffic: chat, multiplayer games, collaborative editing. Each message costs only a few bytes of framing, but you build reconnection, message IDs and rooms yourself (or use a library).
+- **Long polling** is a fallback that works through almost any network.
+- **Short polling** is fine when updates are rare and a delay of a few seconds does not matter.
+
+### Why real-time connections are harder to run
+
+A normal request lasts milliseconds; a WebSocket or SSE connection can stay open for hours. That changes things. Each open connection costs memory and a file handle on the server. Load balancers and proxies must allow the upgrade and have idle timeouts longer than your ping interval, and proxies such as Nginx must not **buffer** SSE responses (or events arrive in bursts). Every deploy disconnects everyone on that server, so clients must expect to reconnect. And the browser `WebSocket` API sends cookies but CORS rules do not apply, which is why checking `Origin` matters: otherwise another website could open a socket as your logged-in user (**cross-site WebSocket hijacking**).
+
+### How to spot it
+
+- A browser network tab showing a request with status `101` (WebSocket) or a request of type `text/event-stream` that never finishes (SSE).
+- Users on one server not seeing messages from users on another: a missing backplane.
+- Connections dying after exactly 60 seconds of quiet: a proxy idle timeout and no heartbeat.
+- A huge spike of connections right after each deploy: no backoff or jitter.
+- Close code `1006` in client logs: the connection dropped without a proper goodbye, usually a network or proxy problem.
 
 ## Core idea
 
@@ -131,16 +196,6 @@ flowchart LR
 - Authenticate during the handshake: a session cookie, or a short-lived token. The browser `WebSocket` API cannot set custom headers, so tokens are often sent as the first message or a short-lived query parameter (avoid long-lived secrets in URLs; they end up in logs).
 - **Check the `Origin` header** on upgrade requests. Browsers send cookies with WebSocket handshakes, and CORS does not apply to WebSockets, so a malicious site could otherwise open a socket as your user (**cross-site WebSocket hijacking**).
 - Validate and size-limit every incoming message; rate-limit per connection.
-
-## Explained simply
-
-Imagine you are waiting for a parcel.
-
-- **Short polling**: you walk to the front door every five minutes to check. Tiring, and the parcel may sit there for almost five minutes.
-- **Long polling**: you call the courier and say "stay on the line until it's out for delivery". When they tell you, you hang up and call again for the next update.
-- **SSE**: you subscribe to the courier's text updates. They send you messages whenever something happens; you cannot reply through that channel. If your phone loses signal, it reconnects and asks "what did I miss since update 5?".
-- **WebSocket**: you and the courier are on an open walkie-talkie channel. Either of you can talk at any moment. But if the line drops, it is up to you to call back.
-- **Scaling**: the courier company has many dispatchers, each talking to different customers. A shared group radio (the pub/sub backplane) lets any dispatcher's news reach every customer, whoever they happen to be talking to.
 
 ## Example
 

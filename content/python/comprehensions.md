@@ -5,7 +5,7 @@ parent: python-basics
 order: 50
 level: beginner
 tags: [python, comprehensions, generators]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://docs.python.org/3/tutorial/datastructures.html#list-comprehensions
   - https://docs.python.org/3/reference/expressions.html#displays-for-lists-sets-and-dictionaries
@@ -18,6 +18,94 @@ sources:
 ## TL;DR
 
 A **comprehension** is a compact expression that builds a new collection by looping over something: `[x * 2 for x in nums if x > 0]` creates a list, `{k: v for ...}` a dict, `{x for ...}` a set. Swap the brackets for round parentheses and you get a **generator expression** that produces values lazily instead of storing them. Use comprehensions for simple "transform and filter" jobs; switch to a normal `for` loop when the logic needs several steps, side effects, or more than two nested levels.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A huge amount of everyday code does the same small job: take a list of things, change each one a little, maybe skip some, and collect the results in a new list. Written as an ordinary loop, that job always needs the same four lines: make an empty list, loop, maybe check something, append. The real idea ("the squares of the positive numbers") gets buried in that boilerplate.
+
+A **comprehension** lets you write the whole job as one expression that reads almost like the sentence you would say out loud: `[n * n for n in nums if n > 0]`, "n squared, for each n in nums, if n is positive".
+
+### The picture to keep in your head
+
+Imagine a **bakery conveyor belt** with one worker standing beside it.
+
+- Cookies roll past one at a time. The belt is the **iterable**: anything Python can loop over, such as a list, a string, a `range` or a file.
+- The worker gives each cookie a name while holding it, say `n`. That is the **loop variable**, set by the `for n in nums` part.
+- A quality inspector throws away broken cookies. That is the **filter**: an `if` written at the *end* of the comprehension. Rejected cookies never reach the box.
+- The worker ices each surviving cookie. That is the **expression** at the *front*: whatever you write there (`n * n`, `n.upper()`) is computed for each item, and its result is what gets stored.
+- At the end of the belt the cookies land in a container, which is the **result**. The kind of brackets you use picks the container: `[ ]` gives a **list**, `{ }` gives a **set** (duplicates thrown away), `{key: value ...}` gives a **dict** (each cookie goes in a labelled slot).
+
+Round brackets `( )` are special. They give a **generator expression**: instead of icing every cookie now and handing you a full box, the worker waits and ices the next cookie only when you hold out your hand. Nothing is stored in advance, so the belt can be millions of cookies long without filling a warehouse. The catch is that once the belt has run out, it is empty: a generator can be used only once.
+
+### Step by step: tracing one comprehension
+
+```python
+nums = [-3, -1, 0, 2, 5, 8]
+labels = ["big" if n >= 5 else "small" for n in nums if n % 2 == 0]
+print(labels)
+```
+
+This uses both kinds of `if`. Read it in the order Python runs it: the `for` first, then the filter at the end, then the expression at the front.
+
+| n | Filter `n % 2 == 0`? | Expression | Added to result |
+| --- | --- | --- | --- |
+| -3 | no (odd) | skipped | nothing |
+| -1 | no (odd) | skipped | nothing |
+| 0 | yes | `0 >= 5` is false, so `"small"` | `"small"` |
+| 2 | yes | `2 >= 5` is false, so `"small"` | `"small"` |
+| 5 | no (odd) | skipped | nothing |
+| 8 | yes | `8 >= 5` is true, so `"big"` | `"big"` |
+
+Output:
+
+```text
+['small', 'small', 'big']
+```
+
+The same thing as a plain loop, so you can see each part's job:
+
+```python
+labels = []
+for n in nums:                 # the for clause
+    if n % 2 == 0:             # the trailing filter
+        labels.append("big" if n >= 5 else "small")   # the expression
+```
+
+### The two `if`s are different tools
+
+This trips up almost every beginner, so it is worth saying slowly.
+
+- An `if` at the **end** is a **filter**. It decides *whether* an item gets in. It never has an `else`. `[n for n in nums if n > 0]` gives `[2, 5, 8]`: three items out of six.
+- An `if ... else` at the **front** is a **conditional expression**. It decides *which value* to store, and every item gets in. It must have an `else`. `[n if n > 0 else 0 for n in nums]` gives `[0, 0, 0, 2, 5, 8]`: still six items.
+
+If you write `[n for n in nums if n > 0 else 0]`, Python raises a `SyntaxError`, because a filter cannot have an `else`.
+
+### More than one `for`
+
+You can chain `for` clauses. They behave like nested loops, and the **leftmost one is the outer loop**, exactly the order you would write them as indented loops. So `[(x, y) for x in range(2) for y in range(3)]` gives `(0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (1, 2)`: `x` changes slowly, `y` changes fast.
+
+This is how you **flatten** a list of lists. With `matrix = [[1, 2], [3, 4]]`, `[item for row in matrix for item in row]` reads "for each row, for each item in that row, keep the item" and gives `[1, 2, 3, 4]`.
+
+### Two smaller rules
+
+- **The loop variable stays inside.** A comprehension has its own **scope** (the area of code where a name exists). If you already had a variable `x` and then write `[x * x for x in range(3)]`, your outer `x` is untouched afterwards.
+- **Generators save memory but have limits.** `sum(x * x for x in nums)` adds up the squares without building a list first. You cannot write `gen[0]` or `len(gen)`, and looping over the same generator a second time gives nothing.
+
+### When to use one, and when not
+
+Reach for a comprehension when:
+
+- You are turning one collection into another: transform each item, drop some, or both.
+- You want a dict from pairs, like `{w: len(w) for w in words}`, or the unique values, like `{len(w) for w in words}`.
+- You only need a total or a yes/no answer: pass a generator expression to `sum`, `any`, `all`, `min` or `max`.
+
+Write a normal `for` loop instead when:
+
+- You only want side effects, like printing or saving. `[print(x) for x in items]` builds a useless list of `None`.
+- The work needs several statements, a `try`/`except`, a `break`, or a running total.
+- It nests more than two levels deep, or you have to stop and decode it. If it does not fit comfortably on one or two lines, break it up.
 
 ## Core idea
 
@@ -156,18 +244,6 @@ Comprehensions are for building a value. Prefer a plain loop (or another tool) w
 6. **A built-in already does it.** `list(items)` copies, `sorted(items)` sorts, `dict(zip(keys, values))` pairs up two lists.
 
 A good rule: if the comprehension does not fit comfortably on one or two lines, or you have to pause to decode it, break it up.
-
-## Explained simply
-
-Imagine a **bakery conveyor belt**. Cookies (the **iterable**) roll past a worker. For each cookie the worker may:
-
-1. Reject it if it is broken (the **`if` filter**).
-2. Put icing on it (the **expression** that transforms the item).
-3. Place it in the box at the end (the **result collection**).
-
-A list comprehension is a worker who processes the *entire* belt at once and hands you a full box. A generator expression is a worker who only ices the next cookie when you reach out your hand, so the belt can be miles long without filling a warehouse. A dict comprehension puts each cookie in a labelled slot instead of a plain box, and a set comprehension throws away duplicate cookies.
-
-The two `if` positions are like two different jobs. The `if` at the *end* is the quality inspector who removes bad cookies. The `if ... else` at the *front* is the decorator who puts chocolate icing on some cookies and vanilla on the rest, but every cookie still goes in the box.
 
 ## Example
 

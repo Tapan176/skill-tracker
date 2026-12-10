@@ -5,7 +5,7 @@ parent: python-basics
 order: 10
 level: beginner
 tags: [python]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://docs.python.org/3/reference/datamodel.html#objects-values-and-types
   - https://docs.python.org/3/library/stdtypes.html
@@ -17,6 +17,89 @@ sources:
 ## TL;DR
 
 In Python a **variable** is just a name attached to an **object**; the object has the type, not the name. Assignment (`=`) never copies data, it makes a name point at an object, so two names can share one object. The everyday built-in types are `int`, `float`, `str`, `bool` and `None`; some types are **mutable** (can change in place, like `list`) and others are **immutable** (like `int` and `str`). Convert between types explicitly with `int()`, `float()`, `str()` and `bool()`.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A program has to remember things: a price, a user's name, a list of items in a basket. A **variable** is how you give a piece of data a name so you can use it later. Beginners usually picture a variable as a box that holds a value. In Python that picture causes real bugs. You write `b = a`, change `b`, and `a` changes too. Or you compare two things with `is` and it works for small numbers but not big ones. Or `"3" + 4` crashes while `3 + 4.0` works fine.
+
+All of these make sense once you know two things: what a Python variable really is, and what kind of data (its **type**) each value has.
+
+### The picture to keep in your head
+
+Imagine a warehouse full of boxes, and a pad of sticky notes.
+
+- Each **box** is an **object**: a piece of data living in memory. Everything in Python is an object, from the number `42` to a whole list.
+- Every box has a serial number (its **identity**, shown by `id(x)`), a label saying what kind of thing is inside (its **type**, shown by `type(x)`), and the contents (its **value**).
+- A **variable** (Python people often just say **name**) is a sticky note with a word on it. `x = 42` means "find or make a box containing 42, and stick the note `x` on it". This act is called **binding**.
+- You can peel a note off and stick it on a different box at any time: `x = "hello"`. The note itself has no type. Only boxes do. This is **dynamic typing**.
+- Two notes can sit on the same box: `b = a` sticks `b` onto whatever box `a` is on. Nothing is copied.
+- Some boxes are sealed glass cases: you can see inside but nobody can change the contents. These are **immutable** objects (numbers, strings, `True`/`False`, `None`, tuples). Others are open crates: anyone with a note on the crate can reach in and rearrange things. These are **mutable** objects (lists, dicts, sets).
+
+Python is also **strongly typed**: a box never quietly turns into a different kind of box. `"3" + 4` is a string plus a number, so Python raises a `TypeError` instead of guessing what you meant.
+
+### Step by step: three tiny assignments
+
+Run this in your head, then in Python:
+
+```python
+a = [1, 2]
+b = a
+b.append(3)
+print(a, a is b)
+
+s = "hi"
+t = s
+t += "!"
+print(s, t)
+```
+
+1. `a = [1, 2]` creates a list box (an open crate) holding 1 and 2 and sticks note `a` on it.
+2. `b = a` sticks a second note `b` on the **same** crate. There is still only one list.
+3. `b.append(3)` reaches into the crate through note `b` and adds 3. The crate now holds `[1, 2, 3]`.
+4. `print(a, a is b)` looks through note `a` at the same crate, so it prints `[1, 2, 3] True`. The `is` check asks "are these notes on the very same box?", and they are.
+5. `s = "hi"` creates a string box (a sealed glass case) and sticks `s` on it.
+6. `t = s` sticks `t` on the same glass case.
+7. `t += "!"` cannot change a sealed case. Instead Python builds a **new** box `"hi!"` and moves note `t` onto it. Note `s` stays on the old `"hi"`.
+8. `print(s, t)` prints `hi hi!`.
+
+| After step | Note `a` | Note `b` | Note `s` | Note `t` |
+| --- | --- | --- | --- | --- |
+| 2 | list box #1 `[1, 2]` | list box #1 | | |
+| 3 | list box #1 `[1, 2, 3]` | list box #1 | | |
+| 6 | | | str box `"hi"` | str box `"hi"` |
+| 7 | | | str box `"hi"` | new str box `"hi!"` |
+
+Same operator idea, opposite outcome, purely because one box is mutable and the other is not.
+
+### The everyday types in one sentence each
+
+- **`int`**: whole numbers like `42` or `-7`. They never overflow; they just grow, so `2 ** 100` works exactly.
+- **`float`**: numbers with a decimal point like `3.14`. They are stored in binary, so many decimals are slightly off: `0.1 + 0.2 == 0.3` is `False`. For money, use `Decimal` or whole cents.
+- **`str`**: text, like `"hello"`. Immutable.
+- **`bool`**: `True` or `False`. Secretly a kind of `int`, so `True == 1`.
+- **`None`**: the single object meaning "no value here". A function with no `return` gives back `None`.
+
+Two division operators trip people up: `/` always gives a float (`7 / 2` is `3.5`, `4 / 2` is `2.0`), while `//` rounds down to a whole number (`7 // 2` is `3`, and `-7 // 2` is `-4` because rounding down goes toward negative infinity).
+
+### Same value or same box?
+
+`==` asks "do these boxes contain equal values?". `is` asks "are these notes on the same box?". Two separate lists `[1, 2]` and `[1, 2]` are `==` but not `is`. Use `is` almost only for `x is None`. Python reuses boxes for some small numbers and short strings to save memory, so `is` can appear to work on values and then fail on others. Never rely on it.
+
+### Truthiness and conversion
+
+Python can treat any value as true or false in an `if`. The "falsy" ones are `False`, `None`, zero (`0`, `0.0`), and anything empty (`""`, `[]`, `{}`, `()`, `set()`). Everything else is truthy, which is why `if items:` means "if the list is not empty". The trap: `bool("False")` is `True`, because it is a non-empty string.
+
+Converting between types is always something you ask for by calling the type: `int("42")` gives `42`, `float("4.2")` gives `4.2`, `str(3)` gives `"3"`. `int("4.2")` fails with `ValueError`, and `int(4.9)` gives `4` (it chops toward zero, it does not round). `input()` always returns a string, so numbers typed by a user must be converted.
+
+### How to spot it
+
+- Changing one variable unexpectedly changes another: two names share one mutable object. Use `.copy()`.
+- `TypeError: can only concatenate str (not "int") to str`: you mixed text and numbers. Convert explicitly.
+- A money total is off by a tiny fraction: float rounding. Use `Decimal("19.99")` built from a string.
+- `if x is 257:` behaving oddly or a `SyntaxWarning`: use `==` for values, `is` only for `None`.
+- `'list' object is not callable`: you named a variable `list` and hid the built-in type.
 
 ## Core idea
 
@@ -110,14 +193,6 @@ Any object can be tested in an `if` or `while`. These are **falsy** (treated as 
 ### Type hints (a preview)
 
 You can annotate the expected type: `age: int = 30`. Hints are **not enforced** at runtime; tools like mypy or your editor check them. They are covered in [[dataclasses-typing]].
-
-## Explained simply
-
-Imagine a warehouse full of boxes (objects). Each box has a serial number (identity), a label saying what is inside (type) and the contents (value). Variables are sticky notes with names written on them. `x = 42` sticks the note "x" on the box containing 42.
-
-You can move a sticky note to a different box at any time; that is reassignment. You can stick two notes on the same box; that is `b = a`. If the box is a sealed glass case (immutable, like a number or string), nobody can change its contents, so sharing it is harmless. If it is an open crate (mutable, like a list), anyone holding a note to it can reach in and rearrange things, and everyone else with a note on that crate sees the change.
-
-`==` asks "do these two boxes contain the same stuff?". `is` asks "are these notes on the very same box?".
 
 ## Example
 

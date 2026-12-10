@@ -5,7 +5,7 @@ parent: trading-strategies
 order: 40
 level: intermediate
 tags: [trading, position-trading, trend-following, weekly-charts, fundamentals]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.nasdaq.com/glossary/p/position-trader
   - https://corporatefinanceinstitute.com/resources/capital_markets/position-trader/
@@ -17,6 +17,67 @@ sources:
 ## TL;DR
 
 **Position trading** means holding trades for weeks to months to capture a large part of a major trend. Position traders work mostly from **weekly charts**, use **trend-following** rules (such as staying long while price is above a rising 30 or 40-week moving average), often add a **fundamental** filter (earnings growth, sector strength, macro backdrop), and use wide **trailing stops**. They trade rarely, so costs barely matter, but they must sit through long drawdowns, give back part of their profits at the end of every trend, and avoid the urge to act on daily noise.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Big price moves in stocks, indices and commodities tend to unfold over months, not days. A stock might climb 60% over a year, but on any given day it wobbles up and down by a percent or two. If you watch every wobble, you are tempted to sell on the first scary dip and miss most of the move. If you hold forever no matter what, you ride the stock all the way back down when the trend ends.
+
+**Position trading** is the middle path. You hold a trade for **weeks to months** to capture the large middle part of a major trend (the general direction prices have been moving), and you have a clear, price-based rule for getting out when that trend ends. It suits people who cannot watch screens all day, but it demands patience: most of the time you are either waiting, sitting through dips, or taking small losses.
+
+### The picture to keep in your head
+
+Think of sailing across a large lake using the wind.
+
+- You check the wind direction **once a week**, not every minute. In trading terms you use a **weekly chart**, where each bar is one week of prices (Monday's open to Friday's close). This hides the daily ripples.
+- If the wind blows steadily toward your destination, you raise the sail and stay on course. That is a **trend-following** rule, for example "stay invested while the weekly closing price is above its **30-week moving average** and that average is rising". A **moving average** is just the average of the last 30 weekly closes, recalculated every week, so it shows the general direction.
+- You tie a safety line that you shorten as you make progress. That is a **trailing stop**: a sell price below the market that you only ever move up, never down, so it locks in more profit as the trend extends.
+- On a really good crossing you might raise an extra sail. That is **pyramiding**: adding to a position that is already winning, never to a losing one.
+- Some weeks the wind swirls and you raise and lower the sail for nothing. Those are **whipsaws**: price crosses back and forth over the average, producing a string of small losses.
+- You always lower the sail a little after the wind has already turned, because you only know it turned once it has. The profit you hand back at the end of every trend is called **giveback**.
+
+Before setting off, many position traders also check the boat: is the company growing its earnings, is its sector doing better than the market? That is a **fundamental filter**. But the wind (price) decides when to leave.
+
+### Step by step: one trade from entry to exit
+
+A hypothetical Indian stock trades at ₹2,400 and has just closed above its rising 30-week average. Your account is ₹10,00,000 and you risk 1% per trade, which is ₹10,000. That fixed rupee risk is called **1R**.
+
+1. **Measure how much the stock normally moves.** The weekly **ATR** (average true range, the typical size of one week's price range) is ₹120.
+2. **Set a wide stop.** A weekly trend needs room, so the stop goes 3 ATR below entry: 2,400 − 3 × 120 = **₹2,040**. Risk per share: ₹360.
+3. **Size the position from the stop.** ₹10,000 ÷ ₹360 = 27.7, round down to **27 shares**, worth ₹64,800 (6.5% of the account). A swing trader with a ₹60 stop could buy 166 shares for the same ₹10,000 risk. The position trader holds far fewer shares because the stop is six times wider.
+4. **Trail the stop as the trend works.** Price climbs to ₹2,800. The stop moves to 2,800 − 360 = **₹2,460**. It is now above your entry, so the first 27 shares can no longer lose money.
+5. **Pyramid.** You add a second batch risking 1R from the shared stop: 2,800 − 2,460 = ₹340 per share, ₹10,000 ÷ ₹340 = 29.4, so **29 more shares**.
+6. **Two possible endings.**
+
+| Ending | First lot (27 bought at ₹2,400) | Second lot (29 bought at ₹2,800) | Net |
+| --- | --- | --- | --- |
+| Trend fails, stop at ₹2,460 hit | 27 × (+60) = +₹1,620 | 29 × (−340) = −₹9,860 | −₹8,240 (under 1R) |
+| Trend runs to ₹3,400, stop trails to ₹3,040, then hit | 27 × (+640) = +₹17,280 | 29 × (+240) = +₹6,960 | +₹24,240 (about 2.4R) |
+
+In the second ending, notice that you sold at ₹3,040, not at the ₹3,400 peak. The ₹360 per share you gave back is the giveback, the cost of waiting for proof that the trend is over.
+
+### Why losing most trades can still work
+
+Position traders often win only 30 to 45% of their trades. That sounds bad, but the maths is lopsided: losses are cut at about 1R, while a trend that runs for months can pay 3R, 5R or more. A year might look like six small whipsaw losses and two big trends, and the two big ones pay for everything. The hard part is psychological. The losing stretches can last months, and you only catch the big trend if you are still following the rules when it arrives.
+
+Research supports the idea at portfolio level: studies of **time-series momentum** (an asset's own past year of returns tends to predict the next month) found it across dozens of futures markets and back over a century of data. Those results come from diversified portfolios of many markets, though. A single stock with one moving-average rule is much noisier.
+
+### How it differs from its neighbours
+
+- A **swing trader** holds for days to weeks, uses daily charts and aims for one leg of a move.
+- A **position trader** holds for weeks to months, uses weekly charts and aims for most of the trend, with a price-based exit.
+- A **buy-and-hold investor** holds for years and sells because the business story changed, not because the price broke a line.
+
+Because a position trader makes only a handful to about 20 trades a year, brokerage and taxes on each trade matter much less than they do for a day trader.
+
+### How you will use this
+
+- Check charts once a week, after Friday's close, and act on weekly closes rather than on intraday moves.
+- Size every position from the distance to the stop, so a wide stop means fewer shares, not more risk.
+- Expect whipsaws in sideways markets and treat them as the cost of entry, not as proof the method is broken.
+- Add only to winners, and only when the raised stop keeps total risk within your limit.
+- Keep a record of each trade's R result, so you can judge the method over dozens of trades rather than the last two.
 
 ## Core idea
 
@@ -76,12 +137,6 @@ flowchart TD
 - **Pyramiding**: adding to a winning position after it moves in your favour, with each addition sized so the total risk (from the raised stop) stays within limits. Never add to losers.
 - **Giveback**: trend followers exit after the trend has turned, so they always give back part of the open profit. That is the price of catching the big middle of the move.
 - **Whipsaws**: in sideways markets the price crosses the average back and forth, producing a string of small losses. These losing stretches can last months.
-
-## Explained simply
-
-Position trading is like sailing across a large lake using the wind. You don't paddle against it, and you don't react to every ripple (daily noise). You check the wind direction once a week (the weekly chart). If it is blowing steadily toward your destination (an uptrend), you raise the sail and stay on course for weeks. If it dies down or turns (the trend breaks), you lower the sail, even if you are not where you hoped to be.
-
-Some weeks the wind swirls around and you raise and lower the sail several times for nothing (whipsaws). That is annoying but cheap. The trips that matter are the few long, steady crossings, and you only catch those if you are patient enough to stay on board.
 
 ## Example
 

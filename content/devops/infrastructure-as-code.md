@@ -5,7 +5,7 @@ parent: null
 order: 60
 level: intermediate
 tags: [terraform]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://developer.hashicorp.com/terraform/docs
   - https://developer.hashicorp.com/terraform/language
@@ -19,6 +19,73 @@ sources:
 ## TL;DR
 
 **Infrastructure as code (IaC)** means you describe your cloud resources (servers, networks, buckets, DNS records) in text files kept in Git, instead of clicking around a web console. **Terraform** reads those files, compares them with what really exists, shows you a **plan** of the differences, and on `apply` makes the real world match the files. It remembers what it manages in a **state** file, which must be stored safely and shared with a lock when a team works together.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Suppose you set up a production system in a cloud web console by hand: a network, two servers, a database, some firewall rules. It works. Six months later you need an identical copy for testing. Nobody remembers every checkbox that was ticked, and someone changed a firewall rule at 2 a.m. during an incident without writing it down. The live system has quietly become different from anything documented. That slow, invisible divergence is called **configuration drift**, and a hand-built server that nobody dares touch is nicknamed a **snowflake**.
+
+**Infrastructure as code (IaC)** fixes this by writing the setup down as text files and letting a tool build the real thing from them. The files live in Git, so you get history, code review, and the ability to rebuild an environment with one command. **Terraform** is the most widely used IaC tool; **OpenTofu** is an open-source fork that works the same way with the command `tofu`.
+
+### The picture to keep in your head
+
+Think of Terraform as an architect with a clipboard, managing a building site.
+
+- Your `.tf` files are the **blueprint**: "there is one storage bucket called reports, with versioning on." You describe what should exist, not the steps to get there. That style is called **declarative**. A shell script that says "create a bucket" is **imperative**: it lists steps, and running it twice may make two buckets.
+- Each thing on the blueprint is a **resource**, written `resource "TYPE" "NAME" { ... }`. Its full name, such as `local_file.greeting`, is its **address**.
+- The architect needs specialist builders who know how to talk to each kind of site (AWS, Google Cloud, Kubernetes, or just files on your disk). Each builder is a **provider**, a plugin that `terraform init` downloads.
+- The architect keeps an **inventory notebook**: "blueprint item `local_file.greeting` is the real file at `./hello.txt`, with this content." That notebook is the **state** file (`terraform.tfstate`). Without it, Terraform could not tell which real object belongs to which line of your blueprint.
+- Before any work, the architect walks the site, compares blueprint, notebook and reality, and writes a **to-do list**: add this, change that, remove the other. That to-do list is the **plan**. Nothing is touched yet.
+- Only when you sign the to-do list do the builders start. That is **apply**.
+
+The key property: if reality already matches the blueprint, the to-do list is empty and apply does nothing. Running the same thing twice giving the same result is called **idempotency**.
+
+### Step by step: one file on your own disk
+
+You can practise without a cloud account using the `local` provider, which manages files on your machine. The blueprint:
+
+```hcl
+resource "local_file" "greeting" {
+  filename = "${path.module}/hello.txt"
+  content  = "Hello from Terraform\n"
+}
+```
+
+1. **`terraform init`.** Terraform reads the blueprint, sees it needs the `hashicorp/local` provider, and downloads it into a `.terraform/` folder. No file is created yet.
+2. **`terraform plan`.** The notebook is empty and `hello.txt` does not exist. The to-do list shows `+ resource "local_file" "greeting"` and the summary `Plan: 1 to add, 0 to change, 0 to destroy.` The `+` means create.
+3. **`terraform apply`.** Terraform creates `hello.txt`, then writes into the state: "`local_file.greeting` exists, here are its attributes." Output: `Apply complete! Resources: 1 added`.
+4. **Apply again, unchanged.** Terraform compares and finds nothing to do: `No changes. Your infrastructure matches the configuration.` Idempotency in action.
+5. **Delete `hello.txt` by hand, then plan.** The notebook says the file should exist; the site walk (called **refresh**) finds it missing. That is drift, and the plan proposes creating it again.
+6. **Change the content in the blueprint.** For a local file the content cannot be edited in place, so the plan shows `-/+`, meaning destroy and then create a replacement. For a file this is harmless. For a database the same symbol means "delete the database and make a new empty one", which is why you always read the plan.
+
+| Symbol in a plan | Meaning |
+| --- | --- |
+| `+` | create |
+| `~` | update in place |
+| `-` | destroy |
+| `-/+` | destroy, then create a replacement |
+
+### Why the notebook must be shared and locked
+
+By default the state file sits on your laptop. In a team, two people would have two different notebooks, and both might build the same thing or delete each other's work. So teams store state in a **remote backend**, such as a cloud storage bucket, that everyone uses. The backend should support **state locking**, so two `apply` runs cannot write the notebook at the same moment. As of Terraform 1.10, the S3 backend can lock with a lock file in the bucket itself (`use_lockfile = true`).
+
+The notebook also records every attribute, including passwords and keys, in plain text. Never commit it to Git; keep the state bucket encrypted, versioned and access-controlled.
+
+### The other pieces in one sentence each
+
+- A **variable** is an input to your blueprint, like a function parameter (for example the environment name `dev` or `prod`).
+- An **output** is a value printed after apply, like a function's return value (for example a bucket's ID).
+- A **module** is a folder of `.tf` files you call with inputs, so "a standard secure bucket" is written once and reused.
+- When one resource mentions another (`bucket = aws_s3_bucket.reports.id`), Terraform learns that order matters and builds them in the right sequence, running independent ones in parallel.
+
+### How you will use this
+
+- Making every infrastructure change through a pull request that shows the plan, then applying the exact saved plan (`terraform plan -out=tfplan`, then `terraform apply tfplan`).
+- Reading every `-/+` line before approving, especially on databases and anything holding data.
+- Spotting drift: a scheduled `terraform plan -detailed-exitcode` that returns exit code 2 means reality and code differ.
+- Keeping `*.tfstate` out of Git and storing it in a locked, encrypted remote backend.
+- Creating a staging copy of production by pointing the same modules at a separate state, instead of clicking it together again.
 
 ## Core idea
 
@@ -112,18 +179,6 @@ For multiple environments (dev, staging, prod) the most common and least surpris
 ### Terraform, OpenTofu and alternatives
 
 In 2023 HashiCorp moved Terraform to the Business Source License (BSL). The community forked the last open-source version into **OpenTofu** (Linux Foundation), whose CLI is `tofu` and which is still largely compatible for everyday use. IBM completed its acquisition of HashiCorp in 2025. Other IaC tools: **AWS CloudFormation** and **AWS CDK** (AWS only), **Pulumi** (real programming languages), and **Crossplane** (cloud resources managed from Kubernetes). The concepts on this page (desired state, plan, state, modules) carry over.
-
-## Explained simply
-
-Think of Terraform as an architect with a clipboard.
-
-1. Your `.tf` files are the **blueprint**: "the house has three bedrooms and one garage".
-2. The state file is the architect's **inventory notebook**: "I built bedroom A, bedroom B and the garage; here are their serial numbers".
-3. When you change the blueprint to four bedrooms, the architect walks the site (refresh), checks the notebook, and writes a **to-do list** (the plan): "build one more bedroom". It does not knock the house down and start again.
-4. Only when you sign the to-do list (apply) do the builders start.
-5. If two architects worked from two different notebooks, they would both build the fourth bedroom. That is why the notebook lives in one shared place with a lock on it (remote backend with locking).
-
-If somebody sneaks in and paints a wall by hand, the next walk-around notices the difference and the plan proposes painting it back. That is drift detection.
 
 ## Example
 

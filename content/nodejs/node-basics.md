@@ -5,7 +5,7 @@ parent: null
 order: 10
 level: beginner
 tags: [nodejs]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://nodejs.org/en/learn/getting-started/introduction-to-nodejs
   - https://nodejs.org/en/about/previous-releases
@@ -19,6 +19,82 @@ sources:
 ## TL;DR
 
 Node.js is a program that runs JavaScript outside the browser. It glues Google's **V8** JavaScript engine to **libuv**, a C library that talks to the operating system for files, network and timers. Your JavaScript runs on one main thread, but slow work like disk and network I/O happens in the background, so one Node process can serve thousands of connections at once. You run a file with `node app.js`, explore interactively in the **REPL** with plain `node`, and talk to the outside world through `process.argv`, `process.env` and the built-in modules (`node:fs`, `node:http`, `node:path` and friends).
+
+## Explained simply
+
+### The problem, before any jargon
+
+For its first 14 years, JavaScript could only run inside a web browser. If you wanted a web server, a command-line tool or a script that renames files, you had to switch to another language. Servers also had a scaling headache: the common design gave every connected user their own operating-system thread, and threads are expensive, so a server could get bogged down simply because many users were *waiting* on slow things like databases and disks.
+
+**Node.js** (2009, by Ryan Dahl) fixes both. It runs JavaScript outside the browser, on your own computer or server, and it is built so that one process can handle thousands of waiting tasks without a thread for each.
+
+### The picture to keep in your head
+
+Imagine a restaurant with **one waiter** and a **kitchen full of cooks**.
+
+- The waiter is the **main thread**: the one place where your JavaScript runs. Only one line of your code runs at any moment.
+- The kitchen is **libuv**, a C library that talks to the operating system for files, network sockets and timers. It keeps a small **thread pool** (4 helper threads by default) for jobs the operating system cannot do in the background by itself, such as many file operations and `crypto` hashing.
+- The waiter's brain is **V8**, Google's JavaScript engine (the same one in Chrome). It reads your code, compiles it to fast machine code and cleans up unused memory.
+- A slow restaurant has the waiter stand in the kitchen until each dish is ready. That is **blocking** code: the thread waits, and nobody else is served.
+- Node's waiter pins the order ticket in the kitchen and walks straight to the next table. That is **non-blocking** (asynchronous) code: start the work, return at once, get the result later.
+- When a dish is ready, the kitchen puts it on a counter (a **queue**) with a note saying what to do with it. That note is a **callback**: a function you handed over earlier to run when the result arrives. A **promise** is the same idea packaged as an object standing for a future value.
+- Whenever the waiter is free, they take the next plate off the counter and deliver it. That repeating "pick the next ready callback and run it" is the **event loop**.
+
+Where the picture breaks down: if a customer asks the waiter to hand-carve an ice sculpture (a big calculation), the waiter is stuck and every table waits. Node is excellent when most work is waiting (APIs, proxies, chat servers) and weak at heavy computing unless you hand that work to a separate helper, a **worker thread**.
+
+Together, V8, libuv and Node's built-in modules (`node:fs` for files, `node:http` for web servers, `node:path` for file paths) form the **runtime**: the program that executes your code and decides which functions it can call. The browser's runtime gives you `document` and `window`; Node's gives you `process`, `fs` and `Buffer`, and no `document`, because there is no web page.
+
+### Step by step: one small command-line program
+
+Here is a tiny greeting tool, `greet.mjs`. You run it as:
+
+```bash
+GREETING=Hi node greet.mjs Ada --times 2
+```
+
+1. **The shell starts Node.** `node` is the program; `greet.mjs` is the file it runs. `GREETING=Hi` sets an **environment variable**, a named text setting passed into the program.
+2. **Node fills `process.argv`**, an array of the command-line words:
+
+   | Index | Value |
+   | --- | --- |
+   | 0 | path to the `node` program |
+   | 1 | path to `greet.mjs` |
+   | 2 | `"Ada"` |
+   | 3 | `"--times"` |
+   | 4 | `"2"` |
+
+   Your own arguments always start at index 2. The built-in `util.parseArgs` turns them into `positionals: ["Ada"]` and `values: { times: "2" }`.
+3. **Node fills `process.env`.** `process.env.GREETING` is `"Hi"`. Environment variables are always strings (or `undefined` if unset), so `"2"` must be turned into a number with `Number(values.times)` before looping.
+4. **The program runs.** It builds `"Hi, Ada!"` and prints it twice.
+5. **The program ends with an exit code.** If you forget the name, the script prints a usage message and sets `process.exitCode = 1`. Shells and CI systems read this number: `0` means success, anything else means failure. `echo $?` straight after shows `1`.
+
+Setting `process.exitCode` is gentler than calling `process.exit(1)`, which stops the program instantly and can cut off output still being written.
+
+### Seeing "non-blocking" with your own eyes
+
+A second script starts reading a file, prints a line, sets a 0 ms timer, then waits for the file:
+
+1. `1. app: learnbook-demo` (read from a `.env` file loaded with `node --env-file=.env`)
+2. `2. read started, main thread is free` (prints *before* the file arrives: the waiter did not stand in the kitchen)
+3. `4. a timer fired` and `3. got 410 bytes...` arrive later, and these two can swap places between runs depending on how quickly the disk answers.
+
+That last point is your first hint that order in asynchronous code follows rules, which [[event-loop]] covers.
+
+### Ways in, and which version to run
+
+- `node` alone opens the **REPL** (Read-Eval-Print Loop): type `0.1 + 0.2`, get `0.30000000000000004` back instantly. `_` holds the last result; `.exit` or Ctrl+D leaves.
+- `node app.js` runs a file; `node -p "process.version"` evaluates and prints one expression; `node --watch app.js` restarts on every save.
+- Built-in modules are imported with the `node:` prefix (`import fs from 'node:fs'`) so nobody confuses them with an npm package of the same name. Some things need no import at all: `console`, `process`, `setTimeout`, `fetch`, `URL` and `globalThis`.
+
+Versions: each major version (the first number) spends about six months as **Current**, then LTS lines become **LTS** (Long-Term Support) with about 30 months of fixes in total. As of December 2026, Node 26 is the newest LTS and the right choice for new production work; Node 20 and older are end of life. Install with a **version manager** such as `nvm` or `fnm` so each project can pin its own version.
+
+### How you will use this
+
+- Writing a server or API: keep request handlers asynchronous so one slow request never freezes the others.
+- Writing a CLI or build script: read `process.argv` (from index 2), configure with `process.env`, signal failure with `process.exitCode`.
+- Checking configuration: parse env vars yourself (`process.env.DEBUG === 'true'`, `Number(process.env.PORT ?? 3000)`), because `"false"` is a truthy string.
+- Testing a quick idea: open the REPL instead of creating a file.
+- Spotting trouble: if every request slows down while one endpoint computes something big, the main thread is blocked; move the work to a worker thread.
 
 ## Core idea
 
@@ -109,18 +185,6 @@ These exist in every Node file without importing anything: `console`, `process`,
 | Module system | ES modules | ES modules and CommonJS (see [[modules-esm-commonjs]]) |
 | Who controls the version | Each visitor's browser | You do |
 | `fetch`, `URL`, `AbortController` | Yes | Yes (`fetch` stable since Node 21) |
-
-## Explained simply
-
-Imagine a restaurant with **one waiter** (the main thread) and a **kitchen with several cooks** (libuv and the operating system).
-
-A slow restaurant would have the waiter take an order, walk to the kitchen, and stand there until the dish is ready before serving the next table. That is **blocking**.
-
-Node's waiter takes an order, pins the ticket in the kitchen, and immediately goes to the next table. When a dish is ready, the kitchen rings a bell and puts the plate on a counter (the **queue**). Whenever the waiter has a free moment, they pick up the next plate and deliver it (the **event loop** running a **callback**). One waiter can serve a whole room this way.
-
-The weakness: if a customer asks the waiter to personally hand-carve a giant ice sculpture (a CPU-heavy computation), the waiter is stuck and every other table waits. The fix is to hire a separate helper for that job (a **worker thread**) or give it to another service.
-
-The REPL is like chatting with the waiter directly: you say `2 + 2`, they answer `4` immediately, which is perfect for quick experiments.
 
 ## Example
 

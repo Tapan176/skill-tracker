@@ -5,7 +5,7 @@ parent: null
 order: 160
 level: intermediate
 tags: [react, accessibility, a11y, aria]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://react.dev/learn/accessibility
   - https://www.w3.org/WAI/WCAG22/quickref/
@@ -18,6 +18,80 @@ sources:
 ## TL;DR
 
 **Accessibility (a11y)** means people with disabilities, and anyone using a keyboard, screen reader, zoom or voice control, can use your app. In React the order of preference is: use semantic HTML (`button`, `a`, `label`, `nav`, `main`), add ARIA only to fill gaps, make everything operable by keyboard with visible focus, manage focus when content changes (dialogs, route changes), and test with automated tools plus manual keyboard and screen-reader checks.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Many people do not use a website the way its developer does. Someone who is blind listens to the page through a **screen reader**, software that reads it aloud. Someone with a tremor or a broken arm uses only the keyboard. Someone with low vision zooms to 200%. If your app only works for a mouse and good eyesight, these people hit a wall: a "button" that cannot be reached with Tab, a form error nobody announces, a popup that traps them.
+
+**Accessibility** (shortened to **a11y**: an "a", 11 letters, a "y") is the practice of making the app usable by all of them. The reference rulebook is **WCAG** (Web Content Accessibility Guidelines, version 2.2), and most laws and contracts ask for its middle level, **AA**. React does not make apps inaccessible on its own, but it makes it very easy to build everything out of clickable `<div>`s, and that is where most problems start.
+
+### The picture to keep in your head
+
+Picture your app as a building.
+
+- Sighted mouse users walk in through the glass front doors and see every room.
+- A screen reader user cannot see the rooms. They navigate by a spoken floor plan: "main area, heading Checkout, button called Pay, form with three fields". The browser builds this floor plan from your HTML, and it is called the **accessibility tree**. For each element it records a **role** (what it is: button, link, heading), an **accessible name** (what it is called) and a **state** (checked, expanded, disabled).
+- **Semantic HTML** means using the element that already means what you want: `<button>` for actions, `<a href>` for links, `<label>` for form fields, `<nav>` and `<main>` for regions. These elements draw the floor plan correctly for free, and they come with keyboard behaviour built in.
+- **ARIA** (Accessible Rich Internet Applications) is a set of attributes such as `aria-label` or `aria-expanded`. Think of them as handwritten sticky notes on doors. They change what the floor plan says, but they install no handles: they add **no behaviour**. If the note disagrees with the room, visitors get lost, so add notes only when no native element fits.
+- A keyboard user moves from door to door with the Tab key. The door they are at right now has **focus**, and the visible ring around it is the **focus indicator**.
+- **Focus management** is the staff member who walks a visitor to the right room after something changes (a dialog opens, the page changes), instead of leaving them in the lobby.
+- A **live region** is the building's public address system: an element whose text changes are read aloud, used for messages like "Saved" or "Email is invalid".
+
+### Step by step: fixing a save button
+
+Here is a button a developer might write, and what each kind of user experiences.
+
+```tsx
+<div className="btn" onClick={save}><SaveIcon /></div>
+```
+
+1. **Mouse user** clicks the floppy-disk icon. It works.
+2. **Keyboard user** presses Tab. Focus skips straight past it, because a `div` is not focusable. They cannot save at all.
+3. **Screen reader user** explores the page. The accessibility tree shows a generic element with no name. They hear nothing that sounds like "save".
+4. A first attempt at a fix adds `role="button"`. Now the screen reader says "button", but the element is still not focusable and pressing Enter or Space does nothing. The sticky note says "door", but there is no handle.
+5. The real fix uses the native element and gives it a name:
+
+```tsx
+<button type="button" onClick={save} aria-label="Save draft">
+  <SaveIcon aria-hidden="true" />
+</button>
+```
+
+6. Now Tab reaches it, Enter and Space both trigger `save`, the screen reader announces "Save draft, button", and `aria-hidden="true"` stops the decorative icon from being read twice.
+
+| Version | Focusable by Tab | Enter/Space work | Announced as |
+| --- | --- | --- | --- |
+| `div` with `onClick` | No | No | nothing useful |
+| `div` with `role="button"` | No | No | "button" (no name) |
+| `<button>` with `aria-label` | Yes | Yes | "Save draft, button" |
+
+The lesson generalises: reach for the native element first, and treat ARIA as the last resort.
+
+### Moving focus when React changes the screen
+
+React re-renders change what is on screen, but they never move focus. You do that yourself, usually with a `ref`.
+
+- **Dialogs**: when a modal opens, focus must go inside it, Tab must stay inside it (a **focus trap**), Esc must close it, and on close focus must return to the button that opened it. The native `<dialog>` element opened with `showModal()` does all of this for you.
+- **Route changes**: in a single-page app, clicking a link does not reload the page, so a screen reader hears nothing. Update the page title and move focus to the new `h1`, or use a **route announcer** (Next.js has one built in).
+- **Deleting the focused item**: if the user deletes a list row they were on, focus falls back to the top of the page. Move it to a neighbouring row.
+
+### Forms and announcements
+
+Every input needs a visible `<label htmlFor={id}>` (React uses `htmlFor`, not `for`), and `useId()` gives you a unique id per component instance. When validation fails, set `aria-invalid="true"` on the field, connect the message with `aria-describedby`, and write the message as text, not just a red border. For "Saved" or "3 results", keep an empty `<p role="status">` always rendered and change its text; a live region that appears at the same moment as its message is often not announced. Use `role="alert"` only for urgent errors, because it interrupts whatever is being read.
+
+### Widgets with many parts
+
+Tabs, menus and radio groups should be one Tab stop, and the arrow keys move inside them. The common trick is the **roving tabindex**: only the active item has `tabIndex={0}`, the rest have `-1`, and arrow keys move the zero. Rather than writing these by hand, use a headless component library (Radix UI, React Aria, Headless UI) that already follows the official keyboard patterns.
+
+### How to spot it
+
+- Unplug the mouse and Tab through a flow. If you get stuck, lose the focus ring, or cannot trigger something, it is broken.
+- `onClick` on a `div` or `span` in a code review is a red flag.
+- Icon-only buttons with no `aria-label`, or images with no `alt` (use `alt=""` for decorative ones).
+- Errors shown only with colour, and toasts that a screen reader never mentions.
+- Run the tools: `eslint-plugin-jsx-a11y` while coding, `getByRole` plus axe in component tests, `@axe-core/playwright` end to end. They catch only part of the problems, so also try VoiceOver (Cmd+F5 on macOS) or the free NVDA on Windows.
 
 ## Core idea
 
@@ -149,10 +223,6 @@ flowchart LR
   C --> D["E2E: Playwright + axe"]
   D --> E["Manual: keyboard + screen reader"]
 ```
-
-## Explained simply
-
-Picture your app as a building. Sighted mouse users enter through the glass front doors. A keyboard user uses the stairs and needs signs and handrails (focus rings, skip links, a logical Tab order). A screen reader user navigates by a spoken floor plan: "main entrance, button called Open menu, form with three fields". Semantic HTML builds the floor plan automatically. ARIA is a handwritten sticky note you add when the building has an unusual room; if the note disagrees with the room, people get lost, so write notes only when you must. Focus management is the staff who walk a visitor to the right room after a change, instead of leaving them in the lobby.
 
 ## Example
 

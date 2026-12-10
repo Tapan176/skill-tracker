@@ -5,7 +5,7 @@ parent: null
 order: 100
 level: intermediate
 tags: [backend]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://opentelemetry.io/docs/concepts/signals/
   - https://opentelemetry.io/docs/languages/python/
@@ -21,6 +21,79 @@ sources:
 ## TL;DR
 
 **Observability** is how well you can understand what a system is doing from the data it emits. The three main **signals** are **logs** (timestamped records of events), **metrics** (numbers aggregated over time, cheap to store and alert on) and **traces** (the path of one request through all the services it touches). Emit logs as structured JSON, track request **rate, errors and duration** for every service, propagate a **trace id** across service calls so all three signals can be joined, and alert on user-visible symptoms measured against SLOs. **OpenTelemetry** is the vendor-neutral standard for producing all of this.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Your checkout API is in production on six servers. At 14:05 a customer writes in: "paying takes forever". You cannot attach a debugger to a live server, you cannot reproduce it on your laptop, and the request that was slow is already gone. All you have is whatever the running system wrote down about itself while it happened.
+
+**Observability** is how well you can answer questions like "which requests were slow, since when, and which step was slow?" from that recorded data, without shipping new code. It has a narrower sibling, **monitoring**: watching for problems you predicted in advance, such as "error rate above 1%". Monitoring tells you *that* something is wrong; observability helps you find *why*.
+
+### The picture to keep in your head
+
+Think of a hospital patient.
+
+- The bedside monitor shows heart rate and blood pressure, updated every second, with an alarm when a number crosses a line. These are **metrics**: numbers aggregated over time, cheap to store, ideal for graphs and alerts. They tell you quickly that something is off, but not what.
+- The nurses' notes say "14:02 gave medication X; 14:10 patient reported dizziness". These are **logs**: timestamped records of individual events. Rich in detail, but you have to search and read them.
+- Following one blood sample through the lab ("drawn 14:00, waited 20 minutes at reception, analysed in 5 minutes, result sent 14:30") is a **trace**: the timed path of one request through every service it touches. It shows exactly where time went.
+- The patient's wristband number appears on the notes, the sample label and the monitor. That is the **trace id**: one shared identifier stamped on every log line and every step of a request, so you can join all three views for the same request.
+- The hospital agreeing on one standard form that every lab can read is **OpenTelemetry (OTel)**: a vendor-neutral standard and set of libraries for producing logs, metrics and traces.
+
+These three kinds of data are called the three **signals**.
+
+### Step by step: one slow checkout
+
+Follow the 14:05 complaint from alert to cause.
+
+1. **The metric fires.** Each server counts requests and records how long each took into a **histogram**: a set of buckets such as "under 50 ms", "under 100 ms", "under 250 ms". From the buckets you can compute the **p95** (the time 95% of requests stay under). A dashboard shows p95 for `/checkout` jumped from 80 ms to 400 ms at 14:05. Averages would hide this; a few very slow requests barely move the mean.
+2. **You pick a slow example.** The histogram bucket carries an **exemplar**, a sample trace id of a request that landed there, say `4bf92f35...`.
+3. **You open that trace.** It is a tree of **spans**, each one a timed unit of work with a name and a parent:
+
+| Span | Parent | Duration |
+| --- | --- | --- |
+| `POST /checkout` (gateway) | none | 150 ms |
+| `SELECT orders` (database) | checkout | 30 ms |
+| `POST /charge` (payments service) | checkout | 120 ms |
+
+Of 150 ms, 120 ms is the payments call. The database is fine.
+
+4. **You pull the logs.** You search the log store for `trace_id = 4bf92f35...` and get every line that request wrote, across all services, in order. The payments service logged `{"level": "WARNING", "msg": "retrying card network", "attempt": 2}`.
+5. **You have the cause.** The card network is slow and payments retries it. The metric said *that*, the trace said *where*, the log said *why*.
+
+That chain only works if each service passes the trace id along. When the gateway calls the orders service, it adds an HTTP header defined by the W3C **Trace Context** standard:
+
+```text
+traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
+```
+
+The long middle part is the trace id; the next part is the caller's span id, so the callee knows its parent; `01` at the end means "this trace is being kept". Passing it on is called **context propagation**. If one service drops the header, the trace breaks into unconnected pieces.
+
+### Each signal done well, in plain words
+
+- **Logs** should be **structured**: JSON with named fields like `{"event": "order_created", "order_id": 42}` instead of the sentence "Created order 42". Named fields can be filtered and counted; sentences need fragile pattern matching. Each line carries a **level** (`DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`) and the trace id. Containers write logs to standard output and an agent ships them to a central store. Never log passwords, tokens or card numbers.
+- **Metrics** come in a few types. A **counter** only goes up (total requests); you usually look at its rate per second. A **gauge** goes up and down (queue length, memory in use). A histogram stores a distribution. Metrics can be split by **labels** such as `route="/orders/{id}"` and `status="500"`. Every distinct combination of label values is a separate stored series, so a label like `user_id` with 5 million users creates millions of series. That problem is called **high cardinality**, and it can crash the metrics system.
+- **Traces** are expensive to keep for every request, so systems use **sampling**: decide up front to keep, say, 10% (**head sampling**), or decide after the request finishes and keep every slow or failed one plus a fraction of the rest (**tail sampling**).
+
+### What to measure: two short checklists
+
+For anything that serves requests, measure **RED**: **R**ate (requests per second), **E**rrors (failed requests per second) and **D**uration (latency distribution). For resources such as CPU, disks, connection pools and queues, measure **USE**: **U**tilization (how busy), **S**aturation (how much work is waiting) and **E**rrors.
+
+### When to wake someone up
+
+Page a human only for what users feel: errors, slowness, downtime. A single pod restarting or CPU at 80% goes to a dashboard, not a phone. The usual yardstick is an **SLO** (service level objective), for example "99.9% of requests succeed over 30 days". The allowed 0.1% of failures is the **error budget**. A **burn-rate alert** fires when that budget is being spent far faster than it should be, for example fast enough to use a month's budget in two days.
+
+### How OpenTelemetry fits
+
+Your code calls the OTel **API** to create spans and metrics. The **SDK** batches and samples them. Ready-made **instrumentation libraries** add spans for web frameworks, HTTP clients and database drivers, including the `traceparent` header, with little or no code. Data is sent in the **OTLP** format to the **Collector**, a separate process that filters, redacts and samples it, then forwards it to whichever storage tools you use (Prometheus for metrics, Tempo or Jaeger for traces, Loki for logs).
+
+### How to spot it in practice
+
+- A dashboard of request rate, error ratio and p95 per route: RED metrics.
+- A log line with a `trace_id` field: logs joined to traces.
+- A waterfall chart of nested bars: a trace and its spans.
+- A `traceparent` header in an HTTP request dump: context propagation.
+- A metrics bill or memory usage that exploded after a deploy: probably a new high-cardinality label.
 
 ## Core idea
 
@@ -128,12 +201,6 @@ flowchart LR
 ### Alerting on what matters
 
 Page a human only for **symptoms** users feel (errors, latency, unavailability), not for every cause (one pod restarting, CPU at 80%). Base alerts on **SLOs**: if the target is 99.9% successful requests over 30 days, the **error budget** is 0.1%. **Burn-rate alerts** fire when the budget is being consumed much faster than sustainable (for example, at a rate that would exhaust a month's budget in two days). Every alert should be actionable and link to a **runbook** (step-by-step response notes).
-
-## Explained simply
-
-Think of a hospital patient. **Metrics** are the vital-signs monitor by the bed: heart rate, blood pressure, temperature, updated constantly, with an alarm if something crosses a threshold. They tell you quickly *that* something is wrong. **Logs** are the nurses' notes: "14:02 gave medication X; 14:10 patient reported dizziness". Detailed, but you have to read them. **Traces** are like following one blood sample through the lab: drawn at 14:00, waited 20 minutes at reception, analysed in 5 minutes, result sent at 14:30. They show exactly where the time went.
-
-The patient's wristband id (the trace id) is written on the notes, the sample and the monitor, so a doctor can connect all three for the same patient. OpenTelemetry is the hospital agreeing on one standard form for all of it, so any lab or specialist can read it.
 
 ## Example
 

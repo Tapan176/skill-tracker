@@ -5,7 +5,7 @@ parent: null
 order: 120
 level: intermediate
 tags: [dbms, olap, data-warehouse, columnar]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.kimballgroup.com/data-warehouse-business-intelligence-resources/kimball-techniques/dimensional-modeling-techniques/
   - https://www.cidrdb.org/cidr2021/papers/cidr2021_paper17.pdf
@@ -18,6 +18,67 @@ sources:
 ## TL;DR
 
 **OLTP** (online transaction processing) systems run the business: many small, concurrent reads and writes on current data, optimised for latency and correctness (row stores, normalised schemas). **OLAP** (online analytical processing) systems analyse the business: few, large, read-heavy queries scanning many rows of a few columns over history (column stores, denormalised **star schemas**). Data flows from OLTP sources into a **warehouse**, **data lake** or **lakehouse** via **ETL** or **ELT** pipelines.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A business uses data in two very different ways. The first is **running** the business: a customer places an order, a payment goes through, a seat is booked. Each of these touches a handful of rows, must finish in milliseconds, must never be lost or double-counted, and thousands happen at once. The second is **understanding** the business: "what was our revenue by region and quarter for the last three years?" That question touches millions of rows, only a few columns of each, and nobody minds if it takes ten seconds.
+
+If you run that big question on the same database that takes orders, it competes for the same disks, memory and locks, and checkout slows down for real customers. And the database layout that makes single orders fast is the wrong layout for scanning years of history. So companies usually keep two kinds of systems, designed differently, and copy data from one to the other.
+
+### The picture to keep in your head
+
+Picture a shop with a till at the counter and an analyst at head office.
+
+- The till records each sale the moment it happens, correctly, with a queue of customers waiting. That is **OLTP** (online transaction processing): many small, fast reads and writes on current data. PostgreSQL, MySQL and SQL Server are typical OLTP databases.
+- Each sale is written on one slip with every detail of that sale together (date, product, store, customer, quantity, amount). Storing each record's values side by side is a **row store**. Fetching or updating one whole sale is one quick read.
+- The analyst at head office asks big questions over years of sales. That is **OLAP** (online analytical processing): few, heavy, read-mostly queries over history. Snowflake, BigQuery, Redshift, ClickHouse and DuckDB are typical OLAP engines.
+- Every night (or continuously), copies of the slips travel to head office. The copying pipeline is **ETL** (extract, transform, then load) if the data is cleaned before it arrives, or **ELT** (extract, load, then transform) if the raw copies land first and are cleaned inside the warehouse with SQL.
+- At head office, the slips are rearranged. All the "amount" values are stacked in one pile, all the "date" values in another. That is a **column store**: each column kept together. Adding up amounts now means reading one pile, not every slip. Similar values side by side also **compress** very well.
+- The head office keeps one long list of sales containing only numbers and short codes: the **fact table**. Each row is one measurable event at a fixed level of detail, called the **grain** (for example, one row per order line). The numbers are **measures** (quantity, amount).
+- Next to it are small reference lists that explain the codes: products, stores, customers, dates. These are **dimension tables**. A fact table in the middle with dimension tables around it is a **star schema**.
+- The whole organised archive at head office is the **data warehouse**. A big shed where every raw document is dumped as-is is a **data lake**. A shed with a clerk and a ledger that make it behave like an organised archive is a **lakehouse**.
+
+### Step by step: revenue by category for 2026
+
+A tiny warehouse. The fact table has five sales:
+
+| Row | date_key | product_key | quantity | amount |
+| --- | --- | --- | --- | --- |
+| 1 | 20260105 | 1 | 2 | 20.00 |
+| 2 | 20260105 | 2 | 1 | 15.00 |
+| 3 | 20260410 | 1 | 1 | 10.00 |
+| 4 | 20250920 | 3 | 4 | 40.00 |
+| 5 | 20260711 | 3 | 1 | 10.00 |
+
+The product dimension: 1 = Pen (Stationery), 2 = Mug (Kitchen), 3 = Notebook (Stationery). The date dimension maps each `date_key` to its year, quarter and month.
+
+1. **Filter by year** using the date dimension: rows 1, 2, 3 and 5 are in 2026; row 4 is in 2025 and is dropped.
+2. **Join to products** to turn codes into categories: row 1 Stationery, row 2 Kitchen, row 3 Stationery, row 5 Stationery.
+3. **Group and sum** the `amount` measure: Stationery = 20 + 10 + 10 = 40.00; Kitchen = 15.00.
+4. **Count what was read.** The query needed three columns of the fact table (`date_key`, `product_key`, `amount`). A column store reads just those three piles: 15 values. A row store reads whole rows: all 5 x 4 = 20 values, including `quantity`, which the query never uses. With real tables of 20 or more columns the gap is far bigger.
+
+Scale that up. A table with 1 billion rows and 20 columns of 8 bytes each is 160 GB. A query that needs 2 of those columns reads 16 GB in a column store before compression, and perhaps 2 to 4 GB after compression, instead of all 160 GB. That difference is why analytics engines store data by column.
+
+Why not do this on the till? A column store is slow at the till's job: adding or changing one sale means touching every column pile separately. Each layout is fast at its own workload and slow at the other.
+
+### Keeping history in dimensions
+
+Customers move, products change category. If you simply overwrite the customer's city (called **SCD Type 1**, where SCD means **slowly changing dimension**), last year's sales suddenly report under the new city. The common fix is **SCD Type 2**: close the old row with an end date and add a new row with its own **surrogate key** (a meaningless integer id). Old sales keep pointing at the old row, so 2025 sales still show "Paris" while new sales show "Berlin".
+
+### Lakes, lakehouses and file formats
+
+A data lake keeps files cheaply in cloud object storage (S3 and similar), often as **Parquet**, an open columnar file format. On its own a lake has no transactions or schema rules, and it can turn into a "data swamp". **Open table formats** such as Apache Iceberg, Delta Lake and Apache Hudi add a metadata layer on top of those files, giving transactions, schema changes and "time travel" to past versions. That combination is the lakehouse. As of late 2026, Iceberg is the most broadly supported of these across engines.
+
+### How to spot which side you are on
+
+- Queries that look up or change one customer, order or account by id, with many users at once: OLTP, row store, normalised tables.
+- Queries with `GROUP BY`, `SUM` and date ranges over months or years: OLAP, column store, star schema.
+- Dashboards slowing down the production database: move reporting to a replica or a warehouse fed by a pipeline.
+- Totals that look doubled: check the grain; two levels of detail were probably mixed in one fact table.
+- Old reports changing when a customer is updated: the dimension needs Type 2 history.
+- Moderate data (millions of rows) can still be analysed in PostgreSQL or DuckDB; OLAP is a workload, not a product.
 
 ## Core idea
 
@@ -198,10 +259,6 @@ A **lakehouse** adds a transactional metadata layer over files so the lake behav
 Features: **ACID** commits by atomically swapping a metadata pointer, **time travel** (query a past snapshot), **schema evolution**, **compaction** of small files, **MVCC** readers never blocked by writers. The ideas parallel the database concepts in [[concurrency-control]] and [[lsm-trees]] (immutable files plus compaction).
 
 Also see **data mesh** (domain-owned data products rather than one central team) and **semantic layer / metrics layer** (single definition of business metrics) as organisational patterns, plus the older **Lambda** (batch plus speed layer) versus **Kappa** (single streaming pipeline) architectures. Product-level comparison: [[databases/columnar-analytics]].
-
-## Explained simply
-
-A shop has a till (OLTP) and a head-office analyst (OLAP). The till must record each sale in a second, correctly, even with ten customers queuing: it writes one slip at a time, with all the details of one sale on one slip (row store). The analyst wants to know total revenue by region for the last three years. Asking the till would freeze the queue. So every night (or continuously) copies of the slips go to the head office, where they are rearranged: a big list of sales with just numbers and codes (fact table), plus small reference lists for products, stores and dates (dimensions). Now the analyst stacks all the "amount" columns together and adds them without reading product descriptions (column store). The data lake is a warehouse-sized shed where all raw paperwork is dumped; a lakehouse adds an indexing clerk and a ledger so the shed behaves like an organised archive.
 
 ## Example
 

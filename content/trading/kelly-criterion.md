@@ -5,7 +5,7 @@ parent: risk-management
 order: 70
 level: advanced
 tags: [trading, risk-management, kelly, position-sizing, python]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://homepage.sns.it/marmi/esameIUE/kelly.pdf
   - https://sites.oxy.edu/lengyel/M330/thorp/paper.htm
@@ -17,6 +17,74 @@ sources:
 ## TL;DR
 
 The **Kelly criterion** (J. L. Kelly Jr., 1956) is the fraction of capital to risk on each bet that maximises the long-run **compound growth rate**. For a trade that loses 1R or wins R times that: **f\* = W − (1 − W) ÷ R**, where f\* is the fraction of equity *risked* (lost if the stop is hit). Betting less than Kelly gives up a little growth for a lot less risk; betting more than Kelly gives *more* risk and *less* growth, and at about twice Kelly growth falls to zero. Because you never know W and R precisely, and full Kelly is a stomach-churning ride (about a 50% chance of halving your money at some point), practitioners use **fractional Kelly** (half or less) as an upper limit, not a target.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Suppose you have found a trade that wins slightly more often than it loses. You know you should take it. The harder question is **how much** to put on each trade.
+
+- Bet too little and your edge barely moves your account.
+- Bet everything and one loss wipes you out, no matter how good the edge.
+- Bet "a lot but not everything" and something surprising happens: you can lose money over time even though every single bet favours you.
+
+The **Kelly criterion**, published by J. L. Kelly Jr. in 1956, answers the question precisely: it is the fraction of your money to risk on each bet that makes your account grow fastest over many bets. It also explains why most professionals deliberately bet well below that number.
+
+### The picture to keep in your head
+
+Imagine a game with a bent coin that lands heads 55% of the time. Each round you choose what share of your current money to bet. Heads, you win the amount you bet; tails, you lose it. You play many rounds, always betting a share of whatever you have *now*.
+
+- The **win probability** is called **W** (here 0.55).
+- The **payoff ratio** is called **R**: how much you win for every 1 you lose. Even money means R = 1. In trading terms, if your stop loss costs you 1 unit of risk and your target pays 2, R = 2.
+- The fraction you bet is **f**. In trading, f is the share of your account you would **lose** if the stop is hit, not the size of the position.
+- Kelly's answer is **f\* = W − (1 − W) ÷ R**. For the coin: 0.55 − 0.45 ÷ 1 = **0.10**, so bet 10% of your money each round.
+- The **edge** is how much you expect to make per unit risked: W × R − (1 − W). If the edge is zero or negative, Kelly says bet nothing.
+
+The key insight is that wealth **multiplies**. A win at 10% multiplies your money by 1.10; a loss multiplies it by 0.90. Losses hurt more than equal gains help: 1.10 × 0.90 = 0.99, so a win followed by a loss leaves you 1% down. At 50% bets, a win and a loss give 1.5 × 0.5 = 0.75, a 25% loss. The bigger the bet, the bigger this drag. Kelly is the size where the edge outweighs the drag by the largest margin.
+
+### Step by step: twenty flips, seven bet sizes
+
+Start with ₹1,00,000 and play 20 rounds of the 55% coin. Suppose you get exactly the expected-ish result: 11 heads and 9 tails. Because wealth multiplies, the order of wins and losses does not matter, only the count. Final wealth = 1,00,000 × (1 + f)^11 × (1 − f)^9.
+
+1. **f = 0%**: you never bet. You end with **₹1,00,000**.
+2. **f = 5%** (half Kelly): 1.05^11 × 0.95^9. You end with about **₹1,07,794**.
+3. **f = 10%** (full Kelly): 1.10^11 × 0.90^9. You end with about **₹1,10,536**, the best of the lot.
+4. **f = 20%** (twice Kelly): 1.20^11 × 0.80^9. You end with about **₹99,725**, slightly **below** where you started, even though you won more flips than you lost.
+5. **f = 30%**: about **₹72,320**. A favourable game, and you lost over a quarter of your money.
+6. **f = 50%**: about **₹16,894**.
+7. **f = 100%**: the first tails takes everything. **₹0**.
+
+| Fraction bet | Multiple of Kelly | Final wealth after 11 wins, 9 losses |
+| --- | --- | --- |
+| 0% | 0 | ₹1,00,000 |
+| 5% | 0.5× | ₹1,07,794 |
+| 10% | 1× | ₹1,10,536 |
+| 20% | 2× | ₹99,725 |
+| 30% | 3× | ₹72,320 |
+| 50% | 5× | ₹16,894 |
+| 100% | 10× | ₹0 |
+
+Three lessons from one table. Growth peaks at Kelly. Betting **twice Kelly** gives roughly **zero** growth. And half Kelly keeps most of the growth (₹7,794 of the ₹10,536 gain here) while risking only half as much per round.
+
+### Why traders use a fraction of Kelly
+
+**First, the ride is brutal.** Even when your edge is real, full Kelly swings wildly. A standard result says a full-Kelly bettor has about a **50%** chance of seeing their account halve at some point. At half Kelly that falls to about **12.5%**, while keeping about **75%** of the growth rate. Most people (and most brokers' margin rules) cannot sit through repeated 50% drops.
+
+**Second, you never really know W and R.** You estimate them from past trades, and estimates are noisy. With 100 trades and a 55% observed win rate, the true rate could easily be anywhere from 45% to 65%. If you size at 10% for a coin you think is 55% but is really 52%, you are betting about two and a half times the true Kelly amount, and you slowly lose money despite a genuine edge. At 5%, you still grow. Betting a fraction of Kelly is insurance against your own optimism.
+
+**Third, real trades are messier than coins.** Price gaps can blow through a stop and lose several times the planned amount. Several open trades on related stocks act like one big bet. Both push the safe size lower still.
+
+### Risk fraction versus position size
+
+Kelly's f is the money you **lose at the stop**, not the amount you invest. If Kelly (or your fraction of it) says risk 2% and your stop is 4% below the entry price, the position is worth 2% ÷ 4% = **50%** of your account. Mixing these two up is the most common mistake in articles about Kelly.
+
+### How you will use this
+
+- Compute Kelly from your trade journal: W = win rate, R = average win ÷ average loss.
+- Redo it with a pessimistic W (a few points lower) to allow for estimation error.
+- Take a quarter to a half of that pessimistic figure as an absolute **ceiling**, then apply your normal risk limit (often 1 to 2% per trade), whichever is smaller.
+- If your current risk per trade is above half of Kelly, you are taking more risk for less growth: cut it.
+- If Kelly comes out at zero or negative, you have no measurable edge: do not trade the strategy.
 
 ## Core idea
 
@@ -117,12 +185,6 @@ Suppose you size at f = 10% (Kelly for W = 0.55, R = 1), but the truth is differ
 | 0.58 | 16% | +0.0110 | +0.0068 |
 
 A 3-point overestimate of the win rate turns full Kelly into a losing strategy, while half Kelly still grows. Fractional Kelly is insurance against your own optimism.
-
-## Explained simply
-
-Imagine a game where you can bet any share of your pocket money on a biased coin that lands heads 55% of the time, paying even money. Bet nothing and you never grow. Bet everything and one tails wipes you out. Somewhere in between is the amount that makes your money grow fastest over many flips. Kelly's formula finds it: 55% − 45% = 10% of your money each time.
-
-Now suppose a friend told you the coin is 55% heads, but they only watched it for 100 flips. Maybe it is really 52%. If you bet 10% on a 52% coin, you are betting about two and a half times the right amount and you slowly go broke, even though the coin favours you. If you bet 5%, you are fine either way. That is why sensible people bet a fraction of what the formula says.
 
 ## Example
 

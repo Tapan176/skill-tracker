@@ -5,7 +5,7 @@ parent: null
 order: 80
 level: intermediate
 tags: [elasticsearch, opensearch, search, lucene]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.elastic.co/docs/solutions/search
   - https://www.elastic.co/guide/en/elasticsearch/reference/current/index.html
@@ -17,6 +17,72 @@ sources:
 ## TL;DR
 
 **Elasticsearch** and its fork **OpenSearch** are distributed engines built on **Apache Lucene** that store JSON **documents** in an **inverted index** for fast full-text search, filtering and aggregations. Data is split into **shards** with **replicas** for scale and availability. Treat them as a derived, rebuildable **secondary store** next to a primary database, not as the system of record.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Imagine an online shop with 10 million product descriptions, and a customer types "red running shoes". An ordinary database query like `WHERE description LIKE '%running%'` has to read every description, top to bottom, for every search. That is slow, and it is also dumb: it will not match "Run" or "RUNNING", it cannot tell you which products match *best*, and it cannot quickly count "how many matches per brand" for the filter sidebar.
+
+Search engines solve this by doing the hard work once, when a document is saved, so that each search only touches a tiny amount of data. **Elasticsearch** is the best-known engine of this kind, and **OpenSearch** is a fork of it (a copy that went its own way in 2021, now run under the Linux Foundation). Both are built on **Apache Lucene**, a Java library that does the actual indexing and searching. Everything below applies to both.
+
+### The picture to keep in your head
+
+Think of the **index at the back of a textbook**.
+
+- Instead of reading the whole book to find "photosynthesis", you look up the word and get a list of page numbers. That back-of-book index is an **inverted index**: a map from each **term** (a word as it is stored) to the list of **documents** containing it (its **postings list**). A document here is one JSON record, such as one product.
+- Someone has to decide that "Running", "runs" and "running" all file under "run", and that "the" is not worth listing. That person is the **analyzer**: it lowercases text, splits it into words (the **tokenizer**), and optionally removes common words and cuts words to their stem.
+- A rule sheet says which parts of each record are searchable prose and which are exact labels. That is the **mapping**, the engine's equivalent of a table schema. A `text` field goes through the analyzer for searching; a `keyword` field is kept whole for exact filtering, sorting and counting (a brand name, a status, an ID).
+- A very big book is split across several **shelves**, each with its own librarian, so many search at once. Each shelf is a **shard**, a complete Lucene index holding part of the documents. A **photocopy** of each shelf, kept in another room, is a **replica**, so losing one room does not lose any data and searches can be spread across copies.
+- The whole library is built from your real records. If it burns down, you rebuild it from those records. That is why the engine is a **secondary store** next to your main database, not the system of record.
+
+### Step by step: indexing two documents and running one search
+
+Start with two documents:
+
+- Doc 1: "Quick brown fox"
+- Doc 2: "Brown bear"
+
+1. **Analyze.** A simple analyzer lowercases and splits on spaces. Doc 1 becomes `quick`, `brown`, `fox`. Doc 2 becomes `brown`, `bear`.
+2. **Build the inverted index.**
+
+| Term | Postings (documents containing it) |
+| --- | --- |
+| bear | Doc 2 |
+| brown | Doc 1, Doc 2 |
+| fox | Doc 1 |
+| quick | Doc 1 |
+
+3. **Search for "Brown Fox".** The query text goes through the same analyzer, giving `brown` and `fox`. If index and query used different analyzers, "Brown" might not match `brown`, so they must agree.
+4. **Look up each term.** `brown` gives {Doc 1, Doc 2}; `fox` gives {Doc 1}. Two small list reads, no scanning.
+5. **Score.** Doc 1 contains both terms, Doc 2 only one. Elasticsearch ranks with **BM25**, a formula that rewards terms that appear in the document, especially rare terms (`fox` appears in fewer documents than `brown`, so it counts for more) and matches in shorter fields. Doc 1 ranks first.
+6. **Return** Doc 1, then Doc 2.
+
+With 10 million products, the same steps read only the lists for "red", "running" and "shoes". The work depends on how many documents match, not on how many exist.
+
+### Scoring versus yes/no filters
+
+A real shop search mixes two kinds of conditions. "Matches *running shoes*" is fuzzy and should affect ranking: this is **query context**. "In stock" and "price at most 120" are yes/no: this is **filter context**, which skips scoring and can be cached, so it is faster. Queries are written as JSON; a `bool` query combines them with `must` (scored), `filter` (not scored), `should` (optional, boosts score) and `must_not` (excluded). The same request can also ask for **aggregations**, such as "count of matches per brand", which is how the filter sidebar and dashboards are built.
+
+### How a search runs across shards
+
+Each document goes to one primary shard chosen by `hash(_id) % number_of_primary_shards`. Because that formula depends on the shard count, you cannot change the number of primary shards of an existing index without moving documents, so you pick it up front (or create a new index and copy everything, called **reindexing**). A search is sent by a **coordinating node** to one copy of every shard; each returns its best hits and the coordinator merges them. More shards means more pieces to gather, so thousands of tiny shards are slow. As a worked case from this topic: 600 GB of data with a target of 30 GB per shard gives 20 primaries, and one replica of each doubles that to 40 shards and 1.2 TB.
+
+### Why new data is not visible instantly
+
+A new document goes first into a memory buffer and a safety log (the **translog**). About once a second, a **refresh** turns the buffer into a new searchable chunk on disk (a **segment**). So search is **near-real-time**: a document you just saved may be missing from results for up to a second by default. Updating a document actually rewrites the whole thing, so frequent updates of big documents are expensive.
+
+### Keeping it next to your real database
+
+Because the engine has no multi-document transactions and only near-real-time visibility, the usual pattern is: the app writes to its main database (say PostgreSQL); changes flow through a queue to an **indexer**; the indexer writes to the search cluster using the database row ID as the document ID, so a retry overwrites instead of duplicating. When the mapping must change, you build a new index, reindex into it, and switch an **alias** (a stable name pointing at the current index) in one step.
+
+### When you will meet this
+
+- Product, site or document search with typo tolerance, relevance ranking and filters.
+- Log and metrics platforms: the ELK stack (Elasticsearch, Logstash, Kibana) or OpenSearch Dashboards.
+- A `term` query on a `text` field that "finds nothing": the stored terms were analyzed, so use a `keyword` sub-field.
+- Cluster health colours: green (all shards placed), yellow (a replica missing), red (a primary missing, so some data is unavailable).
+- A design review asking "what if the index is corrupted?": the answer should be "rebuild it from the primary database".
 
 ## Core idea
 
@@ -124,10 +190,6 @@ Use **change data capture** or the **transactional outbox** (see [[backend/ddd-c
 | Meilisearch, Typesense | Simple typo-tolerant search | App search, small to medium data |
 | Solr | Lucene based, mature | Existing deployments |
 | ClickHouse | Very fast analytics on logs | Analytics-heavy, less relevance ranking, see [[databases/columnar-analytics]] |
-
-## Explained simply
-
-Suppose you have 10 million product descriptions. Reading each one to find "red running shoes" would take forever. Instead, imagine a back-of-book index: "red" lists every product with red in it, "running" the same, "shoes" the same. Finding products with all three means intersecting three lists, which is quick. The analyzer is the librarian who decides that "Running" and "runs" should both file under "run". Sharding is splitting the book across several shelves so many librarians search at once, and replicas are photocopies so a lost shelf does not lose the book. Because the index is a copy built from your real records, if it breaks you rebuild it.
 
 ## Example
 

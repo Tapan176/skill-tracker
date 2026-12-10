@@ -5,7 +5,7 @@ parent: null
 order: 130
 level: advanced
 tags: [spark]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://spark.apache.org/docs/latest/
   - https://spark.apache.org/docs/latest/api/python/index.html
@@ -17,6 +17,73 @@ sources:
 ## TL;DR
 
 **Apache Spark** is an engine that processes data too large or too slow for one machine by splitting it into **partitions** and working on them in parallel across many **executors**. In **PySpark** you write pandas-like **DataFrame** code, but it is **lazy**: transformations only build a plan, and nothing runs until an **action** (like `count` or `write`) asks for a result, which lets Spark's optimiser rearrange the work. Performance is mostly about avoiding unnecessary **shuffles** (moving data between machines), choosing file formats like Parquet, and never pulling big data back to your laptop with `toPandas()`.
+
+## Explained simply
+
+### The problem, before any jargon
+
+pandas is great until the data stops fitting. It loads the whole table into one computer's memory and mostly uses one CPU core. With a 2 GB file that is fine. With 500 GB of click logs, the laptop runs out of memory, or a single query takes all night.
+
+The obvious fix is to use many computers at once: cut the data into pieces, let each machine work on its own piece, and combine the answers. Doing that by hand is miserable. You would have to decide which machine gets which rows, move data between machines when a calculation needs it, restart work when a machine dies, and collect the results. **Apache Spark** is the engine that does all of that for you. You write code that looks a lot like pandas (in Python this is **PySpark**), and Spark turns it into parallel work spread across a group of machines, called a **cluster**.
+
+Spark has real overhead, so for small data it is slower than pandas. It pays off at hundreds of gigabytes and up, or when your company's data already lives in a Spark-based platform.
+
+### The picture to keep in your head
+
+Imagine you must tally sales from every receipt in a warehouse full of filing boxes.
+
+- **You, the manager**, never open a box. You plan the work and hand out instructions. In Spark this is the **driver**: the process running your Python program. It holds the **SparkSession**, your entry point to Spark.
+- **The helpers** who actually open boxes are **executors**: worker processes on the cluster's machines. Each helper runs small units of work called **tasks**.
+- **Each box** is a **partition**: a chunk of rows. One task handles one partition, so 100 boxes and 100 helpers means 100 things happening at once.
+- The whole warehouse of receipts, treated as one table with named, typed columns (its **schema**), is a **DataFrame**.
+- When a question needs all the receipts for the same customer in one place, helpers must stop and pass papers to each other: "all of Alice's receipts go to helper 1, all of Bob's to helper 2". That redistribution is a **shuffle**. It is slow because data is written to disk and sent over the network, and it is the biggest cost in most Spark jobs.
+
+There is one more habit of a good manager. When you give instructions ("only receipts over 10 euros", "then total them per customer"), the manager does not send anyone running yet. They write the instructions down and wait until you ask for an actual answer. This is **lazy evaluation**. Instructions that only describe work are **transformations** (`filter`, `select`, `groupBy`, `join`). Requests that demand a real result are **actions** (`show`, `count`, `collect`, `write`). Waiting gives the manager (Spark's **Catalyst optimiser**) the whole plan at once, so it can spot shortcuts: read only the columns you used, apply filters while reading files so whole sections are skipped, and choose the cheapest way to do joins.
+
+### Step by step: totals per customer across two boxes
+
+Five orders, split into two partitions:
+
+| Partition | Rows (customer, category, amount) |
+| --- | --- |
+| P1 | alice books 12.5, bob games 30.0, alice games 20.0 |
+| P2 | carol books 8.0, bob books 15.0 |
+
+The code says: keep orders with `amount > 10`, then group by customer and compute the total and the count, then show it.
+
+1. **Nothing runs** while you write `filter` and `groupBy`. Spark just builds a plan.
+2. You call `.show()`, an action. Now Spark plans and starts tasks.
+3. **Filter (no data movement).** Each partition is filtered on its own. P1 keeps all three rows. P2 drops carol's 8.0 and keeps bob 15.0. Steps like this, where each box can be handled alone, are **narrow** transformations.
+4. **Partial totals (still no movement).** Before shuffling, each helper sums what it has. P1 produces alice (32.5, 2 orders) and bob (30.0, 1). P2 produces bob (15.0, 1). Shrinking the data before moving it is a big reason Spark is fast.
+5. **Shuffle.** Grouping needs each customer's rows in one place, so it is a **wide** transformation. Spark sends every alice row to one destination and every bob row to another.
+6. **Final totals.** alice: 32.5 with 2 orders. bob: 30.0 + 15.0 = 45.0 with 1 + 1 = 2 orders.
+7. **Result**, after sorting by total: bob 45.0 (2), alice 32.5 (2). Carol is missing because her only order failed the filter.
+
+Spark divides the job into **stages** at each shuffle: stage 1 is steps 3 and 4 on every partition in parallel, stage 2 is steps 6 and 7 after the shuffle. `df.explain()` prints this plan, and every `Exchange` line in it is a shuffle.
+
+### Where the time goes
+
+Most speed-ups come from moving less data:
+
+- **Filter early, select only needed columns.** Spark pushes these into the file read when it can.
+- **Store data as Parquet** (or table formats built on it, Delta Lake and Apache Iceberg). Parquet stores each column separately with statistics, so Spark can read two columns out of fifty and skip chunks that cannot match a filter. CSV allows none of that.
+- **Broadcast small tables in joins.** Joining a huge table to a tiny one by copying the tiny one to every executor avoids shuffling the huge one (a **broadcast join**). Spark does this automatically below a size threshold (10 MB by default).
+- **Watch for skew.** If one key (often null, or one giant customer) owns most rows, one task does most of the work while the rest wait. One slow task in a stage of fast ones is the tell-tale sign.
+- **Use built-in functions, not Python UDFs.** A Python **UDF** (user-defined function) makes every row travel between Spark's Java engine and Python, which is slow and hides the logic from the optimiser.
+
+**Adaptive Query Execution** (AQE, on by default since Spark 3.2) helps by re-planning during the run using real sizes: it merges tiny shuffle partitions, switches to broadcast joins when a side turns out small, and splits skewed partitions.
+
+### The one mistake that crashes everything
+
+`collect()` and `toPandas()` are actions that pull every row back to the driver. On a small, already-aggregated result that is fine. On 500 GB it means the manager tries to hold the whole warehouse in their arms, runs out of memory, and the job dies. Aggregate or sample in Spark first; bring back only small answers.
+
+### When you will meet this
+
+- Your dataset is far larger than one machine's memory, or jobs run on Databricks, AWS EMR, Google Dataproc or Azure.
+- You see `.show()` take minutes while the lines before it returned instantly: that is laziness at work.
+- A Spark UI page (http://localhost:4040 in local mode) shows stages, tasks and shuffle sizes when a job is slow.
+- Errors surface at an action far from the line that caused them, because transformations did not run until then.
+- Upgrading to Spark 4: **ANSI SQL mode** is on by default, so a bad cast now fails the job instead of quietly returning null; `try_cast` gives the old behaviour.
 
 ## Core idea
 
@@ -115,14 +182,6 @@ Hint a broadcast with `F.broadcast(small_df)`. **Data skew** (one key, such as a
 - Spark 4.1 (released December 2025) added Spark Declarative Pipelines, a real-time mode for Structured Streaming, and made ML on Spark Connect generally available for Python.
 - **pandas API on Spark** (`import pyspark.pandas as ps`) offers pandas syntax on Spark, handy for porting code.
 - **Python UDFs** (user-defined functions) are slow because each row crosses between the JVM and Python. Prefer built-in functions in `pyspark.sql.functions`; if you need Python, use Arrow-backed pandas UDFs or the newer Arrow UDFs.
-
-## Explained simply
-
-Imagine you must count the words in every book of a huge library, alone. It would take years. Instead you hire 100 helpers (executors), give each a shelf (a partition), and they count in parallel. You (the driver) only coordinate.
-
-Some questions need the helpers to exchange notes. "How many times does each word appear in the whole library?" requires all counts for "dragon" to end up with the same helper, so everyone sends their "d" words to one person, "e" words to another, and so on. That reshuffling of notes is a shuffle: it is slow because everyone stops and passes paper around, so good plans minimise it.
-
-Laziness is like a good manager who doesn't send helpers running after every instruction. You say "only fantasy books", "only words longer than 5 letters", "count per word". The manager waits until you ask for the final answer, then notices that "only fantasy books" means 90% of shelves can be skipped entirely, and only then sends people to work.
 
 ## Example
 

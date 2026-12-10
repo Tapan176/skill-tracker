@@ -5,7 +5,7 @@ parent: python-basics
 order: 70
 level: intermediate
 tags: [python, data-structures, collections, algorithms]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://docs.python.org/3/library/collections.html
   - https://docs.python.org/3/library/heapq.html
@@ -16,6 +16,68 @@ sources:
 ## TL;DR
 
 Beyond `list`, `dict`, `set` and `tuple`, the standard library offers specialised structures that are often the right tool. **`collections`** gives you `deque` (fast at both ends), `Counter` (tallies), `defaultdict` (no missing-key errors), `namedtuple` (tuples with field names), `OrderedDict` and `ChainMap`. **`heapq`** turns a list into a **priority queue** (always get the smallest item fast), and **`bisect`** searches and inserts into a sorted list in O(log n). Knowing the **Big-O** cost of each operation tells you which one to pick.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Python's four everyday containers (`list`, `dict`, `set`, `tuple`) can do almost anything, but some jobs make them slow or clumsy. Three common examples:
+
+1. **A waiting line.** You add people at the back and serve them from the front. A list is one block of slots in a row, so removing the first item makes Python shift every remaining item one place to the left. With a million items, every "serve the next person" moves a million items.
+2. **Counting and grouping.** Counting words in a text with a plain dict means writing "if the word is not there yet, start it at 0" every time. It works, but it is boilerplate that hides the real logic.
+3. **"Give me the most urgent one" or "where does this value fit?"** Sorting the whole list again every time something new arrives is wasteful when you only need the smallest item or one position.
+
+The `collections`, `heapq` and `bisect` modules are ready-made answers to exactly these jobs. To choose between them you need one more idea: **Big-O**, a way of saying how the work grows as the number of items (called **n**) grows. **O(1)** means "the same work no matter how big n is". **O(n)** means "work proportional to n" (twice the items, twice the work). **O(log n)** means "doubling n adds just one more step", which is wonderfully slow growth: for a million items, log2 of n is about 20.
+
+### The picture to keep in your head
+
+Imagine the front desk of a busy clinic. Every tool on the desk maps onto one of these structures.
+
+- **The corridor with a door at each end** is a **deque** (say "deck", short for double-ended queue). Patients join at one end and leave at the other, and nobody has to shuffle forward, because the corridor just tracks where its two ends are. Adding or removing at either end is O(1). Give it a `maxlen` and it becomes a short corridor: when it is full and someone new enters, the person at the far end is pushed out. Peering at the person in the middle, though, means walking down the corridor (O(n)).
+- **The tally sheet on the wall** is a **Counter**: a dict that maps each thing to how many times it has been seen. Asking about something never seen simply gives 0.
+- **The filing cabinet that grows a new folder the moment you ask for one** is a **defaultdict**. You give it a **factory** (something like `list` or `int` that makes an empty starting value), and the first time you look up a missing key it creates that value for you. The catch: merely looking creates the folder.
+- **A form with labelled boxes** is a **namedtuple**: a tuple whose positions also have names, so you can write `p.x` instead of `p[0]`.
+- **The triage board** is a **heap**. The nurse does not keep every patient in perfect order; she only guarantees that the most urgent patient is always on top. That weaker promise is cheaper to keep: adding a patient or taking the top one is O(log n). A **priority queue** is just this idea used for jobs: "always hand me the most urgent task next".
+- **The appointment book, kept in time order** is what **bisect** works on. To find where 14:30 goes, you open the book in the middle, see whether you are too early or too late, and throw away the wrong half. That halving trick is **binary search**, and it only works because the book is already sorted.
+
+Two lesser tools sit in the drawer: **OrderedDict** (a dict that can move a key to the end, handy for "least recently used" caches) and **ChainMap** (a stack of see-through sheets, such as command-line options over defaults, read top-down until one has an answer).
+
+### Step by step: the triage board as a list
+
+Python's `heapq` keeps the heap inside an ordinary list. The rule it maintains: the item at position `i` is never bigger than its two "children" at positions `2i+1` and `2i+2`. That rule alone guarantees the smallest item sits at position 0. Smaller numbers mean more urgent here.
+
+Push the numbers 5, 1, 8, 3, 2 one at a time with `heappush`. Each new item goes on the end of the list, then swaps upward with its parent while it is smaller than the parent.
+
+| Step | Push | What happens | List afterwards |
+| --- | --- | --- | --- |
+| 1 | 5 | first item, nothing to compare | `[5]` |
+| 2 | 1 | lands at index 1, parent (index 0) is 5, 1 is smaller, swap | `[1, 5]` |
+| 3 | 8 | lands at index 2, parent is 1, 8 is bigger, stay | `[1, 5, 8]` |
+| 4 | 3 | lands at index 3, parent (index 1) is 5, swap; new parent is 1, stay | `[1, 3, 8, 5]` |
+| 5 | 2 | lands at index 4, parent (index 1) is 3, swap; new parent is 1, stay | `[1, 2, 8, 5, 3]` |
+
+Notice the final list is **not sorted** (8 comes before 5), yet `h[0]` is 1, the smallest. Now `heappop` takes the 1 off the top, moves the last item into its place and lets it sink down to where it belongs, leaving `[2, 3, 8, 5]` with 2 on top. Each swap moves one level up or down a tree of about log2(n) levels, which is where O(log n) comes from.
+
+### Step by step: binary search with bisect
+
+Take the sorted list `a = [10, 20, 20, 30, 40]` and ask `bisect_left(a, 25)`: "at which index could 25 be inserted while keeping the list sorted?" The search keeps a window from `lo` to `hi`.
+
+1. Start with `lo = 0`, `hi = 5` (the whole list).
+2. Middle is index 2, value 20. 20 is less than 25, so the answer is to the right: `lo = 3`.
+3. Middle of 3 to 5 is index 4, value 40. 40 is not less than 25: `hi = 4`.
+4. Middle of 3 to 4 is index 3, value 30. Not less than 25: `hi = 3`.
+5. `lo` equals `hi`, so the answer is **3**: 25 belongs between 20 and 30.
+
+Three comparisons for five items. For a million sorted items it is about 20. `bisect_left` and `bisect_right` differ only when the value already exists: for 20 in this list, `bisect_left` gives 1 (before the existing 20s) and `bisect_right` gives 3 (after them). `insort` does the search and the insertion in one call, but remember that inserting into a list still shifts the later items, so the insert itself is O(n).
+
+### How you will use this
+
+- Writing `queue.pop(0)` in a loop, or a breadth-first search? Use `deque` and `popleft()`.
+- Keeping "the last N log lines" or a sliding window? `deque(maxlen=N)`.
+- Counting words, votes or errors, then asking for the top few? `Counter(...).most_common(n)`.
+- Grouping records by a key? `defaultdict(list)`, and test for keys with `in`, not `d[key]`.
+- Always needing the smallest (or most urgent) item next, as in a job scheduler or Dijkstra's shortest path? `heapq`, pushing `(priority, counter, task)` tuples so equal priorities never compare the tasks themselves.
+- Looking up which bucket a score falls into (grades, tax bands, price tiers) in a sorted list of boundaries? `bisect`.
 
 ## Core idea
 
@@ -109,12 +171,6 @@ The picture shows the heap `[1, 3, 2, 8, 5]`: the node at list index `i` has chi
 Note that `insort` finds the spot in O(log n), but inserting into a list still shifts elements, so the insertion costs O(n) overall. It is excellent for searching and for cheap occasional inserts, not for millions of inserts (use a heap or a tree-based package such as `sortedcontainers` then).
 
 Typical uses: range lookups ("which grade bucket does this score fall into?"), "does this sorted list contain x?", and counting items below a threshold.
-
-## Explained simply
-
-Think of a bus stop. A **list** is a long queue where the people at the front leave one by one and everyone steps forward (expensive). A **deque** is a corridor open at both ends, with no shuffling. A **Counter** is a tally sheet on the wall. A **defaultdict** is a filing cabinet that creates a new folder the moment you ask for one that does not exist. A **namedtuple** is a form with labelled boxes instead of numbered ones. A **ChainMap** is a stack of transparent sheets: you read down through them and the first sheet with writing on it wins.
-
-A **heap** is an emergency room: it does not keep everyone sorted, it only guarantees that the most urgent patient is at the front, and getting the next one is quick. **bisect** is looking up a name in a printed phone book: open in the middle, decide which half, repeat, and you find it in a handful of steps because the book is in order.
 
 ## Example
 

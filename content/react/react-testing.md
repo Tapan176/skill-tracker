@@ -5,7 +5,7 @@ parent: null
 order: 150
 level: intermediate
 tags: [react, testing, vitest, playwright]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://testing-library.com/docs/react-testing-library/intro/
   - https://testing-library.com/docs/queries/about/#priority
@@ -18,6 +18,90 @@ sources:
 ## TL;DR
 
 Test React apps the way users use them: render a component, find elements by their accessible role or label, interact with **user-event**, and assert on what appears on screen. Use **Vitest** (or Jest) as the runner, **React Testing Library** (RTL) for components, **MSW** to fake the network without mocking `fetch` itself, and **Playwright** for a few full-browser end-to-end tests. Test behaviour, not implementation details such as internal state.
+
+## Explained simply
+
+### The problem, before any jargon
+
+You change a component on Monday. On Friday, somebody notices the checkout button no longer works. Without tests, the only way to catch that is a person clicking through the app by hand, every time, forever.
+
+An **automated test** is a small program that does the clicking for you and checks the result. You run all of them in seconds after every change. The catch is that bad tests are worse than none: if a test checks *how* a component is built inside (which variable holds what), then every harmless cleanup breaks the test, and soon nobody trusts the suite.
+
+The idea behind modern React testing is simple: test what the user can see and do, not how your code is arranged.
+
+### The picture to keep in your head
+
+Imagine you build vending machines and want to check one.
+
+- A **unit test** takes one gear out and spins it on the bench. Fast, but it proves little about the whole machine.
+- A **component test** puts the whole machine in a workshop. A tester walks up, reads the labels ("Save", "Email"), presses buttons and checks what drops out. The tester has no idea how the gears are laid out. This is what **React Testing Library** (RTL) does, running in a fake browser inside Node called **jsdom**.
+- An **end-to-end (E2E) test** drives to a real shop, inserts a real coin into a real machine and waits for a real snack. This is **Playwright**: it drives real Chromium, Firefox or WebKit. It is the most realistic and the slowest.
+
+The pyramid rule follows from this: many cheap component tests, fewer unit tests, and a thin layer of E2E tests for the most important journeys (sign-up, checkout). Static checks (TypeScript, ESLint) catch typos before any test runs.
+
+Where it bends: jsdom has no layout engine, so anything about real sizes or CSS visibility needs a real browser.
+
+### Step by step: testing a counter
+
+The component shows `Count: 0` and an Increment button. The test, in plain words:
+
+```tsx
+const user = userEvent.setup();
+render(<Counter />);
+expect(screen.getByText("Count: 0")).toBeInTheDocument();
+await user.click(screen.getByRole("button", { name: /increment/i }));
+expect(screen.getByText("Count: 1")).toBeInTheDocument();
+```
+
+1. `render(<Counter />)` mounts the component into jsdom.
+2. `screen.getByText("Count: 0")` looks through what is on screen. If it finds exactly one match, it returns the element. If none or several, it throws and the test fails.
+3. `toBeInTheDocument()` is an assertion (a check). It passes because the element exists.
+4. `getByRole("button", { name: /increment/i })` finds an element that a screen reader would announce as a button called "Increment". The `i` makes the match case-insensitive.
+5. `await user.click(...)` performs a realistic click: pointer events, focus, then click. It is asynchronous, so `await` it.
+6. React updates the state and the screen. The second assertion finds `Count: 1`.
+
+Run with `npx vitest run`. If someone later renames the state variable or changes the CSS class, this test still passes. If someone breaks the button, it fails. That is exactly the behaviour you want.
+
+### Choosing the right query
+
+RTL gives you three families. The difference is what happens when the element is not there:
+
+| Query | Not found | Found | Use it for |
+| --- | --- | --- | --- |
+| `getBy...` | throws an error | the element | something that must be there now |
+| `queryBy...` | returns `null` | the element | proving something is absent |
+| `findBy...` | waits up to about 1 second, then fails | the element once it appears | something that shows up later (after a fetch) |
+
+Prefer queries in this order: by **role** (`getByRole`), by label (`getByLabelText`), by visible text, and `getByTestId` only as a last resort. Using role has a bonus: if you cannot find a button by role and name, a screen-reader user cannot either, so the test also checks accessibility.
+
+### Faking the network and waiting for results
+
+A component that loads todos calls `fetch`. In a test you do not want a real server. **MSW** (Mock Service Worker) intercepts requests at the network level and answers with fake data, while your component's real `fetch` code runs unchanged.
+
+Trace of a loading test:
+
+1. `render(<TodoList />)`. The component starts a request and shows "Loading...".
+2. `expect(screen.getByText(/loading/i))` passes immediately.
+3. `await screen.findByText("Write tests")` keeps checking. MSW answers with the fake todo, React renders it, and the check passes.
+4. For the error case, the test calls `server.use(...)` to make that one request return status 500, then awaits `findByRole("alert")`.
+
+If you assert too early, React warns "not wrapped in act(...)". The fix is not to add sleeps. Use `findBy` or `waitFor` so the test waits for the screen to settle.
+
+### Other tools in one sentence each
+
+- **Vitest** (or Jest) is the test runner: it finds test files, runs them and reports. Vitest is the default in Vite projects.
+- **user-event** replaces `fireEvent`: it replays the full sequence a browser would, so focus and keyboard behaviour are tested too.
+- **Fake timers** (`vi.useFakeTimers()`) let you test debounces and polling by moving the clock forward instead of waiting.
+- A **snapshot** stores a copy of the output and fails when it changes. Keep them tiny, because huge snapshots get approved without being read.
+- Custom hooks are tested through a small component or with `renderHook`.
+
+### How you will use this
+
+- Writing a component? Write one test per behaviour a user cares about: what appears, what happens on click, what shows on error.
+- Test failing after a harmless refactor? You tested implementation details. Rewrite it to query by role or text.
+- Flaky test? Look for a missing `await`, a shared `QueryClient`, or a mock that was never reset in `afterEach`.
+- Rendering an async Server Component is not supported by RTL as of December 2026. Test its data logic as a plain function and cover the whole page with Playwright.
+- Do not chase 100% coverage. Coverage says what code ran, not what was checked.
 
 ## Core idea
 
@@ -187,10 +271,6 @@ test("user can add a todo", async ({ page }) => {
 ```
 
 Practical notes: Playwright's locators mirror RTL's (`getByRole`, `getByLabel`); use `webServer` in `playwright.config.ts` to start your dev or preview server; store login state in a `storageState` file to avoid logging in every test; run in CI with `npx playwright test` and upload the HTML report. Keep E2E to critical journeys (sign-up, checkout), not every component state. Cypress is the other popular E2E tool, running tests inside the browser; Playwright's multi-browser, multi-tab and parallelism support makes it the common default in 2026.
-
-## Explained simply
-
-Imagine testing a vending machine. A unit test checks one gear on the bench. A component test puts the machine in a room, presses buttons like a customer, and checks what drops out, without caring how the gears are arranged inside. An E2E test goes to the real shop, uses a real coin and waits for a real snack. RTL is the "press buttons like a customer" approach: it finds things by the label a customer sees ("the button called Save"), not by the part number on the inside.
 
 ## Example
 

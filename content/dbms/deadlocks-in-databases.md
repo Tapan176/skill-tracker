@@ -5,7 +5,7 @@ parent: acid-and-transactions
 order: 30
 level: intermediate
 tags: [dbms, deadlock, locking, transactions]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.postgresql.org/docs/current/explicit-locking.html#LOCKING-DEADLOCKS
   - https://dev.mysql.com/doc/refman/8.4/en/innodb-deadlocks.html
@@ -17,6 +17,72 @@ sources:
 ## TL;DR
 
 A **deadlock** happens when two or more transactions each hold a lock the other needs, so none can proceed. A database cannot wait its way out; it must abort one transaction (the **victim**). Engines **detect** deadlocks by finding cycles in a **wait-for graph**, or **prevent** them with ordering rules, or fall back to **timeouts**. As an application developer you reduce them with consistent lock order, short transactions, good indexes, and by retrying on the deadlock error.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A database lets many people work at once. To keep them from corrupting each other's data, it uses **locks**: when a transaction changes a row, it holds a lock on that row, and anyone else who wants to change it must wait until the first transaction finishes (commits or rolls back). That is normal and mostly harmless, because the holder eventually finishes.
+
+The trouble starts when waiting goes in a circle. Transaction 1 holds row A and wants row B. Transaction 2 holds row B and wants row A. Each waits for the other to finish, and neither can finish until the other does. Waiting longer will never help. That standoff is a **deadlock**, and the only way out is for the database to cancel one of them.
+
+### The picture to keep in your head
+
+Two people meet in a narrow corridor. Each has stepped in and is waiting for the other to back out.
+
+- The two people are **transactions**.
+- The corridor squares each is standing on are **locks** they hold.
+- A **wait-for graph** is the building manager's map: one dot per transaction, and an arrow `T1 -> T2` meaning "T1 is waiting for something T2 holds". A deadlock exists exactly when the arrows form a loop (a **cycle**).
+- The manager watching the cameras is the **deadlock detector**. When she spots a loop she asks one person to go back. That person is the **victim**: their transaction is rolled back and their locks are released, so the other can walk through.
+- A rule like "everyone enters through the north door first" is **lock ordering**: if everyone takes locks in the same order, a loop cannot form.
+- "If you have been stuck for 50 seconds, go away" is a **timeout**. It also removes people who were merely waiting for a slow colleague, so it can abort healthy waits.
+
+Where the picture breaks: the victim is not punished for doing anything wrong. The application is expected to retry the whole transaction, and it usually succeeds the second time.
+
+### Step by step: two transfers in opposite order
+
+Two accounts, id 1 and id 2, each with balance 100. Session 1 moves 10 from account 1 to 2. Session 2 moves 10 from account 2 to 1.
+
+| Step | Session 1 | Session 2 | State |
+| --- | --- | --- | --- |
+| 1 | `UPDATE ... WHERE id = 1` | | S1 holds lock on row 1 |
+| 2 | | `UPDATE ... WHERE id = 2` | S2 holds lock on row 2 |
+| 3 | `UPDATE ... WHERE id = 2` | | S1 waits for S2 |
+| 4 | | `UPDATE ... WHERE id = 1` | S2 waits for S1 |
+| 5 | (waiting) | (waiting) | Cycle: S1 -> S2 -> S1 |
+| 6 | | | Database aborts one session with a deadlock error |
+
+In PostgreSQL the check runs only after a transaction has waited for `deadlock_timeout` (1 second by default), so you see the delay and then the error `deadlock detected` (SQLSTATE `40P01`). MySQL InnoDB checks immediately and reports error 1213. SQL Server reports error 1205.
+
+The fix is to make both sessions touch rows in the same order, lowest id first:
+
+```sql
+BEGIN;
+SELECT id FROM acct WHERE id IN (1, 2) ORDER BY id FOR UPDATE;
+UPDATE acct SET bal = bal - 10 WHERE id = 1;
+UPDATE acct SET bal = bal + 10 WHERE id = 2;
+COMMIT;
+```
+
+Now whichever session gets row 1 first simply makes the other wait at step 1. Waiting happens, but there is no loop.
+
+### Why all four conditions matter
+
+A deadlock needs all four **Coffman conditions** at once: only one transaction can hold a lock (mutual exclusion), transactions hold locks while waiting for others (hold and wait), locks cannot be taken away by force (no preemption), and the waiting forms a circle (circular wait). Each strategy attacks one of them. Lock ordering removes the circle. Taking all locks at the start removes hold and wait. Detection plus abort is forced preemption after the fact.
+
+### Prevention by age: wait-die and wound-wait
+
+Some systems give every transaction a timestamp and decide by age. In **wait-die**, an older transaction asking for a lock held by a younger one waits, but a younger one asking an older one is aborted (it "dies"). In **wound-wait**, an older one asking a younger one aborts it (it "wounds"), and a younger one waits for an older. In both, waits only ever go one way in age, so a loop is impossible. The aborted transaction restarts with its original timestamp, so it eventually becomes the oldest and cannot starve.
+
+### How to spot it
+
+- Intermittent errors that mention "deadlock detected", error 1213 or 1205, or `ORA-00060`.
+- Two code paths that update the same tables or rows in opposite order.
+- A transaction that reads a row first and then updates it, while another does the same (both hold a read lock, then both try to upgrade).
+- Updates with a filter on an unindexed column, which in InnoDB lock many rows.
+- Long transactions that wait on a user or a network call while holding locks.
+
+What to do: sort ids before locking, keep transactions short, lock what you will need up front, add indexes, and retry the whole transaction on a deadlock error with a jittered backoff. To investigate, log lock waits (`log_lock_waits` in PostgreSQL, `innodb_print_all_deadlocks` in MySQL) and read which statement held and which statement waited.
 
 ## Core idea
 
@@ -118,10 +184,6 @@ InnoDB can have `innodb_deadlock_detect` turned OFF for very high concurrency on
 5. Use a lower isolation level (READ COMMITTED reduces InnoDB gap locking) if correctness allows.
 6. Use `NOWAIT`/`SKIP LOCKED` or lock timeouts (`SET lock_timeout = '2s'` in PostgreSQL) for queue-like work.
 7. Retry deadlock victims with backoff and jitter.
-
-## Explained simply
-
-Two people meet in a narrow corridor. Each steps into the passage and waits for the other to back out. Nobody moves. A deadlock detector is a building manager watching cameras; when she sees the standoff she asks one person to go back (the victim) and the other walks through. Prevention is a rule such as "everyone enters from the north door first" (lock ordering): then you can never meet nose to nose. A timeout is the policy "if you have been stuck for 50 seconds, go away", which also frees people who are merely waiting for a slow colleague.
 
 ## Example
 

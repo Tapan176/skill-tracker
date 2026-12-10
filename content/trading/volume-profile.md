@@ -5,7 +5,7 @@ parent: technical-analysis
 order: 140
 level: advanced
 tags: [trading, technical-analysis, volume-profile, market-profile, vwap]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.tradingview.com/support/solutions/43000502040-volume-profile
   - https://in.tradingview.com/support/solutions/43000725590-time-price-opportunity-charts-explained
@@ -17,6 +17,78 @@ sources:
 ## TL;DR
 
 A normal volume bar shows **how much traded in each time period**. A **volume profile** turns that sideways and shows **how much traded at each price**. The price with the most volume is the **Point of Control (POC)**; the band around it that holds about **70%** of the volume is the **value area**, bounded by the **value area high (VAH)** and **value area low (VAL)**. Peaks in the histogram are **high volume nodes (HVNs)**, where price tends to slow down; valleys are **low volume nodes (LVNs)**, where price tends to move quickly. **Anchored VWAP** adds the average price paid since a chosen event, and **Market Profile (TPO)** does a similar job using time instead of volume. These tools describe where the market has done business; they do not predict where it goes next.
+
+## Explained simply
+
+### The problem, before any jargon
+
+An ordinary price chart tells you where price went. The volume bars underneath tell you how much was traded in each time slot: so many shares between 9:15 and 9:45, so many between 9:45 and 10:15. What they do not tell you is *at which prices* all that trading happened.
+
+That matters, because a price where thousands of buyers and sellers happily did business is very different from a price the market rushed through in two minutes. The first is a price the market agreed was fair. The second is a price almost nobody wanted. If you are trying to decide where price might stall, or where it might move fast, you want to know which prices were busy and which were empty. A **volume profile** answers exactly that question: it shows volume by price instead of volume by time.
+
+### The picture to keep in your head
+
+Imagine a town's vegetable market over one day, and a clerk who writes down every sale of tomatoes by its price per kilo.
+
+- At the end of the day the clerk draws one horizontal bar per price, as long as the kilos sold at that price. That sideways histogram is the **volume profile**. Each bar is a **row**, and the price width of a row (₹1, ₹2, 5 index points) is the **row size**.
+- The longest bar is the price at which most tomatoes changed hands. That is the **Point of Control (POC)**: the price the town most agreed on today.
+- The band of prices around the POC that holds about **70%** of the day's kilos is the **value area**. Its top edge is the **value area high (VAH)** and its bottom edge the **value area low (VAL)**. Think of it as "the normal price range for today".
+- A bulge in the histogram, where lots of trading clustered, is a **high volume node (HVN)**. When price comes back there, it tends to slow down and wander, because plenty of people are willing to trade there.
+- A thin spot, where hardly anything traded, is a **low volume node (LVN)**. Price passed through quickly, so when it returns, it often passes through quickly again, or bounces off the edge.
+
+Where the market analogy breaks: tomato prices are set by stall owners, while in a financial market every price is the result of buyers and sellers meeting, and the busy prices shift from day to day. The profile describes what already happened; it does not predict what comes next.
+
+### Step by step: a small profile by hand
+
+Suppose the clerk's tally for one day, in kilos sold at each price, is:
+
+| Price (₹/kg) | Kilos | Bar |
+| --- | --- | --- |
+| 48 | 85 | `########` |
+| 46 | 15 | `#` |
+| 44 | 60 | `######` |
+| 42 | 160 | `################` |
+| 40 | 300 | `##############################` |
+| 38 | 150 | `###############` |
+| 36 | 110 | `###########` |
+| 34 | 20 | `##` |
+
+Now find the POC and value area the way most charting platforms do.
+
+1. **Total volume**: 85 + 15 + 60 + 160 + 300 + 150 + 110 + 20 = **900 kg**.
+2. **Target for the value area**: 70% of 900 = **630 kg**.
+3. **POC**: the biggest row is ₹40 with 300 kg. Start the value area there. Running total: **300**.
+4. Look at the next row above (₹42, 160) and the next row below (₹38, 150). Add the bigger one, ₹42. Running total: 300 + 160 = **460**.
+5. Next candidates: above is ₹44 (60), below is ₹38 (150). Add ₹38. Running total: **610**. Still short of 630.
+6. Next candidates: above ₹44 (60), below ₹36 (110). Add ₹36. Running total: **720**, which passes 630. Stop.
+7. Result: **POC ₹40, VAL ₹36, VAH ₹42**. The value area actually holds 720 / 900 = **80%**, not exactly 70%, because whole rows are added one at a time.
+
+Two more things stand out. The thin row at ₹46 (15 kg) sits between the main bulge and a smaller bulge at ₹48: that is an **LVN**, a price the market skipped through. And with coarse rows, the value area edges jump in steps, so treat VAH and VAL as zones, not exact prices.
+
+### How traders read it the next day
+
+The thinking behind volume profile comes from **auction market theory**: the market keeps searching for prices where both sides will trade (value), then tests whether a new price is accepted.
+
+- If tomorrow opens **inside** yesterday's value area (₹36 to ₹42 here), the market is in **balance**: price often rotates between VAL, POC and VAH.
+- If it opens **above VAH** and buyers keep trading there for hours, the new price is **accepted** and value is moving up.
+- If it pokes above VAH and quickly falls back inside, the higher price was **rejected**. Price may then travel through thin areas toward the POC.
+
+Profiles also come in different shapes. A **D shape** (fat middle) is a balanced day. A **P shape** (bulge at the top) is a rally that settled higher; a **b shape** (bulge at the bottom) is selling that settled lower. A long thin profile is a trend day, and two bulges with a gap between them (a **double distribution**) mean value moved during the session.
+
+### Two cousins: anchored VWAP and Market Profile
+
+**VWAP** (volume-weighted average price) is the average price paid, weighted by how much traded at each price. An **anchored VWAP** starts counting from a bar you choose, such as an earnings gap. Example from three days after a gap: (62.00 × 8M + 63.50 × 4M + 61.00 × 3M) / 15M = **$62.20**. That is the average cost of everyone who bought since the news. If price is below it, that group is losing on average.
+
+**Market Profile** (also called a **TPO** chart, for "time price opportunity") builds the same kind of sideways histogram but counts *time* instead of volume: each 30-minute period gets a letter, and every price touched in that period gets the letter. It is useful where real volume is not available, such as spot forex.
+
+### How to spot it
+
+- You see horizontal bars along the right or left side of a chart: that is a volume profile, usually with the POC highlighted.
+- Someone says "yesterday's POC", "back inside value" or "acceptance above VAH": they are reading a session profile.
+- Price stalls and chops at one level for hours: that level is probably building an HVN.
+- Price jumps several rows in minutes on a breakout: it is crossing an LVN.
+- Your platform's value area does not hold exactly 70%: it adds whole rows, and platforms differ in when they stop.
+- A profile built from 30-minute bars instead of tick data is an approximation, because the volume inside each bar has to be spread across its range by guesswork.
 
 ## Core idea
 
@@ -123,12 +195,6 @@ TPO profiles work even where true volume is unreliable (for example spot forex).
 - **Fragmented volume.** Indian stocks trade on both NSE and BSE; US stocks on many venues. A single-exchange profile misses part of the volume.
 - **Forex and CFDs** show tick volume, not traded units ([[volume-analysis]]). Futures volume (e.g. Nifty or ES futures) is often preferred for index profiles.
 - **Evidence.** There is little rigorous public research showing volume-profile levels predict returns after costs. They are useful for organising levels and understanding where trade happened.
-
-## Explained simply
-
-Imagine a town's vegetable market over a day. A normal volume chart tells you "200 kg of tomatoes sold between 9 and 10 am, 50 kg between noon and 1 pm." A volume profile instead tells you "300 kg sold at ₹40 a kilo, 20 kg at ₹48, 150 kg at ₹36." The ₹40 price where most tomatoes changed hands is the POC: that is what the town thinks tomatoes are worth today. The band of prices where most of the day's selling happened (say ₹36 to ₹43) is the value area.
-
-If tomorrow morning tomatoes are offered at ₹48 and buyers walk away, sellers will drift back towards ₹40. If buyers happily pay ₹48 all morning, the town has decided tomatoes are worth more, and the value area moves up. Prices where hardly anything traded (₹45 to ₹47) are the LVN: the market zipped through them yesterday and may zip through again.
 
 ## Example
 

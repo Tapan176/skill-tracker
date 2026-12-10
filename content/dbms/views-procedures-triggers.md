@@ -19,6 +19,66 @@ sources:
 
 A **view** is a saved query that behaves like a table; a **materialized view** stores the query's result and must be refreshed. **Functions** compute and return values; **stored procedures** are callable routines that can run multiple statements and, in some engines, control transactions. A **trigger** runs automatically on `INSERT`/`UPDATE`/`DELETE`. They move logic next to the data (security, consistency, fewer round trips) but hide behaviour, complicate testing and tie you to one DBMS.
 
+## Explained simply
+
+### The problem, before any jargon
+
+Picture a database shared by a web app, an admin tool and a nightly reporting script. Each one writes its own SQL. Soon the same five-table join for "active customers" is copied into all three, slightly differently. The reporting script runs a heavy revenue query every time someone opens a dashboard. A money transfer needs two updates that must both succeed or both fail, and every client has to remember to do that correctly. And when a balance changes, someone wants a record of who changed it and from what, whichever client made the change.
+
+Databases offer four kinds of stored object for exactly these needs. A **view** gives a query a name. A **materialized view** saves the query's result so it is fast to read. A **function** or **stored procedure** keeps a piece of logic inside the database so every client runs the same steps. A **trigger** makes the database react automatically when data changes. They are useful, but they also hide behaviour, so you need to know what each one really does.
+
+### The picture to keep in your head
+
+Think of the database as a kitchen with storage cupboards (the **tables**, where the real data lives).
+
+- A **view** is a window cut into a cupboard door. It shows only some shelves (selected rows and columns), and every time you look through it you see the cupboard as it is right now. It holds nothing itself: it is a saved `SELECT` that the database pastes into your query each time you use it.
+- A **materialized view** is a photograph of what the window showed. Looking at the photo is quick, but it shows the cupboard as it was when the photo was taken. To update it you retake it, which is called a **refresh**. Data that is out of date like this is **stale**.
+- A **stored procedure** is a recipe pinned up in the kitchen: "to transfer money: check the amount, take it from one account, add it to the other". Anyone can say "follow the transfer recipe" with one instruction (`CALL transfer(...)`), and the steps run right next to the ingredients.
+- A **function** is a smaller recipe that hands back a result, like "work out this order's total". Because it returns a value, you can use it inside a query: `SELECT order_total(id) FROM orders`.
+- A **trigger** is a motion-sensor light on a cupboard. Nobody asks for it; whenever someone opens the cupboard (an `INSERT`, `UPDATE` or `DELETE` on a table), it switches on and does its job, such as writing a line in a log book. Convenient, but if you forget it is there, you wonder why the light came on.
+
+### Step by step: an update that fires two triggers
+
+Setup, using the topic's account example: an `account` table where account 1 has a balance of 100, an empty `account_audit` table, and two triggers on `account`:
+
+- a **BEFORE UPDATE** trigger that sets the row's `updated_at` column to the current time;
+- an **AFTER UPDATE** trigger that writes the old and new balance into `account_audit`, but only `WHEN (OLD.balance IS DISTINCT FROM NEW.balance)`.
+
+Both are **row-level** (`FOR EACH ROW`), so they run once for every row the statement changes. Inside a row trigger, `OLD` is the row before the change and `NEW` is the row after it.
+
+The app runs `UPDATE account SET balance = 80 WHERE id = 1;`
+
+1. The database finds row 1. `OLD.balance` = 100. It builds the proposed new row: `NEW.balance` = 80.
+2. The **BEFORE** trigger runs. It may change `NEW` (here it sets `NEW.updated_at` to now) or cancel the update by raising an error. It returns the row it wants written.
+3. The database writes the row and checks constraints (for example `CHECK (balance >= 0)`; 80 passes).
+4. The **AFTER** trigger checks its condition: 100 is different from 80, so it fires and inserts `(account_id 1, old_balance 100, new_balance 80)` into `account_audit`. An AFTER trigger sees the final row but can no longer change it.
+5. The app receives "1 row updated". It never mentioned `account_audit` or `updated_at`, yet both changed.
+
+All of this happens in the **same transaction** as the `UPDATE`. If the audit insert failed, the balance change would be rolled back too. Run `UPDATE account SET balance = 80 WHERE id = 1;` a second time and step 4 does nothing, because old and new are both 80 and the `WHEN` condition is false.
+
+### Views that you can write through
+
+A simple view over one table (no `GROUP BY`, `DISTINCT`, aggregates or joins) can be written through: an `INSERT` into `active_customer` puts a row into `customer`. Adding `WITH CHECK OPTION` refuses any write that would make the row vanish from the view, so you cannot insert a "deleted" customer through a view of active customers. Views over joins or totals need an **INSTEAD OF** trigger that says what the write should really do.
+
+Views are also a permission tool: you can let a team read the view but not the underlying table, so they only see the columns you chose.
+
+### Function or procedure, in one sentence each
+
+A **function** returns a value, can be used inside any query, and runs inside whatever transaction called it. A **procedure** is started with `CALL`, usually returns nothing, and is meant for multi-step jobs; in PostgreSQL 11 and later it may even commit part-way through. Either way, an error inside rolls back the work, which is why the topic's `transfer` procedure cannot take money out of one account without putting it in the other.
+
+### The cost of hiding logic in the database
+
+Everything here moves behaviour away from the application code people read and test every day. A trigger nobody remembers makes an update mysteriously slow; a materialized view nobody refreshes shows yesterday's numbers; procedure code is written in a vendor-specific language (PL/pgSQL, T-SQL) and is harder to version and debug. The usual advice: use plain constraints (`NOT NULL`, `UNIQUE`, foreign keys, `CHECK`) first, and reach for triggers only for rules constraints cannot express.
+
+### When you will meet this
+
+- A reporting query is copied everywhere: wrap it in a view.
+- A dashboard runs a slow aggregate over millions of rows: a materialized view refreshed every few minutes or nightly.
+- "Who changed this value, and when?": an AFTER UPDATE audit trigger.
+- Every table has an `updated_at` column that is always right: probably a BEFORE UPDATE trigger.
+- An update is unexpectedly slow or another table changed on its own: check the table's triggers.
+- A legacy system where the business logic lives in hundreds of stored procedures: you will need to read PL/SQL or T-SQL to change anything.
+
 ## Core idea
 
 ### Views
@@ -133,12 +193,6 @@ Combining timing and granularity gives the practical trigger types.
 | Constraint triggers | at end of statement or transaction | row | Deferred cross-row rules (PostgreSQL) |
 
 Similarly, routines come in kinds: **scalar** functions return one value, **table-valued / set-returning** functions return rows (usable in `FROM`), **aggregate** functions fold many rows (custom `SUM`-like), and **procedures** are called with `CALL`.
-
-## Explained simply
-
-A **view** is a window in a wall of filing cabinets: you see a curated part of the data, and every time you look through it, you see the cabinets as they are now. A **materialized view** is a photograph of that window: quick to look at, but it shows the cabinets as they were when the photo was taken, so you retake it regularly.
-
-A **stored procedure** is a recipe pinned up in the kitchen (database): "to place an order: check stock, reserve items, create the invoice". Anyone can follow it with one instruction, and the steps happen next to the ingredients. A **trigger** is a motion-sensor light: you did not ask for it, but whenever someone opens the stock cupboard, it logs who and when. Convenient, but if you forget it exists, you wonder why the light came on.
 
 ## Example
 

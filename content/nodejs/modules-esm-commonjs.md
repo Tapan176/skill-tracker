@@ -5,7 +5,7 @@ parent: node-basics
 order: 20
 level: beginner
 tags: [nodejs]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://nodejs.org/api/modules.html
   - https://nodejs.org/api/esm.html
@@ -17,6 +17,80 @@ sources:
 ## TL;DR
 
 A **module** is a file whose variables are private unless it explicitly exports them. Node has two module systems: the older **CommonJS** (`require()` and `module.exports`) and the standard **ES modules** or **ESM** (`import` and `export`), which is also what browsers use. Node picks the system per file: `.mjs` is always ESM, `.cjs` is always CommonJS, and `.js` follows the nearest `package.json` `"type"` field (`"module"` or `"commonjs"`). New projects should use ESM; since Node 22.12 (and 20.19) CommonJS code can even `require()` most ES modules, which removed the biggest interop pain.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A real Node.js program is spread over many files: one for database code, one for routes, one for helpers, plus hundreds of files from packages you installed. If every file shared one big pool of variables, two files that both define `config` would silently overwrite each other, and you could never tell which file depends on which.
+
+A **module** fixes this. Each file gets its own private space for variables, and it chooses what to share. Sharing something is called **exporting** it; using something another file shared is called **importing** it. The confusing part in Node is that there are two different module systems with different syntax and rules, and Node decides per file which one applies. Most "cannot use import statement outside a module" or "require is not defined" errors come from that choice.
+
+### The picture to keep in your head
+
+Think of every file as a shop in a shopping centre.
+
+- Everything inside the shop is private. Only what is placed in the shop window (the **exports**) can be taken by other shops.
+- The older system, **CommonJS** (CJS), works like phoning a supplier and waiting on the line until your order is packed. You call `require('./other')` and everything stops until that file has been loaded and run; then you get whatever it put in `module.exports`. You can phone at any moment, even inside an `if`. That is **synchronous** loading.
+- The newer system, **ES modules** (ESM), is part of the JavaScript language and also used by browsers. It works like a supermarket that publishes its whole shopping list before opening: every `import` line sits at the top of the file with a fixed string, so Node can read all the lists, fetch every file, and only then start running code. Because the list is known in advance, bundlers can drop unused items (**tree shaking**), and loading can wait on asynchronous work, which is why ESM allows `await` at the top level of a file.
+- A sign on the shopping centre's door says which system the ordinary `.js` shops inside use: the `"type"` field in the nearest `package.json` file (`"module"` for ESM, `"commonjs"` or missing for CJS). "Nearest" means Node checks the file's folder, then its parent, and so on.
+- A shop can override the door sign with its own: a `.mjs` file is always ESM, a `.cjs` file is always CommonJS.
+- Shops run once. The first import or require runs the file; every later one gets the same, already built window from the **module cache**.
+
+The text inside `import '...'` or `require('...')` is the **specifier**, and turning it into a real file is **resolution**: `node:fs` is a built-in, `./utils.js` is relative to the importing file, and a bare name like `express` is looked up in `node_modules` folders, starting next to the file and moving up.
+
+### Step by step: what Node does with a small ESM project
+
+Folder contents:
+
+```text
+app/
+  package.json      { "type": "module" }
+  index.js          import { add } from './math.js'; console.log(add(2, 3));
+  math.js           console.log('math loaded'); export function add(a, b) { return a + b; }
+```
+
+You run `node index.js`.
+
+1. **Pick the system for `index.js`.** Its extension is `.js`, so Node finds the nearest `package.json`, which says `"type": "module"`. It is ESM.
+2. **Parse before running.** Node reads `index.js` and finds one static import with the specifier `'./math.js'`. No code has run yet.
+3. **Resolve.** `./math.js` is relative, so it means `app/math.js`. ESM does no guessing: if you had written `'./math'` without `.js`, Node would stop here with `ERR_MODULE_NOT_FOUND`.
+4. **Pick the system for `math.js`.** Same folder, same `package.json`: ESM. It has no imports of its own.
+5. **Link.** Node connects `index.js`'s `add` to `math.js`'s exported `add`.
+6. **Run, dependencies first.** `math.js` runs and prints `math loaded`. Then `index.js` runs and prints `5`.
+
+Now the CommonJS version: rename to `math.cjs` with `module.exports = { add }` and `index.cjs` with `const { add } = require('./math.cjs')`, and run `node index.cjs`.
+
+1. The `.cjs` extension decides: CommonJS. No `package.json` check needed.
+2. Node starts running `index.cjs` from its first line immediately.
+3. It reaches `require('./math.cjs')`, pauses `index.cjs`, loads and runs `math.cjs` (printing `math loaded`), and hands back its `module.exports` object.
+4. `index.cjs` continues and prints `5`. If it called `require('./math.cjs')` again, Node would return the cached object and `math loaded` would not print a second time.
+
+| | ESM run | CommonJS run |
+| --- | --- | --- |
+| Decided by | `"type": "module"` | `.cjs` extension |
+| When imports are found | before any code runs | when the `require` line executes |
+| Extension in `./math` | required | optional (Node tries `.js`, `.json`, `index.js`) |
+| Output | `math loaded`, `5` | `math loaded`, `5` |
+
+### Mixing the two
+
+- ESM can import a CommonJS file: you get its `module.exports` as the default import, and named imports work when Node can spot them by scanning the source.
+- CommonJS can always load ESM with `await import('./x.js')`, which returns a promise.
+- Since Node 22.12 (and 20.19), CommonJS can also `require()` most ES modules directly. This fails with `ERR_REQUIRE_ASYNC_MODULE` if that module uses top-level `await`, because `require` cannot wait.
+- Inside ESM, the CommonJS helpers `require`, `module`, `__filename` and `__dirname` do not exist. Use `import`, `export`, `import.meta.filename` and `import.meta.dirname` instead (or `createRequire` from `node:module` when you truly need `require`).
+
+### What a package's `exports` field does
+
+A published package's `package.json` can list an `"exports"` map. It decides which paths outsiders may import (anything not listed fails with `ERR_PACKAGE_PATH_NOT_EXPORTED`) and can point `import` users and `require` users at different files.
+
+### How you will use this
+
+- New projects: put `"type": "module"` in `package.json`, write full relative paths with `.js`, and use the `node:` prefix for built-ins (`node:fs`).
+- "Cannot use import statement outside a module": the file is being treated as CommonJS; set `"type"` or rename it to `.mjs`.
+- "require is not defined in ES module scope": the file is ESM; switch to `import` or rename it to `.cjs`.
+- Old config files breaking after switching to ESM: rename them to `.cjs`.
+- Publishing a library: define `"exports"`, and keep top-level `await` out of the entry point so CommonJS users can still `require()` it.
 
 ## Core idea
 
@@ -105,16 +179,6 @@ flowchart LR
 ```
 
 Before require(esm), package authors shipped **dual packages**: an ESM build and a CJS build, selected with conditional exports. That is still common and still works, but it risks the **dual package hazard**: if an app loads both copies, it gets two separate instances of the library (two caches, two singletons, `instanceof` checks failing). With require(esm) available on all supported Node lines, many libraries now ship ESM only.
-
-## Explained simply
-
-Think of each file as a **shop** with a shop window. Everything inside the shop is private; only what is placed in the window (the **exports**) can be taken by other shops.
-
-CommonJS is like phoning a supplier and waiting on the line while they pack your order: `require` stops everything until the file has been loaded and run. You can phone at any time, even halfway through a task.
-
-ES modules are like a supermarket that publishes its full shopping list in advance: every `import` is written at the top, so the manager (Node) can fetch all the goods before the shop opens. Because the list is known ahead, unneeded items can be left out (tree shaking), and the delivery can be done in parallel and asynchronously.
-
-The `package.json` `"type"` field is the sign on the shopping centre's door saying which of the two systems the `.js` shops inside use. The `.mjs` and `.cjs` extensions are a shop's personal sign that overrides the door.
 
 ## Example
 

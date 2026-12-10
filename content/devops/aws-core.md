@@ -5,7 +5,7 @@ parent: null
 order: 80
 level: intermediate
 tags: [aws, cloud]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://docs.aws.amazon.com/IAM/latest/UserGuide/introduction.html
   - https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html
@@ -22,6 +22,75 @@ sources:
 ## TL;DR
 
 AWS has hundreds of services, but most applications are built from a small core. **IAM** decides who may call which API. A **VPC** is your private network, split into public and private **subnets** across **Availability Zones**. You run code on **EC2** (virtual machines), **ECS** or EKS (containers), or **Lambda** (functions, no servers to manage). You keep files in **S3** (object storage) and relational data in **RDS** (managed databases). A typical web app is a load balancer in public subnets, containers or VMs in private subnets, an RDS database in private subnets, and S3 for uploads, all glued together by IAM roles.
+
+## Explained simply
+
+### The problem, before any jargon
+
+You have built a web app on your laptop: some code, a database, and a folder of user uploads. To put it online you need computers that stay on, a network that lets visitors in but keeps the database hidden, somewhere safe to store files, backups, and a way to stop anyone (including your own app if it is hacked) from doing more than it should.
+
+**AWS** (Amazon Web Services) rents you all of these as services you create and control through APIs, the web console or the `aws` command-line tool. There are hundreds of services, which is overwhelming, but most applications use the same small core: **IAM** for permissions, **VPC** for networking, **EC2**, **ECS** or **Lambda** to run code, **S3** for files and **RDS** for the database. Learn how those five fit together and the rest is variations.
+
+### The picture to keep in your head
+
+Think of renting space in a huge business park.
+
+- A **Region** is a city, such as `eu-west-1` (Ireland). Your resources live in one Region unless you copy them elsewhere. **Availability Zones (AZs)** are separate buildings in that city, each with its own power and network. Keeping copies in at least two AZs means one building failing does not take you down.
+- A **VPC** (Virtual Private Cloud) is your fenced-off plot with its own private address range, written as a **CIDR block** such as `10.0.0.0/16`. **Subnets** are rooms, each inside one building (AZ). A **public subnet** has a door to the street, the **Internet Gateway**. A **private subnet** has no street door: staff inside can send post out through a mailroom, the **NAT Gateway**, but strangers cannot walk in.
+- A **security group** is a bouncer at each door with a guest list, such as "let in port 5432 only from the app's security group". It is **stateful**: if a request is let in, its reply is let out automatically.
+- **IAM** (Identity and Access Management) is the badge system. Every action in AWS is an API call, such as `s3:GetObject`, and IAM decides yes or no. A **role** is a visitor badge handed out for a few hours to a person, a server or a function, instead of a permanent key that could be copied and leaked. A **policy** is a JSON list of what a badge allows.
+- For running code: **EC2** is renting an empty office and furnishing it yourself (a virtual machine, you install and patch everything). **ECS on Fargate** is a serviced desk: bring your container, everything else is provided. **Lambda** is a freelancer paid by the millisecond who appears only when a task arrives (up to 15 minutes per run).
+- **S3** is a warehouse of labelled boxes: each file is an **object** stored in a **bucket** under a **key** such as `reports/2026/12.csv`. **RDS** is a managed filing department for a relational database (PostgreSQL, MySQL and others) whose staff take nightly backups and can keep a twin in another building (**Multi-AZ**).
+
+### Step by step: one upload through a typical app
+
+A user uploads a profile photo to a standard setup: a load balancer in public subnets, app containers and an RDS database in private subnets, an S3 bucket, and a Lambda that makes thumbnails.
+
+1. **DNS.** The browser looks up the app's domain in **Route 53** (AWS's DNS) and gets the address of the **Application Load Balancer (ALB)**.
+2. **Into the VPC.** The ALB sits in public subnets in two AZs. Its security group allows port 443 from anywhere. It forwards the request to a healthy app container in a private subnet.
+3. **The app needs to save the file.** The container runs with an IAM role. When it calls `s3:PutObject` on `arn:aws:s3:::photos-bucket/uploads/*`, IAM evaluates its policies (see the next section). Allowed, so the photo is stored.
+4. **The app records it in the database.** It connects to RDS on port 5432. The database's security group allows that port only from the app's security group, so nothing on the internet can even reach it.
+5. **An event fires.** S3 emits "object created", which triggers the Lambda thumbnailer. Lambda has its own role that may read `uploads/*` and write `thumbs/*`, nothing else.
+6. **The reply goes back.** The security groups let the responses out because they are stateful. The user sees "upload complete".
+7. **If one AZ fails**, the ALB sends traffic to containers in the other AZ, and RDS Multi-AZ fails over to its standby.
+
+| Hop | Who is allowed | Enforced by |
+| --- | --- | --- |
+| Internet to ALB | Anyone on 443 | ALB security group |
+| ALB to app | Only the ALB | App security group |
+| App to RDS | Only the app, port 5432 | DB security group |
+| App to S3 | Only `PutObject` on `uploads/*` | IAM role policy |
+| Lambda to S3 | Read `uploads/*`, write `thumbs/*` | Lambda's IAM role |
+
+### How IAM decides yes or no
+
+Three rules, applied to every API call:
+
+1. Everything is **denied by default**.
+2. An explicit `"Effect": "Allow"` in an attached policy grants access, matching the **action**, the **resource** (named by its **ARN**, Amazon Resource Name) and any conditions.
+3. An explicit `"Effect": "Deny"` anywhere always wins over any Allow.
+
+So if the app's role allows `s3:PutObject` on `uploads/*` and it tries `s3:DeleteObject`, the answer is no, because nothing allows it. That is **least privilege**: grant only what each workload needs, so a compromised container can do little damage. Humans should sign in through **IAM Identity Center** with short-lived credentials, and the original sign-up account (the **root user**) gets MFA and is locked away.
+
+### Who is responsible for what
+
+Under the **shared responsibility model**, AWS secures the buildings, hardware and its services ("security of the cloud"). You are responsible for your settings, data, permissions and patching your own EC2 machines ("security in the cloud"). A public bucket or an overly broad policy is your mistake, not AWS's.
+
+### Picking where code runs
+
+- Want full control of the operating system or special hardware: EC2.
+- Have a container and want no servers to manage: ECS on Fargate.
+- Run short, event-driven tasks or spiky APIs: Lambda.
+- Team already standardised on Kubernetes: EKS.
+
+### How to spot problems early
+
+- `aws sts get-caller-identity` shows which account and identity you are really using; an `assumed-role` ARN means short-lived credentials, which is good.
+- A policy with `"Action": "*"` and `"Resource": "*"`: far too broad.
+- A database or app server with a public IP: it should be in a private subnet.
+- Everything in one AZ: one outage takes it all down.
+- Resources "missing": check the Region selector or `AWS_REGION`.
+- Unexpected bill: NAT Gateways, idle load balancers, public IPv4 addresses and forgotten instances. Set an **AWS Budgets** alert on day one.
 
 ## Core idea
 
@@ -109,17 +178,6 @@ flowchart TB
 ```
 
 Supporting services you will meet immediately: **CloudWatch** (metrics, logs, alarms; see [[monitoring-alerting]]), **CloudTrail** (audit log of every API call), **Secrets Manager** and **SSM Parameter Store** (configuration and secrets), **ECR** (container image registry), **SQS** and **SNS** (queues and notifications), and **AWS Organizations** (multiple accounts, one per environment, is the recommended structure).
-
-## Explained simply
-
-Imagine renting space in a huge business park.
-
-- The **Region** is the city, and the **Availability Zones** are separate buildings in that city with their own power supplies. Keep copies of important things in two buildings.
-- Your **VPC** is the fenced-off plot you rent. **Subnets** are rooms. The **public subnet** is the reception room with a door to the street (the **Internet Gateway**). **Private subnets** are back offices with no street door; staff there can send post out through the mailroom (**NAT Gateway**) but strangers cannot walk in.
-- **Security groups** are the bouncers at each office door, with a guest list.
-- **IAM** is the badge system. A **role** is a visitor badge handed out at the desk for a few hours instead of a permanent key that could be copied.
-- **EC2** is renting a whole empty office and furnishing it yourself. **ECS on Fargate** is renting a serviced desk: bring your laptop (container), everything else is provided. **Lambda** is hiring a freelancer by the minute who appears when a task arrives.
-- **S3** is a warehouse of labelled boxes. **RDS** is a filing department with staff who make nightly copies and keep a twin department in the other building.
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: rag
 order: 10
 level: beginner
 tags: [ai-engineering, rag, embeddings, search]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://platform.claude.com/docs/en/build-with-claude/embeddings
   - https://www.sbert.net/
@@ -17,6 +17,77 @@ sources:
 ## TL;DR
 
 An **embedding** is a list of numbers (a **vector**) that an **embedding model** produces from a piece of text so that texts with similar meaning get vectors that point in similar directions. You compare vectors with **cosine similarity** to find "things about the same idea" without sharing any words. Embeddings power semantic search and RAG, and also clustering, classification, deduplication and recommendations.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Computers compare text letter by letter. To a plain keyword search, "How do I reset my password?" and "I forgot my login" are unrelated, because they share no important words. A support site built that way fails the customer who phrases things differently from whoever wrote the help article, which is most customers.
+
+What we want is a way to compare texts by **meaning**: "these two are about the same thing" even when the words differ. Embeddings are that way. They turn each piece of text into a list of numbers so that texts with similar meaning get similar lists. Once meaning is numbers, "find related text" becomes simple arithmetic that a computer can do millions of times a second. That is the engine under semantic search and RAG (retrieval-augmented generation, where you look up relevant documents and hand them to a model like Claude), and also under clustering, classification and deduplication.
+
+### The picture to keep in your head
+
+Imagine a huge map of ideas, and a mapmaker who can read any sentence and stick a pin in the map where it belongs.
+
+- The mapmaker is the **embedding model**: a neural network that reads text and outputs a position. It was trained on vast numbers of sentence pairs, rewarded for putting a question near its answer and a sentence near its paraphrase, and for pushing unrelated pairs apart (this style of training is called **contrastive learning**).
+- The pin's position is the **embedding**: a list of numbers, also called a **vector**. On a paper map a position has two numbers (east and north). The idea map has hundreds or thousands of directions, so an embedding has hundreds or thousands of numbers. That count is the **dimension**, commonly 384, 768, 1024, 1536 or 3072.
+- Sentences about pasta end up in one neighbourhood, sentences about tax law in another, and "I forgot my login" lands right beside "How do I reset my password?".
+- To find related text you pin the question and look at its **nearest neighbours**.
+
+The usual way to measure "near" is **cosine similarity**. Think of each pin as an arrow drawn from the centre of the map. Cosine similarity asks only "how closely do these two arrows point the same way?" and ignores how long they are. It runs from -1 (opposite directions) through 0 (unrelated) to 1 (same direction); for text it usually lands between 0 and 1. Ignoring length is useful because a one-line question and a long paragraph about the same topic should count as close.
+
+One rule matters more than any other: **the same mapmaker must place every pin**. Two different models draw completely different maps, so a query embedded with one model cannot be compared with documents embedded by another.
+
+Where the analogy breaks: on a real map you can read off "this is north". In an embedding no single number has a readable meaning. Only the geometry (which pins are near which) carries information.
+
+### Step by step: cosine similarity by hand
+
+Real embeddings have hundreds of numbers, but the arithmetic is identical with three. Pretend, just for this example, that the three numbers mean "about accounts", "about money" and "about food".
+
+- Query Q, "I can't sign in": `[4, 1, 0]`
+- Document A, "Use the reset page if you forget your login": `[3, 0, 1]`
+- Document B, "The cafeteria serves lunch from 11:30": `[0, 1, 4]`
+
+Cosine similarity is the **dot product** (multiply matching positions and add) divided by the two lengths (each length is the square root of the sum of squares).
+
+1. Dot product of Q and A: 4×3 + 1×0 + 0×1 = **12**.
+2. Length of Q: √(16 + 1 + 0) = √17 ≈ **4.123**.
+3. Length of A: √(9 + 0 + 1) = √10 ≈ **3.162**.
+4. Cosine(Q, A) = 12 / (4.123 × 3.162) ≈ **0.92**. Very close.
+5. Dot product of Q and B: 4×0 + 1×1 + 0×4 = **1**.
+6. Length of B: √(0 + 1 + 16) = √17 ≈ **4.123**.
+7. Cosine(Q, B) = 1 / (4.123 × 4.123) = 1/17 ≈ **0.06**. Nearly unrelated.
+
+| Document | Dot product | Lengths multiplied | Cosine |
+| --- | --- | --- | --- |
+| A (login reset) | 12 | 13.04 | 0.92 |
+| B (cafeteria) | 1 | 17.00 | 0.06 |
+
+The search returns A first, although Q and A share no words. A vector database does exactly this, just with far more numbers and clever indexes so it does not have to compare against every document.
+
+### Normalising: making the arithmetic cheaper
+
+If you scale every arrow to length 1 (called **normalising**, giving a **unit vector**), the "divide by the lengths" step becomes "divide by 1". Cosine similarity then equals the plain dot product, and straight-line (**Euclidean**) distance gives the same ranking too. Most hosted models already return normalised vectors, so you can use the fastest measure, the dot product. If you ever shorten vectors yourself, normalise them again afterwards.
+
+Some modern models are trained so that the first few hundred numbers already form a usable, smaller embedding (**Matryoshka** training, named after the nesting dolls). That lets you ask for, say, 512 numbers instead of 2048 and save storage at a small cost in accuracy. Storage matters: one 1536-number vector of 32-bit floats is about 6 KB, so ten million chunks need roughly 60 GB before any index.
+
+### Queries and documents are not always treated alike
+
+Many models embed a short question differently from a long stored passage, because the two have different shapes. Voyage models take an `input_type` of `"query"` or `"document"`; some open models expect text prefixes such as `query:` and `passage:`. Skipping this quietly lowers accuracy, so read the model card.
+
+### What a similarity score is not
+
+A score of 0.78 does not mean "78% relevant". It only means "closer than 0.70 with this model on this data". Each model has its own typical range, so any cut-off ("treat as duplicate above 0.9") must be chosen by testing on your own examples. Embeddings also blur fine detail: exact numbers, error codes like `ERR-4021`, and negation ("allowed" versus "not allowed") can look almost identical. That is why real search systems pair embeddings with keyword search.
+
+### When you will meet this
+
+- **Semantic search and RAG**: chunks of your documents are embedded once and stored; each question is embedded and matched against them.
+- **Clustering**: embed thousands of reviews or tickets, group nearby vectors, then ask Claude to name each group.
+- **Classification with few labels**: embed short label descriptions ("billing questions", "bug reports") and assign each new item to the nearest one.
+- **Deduplication**: flag pairs whose similarity is above a threshold you tested.
+- **Recommendations and routing**: "items like this one", or "which agent should handle this request?".
+- **Choosing a model**: Anthropic does not sell an embedding model and points to Voyage AI; OpenAI and open-source `sentence-transformers` models are common alternatives. Pick by testing a few on 50 to 200 of your own real questions, not by leaderboard alone, and re-embed everything if you switch.
 
 ## Core idea
 
@@ -97,14 +168,6 @@ Anything that needs "how similar are these?" can use embeddings:
 - **Anomaly detection**: items far from all clusters.
 - **Routing**: choose which prompt, agent or tool should handle a request by similarity to example requests.
 - **Evaluation**: compare model output to a reference answer by semantic similarity (a cheap, coarse signal; see [[evals]]).
-
-## Explained simply
-
-Imagine a giant map of ideas. A cartographer (the embedding model) reads any sentence and puts a pin on the map. Sentences about cooking pasta cluster in one neighbourhood, sentences about tax law in another, and "I forgot my login" lands right next to "How do I reset my password?" even though the words differ.
-
-Your map has hundreds or thousands of directions instead of two, so the pin's position is a long list of coordinates; that list is the embedding. To find related texts you pin the question on the map and look at its nearest neighbours. **Cosine similarity** asks only "how closely do these two arrows point the same way?" and ignores how long the arrows are, which is exactly what you want when comparing a one-line question with a long paragraph.
-
-The cartographer must be the same person for both pins. If you use one cartographer for your documents and another for your questions, the coordinates mean different things and the nearest neighbours are nonsense.
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: http-servers-go
 order: 30
 level: intermediate
 tags: [golang, backend, web]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://go.dev/blog/routing-enhancements
   - https://pkg.go.dev/net/http#ServeMux
@@ -18,6 +18,78 @@ sources:
 ## TL;DR
 
 Since Go 1.22 the standard `http.ServeMux` supports methods and path wildcards (`GET /users/{id}`), so many services need no framework. A **middleware** is a function that wraps a handler to add cross-cutting behaviour. **chi** is a thin router that stays fully `net/http` compatible. **Gin** and **Echo** add their own context type with binding and helpers. **Fiber** is built on `fasthttp`, so it is not `net/http` compatible. Start with the standard library and add a framework only for a concrete need.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A Go web service has to answer the same few questions for every request. Which function should handle `GET /users/42`? How do I log every request without copying code into each handler? What if one handler panics, should the whole server die? How do I turn the JSON body into a struct and check it is valid? None of this is your business logic, but every service needs it.
+
+A **web framework** is a library that answers those questions so you do not write the plumbing yourself. The surprise in Go is that the standard library already answers many of them. The real question is not "can Go do this without a framework" but "how much of the plumbing do I want to write by hand".
+
+### The picture to keep in your head
+
+Picture an office building.
+
+- The **router** is the reception desk. It reads where a visitor wants to go ("method GET, path `/users/42`") and sends them to the right office. The offices are your **handlers**: functions that receive the request and write a response.
+- **Middleware** are security checkpoints in the lobby: an ID check, a bag scan, a visitor log. A middleware is a function that takes a handler and returns a new handler that wraps it. Every visitor passes through the checkpoints in order on the way in, and back through them in reverse on the way out.
+- A **framework** is a full-service front desk that also hands out forms (**binding**: turning the JSON body into a struct), checks them (**validation**) and files complaints in one standard way (error handling).
+
+If the building has three offices, the plain reception desk is plenty. With a hundred offices and many teams, the extra service starts to pay off.
+
+### Step by step: one request through a standard-library service
+
+The setup uses only `net/http`:
+
+```go
+mux := http.NewServeMux()
+mux.HandleFunc("GET /users/{id}", getUser)
+handler := logging(recoverer(mux))   // logging is outermost
+```
+
+Since Go 1.22 the standard `ServeMux` understands the method (`GET`) and wildcards (`{id}`), so a framework is no longer needed for basic routing. Now `GET /users/42` arrives:
+
+1. The server calls `logging`. It notes the start time, then calls the handler it wraps.
+2. That is `recoverer`. It sets up a safety net (a `defer` that catches panics), then calls the handler it wraps.
+3. That is `mux`. It matches the method and path to the pattern `GET /users/{id}` and stores `42` as the value of `id`.
+4. `getUser` runs, reads `r.PathValue("id")` (which is `"42"`), and writes a JSON response.
+5. Control returns outward: `recoverer` sees no panic and does nothing.
+6. `logging` regains control, computes how long it took and prints one log line.
+
+Two edge cases for the same service:
+
+- `POST /users/42`: the path matches but the method does not, so the mux answers `405 Method Not Allowed` and lists the allowed methods in an `Allow` header, without calling your code.
+- A handler that panics: `recoverer` catches it and writes `500`, and the server keeps running for the next request.
+
+Order matters. The first middleware you list is the **outermost**, so it runs first on the way in and last on the way out. If you put logging inside recovery in the wrong way, panics can bypass the log line.
+
+```mermaid
+flowchart LR
+  C["Client"] --> L["logging"]
+  L --> R["recoverer"]
+  R --> M["mux"]
+  M --> H["getUser"]
+```
+
+### What the standard router does not give you
+
+Even with Go 1.22 routing, you write by hand: route groups with a shared prefix or shared middleware, automatic request binding and validation, and generated API documentation. These are the gaps the frameworks fill. Two patterns that overlap without one being clearly more specific (for example `GET /users/{id}` and `GET /{x}/42`) make the program panic at startup, so conflicts are caught early.
+
+### The frameworks in one sentence each
+
+- **chi**: a small router built on `net/http`. Handlers stay plain `func(w, r)`, so any standard middleware works. It adds route groups and a pack of ready-made middleware. The lowest-risk first step beyond the standard mux.
+- **Gin**: the most widely used framework. Handlers take a `*gin.Context`, and it includes JSON binding with validation tags (`binding:"required,email"`), grouping and a default logger and recovery.
+- **Echo**: similar to Gin, but its handlers **return an error**, which gives one central place to turn errors into responses.
+- **Fiber**: copies the style of the Node framework Express and is built on `fasthttp`, a different HTTP engine. It is fast, but it is not compatible with `net/http`, so standard middleware and `httptest` do not work directly.
+
+### How you will use this
+
+- A small or medium service (roughly under 30 routes), comfortable writing a helper for JSON in and out: start with the standard `ServeMux` and stay there.
+- You want route groups and ready-made middleware but nothing else: add chi.
+- A team wants binding, validation and uniform errors built in: Gin or Echo.
+- Whatever you choose, keep business logic in plain functions that do not import the framework's context type, so it stays easy to test and to move.
+- In production, build your own `http.Server` with timeouts such as `ReadHeaderTimeout` instead of calling bare `http.ListenAndServe`. Frameworks are just handlers, so this applies to them too ([[http-servers-go]]).
+- Router speed is almost never your bottleneck. Database and network time dwarf the difference between routers.
 
 ## Core idea
 
@@ -135,10 +207,6 @@ sequenceDiagram
   R-->>L: response
   L-->>C: response plus log line
 ```
-
-## Explained simply
-
-A bare `ServeMux` is a building's reception desk: it reads the visitor's request and sends them to the right office. Middleware are security checkpoints in the lobby: ID check, bag scan, visitor log. Every visitor passes through them in order before reaching the office, and again on the way out. A framework is a full-service front desk that also hands out forms (binding), checks them (validation) and files complaints (error handling). If your building has three offices, the reception desk is plenty; if you have a hundred, the extra service starts to pay off.
 
 ## Example
 

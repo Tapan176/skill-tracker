@@ -5,7 +5,7 @@ parent: null
 order: 20
 level: intermediate
 tags: [messaging, rabbitmq, amqp, broker]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.rabbitmq.com/tutorials/amqp-concepts
   - https://www.rabbitmq.com/docs/exchanges
@@ -19,6 +19,70 @@ sources:
 ## TL;DR
 
 **RabbitMQ** is an open-source message broker that implements **AMQP 0-9-1** (and, since 4.0, AMQP 1.0 natively, plus MQTT and STOMP). Producers never write to queues directly: they publish to an **exchange**, which uses **bindings** and a **routing key** to copy the message into zero or more **queues**, from which consumers read. The four exchange types (direct, topic, fanout, headers) give you point-to-point, publish/subscribe and content-based routing from one model.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Suppose your shop's Orders service needs to tell Billing and Audit that an invoice was paid. If Orders sends directly to each, it must know who they are, and adding a new listener means changing Orders. You would rather have a middle layer: Orders says "an invoice was paid" and the middle layer decides who gets a copy.
+
+**RabbitMQ** is that middle layer, called a **message broker**. Its distinctive idea is that producers never put messages straight into a queue. They hand each message to an **exchange**, which is a router, and routing rules decide which queues get a copy. This is why one system can do work queues, broadcast and filtered subscriptions without changing the producer.
+
+### The picture to keep in your head
+
+Think of a post office.
+
+- The **producer** is a person dropping a letter at the **counter**. The counter is the **exchange**. It never keeps mail; it only sorts.
+- The address label on the letter is the **routing key**, a string such as `invoice.paid`.
+- The counter clerk has a book of **sorting rules**, called **bindings**: "labels matching `invoice.*` go to the billing mailbox; everything goes to the archive mailbox".
+- A **mailbox** is a **queue**: an ordered buffer that holds letters until the owner collects them.
+- A **consumer** is the owner who collects mail and signs for it. That signature is an **ack** (acknowledgement). Only after the ack does the post office throw the letter away.
+- The road to the post office is a **connection** (a long-lived TCP link). **Channels** are lanes on that road, so many deliveries happen at once without building a new road each time.
+
+Where it breaks: if no rule matches, the letter is simply dropped (unless you ask for it back with the `mandatory` flag, or set an **alternate exchange**, a catch-all counter).
+
+### Step by step: one message through a topic exchange
+
+Setup: a **topic exchange** called `events`, and a queue `eu-orders` bound with the pattern `order.eu.*`. In a topic exchange, keys are dot-separated words. In patterns, `*` matches exactly one word and `#` matches zero or more.
+
+The producer publishes three messages:
+
+| Routing key | Matches `order.eu.*`? | Why | Lands in `eu-orders`? |
+| --- | --- | --- | --- |
+| `order.eu.created` | yes | three words, middle is `eu` | yes |
+| `order.us.created` | no | second word is `us` | no |
+| `order.eu.paid` | yes | three words, middle is `eu` | yes |
+
+Walk through the first one:
+
+1. The producer publishes to exchange `events` with key `order.eu.created`.
+2. The exchange compares the key with every binding it has.
+3. `order.eu.*` matches, so the message is copied into `eu-orders`.
+4. RabbitMQ pushes the message to the consumer, up to the **prefetch** limit (the maximum number of delivered-but-unacked messages, for example 20).
+5. The consumer processes it and sends an ack. Now the message is removed.
+
+The consumer prints `order.eu.created o-1` and `order.eu.paid o-1`. The US message was never delivered to this queue at all.
+
+### The four exchange types
+
+- **Direct**: the routing key must exactly equal the binding key. Use it for targeted routing such as `error` versus `warning`.
+- **Fanout**: ignores the key and copies to every bound queue. Use it for broadcast.
+- **Topic**: wildcard matching as above. Use it for event buses with filtering.
+- **Headers**: matches on message header values rather than the key. Rarely needed.
+
+There is also the **default exchange**, a nameless direct exchange where every queue is bound under its own name. Publishing to `""` with key `jobs` lands in queue `jobs`, which makes RabbitMQ behave like a simple queue server.
+
+### What keeps messages from vanishing
+
+A restart should not wipe your data, so three things must line up. The queue must be **durable** (its definition survives a restart), the message must be **persistent** (`delivery_mode=2`, written to disk), and the consumer must use **manual acks**. With auto-ack, the broker considers the message done the moment it is sent, so a consumer crash loses it. Newer replicated **quorum queues** are the recommended choice for important data; see [[rabbitmq-reliability]].
+
+### How to spot it
+
+- "Producer publishes to an exchange, queue is bound with a key": that is AMQP 0-9-1, RabbitMQ's classic protocol.
+- A message was published but nobody got it: no binding matched, or the queue was never declared before publishing.
+- `PRECONDITION_FAILED` on startup: you redeclared a queue with different arguments than it already has.
+- One consumer drowning while others idle: prefetch is unset or too high.
+- Errors about channels closing: one connection per process, one channel per thread or task, never share a channel across threads.
 
 ## Core idea
 
@@ -90,12 +154,6 @@ AMQP 0-9-1 is the classic protocol, with client libraries in every language (**p
 ### Management and tooling
 
 The **management plugin** gives a web UI and HTTP API on port 15672 (queue depths, rates, connections). CLI tools: `rabbitmqctl` (node and user control), `rabbitmq-diagnostics`, `rabbitmq-queues`, and `rabbitmqadmin`. Clients connect on 5672 (5671 for TLS).
-
-## Explained simply
-
-Imagine a post office. The producer drops a letter at the **counter** (the exchange) with an address label (the routing key). The counter clerk follows **sorting rules** (bindings): "everything labelled `invoice.*` goes to the billing mailbox; everything goes to the archive mailbox". **Mailboxes** are queues. Recipients (consumers) collect mail from their own mailbox and sign for it (ack). The counter holds no mail itself; if no rule matches, the letter is shredded unless you asked for it to be returned.
-
-A connection is the road to the post office; channels are separate lanes on that road so many deliveries can happen at once without building new roads.
 
 ## Example
 

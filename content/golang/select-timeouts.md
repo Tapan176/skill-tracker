@@ -5,7 +5,7 @@ parent: goroutines-and-channels
 order: 40
 level: intermediate
 tags: [golang, concurrency, channels]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://go.dev/ref/spec#Select_statements
   - https://pkg.go.dev/time#After
@@ -17,6 +17,101 @@ sources:
 ## TL;DR
 
 `select` lets one goroutine wait on several channel operations at once and run whichever is ready first. Add a `default` case to make it non-blocking, or a `case <-time.After(d)` to give up after a deadline. Tickers fire repeatedly, timers fire once, and a `nil` channel in a `select` is never ready, which is the trick for switching a case off. A program where every goroutine is blocked forever is a **deadlock**, and Go detects the total version of it at run time.
+
+## Explained simply
+
+### The problem, before any jargon
+
+In Go, separate pieces of work run side by side in lightweight threads called **goroutines**, and they hand values to each other through **channels**. A channel is a typed pipe: one goroutine puts a value in with `ch <- v` (a **send**), another takes it out with `<-ch` (a **receive**).
+
+Plain sends and receives **block**: the goroutine stops and waits until the other side is ready. That is perfect when you are waiting for exactly one thing. Real programs rarely are. A request handler waits for a database result, but it should also give up after two seconds, and it should stop at once if the user cancels. If it stands at the database channel, it cannot notice the other two. Without a way to wait on several things at once, you get programs that hang forever when one source goes quiet.
+
+`select` is Go's answer: one statement that waits on several channel operations and runs whichever becomes possible first.
+
+### The picture to keep in your head
+
+Picture a clerk at a desk with a row of mail slots in the wall.
+
+- Each **slot is a channel**. Notes arrive through it (receive), or the clerk pushes notes out through it (send).
+- Standing in front of one slot and refusing to move until a note appears is a **blocking** receive.
+- **`select`** is the clerk watching every slot at once. The first slot with something in it gets handled. If two have notes at the same moment, the clerk picks one by coin toss (Go chooses **uniformly at random**), so no slot is favoured just because it is on the left.
+- A **`default` case** is the clerk glancing at the slots, seeing nothing, and going off to do other work instead of waiting. That makes the operation **non-blocking**.
+- **`time.After(d)`** is an egg timer that drops a single note into its own private slot after duration `d`. Put that slot in the `select` and you have a **timeout**.
+- A **timer** (`time.NewTimer`) is the same egg timer, but one you can stop or rewind (`Reset`). A **ticker** (`time.NewTicker`) is a clock that drops a note every interval. If the clerk has not taken the last note, the new one is thrown away rather than piling up.
+- A **nil channel** (declared but never created with `make`) is a slot that has been taped shut. Nothing ever comes through it, so its case is simply never chosen.
+- A **closed channel** is a slot propped open that endlessly spits out blank notes (the type's **zero value**, like `0` or `""`). A receive on it never waits.
+- A **deadlock** is every clerk in the building standing at a slot that nobody will ever fill.
+
+Where the picture breaks: a real clerk would read the slots left to right. Go does not; position means nothing.
+
+### Step by step: try-send, then a timeout
+
+Here is the first half of a small program. `mailbox` is a **buffered** channel with room for one value, so a send succeeds without a receiver as long as that one space is free.
+
+```go
+mailbox := make(chan int, 1)
+for i := 1; i <= 3; i++ {
+	select {
+	case mailbox <- i:
+		fmt.Println("queued", i)
+	default:
+		fmt.Println("dropped", i)
+	}
+}
+fmt.Println("received", <-mailbox)
+```
+
+Trace it by hand:
+
+| i | Space in mailbox before | Send case ready? | Case run | Printed | Mailbox after |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 1 free | yes | send | `queued 1` | [1] |
+| 2 | 0 free | no | default | `dropped 2` | [1] |
+| 3 | 0 free | no | default | `dropped 3` | [1] |
+
+Then `<-mailbox` takes the 1 out and prints `received 1`. The `default` turned "wait until there is room" into "try once, otherwise skip".
+
+Now the timeout half. A worker goroutine sleeps 300 ms and then sends `"done"` on an **unbuffered** channel `slow` (no storage, so a send only completes when a receiver is waiting at that instant).
+
+```go
+select {
+case msg := <-slow:
+	fmt.Println(msg)
+case <-time.After(100 * time.Millisecond):
+	fmt.Println("timed out waiting for worker")
+}
+```
+
+1. At 0 ms the `select` starts. It evaluates both channel expressions once: `slow`, and a fresh timer slot from `time.After`.
+2. Neither slot has anything, and there is no `default`, so `main` waits.
+3. At 100 ms the timer drops its note. That case runs and prints `timed out waiting for worker`.
+4. At 300 ms the worker wakes and tries `slow <- "done"`. Nobody is receiving any more, so it blocks forever.
+
+Step 4 is the catch: the timeout only stopped `main` from waiting. It did not stop the worker. In a short program, exit cleans it up. In a long-running server, each such stuck goroutine is a **goroutine leak** that holds memory until the process dies. The fixes are a result channel with a buffer of 1 (so the late send succeeds and the worker exits) or a cancellation signal the worker listens for.
+
+### Switching cases off and on
+
+When you read from two channels until both are finished, closing becomes a problem. A closed channel is always ready, so after `a` closes, `select` would keep picking it and loop at full speed. The trick is to check the second value of a receive, `v, ok := <-a`. When `ok` is `false`, the channel is closed and empty, so set `a = nil`. That tapes the slot shut, `select` ignores it, and the loop ends once both variables are `nil`.
+
+Closing is also a **broadcast**: `close(quit)` wakes every goroutine waiting on `<-quit` at once. That makes a closed channel a clean "everyone stop" signal. The standard library's `ctx.Done()` from the `context` package is exactly this pattern, and it is the preferred way to carry timeouts and cancellation across functions.
+
+### Timers you reuse, tickers you stop
+
+Use `time.After` for a one-off wait. When a `select` sits inside a loop and you want "give up if nothing arrives for 200 ms" (an **idle timeout**), create one `time.NewTimer` before the loop and call `Reset` each time work arrives. Before Go 1.23, every un-fired `time.After` stayed in memory until it fired, so calling it in a hot loop leaked; since Go 1.23 unreferenced timers are collected, but only if your `go.mod` declares 1.23 or later.
+
+A ticker keeps running until you call `Stop()`, so write `defer ticker.Stop()` right after creating it.
+
+### Deadlock: loud and silent
+
+If every goroutine is blocked and none can ever wake, the runtime stops the program with `fatal error: all goroutines are asleep - deadlock!`. That is the friendly case. If even one other goroutine is alive (a web server's listener, a ticker), the detector sees "someone is still awake" and says nothing, so stuck goroutines just hang quietly.
+
+### How to spot it
+
+- A goroutine count that climbs over time in a server: workers left blocked after a timeout.
+- One CPU core at 100% with a `select` in a `for` loop: a `default` case that never lets it wait, or a closed channel that was never set to `nil`.
+- "Quit" sometimes ignored while work keeps flowing: you assumed the first `case` wins; it does not.
+- The program crashes with "all goroutines are asleep": a send or receive with no partner.
+- Code that hangs with no error: a partial deadlock the detector cannot see; add timeouts or `context` cancellation.
 
 ## Core idea
 
@@ -159,16 +254,6 @@ flowchart TD
   D -->|"no"| Block["block until a case is ready"]
   Block --> Run
 ```
-
-## Explained simply
-
-Imagine you wait at a restaurant for a table, but you also want to leave if it takes more than 20 minutes and you want to answer if your phone rings. You cannot stare at only one of these. `select` is you watching all three at once: table ready, phone ringing, 20-minute alarm. Whichever happens first, you act on it.
-
-- **default** is checking quickly and moving on: "is the table ready? No? Then I will browse the menu instead."
-- **time.After** is setting the alarm.
-- **Ticker** is a clock that chimes every minute and does not wait for you.
-- A **nil channel** is covering one of your three signals with tape: it can no longer interrupt you.
-- A **deadlock** is two people each waiting for the other to speak first, forever.
 
 ## Example
 

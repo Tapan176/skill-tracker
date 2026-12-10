@@ -5,7 +5,7 @@ parent: python-for-data
 order: 20
 level: beginner
 tags: [pandas]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://pandas.pydata.org/docs/user_guide/index.html
   - https://pandas.pydata.org/docs/user_guide/10min.html
@@ -20,6 +20,92 @@ sources:
 ## TL;DR
 
 pandas is the Python library for working with tables. A **Series** is one labelled column; a **DataFrame** is a table made of Series that share the same row labels. You select data with `loc` (by label) and `iloc` (by position), filter with boolean masks, summarise with `groupby`, combine tables with `merge`, and change the table's shape with `pivot_table` and `melt`. Think in whole columns, not loops.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Most data you will meet is a table: orders, customers, sensor readings, survey answers. In plain Python you would store it as a list of dictionaries and write a `for` loop for every question: "total sales per region" is a loop with a running total per key, "orders over 100" is a loop with an `if`, "attach each customer's name to their order" is a loop inside a loop. That is slow to write, easy to get wrong, and slow to run on a million rows.
+
+**pandas** is a Python library that gives you a table object with those operations built in. You describe the result you want for a whole column ("price times quantity", "sum the amount per region") and pandas runs the loop for you in fast compiled code.
+
+### The picture to keep in your head
+
+Think of a well-kept spreadsheet with two strict house rules.
+
+- Each column holds one kind of thing: all numbers, all dates or all text. In pandas a single labelled column is a **Series**, and the kind of value it holds is its **dtype** (data type), such as `int64` for whole numbers, `float64` for decimals, `str` for text or `datetime64` for dates.
+- Every row has a name tag in the left margin. The set of name tags is the **index**. Often the tags are just 0, 1, 2, 3, but they can be dates, product names or customer IDs.
+- The whole sheet, made of Series that share the same name tags, is a **DataFrame**.
+
+Two ways to point at a row follow from this picture. **`loc`** means "find the row whose name tag is X" (selection by **label**). **`iloc`** means "go to the row at position N counting from the top, starting at 0", whatever its tag says (selection by **position**). On a fresh table the tags and positions happen to match, which is why beginners mix them up. After sorting or filtering they no longer match.
+
+The name tags matter for one more reason. When you combine two Series, pandas lines up the values by tag, not by position. This is called **alignment**, and it explains most "where did these empty values come from?" surprises.
+
+### Step by step: a small sales table
+
+Start with four fruits:
+
+```python
+import pandas as pd
+df = pd.DataFrame({
+    "fruit": ["apple", "banana", "cherry", "date"],
+    "price": [3.5, 1.2, 4.0, 6.1],
+    "qty": [10, 25, 7, 3],
+})
+```
+
+1. **Add a column for the whole table at once.** `df["revenue"] = df["price"] * df["qty"]` multiplies row by row with no loop. This style, working on entire columns, is called **vectorisation**.
+
+| index | fruit | price | qty | revenue |
+| --- | --- | --- | --- | --- |
+| 0 | apple | 3.5 | 10 | 35.0 |
+| 1 | banana | 1.2 | 25 | 30.0 |
+| 2 | cherry | 4.0 | 7 | 28.0 |
+| 3 | date | 6.1 | 3 | 18.3 |
+
+2. **Build a filter.** `df["revenue"] > 30` produces one True/False per row: True, False, False, False. A column of True/False values like this is a **boolean mask**. Banana is exactly 30.0, so it is not greater than 30.
+3. **Apply the filter.** `df.loc[df["revenue"] > 30, ["fruit", "revenue"]]` keeps the rows where the mask is True and only the two named columns. Result: one row, apple with 35.0.
+4. **Compare `loc` and `iloc` slices.** `df.loc[0:2]` returns three rows (tags 0, 1 and 2), because `loc` includes the end label. `df.iloc[0:2]` returns two rows (positions 0 and 1), because `iloc` follows normal Python slicing and excludes the end.
+
+### Summaries per group: split, apply, combine
+
+Now take six orders:
+
+| customer | region | amount |
+| --- | --- | --- |
+| ana | north | 120.0 |
+| ben | south | 80.0 |
+| ana | north | 45.5 |
+| cy | south | 200.0 |
+| ben | south | 60.0 |
+| ana | north | 30.0 |
+
+`orders.groupby("region")["amount"].sum()` works in three moves:
+
+1. **Split** the rows into piles by region: north gets 120.0, 45.5 and 30.0; south gets 80.0, 200.0 and 60.0.
+2. **Apply** the sum to each pile: north 195.5, south 340.0.
+3. **Combine** the answers into a new, smaller table with one row per region.
+
+Sometimes you want the group answer written back onto every original row instead, for example "what share of this customer's total is this order?" That is `transform`: `orders.groupby("customer")["amount"].transform("sum")` gives 195.5 on each of ana's three rows, 140.0 on ben's two and 200.0 on cy's one. Dividing `amount` by it gives ana's first order a share of 120 / 195.5 ≈ 0.61. The rule of thumb: `agg` shrinks to one row per group, `transform` keeps the original number of rows.
+
+### Joining and reshaping
+
+- **`merge`** does what you would do by hand with two sheets: for each order, find the customer card with the same customer number and copy the name across. The shared column is the **key**. A **left** join keeps every order even when no customer card matches; those rows get `NaN`, pandas' marker for a missing value. An **inner** join keeps only orders that found a match.
+- **`concat`** just stacks tables on top of each other without matching anything.
+- **`pivot_table`** rotates a long list (one row per month and segment) into a grid (months down the side, segments across the top). **`melt`** rotates it back.
+
+### A note on pandas 3.0
+
+As of pandas 3.0 (released in early 2026), any selection behaves like a copy, so editing it never silently changes the original table (this is called **Copy-on-Write**), and text columns get a real `str` dtype instead of the old `object`. Older tutorials full of `.copy()` calls and `SettingWithCopyWarning` were working around behaviour that no longer exists. To change the original, assign through one `loc` call on it: `df.loc[df["qty"] > 5, "price"] = 0`.
+
+### How you will use this
+
+- Right after loading a file, check `df.shape` and `df.dtypes`. A number column that shows as `str` usually hides a stray "n/a".
+- Use `loc` with labels and masks, `iloc` only for positions.
+- Combine conditions with `&`, `|` and `~`, with each condition in parentheses; Python's `and` and `or` do not work on columns.
+- Reach for `groupby` whenever a question contains "per" or "for each".
+- After every `merge`, compare row counts before and after and count `NaN`s in the joined columns.
+- If you are writing a `for` loop over rows, look for a column-wide method first.
 
 ## Core idea
 
@@ -137,18 +223,6 @@ The same data can be stored **wide** (one row per entity, one column per measure
 ### Missing values
 
 pandas marks missing data as `NaN` (for floats and strings), `NaT` (for datetimes) or `pd.NA` (for nullable dtypes such as `Int64` with a capital I). Useful methods: `isna()`, `notna()`, `dropna()`, `fillna()`. Most aggregations skip missing values by default, so `mean()` is the mean of the values that are present. Missing data handling is covered in depth in [[data-wrangling]].
-
-## Explained simply
-
-Imagine a spreadsheet where every column has a fixed type (all numbers, or all dates) and every row has a name tag on the left. That is a DataFrame. The name tags are the index.
-
-- `loc` is "find the row whose name tag says X". `iloc` is "go to the 3rd row from the top", regardless of the tag.
-- A boolean mask is a stencil: you lay it over the table and only the rows with holes in the stencil show through.
-- `groupby` is sorting receipts into piles by shop, then adding up each pile, then writing one line per shop on a summary sheet.
-- `merge` is the lookup you would do by hand: for each order, find the customer card with the same customer number and copy their name onto the order.
-- `melt` and `pivot_table` are rotating the sheet: turning month columns into a single "month" column, or back.
-
-The golden rule: tell pandas what to do to a whole column, and let it do the loop for you.
 
 ## Example
 

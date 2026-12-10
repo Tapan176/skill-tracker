@@ -5,7 +5,7 @@ parent: goroutines-and-channels
 order: 30
 level: advanced
 tags: [golang]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://go.dev/blog/pipelines
   - https://go.dev/talks/2012/concurrency.slide
@@ -18,6 +18,79 @@ sources:
 ## TL;DR
 
 Most concurrent Go programs are built from a few patterns. A **pipeline** chains stages connected by channels. **Fan-out** starts several goroutines reading the same input; **fan-in** merges their outputs into one channel. A **worker pool** is a fixed number of goroutines pulling jobs, which bounds concurrency. **errgroup** runs a group of goroutines, returns the first error and cancels the rest. **Rate limiting** controls how often work happens. Every pattern must answer: who closes each channel, and how does everything stop on cancellation?
+
+## Explained simply
+
+### The problem, before any jargon
+
+Go makes it cheap to start a **goroutine** (a function that runs at the same time as the rest of your program) and to connect goroutines with a **channel** (a pipe that one goroutine sends values into and another receives them from). Cheap does not mean safe. Start one goroutine per item for a million items and you can exhaust memory or knock over the database they all call. Forget to stop a goroutine and it waits forever, quietly holding memory (a **goroutine leak**). Close the same channel twice and the program panics.
+
+Experienced Go developers avoid this by reusing a handful of standard shapes, the way carpenters reuse standard joints. Each shape answers the same two questions: who closes each channel, and how does every goroutine stop when the work is cancelled? Learn the shapes and most concurrent Go code becomes readable at a glance.
+
+### The picture to keep in your head
+
+Picture a sandwich shop.
+
+- Each member of staff is a **goroutine**. The counters between them, where a sandwich is put down and picked up, are **channels**.
+- The **pipeline** is the assembly line: one person slices bread, the next adds fillings, the next wraps. Each step is a **stage**. Each person passes the sandwich on and immediately starts the next one, so all three are busy at once.
+- If fillings is the slow step, the manager puts three people on fillings, all taking bread from the same counter. That is **fan-out**. A sandwich put on a counter is picked up by exactly one person, so nobody does the same sandwich twice.
+- The three filling people put finished sandwiches onto one shared tray for wrapping. Merging several outputs into one is **fan-in**.
+- "We have exactly four staff today, however long the queue is" is a **worker pool**: a fixed number of goroutines pulling jobs from one channel.
+- A rule like "only four people may use the slicer at once", enforced with four tokens on a hook, is a **semaphore**: a counter that limits how many goroutines are inside a section at the same time.
+- The manager who shouts "we are out of bread, everybody stop" is **errgroup**: it runs a group of goroutines, remembers the first error, and tells the others to stop.
+- The delivery driver who may leave at most once every five minutes (with a small burst allowed because unused trips were saved up) is **rate limiting**: a cap on how *often* something starts.
+
+The shout itself is a **context** (`ctx`): an object passed to every goroutine whose `ctx.Done()` channel closes when the work is cancelled. Every worker keeps one ear on it.
+
+Where the analogy breaks: real staff notice when the shop closes. Goroutines do not. If nobody reads from a counter, a goroutine trying to put something down waits forever, which is exactly the leak described above.
+
+### Step by step: three workers, five words
+
+The worker pool in this topic's Example turns five words into upper case using 3 workers, and each job takes about 10 ms (simulated I/O). Trace it by hand:
+
+1. `main` makes two channels: `jobs` (work in) and `results` (work out).
+2. It starts 3 workers. Each runs `for j := range jobs`, which means "take the next job until the `jobs` channel is closed".
+3. A producer goroutine sends 5 jobs, each tagged with its index (0 to 4), then closes `jobs`. The producer created `jobs` and sends on it, so the producer is the one that closes it.
+4. Another goroutine waits on a `WaitGroup` (a counter of running workers) and closes `results` only when all 3 workers have finished.
+5. `main` reads `results` and puts each answer into slot `idx` of a 5-slot slice.
+
+| Time | Worker 1 | Worker 2 | Worker 3 | Waiting jobs |
+| --- | --- | --- | --- | --- |
+| 0 ms | job 0 "go" | job 1 "channels" | job 2 "select" | 3, 4 |
+| 10 ms | job 3 "mutex" | job 4 "context" | idle, sees `jobs` closed, exits | none |
+| 20 ms | exits | exits | | none |
+
+Results may arrive in the order 1, 0, 2, 4, 3, because workers finish in any order. Slotting by index fixes that, so the printed output is always `[GO CHANNELS SELECT MUTEX CONTEXT]`. Total time is about 20 ms instead of 50 ms one after another, and never more than 3 jobs run at once.
+
+### Who closes what, and how everything stops
+
+Three rules keep every shape safe:
+
+1. **The goroutine that creates a channel and sends on it closes it.** Receivers never close. In the trace, the producer closes `jobs`, and a single goroutine closes `results` after the `WaitGroup` says every sender is done. If each worker closed `results`, the second close would panic.
+2. **Every goroutine has an exit path**: its input channel closes, or `ctx.Done()` fires.
+3. **Every send that might block sits in a `select` with `ctx.Done()`**. A `select` waits on several channel operations and takes whichever is ready first. So if the reader goes away and the context is cancelled, the sender gives up instead of waiting forever.
+
+### How many at once versus how often
+
+These are different limits, and people mix them up.
+
+- A **concurrency limit** (worker pool, semaphore, `errgroup`'s `SetLimit(n)`) caps how many operations are in flight. With a limit of 5 and calls that take 10 ms each, you can still start 500 calls per second.
+- A **rate limit** caps how many start per second. Go's `golang.org/x/time/rate` uses a **token bucket**: tokens drip in at a steady rate up to a maximum (the **burst**), and each call spends one. `Wait(ctx)` blocks until a token arrives; `Allow()` answers yes or no immediately.
+
+If an API documents both ("at most 3 concurrent, at most 20 per second"), use both, as the URL-fetching example in this topic does.
+
+### Why errgroup is the everyday choice
+
+A plain `WaitGroup` only waits. `errgroup.WithContext` also returns the first error from any task, cancels a shared context so the other tasks stop early, and with `SetLimit` acts as a built-in worker pool. It keeps only the first error: if you need all of them, collect them yourself.
+
+### How to spot which shape you need
+
+- "Do these steps to each item, in order": a pipeline.
+- "One step is slow and independent per item": fan-out to several copies of that stage, then fan-in.
+- "Process 10,000 items but only N may hit the database at once": a worker pool, a semaphore, or `errgroup` with `SetLimit`.
+- "Run these tasks, and if one fails, stop the rest": `errgroup.WithContext`, and use the `ctx` it returns, not the parent.
+- "The API allows 20 requests per second": `rate.Limiter`.
+- Review check: for every channel, point at the single line that closes it, and for every goroutine, say how it exits on cancel.
 
 ## Core idea
 
@@ -146,18 +219,6 @@ sequenceDiagram
 | Run N tasks, fail fast on first error | `errgroup.WithContext` |
 | At most N requests per second | `rate.Limiter` or `time.Ticker` |
 | Return the fastest of several replicas | Buffered channel, take first result |
-
-## Explained simply
-
-Picture a sandwich shop. A **pipeline** is the line: one person slices bread, the next adds fillings, the next wraps. Each passes the sandwich along a counter (a channel) and immediately starts the next one.
-
-If filling is the slow step, the manager puts three people on fillings, all taking bread from the same pile: that is **fan-out**. They all put finished sandwiches on one tray: **fan-in**.
-
-A **worker pool** is deciding "we have exactly four staff today", no matter how long the queue is.
-
-**errgroup** is the manager who says: "If anyone discovers we are out of bread, shout, and everybody stops."
-
-**Rate limiting** is the delivery driver who may leave only once every 5 minutes, with a short burst allowed at lunchtime because they saved up trips.
 
 ## Example
 

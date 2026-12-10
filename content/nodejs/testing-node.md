@@ -5,7 +5,7 @@ parent: null
 order: 80
 level: intermediate
 tags: [nodejs]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://nodejs.org/api/test.html
   - https://nodejs.org/api/assert.html
@@ -19,6 +19,86 @@ sources:
 ## TL;DR
 
 A **test** is code that runs your code with known inputs and checks the outputs, so you find bugs before users do and can change code without fear. Node ships its own test runner, **`node:test`**, plus the **`node:assert`** module, which is enough for many projects with zero dependencies. **Vitest** and **Jest** are popular third-party runners with richer mocking, watch mode and TypeScript support. To test an HTTP API without starting a real server on a port, use **supertest** (or Fastify's `inject`). Write many fast unit tests, fewer integration tests, and a handful of end-to-end tests, and replace slow or unpredictable dependencies (network, clock) with **test doubles**.
+
+## Explained simply
+
+### The problem, before any jargon
+
+You change one line in a price calculator to fix a rounding bug. Did you just break discounts, tax, or the empty cart? Without tests, the only way to know is to click through the app by hand, every time, for every feature. Nobody does that reliably, so bugs reach users, and people become afraid to touch old code.
+
+A **test** is a small piece of code that runs your code with inputs you chose and checks that the output is what you expected. Once written, it runs in milliseconds, as often as you like. A folder of tests turns "I hope nothing broke" into a list of green ticks (or a red cross pointing at exactly what broke).
+
+### The picture to keep in your head
+
+Think of a car factory with an inspection department.
+
+- An inspector follows a checklist item such as "the bolt must have a 10 mm thread". Each checklist item is one **test case**: one `test()` or `it()` block that checks one behaviour.
+- Checklist items for the same part are grouped on one sheet. That sheet is a **test suite**, usually created with `describe()`.
+- The actual measuring step ("is it 10 mm? if not, stop and report") is an **assertion**: a line such as `assert.equal(actual, expected)` that throws an error when the two do not match. A thrown error is how a test fails.
+- The inspection manager who collects all the sheets, runs every check, and prints the report is the **test runner**. Node has one built in, `node --test`, together with the `node:assert` module. **Vitest** and **Jest** are popular runners you install from npm; they do the same job with extra conveniences.
+- Before each check, the inspector lays out the same sample parts on a clean bench. That known starting data is a **fixture**, and the code that prepares or cleans the bench (`beforeEach`, `afterEach`) is a **hook**.
+
+The factory also checks at three scales. A **unit test** checks one part on a bench (one function). An **integration test** bolts a few parts together (your routes plus validation plus a data layer). An **end-to-end test** drives the finished car on a track (a real browser against the deployed system). Bench checks are fast and cheap, track runs are slow and expensive, so you do many of the first and few of the last. That shape is called the **test pyramid**.
+
+Finally, some parts depend on things outside the factory. When testing the radio, you do not want a real radio station that might be off air. You plug in a box that always plays the same song. Any such stand-in is a **test double** (often loosely called a **mock**). If you need to know what happens after an hour of driving, you do not wait an hour: you wind a fake clock forward. That is **fake timers**.
+
+### Step by step: one test file, by hand
+
+Take this function and one test from it:
+
+```js
+export function totalPrice(items, { taxRate = 0 } = {}) {
+  const subtotal = items.reduce((sum, i) => sum + i.price * i.qty, 0);
+  return Math.round(subtotal * (1 + taxRate) * 100) / 100;
+}
+
+test('applies tax and rounds to cents', () => {
+  assert.equal(totalPrice([{ price: 9.99, qty: 1 }], { taxRate: 0.2 }), 11.99);
+});
+```
+
+Here is what happens when you type `node --test`:
+
+1. The runner searches the project for files with test-like names such as `price.test.js` and loads each one.
+2. It finds the `test(...)` call and runs the function inside it. This follows the pattern **Arrange, Act, Assert**: the arguments are the arranged inputs, calling `totalPrice` is the act, `assert.equal` is the check.
+3. Inside `totalPrice`, the values move like this:
+
+| Step | Value |
+| --- | --- |
+| subtotal = 9.99 x 1 | 9.99 |
+| x (1 + 0.2) | 11.988 |
+| x 100 | 1198.8 |
+| Math.round | 1199 |
+| / 100 | 11.99 |
+
+4. `assert.equal(11.99, 11.99)` finds the values identical and does nothing. No error was thrown, so the runner records a pass and prints a tick.
+5. Now imagine someone deletes the rounding. The function returns 11.988, `assert.equal` throws, and the runner prints a cross with "expected 11.99, actual 11.988". You learn about the bug in under a second, without opening a browser.
+
+### Why test doubles and injection matter
+
+Real dependencies cause two problems: they are slow (a network call), and they are unpredictable (the API is down, the clock moved). A test that sometimes passes and sometimes fails for no code reason is called **flaky**, and flaky tests teach people to ignore red crosses.
+
+The kinds of double, in one sentence each:
+
+- A **stub** returns a canned answer, like a fake `fetch` that always says `{ tempC: 21 }`.
+- A **spy** records how it was called, so you can check "was this called exactly once, with `city=Pune`?".
+- A **mock**, strictly, is a stub plus expectations about calls; in practice every library uses the word for all of these.
+- A **fake** is a small working version, such as an in-memory list of users instead of a real database.
+
+To swap a real dependency for a double, the code must let you. The simplest way is **dependency injection**: pass dependencies in as parameters, with the real thing as the default. A weather client written as `createWeatherClient({ fetchImpl = fetch, now = Date.now })` can be handed a stub fetch and a clock that you move by hand, so "60 seconds later" takes zero real time.
+
+### Testing an HTTP API without a port
+
+For a web API you want to send real HTTP requests to your routes. Starting a server on port 3000 in every test file causes clashes when files run in parallel. **supertest** solves this: you give it your Express app object, it opens a temporary port by itself, sends the request, and hands you the response to check (status code, JSON body). Fastify has the same idea built in as `app.inject()`. For this to work, build the app in one file and call `listen()` in another, so tests can import the app without starting a server.
+
+### How you will use this
+
+- Run `node --test` for small libraries or services where you want zero dependencies.
+- Pick Vitest for most new apps, especially TypeScript ones; keep Jest where a codebase already uses it.
+- When a test needs the network, a payment provider or the time, inject a double instead of calling the real thing.
+- When a test passes but you are unsure it checks anything, break the code on purpose and confirm the test turns red.
+- Always `await` async checks and supertest requests, or the test can finish before the check runs and pass falsely.
+- Read coverage reports as "what code ran", not "what code is correct".
 
 ## Core idea
 
@@ -102,16 +182,6 @@ sequenceDiagram
   S-->>T: response object
   T->>T: assert status and body
 ```
-
-## Explained simply
-
-Think of testing like a car factory.
-
-- **Unit tests** check each part on its own bench: does this bolt have the right thread? Fast and cheap, so you check thousands.
-- **Integration tests** bolt a few parts together: does the wheel fit the axle and spin?
-- **End-to-end tests** drive the finished car around the test track. Very convincing, but slow and expensive, so you do it only a few times.
-
-When testing the radio, you do not want a real radio station that might be off the air (a flaky network). So you plug in a little box that always plays the same song: that is a **stub**. If you also want to know how many times the radio asked for a song, the box keeps a tally: that is a **spy**. And if you need to test what happens after an hour of driving, you do not wait an hour; you spin the clock forward: **fake timers**.
 
 ## Example
 

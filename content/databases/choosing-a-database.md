@@ -5,7 +5,7 @@ parent: null
 order: 10
 level: beginner
 tags: [databases, architecture, decision]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.postgresql.org/docs/current/
   - https://docs.aws.amazon.com/whitepapers/latest/choosing-the-right-database/
@@ -17,6 +17,67 @@ sources:
 ## TL;DR
 
 Pick a database by asking five questions: what is the shape of the data, how will it be read and written, how strong must consistency be, how much will it grow, and who will operate it. For most products the answer is **PostgreSQL**; reach for something else only when a specific workload (search, huge write volume, graph traversal, analytics, embedded use) clearly needs it.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Almost every app needs to remember things after it restarts: users, orders, messages, readings from sensors. The software that does this safely is a **database**: it stores data **durably** (it survives crashes and power cuts) and lets many people read and change it at once without corrupting it.
+
+The difficulty is that there are dozens of database products, each built for a different kind of job, and their websites all claim to be fast and scalable. Pick by fashion and you can end up with a store that cannot answer your most common question, or one that loses a payment, or one your team cannot back up. The skill is to describe the job first and only then name a product. For most ordinary products the answer turns out to be the same boring, capable default: **PostgreSQL**.
+
+### The picture to keep in your head
+
+Think of databases as different kinds of storage containers in an office. You pick one by how you will need to fetch things later, not by which looks newest.
+
+- A **relational database** (PostgreSQL, MySQL) is a filing cabinet of labelled folders that point at each other: a customer folder, an orders folder that names the customer. Each folder has a fixed set of fields, the **schema**. You can ask complicated questions across folders (a **join**), in a query language called **SQL**. It can also do several changes as one all-or-nothing unit, a **transaction**. The guarantees that make that safe are called **ACID**: all or nothing (atomic), rules always hold (consistent), parallel work does not interfere (isolated), and committed data survives a crash (durable).
+- **SQLite** is a pocket notebook: the same filing idea, but it lives in one file inside your app, with no separate server to run.
+- A **document store** (MongoDB) is a box of self-contained envelopes. Everything about one order, nested lines included, sits in one envelope. Great when you always fetch the whole envelope; clumsy when you want to compare across many envelopes.
+- A **key-value store** (Redis, DynamoDB) is a coat check: hand over a ticket (the **key**), get the coat back instantly. You cannot ask "which coats are blue?".
+- A **wide-column store** (Cassandra) is a huge row of coat checks across many buildings, built to take in enormous numbers of coats per second. You design one rack per question you will ask.
+- A **search engine** (Elasticsearch, OpenSearch) is the index at the back of a book: it finds which pages mention a word and ranks them.
+- A **column store** for analytics (ClickHouse, BigQuery) is a spreadsheet you read one column at a time, so totalling a billion rows is fast; editing one row is slow.
+- A **graph database** (Neo4j) is a map of who knows whom, made for "friends of friends of friends".
+- Others in the same office: **time-series** stores for timestamped readings, **vector** stores for finding "similar meaning" in AI search, and **distributed SQL** (CockroachDB, Spanner) that is a filing cabinet spread over several cities while still keeping ACID.
+
+### Step by step: choosing for an online shop
+
+A small team is building a shop: users, products, orders, payments, keyword search for products, and a weekly sales report. Walk through the five questions.
+
+1. **What shape is the data?** Users, products and orders reference each other (an order has a user and several products). That is related, table-shaped data: points to relational.
+2. **How is it read and written?** Many small reads and writes of a few rows each (view a product, place an order), plus keyword search, plus a weekly report that scans everything. Small reads and writes of a few rows are called **OLTP** (online transaction processing); big scans and totals are **OLAP** (online analytical processing).
+3. **How correct must it be?** Placing an order must reduce stock, record the payment and create the order all together or not at all. That is a transaction across several tables: points to ACID. A product's view counter, by contrast, can be a little out of date.
+4. **How big will it get?** Even thousands of orders a day is tiny for one modern server, which handles terabytes and tens of thousands of writes per second.
+5. **Who will run it?** A small team that already knows SQL, using a managed cloud service for backups and failover.
+
+| Need | First choice | Upgrade only if measured need appears |
+| --- | --- | --- |
+| Orders, payments, stock | PostgreSQL | (none for a long time) |
+| Product keyword search | PostgreSQL full-text search | Elasticsearch or OpenSearch when ranking or filters outgrow it |
+| Sessions and cart cache | Redis | |
+| Weekly report | Run on a read-only copy (replica) | A data warehouse later |
+
+Result: one main database plus a cache. Every extra store you add must be kept in sync, can fail on its own, and needs someone on call.
+
+### A second case: when the default does not fit
+
+50,000 sensors each send a reading every 10 seconds. That is 50,000 / 10 = 5,000 writes per second, or 5,000 x 86,400 = about 432 million rows per day. Nobody updates old rows; questions are "average of sensor X over the last hour" and dashboards; old data gets summarised and deleted. Here the shape (timestamped, append-only) and the pattern (time-window aggregates, retention) point to a **time-series** store such as TimescaleDB or ClickHouse rather than a plain table.
+
+### Strong or eventual: the consistency question
+
+**Strong consistency** means that once a write succeeds, every later read sees it. **Eventual consistency** means copies of the data catch up shortly, so a read may briefly see old data. Money, stock and bookings usually need strong; like counters and feeds can usually live with eventual. Most single-server relational databases are strong by default; some distributed stores let you choose per request.
+
+### Using several databases at once
+
+Real systems often combine stores: one **system of record** (the single source of truth, usually relational), a cache, a search index, and an analytics warehouse. The cache and search index are copies that can be rebuilt from the system of record, never the other way round. This is called **polyglot persistence**. It is a fine end state, but add each store only when a measured need appears.
+
+### How you will use this
+
+- In design interviews, state the workload (shape, access pattern, consistency, scale, operations) before naming any product.
+- Default to PostgreSQL for business data, and justify every departure with a specific need.
+- Reach for an extension of your existing database first (full-text search, JSON columns, pgvector) before adding a new system.
+- Treat "NoSQL" as too vague to answer: ask which family and which workload.
+- Warning signs: choosing a store to avoid designing a schema, using a cache as the only copy of data, or never having tested a restore from backup.
 
 ## Core idea
 
@@ -100,12 +161,6 @@ flowchart TD
 ### Polyglot persistence
 
 Real systems often use several stores: PostgreSQL as the **system of record** (the source of truth), Redis as a cache, Elasticsearch for search, a warehouse for analytics. Each extra store adds sync lag, failure modes and on-call burden, so add one only when a measured need exists.
-
-## Explained simply
-
-Think of storage like containers. A relational database is a filing cabinet with labelled folders that reference one another: very organised, and you can ask complicated questions across folders. A document store is a box of self-contained envelopes. A key-value store is a coat check: hand over a ticket, get the coat, but you cannot ask "which coats are blue". A search engine is the index at the back of a book. A column store is a spreadsheet you read one column at a time to total it quickly. A graph database is a map of who knows whom.
-
-You choose the container by how you will fetch things, not by which one is fashionable.
 
 ## Example
 

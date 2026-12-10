@@ -5,7 +5,7 @@ parent: null
 order: 40
 level: intermediate
 tags: [system-design, hashing, distributed-systems, partitioning]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.cs.princeton.edu/courses/archive/fall09/cos518/papers/chash.pdf
   - https://www.allthingsdistributed.com/files/amazon-dynamo-sosp2007.pdf
@@ -17,6 +17,73 @@ sources:
 ## TL;DR
 
 With simple `hash(key) mod N` placement, changing the number of nodes N remaps almost every key, which empties caches and triggers massive data movement. **Consistent hashing** places both nodes and keys on a circular hash space and assigns each key to the next node clockwise, so adding or removing a node moves only about **K/N** keys (K keys, N nodes). **Virtual nodes** smooth out imbalance. **Rendezvous hashing** and **jump consistent hash** reach the same goal differently. Dynamo-style stores, Cassandra and many cache clients rely on these ideas.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Suppose you run 4 cache servers and millions of keys such as `user:42`. Every client needs to agree, without asking anyone, which server holds which key. The obvious rule is: turn the key into a number with a **hash function** (a function that turns any text into a fixed-size, random-looking number, always the same number for the same text), then take the remainder when dividing by the number of servers. That is `hash(key) mod N`. With N = 4, a key whose hash is 7 goes to server 7 mod 4 = 3.
+
+This works until N changes. Add a fifth server and the rule becomes `hash mod 5`, and almost every key now gives a different answer. Key 7 moves from server 3 to server 2. Over a large set of keys, only about 1 in N+1 keys keep their server, so going from 4 to 5 servers moves about 80% of keys. For a cache, every moved key is a miss, so all that traffic falls through to the database at once. For a sharded database, it means copying almost all your data.
+
+What you actually want: when a server joins or leaves, only the keys that have to move do move (about 1/N of them), and the load stays roughly even. **Consistent hashing** is the family of tricks that gives you that.
+
+### The picture to keep in your head
+
+Picture a **round table** with seat numbers running around the edge from 0 to 99, where seat 99 is next to seat 0 again. That circle is the **hash ring**: the range of the hash function bent into a loop.
+
+- **Waiters** stand at certain seats. Each waiter is a **node** (a server). Its seat comes from hashing its name, for example `hash("cache-A")`.
+- **Dishes** land at seats too. Each dish is a **key**, placed at `hash(key)`.
+- The rule: a dish is served by the **first waiter you meet walking clockwise** from the dish. That waiter is the key's **successor**, and the stretch of table a waiter covers (from the previous waiter up to itself) is its **arc** or range.
+- When a new waiter steps in, they only take the dishes between themselves and the waiter just before them (their **predecessor**). Nobody else's dishes change hands. When a waiter leaves, only their dishes pass to the next waiter clockwise.
+
+Where the analogy is thin: a real ring is huge (often 0 to 2^32 - 1 or larger), and nobody "walks"; the program binary-searches a sorted list of node positions.
+
+### Step by step: a ring with three servers
+
+Use a tiny ring of positions 0 to 99.
+
+1. Hash the nodes: A lands at 10, B at 40, C at 70.
+2. Hash three keys: k1 lands at 25, k2 at 55, k3 at 90.
+3. Assign each key to the first node clockwise:
+
+| Key | Position | First node clockwise | Owner |
+| --- | --- | --- | --- |
+| k1 | 25 | B at 40 | B |
+| k2 | 55 | C at 70 | C |
+| k3 | 90 | (nothing above 90, wrap to 0) A at 10 | A |
+
+4. Now add node D, which hashes to 60. D sits between B (40) and C (70), so it takes over only the positions 41 to 60.
+5. Recheck every key: k1 at 25 still goes to B. k2 at 55 now meets D at 60 before C, so it moves from C to D. k3 at 90 still wraps to A.
+6. Result: one key out of three moved, and it moved to the new node, which is exactly the share the new node should take.
+
+Compare with modulo on the same idea: with keys 0 to 7 and the key used as its own hash, going from `mod 4` to `mod 5` keeps keys 0 to 3 in place but moves keys 4, 5, 6 and 7. Half of the keys move even in this tiny case, and the share grows towards "almost all" as N grows.
+
+To find an owner in code, keep node positions sorted, for example `[10, 40, 60, 70]`. For a key at 55, binary search for the first position greater than or equal to 55, which is 60 (node D). If the search runs off the end, as it does for 90, wrap to the first entry, 10. That lookup costs O(log N), meaning it grows very slowly as you add nodes.
+
+### Why one seat per server is not enough
+
+With only a few waiters placed at random seats, the gaps between them are uneven. One waiter might cover 50 seats and another 5, so one server gets ten times the keys. Worse, when a server dies, its whole arc falls onto its single successor, which may then overload and fail too.
+
+The fix is **virtual nodes** (**vnodes**): each physical server stands at many seats, by hashing `"A#0"`, `"A#1"`, `"A#2"` and so on, often 100 to 256 times. Now each server owns many small arcs scattered around the ring. The small arcs average out, so each server ends up close to its fair share. When a server dies, its many small arcs fall to many different neighbours instead of one. A bigger machine can simply be given more vnodes. The price is more entries to store and more ranges to manage during repair, which is why some systems (Cassandra, for example) lowered their default number of tokens per node.
+
+### Copies, and other ways to get the same result
+
+Many databases keep each key on several servers. On a ring this is natural: keep walking clockwise and take the next R **distinct physical** servers, skipping vnodes of a server you already picked. That ordered list is called the **preference list**, an idea from Amazon's Dynamo paper.
+
+There are also ring-free schemes with the same "move only about 1/(N+1) of keys" property: **rendezvous hashing** (score every server with `hash(server, key)` and pick the highest), **jump consistent hash** (a tiny function with no memory that only lets you add or remove the last bucket), and **fixed slots** (Redis Cluster splits keys into 16,384 slots and keeps a table of which server owns each slot).
+
+### What it does not fix
+
+Consistent hashing evens out how many keys each server holds, not how much traffic each key gets. One very popular key (a **hot key**) still lands on one server. That needs separate measures such as replicating the key or splitting it.
+
+### When you will meet this
+
+- A cache client library offers "ketama" or "consistent" distribution instead of "modula": pick consistent if you ever add or remove cache servers.
+- Cassandra settings such as `num_tokens`, or the word **token** for a ring position, are vnodes.
+- A design interview asks how to scale a cache or key-value store without a cold-start storm when a node is added.
+- A load balancer option for "hash by URL" or "sticky by user" usually uses one of these schemes to keep the same request going to the same backend.
+- A bug where two services disagree on which node holds a key often comes from using different hash functions (for example Python's built-in `hash()`, which changes per process).
 
 ## Core idea
 
@@ -143,10 +210,6 @@ Redis Cluster's fixed hash slots are a pragmatic cousin: a **fixed number of vir
 Consistent hashing evens out **key counts**, not **traffic**. A celebrity key still hits one node. Mitigations: replicate hot keys and read from any replica, add a random suffix to split a hot key across several (and merge on read), put a small near-cache in front, or use bounded-load hashing.
 
 Also, hash functions must be uniform and stable across processes and languages. Do not use a language's built-in `hash()` (Python randomises string hashes per process; Java `hashCode` is weak). Use a specified function such as MurmurHash3, xxHash or CRC32 and test it.
-
-## Explained simply
-
-Imagine a round table with chairs labelled by the numbers on a clock. Several waiters stand at spots around the table. Each dish (key) lands at a spot, and the first waiter clockwise from it serves it. If a new waiter joins, they only take dishes between themselves and the waiter just before them; everybody else's tables are unchanged. If a waiter leaves, only their dishes pass to the next waiter. With simple modulo, by contrast, adding a waiter means re-assigning every table in the restaurant. Virtual nodes mean each waiter stands at many spots around the table so no one is accidentally given a huge arc.
 
 ## Example
 

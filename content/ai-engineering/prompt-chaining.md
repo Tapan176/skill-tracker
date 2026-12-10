@@ -5,7 +5,7 @@ parent: prompt-engineering
 order: 60
 level: intermediate
 tags: [prompting]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices
   - https://platform.claude.com/docs/en/build-with-claude/context-windows
@@ -17,6 +17,67 @@ sources:
 ## TL;DR
 
 **Prompt chaining** splits a big task into a sequence of smaller model calls, where each call does one job well and its output becomes the next call's input. Chains are easier to debug, test and control than one giant prompt. For **long context** (big documents), put the material at the top and the question at the end, label documents with tags, ask for relevant quotes before the answer, and fall back to **chunking** (map-reduce) when a document is too big or precision suffers.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Suppose you ask a language model, in one message, to read a contract, find the clauses about late delivery, work out a penalty, check the maths and write a polite email to the supplier. Sometimes the answer is perfect. Sometimes it is wrong, and you cannot tell which part went wrong: did it miss a clause, misread a number, or calculate badly? You get one block of text and no way to look inside.
+
+A second problem appears with big inputs. A 300-page report may not fit into a single request, and even when it does, the model can overlook a detail buried in the middle. Sending the whole thing again for every question is also slow and expensive.
+
+**Prompt chaining** answers the first problem: break the job into several small model calls, each doing one thing, with your code passing results from one to the next. A set of **long-context techniques** answers the second: how to lay out big documents, when to split them, and how to avoid paying for them over and over.
+
+### The picture to keep in your head
+
+Think of a newspaper.
+
+- One person does not research, write, fact-check, edit and lay out a story in one sitting. Each **desk** has one job. In a chain, each desk is one model call, called a **step**.
+- Each desk hands a piece of paper to the next. That paper is the step's **intermediate output**. Because it is on paper, you can read it, keep it in a file (**logging**) and see exactly which desk let an error through.
+- Between desks sits a clerk who checks the paper is complete before passing it on: "is there a headline, are the quotes attributed?" That is **validation between steps**. A clerk who can also say "this isn't news, stop here" is a **gate**.
+- A front desk that reads each incoming letter and sends it to sports, politics or complaints is **routing**: a cheap first call classifies, and your code picks the specialised prompt.
+- A **self-correction** loop is writer, then fact-checker with a checklist, then writer again. A separate reviewer with explicit criteria catches more than asking the writer to "check your own work".
+- For a 600-page report, the editor splits it among several readers who each summarise their part at the same time, then combines the summaries. Splitting and processing each part the same way is **map**; combining is **reduce**; together, **map-reduce**. Splitting the input itself is **chunking**.
+- The size of the desk, how much paper one person can spread out at once, is the **context window**: the total number of **tokens** (word pieces; a common rule of thumb is about three quarters of an English word each) that one request can hold, input and output together.
+
+Where the analogy breaks: the steps are decided by your code in advance, not by the model. If the model chooses its own next step using tools, you have an **agent**, not a chain.
+
+### Step by step: a two-step contract question
+
+The contract has three clauses: delivery within 30 days (3.1); a credit of 2% of the order value per full week of delay, capped at 10% (3.2); and termination with 60 days' notice (7.4). The question: "If delivery is 17 days late on a 5,000 EUR order, what credit do we get?"
+
+1. **Step 1 (find).** Your code sends the contract and the question, asking the model only to copy the relevant clauses word for word inside `<quotes>` tags. This is a simple job, so it can run at low effort.
+2. **Check.** Your code confirms the `<quotes>` tags exist and are not empty. If they are missing, it stops with a clear error instead of passing garbage on.
+3. **Read the paper.** The intermediate output contains clauses 3.1 and 3.2. Clause 7.4 was correctly left out. You can test this step alone on a hundred contracts.
+4. **Step 2 (reason).** Your code sends only the quotes, not the whole contract, and asks for a short calculation with the result in `<answer>` tags.
+5. **The calculation.** 17 days is 2 full weeks. 2 × 2% = 4%. 4% of 5,000 = **200 EUR**, below the 10% cap.
+6. **Debugging later.** If someday the answer is wrong, you look at step 1's quotes first. If clause 3.2 is missing there, step 1 is broken; if it is present, step 2 is.
+
+The structure matters more than the model: one job per step, a checkable output, and a check before it moves on.
+
+### When to chain and when not to
+
+Every extra step adds a delay, a cost and one more place to fail. Current models also reason through several steps inside a single call. So chain when you need something specific: to inspect or test intermediate results, to validate before continuing, to run independent parts in parallel, or to give different steps different settings (a cheap fast step for classifying, a careful one for writing). For passing data, ask each step for tagged text or strict JSON, and forward only what the next step needs.
+
+### Working with long documents
+
+Even when a document fits, layout changes the quality of answers:
+
+- **Documents first, question last.** Put the long material at the top and your instructions at the bottom.
+- **Label each document** with tags and an index (document 1, document 2), so answers can refer to them.
+- **Quote first, then answer.** Asking for the relevant passages before the answer focuses the model and leaves an audit trail.
+- **Count tokens before sending.** A token-counting endpoint tells you whether to send it all or chunk it. As of late 2026, current Claude models accept up to 1 million tokens and some older ones 200K, but a big window does not guarantee every detail is noticed.
+- **Chunk** when it does not fit or details get missed: map-reduce for "summarise everything", or retrieve only the relevant pieces (retrieval-augmented generation) for "answer this question". Split on paragraph or section boundaries, never mid-sentence.
+- **Cache** a large document you ask many questions about. With **prompt caching**, an unchanged opening part of the prompt is stored, so later requests do not pay full price to reprocess it.
+
+### How to spot it
+
+- You cannot tell which part of a long one-shot answer went wrong: split it into steps you can read.
+- A wrong fact early leads to a confident wrong conclusion later: add validation between steps.
+- Costs and latency climbed after you added steps: one call may have done the job.
+- Answers about a long document miss things in the middle: move the question to the end, ask for quotes first, or chunk.
+- You send the same big document with every question: use prompt caching.
+- A summary makes claims you cannot trace: keep chunk indexes all the way through the reduce step.
 
 ## Core idea
 
@@ -102,12 +163,6 @@ flowchart TD
   D --> H{"Many questions on same doc?"}
   H -->|yes| I["Prompt caching on the document prefix"]
 ```
-
-## Explained simply
-
-Think of a newspaper. One person does not research, write, fact-check, edit and lay out a story in one sitting. A reporter writes a draft, a fact-checker checks it against sources, an editor tightens it, and layout fits it on the page. Each person has a narrow job and hands their output to the next. If there is an error, you can see which desk let it through.
-
-For a very long report, the newspaper does not hand one person a 600-page document and ask "anything interesting?". They split it among several readers, each summarises their part, and an editor combines the summaries. That is map-reduce. And when you hand someone a stack of papers with a question, you put the question on top of the pile where they will see it after reading, not buried on page 3.
 
 ## Example
 

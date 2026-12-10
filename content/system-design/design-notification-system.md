@@ -5,7 +5,7 @@ parent: case-studies
 order: 50
 level: intermediate
 tags: [system-design, case-study, queues, notifications]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://developer.apple.com/documentation/usernotifications/sending-notification-requests-to-apns
   - https://firebase.google.com/docs/cloud-messaging/concept-options
@@ -17,6 +17,77 @@ sources:
 ## TL;DR
 
 A **notification system** takes events ("order shipped", "someone liked your post") and delivers the right message to the right user over the right **channel** (mobile push, web push, SMS, email, in-app, webhook) at the right time. The architecture is a pipeline: **intake API, validation and preferences check, template rendering, per-channel priority queues, channel workers calling providers (APNs, FCM, Twilio, SES), retries with backoff, and delivery tracking**. The hard parts are reliability without duplicates, respecting user preferences and rate limits, and surviving provider failures.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Almost every app has to tell users things: "your code is 482913", "your order shipped", "Sam replied to your comment", "20% off this weekend". The naive version is one line of code inside each feature: when the order ships, call the email service. That breaks quickly.
+
+- Users get the same message twice because a request was retried.
+- A user who turned off marketing emails still receives them, or gets woken at 3 a.m.
+- A big promotional send of millions of messages clogs everything, so a login code arrives ten minutes late and is useless.
+- The SMS provider has an outage and messages silently vanish.
+- Each feature team writes its own message wording, in one language, with no record of what was sent.
+
+A **notification system** is one shared service that every other part of the app hands messages to. Its job is to deliver the right message, to the right person, over the right **channel** (mobile push, SMS, email, in-app inbox), at the right time, exactly once as far as the user can tell.
+
+### The picture to keep in your head
+
+Think of the mailroom of a large company.
+
+- Departments drop requests at the front desk: "tell customer 42 their order shipped". The front desk is the **intake API**. Each request carries a reference number, the **idempotency key**, so if the same request is dropped off twice the desk recognises it and does not process it again (**deduplication**).
+- Before writing anything, a clerk checks the customer's card on file: which channels they accept, which kinds of message they opted out of, their language, and their **quiet hours** (times not to disturb). That card file is the **preference service**.
+- Another clerk fills in a pre-written form letter with the customer's name and order number, in their language. That is a **template**, and filling it in is **rendering**.
+- Finished messages go into separate trays: one for phone calls, one for text messages, one for letters. Each tray is a **queue**, and urgent trays are kept apart from bulk trays so a pile of flyers never buries an urgent letter. That separation is **priority isolation**.
+- Each tray has its own couriers, the **workers**, who hand messages to outside carriers, the **providers**: Apple's push service (APNs), Google's (FCM), an SMS company, an email company.
+- If a carrier is busy, the courier waits and tries again, waiting longer each time (**exponential backoff**). If an address is permanently bad, the courier crosses it off for good. Messages that fail too many times go into a "needs a human" box, the **dead-letter queue (DLQ)**.
+- A logbook records every attempt and what happened: the **delivery log**.
+
+### Step by step: one "order shipped" message at night
+
+Priya has push and email enabled for order updates, quiet hours from 22:00 to 07:00, and language set to Hindi. At 23:30 the shipping service sends an event with key `order-123-shipped`.
+
+1. **Intake.** The service tries to store `order-123-shipped` with a 72-hour expiry. The key is new, so processing continues. (If shipping retries a minute later, the store fails, and the duplicate is dropped.)
+2. **Preferences.** Order updates are allowed on push and email. But it is 23:30, inside quiet hours, and this is not a security message. The system schedules it for 07:00 instead of sending now.
+3. **07:00, rendering.** The Hindi push and email templates are filled in with Priya's name and the order number.
+4. **Queueing.** One message goes onto the push queue with ID `order-123-shipped:push`, another onto the email queue with ID `order-123-shipped:email`.
+5. **Push, attempt 1.** The push worker calls FCM, which answers "temporarily unavailable". This is a **transient** failure, so the worker puts the message back with a delay of a random time up to 2 seconds.
+6. **Push, attempt 2.** FCM accepts it. The log records `sent`, and later FCM's callback updates it to `delivered`.
+7. **Email.** The email provider accepts it on the first try. Later a tracking link records `opened`.
+
+Meanwhile, at 07:00, a 20 million message promotion is also going out. It sits on separate bulk queues throttled to about 5,500 messages per second (20 million in one hour). When another user requests a login code at that moment, it goes to the critical SMS queue with its own workers and arrives in about 2 seconds.
+
+```mermaid
+flowchart LR
+  E["Event"] --> D["Dedupe"] --> P["Preferences"] --> T["Template"]
+  T --> Q1["Push queue"] --> W1["Push worker"]
+  T --> Q2["Email queue"] --> W2["Email worker"]
+```
+
+### Two kinds of failure, two responses
+
+The rule that keeps the system both reliable and polite: tell transient failures apart from permanent ones.
+
+- **Transient** (timeouts, server errors, "slow down" responses from the provider): retry, with growing waits (for example 1 s, 4 s, 16 s) plus a bit of randomness (**jitter**) so thousands of workers do not all retry at the same instant.
+- **Permanent** (the device was uninstalled, the phone number unsubscribed, the email bounced): never retry. Delete the dead device token or add the address to a **suppression list**.
+
+Retries mean a provider might receive the same message twice (it accepted the first, but its reply got lost). Passing the notification ID as the provider's collapse key lets the phone show only one.
+
+### Why each channel is different
+
+Every channel has its own rules, which is why each gets its own queue and workers. Push needs a **device token** per app install, and tokens expire. SMS is costly, limited to 160 plain characters per segment, and regulated per country. Email needs sender authentication (SPF, DKIM, DMARC) to avoid the spam folder, and marketing email must carry an unsubscribe link. The in-app inbox is simply rows in your own database that the app reads.
+
+### How big does it get?
+
+With 10 million daily users each getting 5 notifications a day, that is 50 million a day, about 600 per second on average and perhaps 6,000 per second at peak. Each message is under 1 KB, so storage and bandwidth are easy. The real limits are how fast each provider will accept messages from you.
+
+### When you will meet this
+
+- A system design interview prompt: "design a notification service" or "how would you send OTPs and marketing at scale".
+- Bugs where users get duplicates, get messages they opted out of, or get them at night.
+- Login codes arriving late during a sale or campaign: a sign that urgent and bulk traffic share a queue.
+- Messages that "disappear": usually no retry, no DLQ or no delivery log.
 
 ## Core idea
 
@@ -154,10 +225,6 @@ erDiagram
     datetime ts
   }
 ```
-
-## Explained simply
-
-Think of a hospital switchboard. A call (an event) comes in: "tell Mr Rao his lab results are ready". The operator first checks whether Mr Rao accepts calls (preferences), whether it is 3 a.m. (quiet hours, unless it is critical), and whether this call was already made (dedupe). Then she writes the message in his language (template) and puts it in the right tray: phone, SMS, or email. Each tray has its own clerk who dials a carrier. If the line is busy, the clerk tries again later with longer waits. If the number is disconnected, the clerk crosses it off the list forever. A logbook records every attempt, and urgent calls go to a fast lane that bulk mailings never block.
 
 ## Example
 

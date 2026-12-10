@@ -5,7 +5,7 @@ parent: null
 order: 90
 level: advanced
 tags: [realtime, games, udp, netcode, prediction]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://gafferongames.com/post/what_every_programmer_needs_to_know_about_game_networking/
   - https://gafferongames.com/post/snapshot_interpolation/
@@ -18,6 +18,69 @@ sources:
 ## TL;DR
 
 Multiplayer games run on the same internet as web apps but need updates 20 to 128 times per second with lag of tens of milliseconds. The standard recipe: UDP transport, an **authoritative server** that runs the true simulation at a fixed **tick rate**, clients that **predict** their own movement to feel instant, **interpolate** other players between snapshots to look smooth, and the server **rewinds time** (lag compensation) so hits land where the shooter saw the target. Fighting games use **rollback** instead.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A web page is fine if a response takes 200 ms. A shooting game is not. Players expect to see themselves move at once, to see others move smoothly, and to have a shot count when their crosshair was on the target. Yet every message takes real time to cross the internet.
+
+Two numbers describe this. **Latency** (ping, round-trip time) is how long a packet takes to reach the server and come back; under about 50 ms feels instant in most action games. **Jitter** is how much that time varies from packet to packet. A third problem is **packet loss**: some packets never arrive.
+
+On top of this, you cannot trust players. If the game believed a client that said "I am now at x=10", anyone could write a cheat that teleports. So the design has to feel instant, look smooth, stay fair and resist cheating, all at once.
+
+### The picture to keep in your head
+
+Picture a live orchestra whose members are in different cities.
+
+- The **conductor** is the **authoritative server**. It decides what the music really is. Musicians send only what they did (the **inputs**: keys pressed, aim angle), never claims about the result.
+- Each musician plays their own part immediately, without waiting for the conductor, so it feels natural. That is **client-side prediction**. When the conductor's correction arrives, they adjust (**reconciliation**).
+- What you hear of the other musicians is deliberately a beat behind, so it plays smoothly even if one note arrives late. That is **interpolation**.
+- If you shout "I clapped exactly when he moved!", the conductor rewinds the recording to that moment to judge. That is **lag compensation**.
+
+The server runs a **tick**: one fixed step of the simulation, for example 60 per second (every 16.67 ms). Each tick it reads inputs, advances the world and sends out state **snapshots**, often at a lower rate such as 20 per second to save bandwidth.
+
+### Step by step: prediction and reconciliation with numbers
+
+Each key press moves the player 1 unit. The client numbers its inputs and remembers the ones the server has not confirmed.
+
+1. The client starts at x = 0. The player presses right three times, creating inputs 1, 2 and 3. The client moves at once using the same movement code as the server. It now shows x = 3 and keeps inputs 1, 2 and 3 in a list. Each input is also sent to the server.
+2. Meanwhile the server has only received input 1. It simulates it and sends a snapshot: "last processed input = 1, your x = 1".
+3. The snapshot reaches the client. The client sets its position to the server's value (x = 1) and discards input 1 from its list.
+4. It then **replays** the remaining inputs 2 and 3 on top of x = 1: x = 3 again.
+
+The player saw no change at all. Prediction was right.
+
+Now suppose another player bumped into you, and the server says "after input 1, your x = 0.5". The client replays inputs 2 and 3 from 0.5 and gets x = 2.5. The player's screen moves from 3 to 2.5: a small correction, usually smoothed over a few frames.
+
+Prediction works for your own character, because it depends on your own inputs. It cannot work for other players, whose inputs you do not know. For them you use interpolation.
+
+### Step by step: interpolation and lag compensation
+
+Snapshots about other players arrive every 50 ms (20 per second). Drawing them as they arrive looks choppy. So the client draws other players 100 ms in the past, always between two snapshots it already has.
+
+- Snapshots: at 900 ms the enemy was at x = 11, at 950 ms at x = 12.
+- Current time is 1025 ms, so the client renders time 925 ms. That is halfway between the two snapshots.
+- Drawn position: 11 + 0.5 x (12 - 11) = 11.5.
+
+The price of smoothness is that you see enemies 100 ms behind. That creates a fairness problem for shooting. Say your ping is 80 ms (40 ms each way). You shoot at what you see. By the time the shot reaches the server, the enemy has moved. So the server keeps a short history of positions, **rewinds** the target to the time you fired, which is roughly 40 + 100 = 140 ms before the shot arrived, tests the hit there, and then restores the present. "I hit him on my screen" counts. The side effect is that a victim can be hit after reaching cover on their own screen, so servers limit how far they rewind.
+
+### Choosing how to send: UDP and the other models
+
+**UDP** is a transport that does not resend lost packets or enforce order. TCP does both, but if one packet is lost, everything behind it waits (**head-of-line blocking**). For a position that will be replaced 16 ms later, resending the old one is wasted time. So most games use UDP plus a thin reliability layer for important events (a player died, a chat line), and let state simply be overwritten by the next snapshot. Browser games use WebSocket (TCP), or WebRTC data channels and [[webtransport]] when they need unreliable delivery.
+
+Other models, in one sentence each:
+
+- **Deterministic lockstep** (many strategy games): everyone sends only inputs and runs an identical simulation, waiting for the slowest player each turn.
+- **Rollback** (fighting games): guess the other player's input, keep simulating, and if the guess was wrong, go back a few frames and re-run quickly.
+- **Client-authoritative**: the client reports its state. Easy and instant, but trivial to cheat, so only for casual or co-op games.
+
+### How to spot it
+
+- If the design says "the client sends its position", expect cheating. Ask for inputs up and snapshots down instead.
+- Pick tick rate by genre and cost: roughly 20 to 30 Hz for large-scale games, 64 to 128 Hz for competitive shooters. Higher is smoother but costs more CPU and bandwidth per player.
+- Bandwidth budgets are small. For example, 20 visible entities at 24 bytes each, 20 snapshots a second, is about 20 x 24 x 20 = 9,600 bytes per second per player (illustrative), which is why games compress and only send what a player can see.
+- Always validate inputs on the server (maximum speed, fire rate, line of sight) and send each client only what it may know.
 
 ## Core idea
 
@@ -149,10 +212,6 @@ Most players are behind **NAT** and cannot accept inbound connections. Solutions
 | Rollback | Inputs only | Low | Near-local | Medium | Fighting games, some platformers |
 | Client authoritative | State up | Low | Instant | Very low | Casual co-op |
 | Turn-based request/response | Moves | Minimal | Not time-critical | High | Cards, board games |
-
-## Explained simply
-
-Think of a live orchestra whose members are in different cities. The conductor (server) decides what the music really is. Each musician plays their own part immediately (prediction) so it feels natural, but listens for the conductor's correction and adjusts. What you hear of other musicians is deliberately a beat behind (interpolation) so it plays smoothly even if one note arrives late. If you shout "I clapped exactly when he moved!", the conductor rewinds the recording to that exact moment to judge (lag compensation).
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: null
 order: 95
 level: intermediate
 tags: [data-science, ml, recommender-systems]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://developers.google.com/machine-learning/recommendation
   - https://surprise.readthedocs.io/en/stable/
@@ -17,6 +17,79 @@ sources:
 ## TL;DR
 
 A **recommender system** predicts which items (films, songs, products) a user will like and shows the best ones first. **Content-based** methods match item attributes to a user's taste; **collaborative filtering** uses the behaviour of similar users and items; **matrix factorisation** and **two-tower models** learn embeddings for users and items so that a dot product predicts affinity. The hard parts are sparse data, cold start, and judging a *ranked list* rather than single predictions.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A streaming service has tens of thousands of films and you will look at maybe ten titles on the home screen before you get bored. A shop has millions of products and the first page of results shows twenty. Whoever picks those ten or twenty items decides most of what you watch or buy. Showing everyone the same bestsellers wastes the space: a horror fan and a parent of toddlers want very different screens.
+
+A **recommender system** is a program that predicts, for one person, which items they are most likely to want, and puts those first. It has to do this from very thin evidence. A typical user has interacted with a tiny fraction of the catalogue, so for almost every item the system has no direct information about how that user feels. The whole field is about guessing well from those gaps.
+
+### The picture to keep in your head
+
+Picture a record shop with an assistant who has worked there for years, and the shop's sales ledger.
+
+- The ledger is a giant grid: one row per customer, one column per record, and a mark where a customer bought or rated a record. That grid is the **user-item matrix**. Almost every cell is blank, because nobody has bought most records. Being mostly blank is called **sparsity**, and real grids are often over 99% blank.
+- Some marks are explicit ratings ("I give this 4 stars"); that is **explicit feedback**. Most marks are just behaviour (bought, played, skipped); that is **implicit feedback**. A blank cell usually means "never saw it", not "disliked it".
+- One way the assistant can help: "you liked this piano jazz album, here is another piano jazz album". That uses the records' own descriptions and is called **content-based filtering**.
+- Another way: "I know nothing about the music, but customers who bought your last three records also bought this one". That uses only the ledger and is called **collaborative filtering**.
+- An experienced assistant also scores every customer and every record on a few invisible dials, such as calm versus energetic or old versus new, and recommends a record when its dial settings match yours. Nobody named the dials; they emerged from years of sales. In the real system those dial settings are **embeddings** (also called **latent factors**): short lists of numbers per user and per item, learned from data, where a high **dot product** (multiply matching dials and add up) means a good match. Learning them is **matrix factorisation**.
+- A new customer who has bought nothing is the **cold-start problem**: the assistant has to ask "what are you into?" or show the bestsellers.
+
+### Step by step: predicting one rating by hand
+
+Three users have rated four films from 1 to 5. Ana has not seen film C. Should we recommend it?
+
+| | Film A | Film B | Film C | Film D |
+| --- | --- | --- | --- | --- |
+| Ana | 5 | 4 | ? | 1 |
+| Ben | 5 | 5 | 4 | 1 |
+| Cal | 1 | 2 | 5 | 5 |
+
+This is **user-based collaborative filtering**: find users like Ana, then borrow their opinions.
+
+1. **Pick the films everyone has rated.** A, B and D. Write each person's ratings on those films as a list: Ana (5, 4, 1), Ben (5, 5, 1), Cal (1, 2, 5).
+2. **Measure similarity.** Use **cosine similarity**: multiply matching numbers and add them, then divide by the "length" of each list (the square root of the sum of its squares). It ranges up to 1 for identical taste.
+   - Ana and Ben: 5×5 + 4×5 + 1×1 = 46. Lengths: √42 ≈ 6.48 and √51 ≈ 7.14. Similarity = 46 / (6.48 × 7.14) ≈ **0.99**.
+   - Ana and Cal: 5×1 + 4×2 + 1×5 = 18. Lengths: 6.48 and √30 ≈ 5.48. Similarity = 18 / (6.48 × 5.48) ≈ **0.51**.
+3. **Borrow their ratings of film C, weighted by similarity.** Ben gave C a 4, Cal gave it a 5. Prediction = (0.99 × 4 + 0.51 × 5) / (0.99 + 0.51) ≈ **4.34**.
+4. **Decide.** 4.34 out of 5 is high, so C goes near the top of Ana's list.
+
+Look closely at step 2: Cal's taste is the opposite of Ana's on every shared film, yet cosine still gives 0.51, because all ratings are positive numbers. That is why practitioners often subtract each user's average rating first (which turns cosine into **Pearson correlation**). Done that way, Cal would count against film C rather than for it. Small details like this change real recommendations.
+
+### Why the "invisible dials" approach took over
+
+Comparing every user with every other user is slow when there are millions of users, and noisy when two people share only a handful of ratings. Matrix factorisation avoids that. It gives each user and each item, say, 32 dial values, and adjusts them during training so that the dot product of a user's dials and an item's dials comes close to the ratings that exist. Once trained, any blank cell can be filled in with one dot product. A popular refinement adds **biases**: a global average, a "this user rates everything high" term and a "this film is rated high by everyone" term.
+
+Large modern systems use **two-tower models**: one neural network turns user features (history, country, device) into an embedding, another turns item features (category, text, images) into an embedding of the same size, and the score is again their dot product. Item embeddings are computed ahead of time and stored in a **vector index** that can find the nearest items to a user's embedding among millions in milliseconds. Because the towers read features, not just IDs, they cope better with new items.
+
+### How the pieces fit in a real product
+
+```mermaid
+flowchart LR
+  A["Millions of items"] --> R["Retrieval: fast, picks hundreds"]
+  R --> K["Ranking: slower model scores them"]
+  K --> X["Re-ranking: diversity, freshness, rules"]
+  X --> S["Top items on screen"]
+```
+
+### How you judge a recommender
+
+You care about the short list a person sees, not about predicting every star rating exactly. So you hide some real interactions (ideally the most recent ones), generate a top-k list, and check it:
+
+- **Precision@k**: how many of the top k were things the user really engaged with. If 2 of the top 5 were hits, precision@5 = 0.4.
+- **Recall@k**: what share of everything the user engaged with made it into the top k.
+- **NDCG@k**: like precision, but a hit at position 1 is worth more than a hit at position 5, so order matters.
+
+Offline scores are only a rehearsal. The final judge is an **A/B test** that shows the new system to some users and compares clicks, watch time or purchases.
+
+### When you will meet this
+
+- "Because you watched..." rows and "customers also bought" panels: item-based collaborative filtering or embeddings.
+- A new app asking you to pick three favourite genres at sign-up: a cold-start fix.
+- Feeds that keep showing more of the same: the **filter bubble** of pure content-based or over-tuned systems, fought with diversity rules in re-ranking.
+- Any job building search, ads, feeds or e-commerce: the retrieval, ranking and re-ranking split above.
 
 ## Core idea
 
@@ -117,12 +190,6 @@ Offline, hold out some interactions (ideally by *time*: train on the past, test 
 - **Beyond accuracy**: **coverage** (share of the catalogue ever recommended), **diversity**, **novelty**, and **serendipity**.
 
 Offline metrics only approximate reality. The real test is an **A/B test** on business metrics such as click-through or watch time (see [[inferential-statistics]]).
-
-## Explained simply
-
-Picture a record shop assistant. **Content-based** is the assistant saying: "you bought a jazz trio album with piano, here is another piano trio". **Collaborative filtering** is: "I do not know anything about the music, but customers who bought your last three albums also bought this one". **Matrix factorisation** is the assistant secretly scoring every customer and every record on a few invisible dials (energetic vs calm, vocal vs instrumental, old vs new). A record is recommended when its dial settings match the customer's. Nobody named the dials; the assistant discovered them from the sales log.
-
-**Cold start** is a new customer walking in who has bought nothing yet; the assistant asks "what are you into?" or shows the bestsellers. **Precision@k** asks how many of the five records on the counter display the customer actually liked, and **NDCG** gives extra credit if the one they loved was at the front.
 
 ## Example
 

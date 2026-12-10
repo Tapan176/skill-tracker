@@ -19,6 +19,71 @@ sources:
 
 **Sorting** arranges items in order so later steps (binary search, merging, grouping, de-duplication) become cheap. Learn three families: simple quadratic sorts (bubble, selection, insertion; O(n^2), insertion is great on small or nearly sorted data), divide-and-conquer sorts running in O(n log n) (merge sort, quicksort, heapsort), and non-comparison sorts (counting, radix) that beat n log n when keys are small integers. In practice you call the built-in sort (Timsort in Python and in V8's `Array.prototype.sort`) and the interview is about understanding trade-offs: stability, space, worst case.
 
+## Explained simply
+
+### The problem, before any jargon
+
+Imagine a list of 1,000,000 customer orders in the order they arrived, and you need the 50 most expensive, or all orders from the same customer next to each other, or a quick way to check whether order number 734,201 exists. On an unordered list each of those means scanning everything, every time. Once the list is **sorted** (put in order by some value, called the **key**), they become cheap: the biggest are at the end, equal keys sit together, and you can find any value by repeatedly halving the search range.
+
+Sorting itself costs work, though, and the obvious methods get slow fast. A method that compares every item with every other item does about n × n steps: for 1,000 items that is 1,000,000 steps, for 1,000,000 items it is 1,000,000,000,000. The better methods need about n × log2(n) steps: roughly 10,000 for 1,000 items and 20,000,000 for a million. That gap is why there are several sorting algorithms and why the choice matters.
+
+### The picture to keep in your head
+
+Think of sorting a hand of playing cards. Each classic algorithm is a different way people actually do it.
+
+- **Insertion sort**: pick up the cards one at a time and slide each new card into the right place among the cards already in your hand. If the cards arrive nearly in order, each one barely moves, so it is fast.
+- **Selection sort**: look through the whole pile for the lowest card, put it first, then look for the next lowest, and so on.
+- **Merge sort**: split the deck into two halves, sort each half (by splitting again, down to single cards, which are already sorted), then **merge** two sorted piles by repeatedly taking the lower of the two top cards.
+- **Quicksort**: pick one card as the **pivot**, say a 7. Put every lower card to its left and every higher card to its right. The 7 is now in its final place. Repeat on each side. If you keep choosing the lowest card as the pivot, each round only places one card, which is the slow worst case.
+- **Counting sort**: if cards only have ranks 1 to 13, set out 13 labelled boxes, drop each card in its box, and read the boxes in order. No card is ever compared with another.
+
+Three words describe how an algorithm behaves:
+
+- **Stable**: cards with equal rank stay in the order they started in. This matters when you sort records by one field after another.
+- **In-place**: the sort rearranges the hand itself and needs almost no extra table space.
+- **Comparison sort**: it only learns about the order by asking "is a smaller than b?". Insertion, selection, merge and quicksort are comparison sorts; counting sort is not.
+
+### Step by step: insertion sort on five numbers
+
+Sort `[5, 2, 4, 1, 3]`. The left part of the list is the "sorted hand"; each step takes the next number and shifts bigger numbers right until there is a gap for it.
+
+| Step | Take | Numbers shifted right | List afterwards |
+| --- | --- | --- | --- |
+| 1 | 2 | 5 | `[2, 5, 4, 1, 3]` |
+| 2 | 4 | 5 | `[2, 4, 5, 1, 3]` |
+| 3 | 1 | 5, 4, 2 | `[1, 2, 4, 5, 3]` |
+| 4 | 3 | 5, 4 | `[1, 2, 3, 4, 5]` |
+
+1. Start with `5` alone: a hand of one card is sorted.
+2. Take `2`. It is smaller than `5`, so `5` moves right and `2` goes in front.
+3. Take `4`. Only `5` is bigger, so one shift.
+4. Take `1`. It is smaller than everything, so three shifts.
+5. Take `3`. `5` and `4` move right, and `3` lands after `2`.
+
+Total shifts: 1 + 1 + 3 + 2 = 7. That number is exactly the count of **inversions** in the original list: pairs that are in the wrong order, like (5, 2) or (4, 1). That is why insertion sort is quick on nearly sorted data (few inversions) and slow on reversed data, which has the maximum: n(n-1)/2, so 10 for five items.
+
+Now the same list with merge sort, shown on the first four numbers `[5, 2, 4, 1]`: split into `[5, 2]` and `[4, 1]`, split again into single numbers, merge `5` and `2` into `[2, 5]`, merge `4` and `1` into `[1, 4]`. The final merge compares top cards: 2 vs 1, take 1; 2 vs 4, take 2; 5 vs 4, take 4; then 5. Result `[1, 2, 4, 5]`. Each level of splitting touches every item once, and there are about log2(n) levels, which is where n log n comes from.
+
+### Why n log n is the speed limit (for comparisons)
+
+With n items there are n! possible orders (for 5 items, 120). Each comparison is a yes-or-no question, so at best it cuts the remaining possibilities in half. To narrow 120 possibilities down to one you need at least 7 questions in the worst case, because 2 to the power 7 is 128. In general you need about log2(n!) questions, which grows like n log n. So no comparison sort can beat n log n in the worst case. Counting sort escapes this limit only because it uses the key values directly, which works when keys are small whole numbers.
+
+### The trade-offs in one sentence each
+
+- **Insertion sort**: simple, stable, in-place, great for small or nearly sorted lists, slow (n squared) on big random ones.
+- **Merge sort**: always n log n and stable, but needs an extra list as big as the input for merging.
+- **Quicksort**: usually the fastest on arrays and in-place, but not stable, and n squared if the pivot is chosen badly (choose it at random to avoid that).
+- **Heapsort**: always n log n and in-place, but not stable and slower in practice.
+- **Counting sort**: n plus k steps, where k is the range of key values; excellent for small ranges, wasteful for huge ones.
+
+### How you will use this
+
+- Almost always you call the built-in sort. Python's `sorted()` and JavaScript's `Array.prototype.sort` use **Timsort**, a stable mix of merge sort and insertion sort that runs in about n steps on data that is already sorted.
+- In JavaScript, `[10, 9, 1].sort()` gives `[1, 10, 9]` because the default compares values as text. Pass `(a, b) => a - b` for numbers.
+- To sort by two fields with a stable sort, sort by the secondary field first, then by the primary one.
+- When you only need the top few items, a heap or quickselect is cheaper than a full sort.
+- In interviews, state the time, extra space and stability of whatever you choose, and why it suits the data.
+
 ## Core idea
 
 ### Vocabulary
@@ -143,18 +208,6 @@ Extra algorithms worth knowing:
 | Bogo sort | shuffle until sorted | O(n * n!) expected | No | a joke; never use |
 
 Example: shell sort on `[9, 8, 3, 7, 5, 6, 4, 1]` with gap 4 first compares 9 with 5 and 8 with 6, moving small values far in one swap, so the final gap-1 insertion pass has little left to do. Choose by data: nearly sorted gives insertion or Timsort, small integer range gives counting, uniform floats gives bucket, huge data on disk gives external merge sort, and anything else the built-in.
-
-## Explained simply
-
-Sorting a hand of playing cards with **insertion sort**: pick up cards one at a time and slide each into the right place among the cards already in your hand. Quick if the cards were nearly in order.
-
-**Selection sort**: look through the pile for the smallest card, put it first; repeat for the second smallest.
-
-**Merge sort**: split the deck into two piles, hand each to a friend to sort, then merge the two sorted piles by always taking the lower top card. Your friends do the same trick with their piles, down to single cards, which are trivially sorted.
-
-**Quicksort**: pick a card, say a 7. Everything lower goes to its left, everything higher to its right. The 7 is now exactly where it belongs; repeat on the two sides. If you keep picking the lowest card as the pivot, you do nearly nothing useful each round, which is the O(n^2) trap.
-
-**Counting sort**: if all cards have ranks 1 to 13, make 13 labelled boxes, drop each card in its box, and read the boxes in order. No comparisons needed.
 
 ## Example
 

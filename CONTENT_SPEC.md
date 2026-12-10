@@ -46,13 +46,29 @@ sources:                     # optional: official docs or references you relied 
 
 Two to four sentences. The whole idea in plain words, as if I only have 30 seconds.
 
-## Core idea
-
-The mental model. What problem it solves, how it works under the hood, and the key terms (each term in **bold** the first time). Use a small table or bullet list where it helps comparison.
-
 ## Explained simply
 
-An analogy or a step-by-step story a beginner would understand. No jargon without explaining it.
+The beginner's walkthrough, written before any reference material and readable on its own (about 700 to 1,200 words). Use `###` sub-headings like these:
+
+### The problem, before any jargon
+
+What goes wrong without this idea, in everyday words. Why someone invented it.
+
+### The picture to keep in your head
+
+One analogy, carried through, where each part of the analogy maps onto a real term (introduce each term in **bold** here). Say where the analogy breaks if it matters.
+
+### Step by step: <a tiny worked case>
+
+Walk through one small concrete case by hand, one numbered step at a time, showing the intermediate values (a trace table works well). The reader should be able to reproduce it with pen and paper.
+
+### <More sub-sections as needed>
+
+Explain each moving part in plain sentences, then finish with how to recognise or use this in practice.
+
+## Core idea
+
+The reference material: how it works under the hood, every type or variant with a comparison table, formulas, versions and numbers. A reader who finished "Explained simply" should be able to follow it. Give each table row a sentence of explanation where it is not obvious.
 
 ## Example
 
@@ -120,14 +136,14 @@ marks: [{ at: 26, text: Hammer, pos: below, kind: bull }]
 
 ## Rules
 
-1. All seven `##` sections are required, with these exact headings, in this order: `TL;DR`, `Core idea`, `Explained simply`, `Example`, `Pitfalls`, `Revision questions`, `Related`. Use `###` for sub-headings inside a section.
+1. All seven `##` sections are required, with these exact headings, in this order: `TL;DR`, `Explained simply`, `Core idea`, `Example`, `Pitfalls`, `Revision questions`, `Related`. Use `###` for sub-headings inside a section.
 2. Frontmatter must be valid YAML. Quote any `title` or `summary` that contains a colon. `summary` is at most 300 characters.
 3. `Revision questions`: 3 to 6 `<details><summary>` items. Leave a blank line after `<summary>...</summary>` and before `</details>` so the answer renders as Markdown.
 4. Link other topics only with `[[slug]]` or `[[roadmap/slug]]`. Links to topics that do not exist yet are fine; they show as "not written yet".
 5. No `<script>`, `<iframe>`, `<style>`, `<object>` or `<embed>` tags.
 6. Be accurate. If something depends on a version, say which version. Prefer official docs as sources.
 7. Write for me: clear, direct, example-first, no filler or motivational fluff.
-8. Assume I'm a beginner to this topic: define every term the first time, build from simple to advanced, and prefer several small examples over one big one.
+8. Assume I'm a beginner to this topic: define every term the first time, build from simple to advanced, and prefer several small examples over one big one. Never use a term before explaining it, and never let a table or formula stand alone without a sentence saying what it means.
 9. Use at least one Mermaid diagram per topic when the concept has structure or flow, and a `chart` block when the concept is something you would see on a price chart.
 
 ## My request

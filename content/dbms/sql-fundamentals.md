@@ -18,6 +18,98 @@ sources:
 
 **SQL** is the declarative language for relational databases: you describe the result, the optimizer picks the plan. It splits into DDL (structure), DML (data), DCL (permissions) and TCL (transactions). A `SELECT` is *written* starting with `SELECT` but *evaluated* in the order `FROM`, `WHERE`, `GROUP BY`, `HAVING`, `SELECT`, `DISTINCT`, `ORDER BY`, `LIMIT`. And `NULL` means "unknown", so comparisons give TRUE, FALSE or UNKNOWN (three-valued logic), which causes the most common SQL bugs.
 
+## Explained simply
+
+### The problem, before any jargon
+
+A relational database stores data in **tables**: grids where each **row** is one thing (one employee) and each **column** is one property (name, department, salary). You need a way to ask questions like "average salary per department, only for departments with at least two people, highest first", and to change data safely.
+
+**SQL** (Structured Query Language) is that way. It is **declarative**: you describe the result you want, not the steps to get it, and the database's **optimizer** chooses how to compute it. That is powerful, but it causes two classic surprises for beginners. First, the clauses of a query do not run in the order you write them, so some things you expect to work give errors. Second, SQL has a special value, **NULL**, for "unknown", and it does not behave like zero or an empty string. Most early SQL bugs come from one of those two.
+
+### The picture to keep in your head
+
+Think of a query as an assembly line in a workshop, processing a pile of paper rows. You write the order form starting with `SELECT`, but the workshop runs the stations in this order:
+
+1. **FROM**: fetch the tables onto the workbench (and glue tables together with joins).
+2. **WHERE**: a worker throws away individual rows that fail the filter.
+3. **GROUP BY**: the survivors are sorted into labelled boxes, one per value (one box per department).
+4. **HAVING**: whole boxes that fail a box-level rule ("at least 2 people") are thrown away.
+5. **SELECT**: for each remaining row or box, write out the columns and calculations requested, and give them names (**aliases**, with `AS`).
+6. **DISTINCT**: drop duplicate output lines, if asked.
+7. **ORDER BY**: arrange the output.
+8. **LIMIT**: keep only the first few.
+
+Calculations that squash a box into one number (`COUNT`, `SUM`, `AVG`, `MIN`, `MAX`) are **aggregate functions**.
+
+**NULL** is a blank cell meaning "we do not know". If you ask "is this blank equal to 'CS'?", the honest answer is not yes or no but **UNKNOWN**. The WHERE worker only keeps rows whose answer is a definite yes. This yes/no/unknown system is called **three-valued logic**.
+
+The statements also come in four families: **DDL** shapes the tables (`CREATE`, `ALTER`, `DROP`), **DML** reads and changes rows (`SELECT`, `INSERT`, `UPDATE`, `DELETE`), **DCL** sets permissions (`GRANT`, `REVOKE`), and **TCL** groups changes into all-or-nothing transactions (`BEGIN`, `COMMIT`, `ROLLBACK`).
+
+### Step by step: one report through the line
+
+Table `emp`, salaries in thousands:
+
+| id | name | dept | salary | bonus |
+| --- | --- | --- | --- | --- |
+| 1 | Asha | CS | 90 | 5 |
+| 2 | Ben | CS | 80 | NULL |
+| 3 | Chen | EE | 70 | NULL |
+| 4 | Dev | EE | 95 | 10 |
+| 5 | Eli | NULL | 60 | NULL |
+
+The query:
+
+```sql
+SELECT dept, COUNT(*) AS headcount, COUNT(bonus) AS with_bonus, AVG(salary) AS avg_salary
+FROM emp
+WHERE salary >= 70
+GROUP BY dept
+HAVING COUNT(*) >= 2
+ORDER BY avg_salary DESC;
+```
+
+1. **FROM**: all 5 rows on the bench.
+2. **WHERE salary >= 70**: Eli (60) fails and is thrown out. 4 rows left.
+3. **GROUP BY dept**: box CS holds Asha and Ben; box EE holds Chen and Dev.
+4. **HAVING COUNT(*) >= 2**: both boxes have 2 rows, both stay.
+5. **SELECT**: for CS, `COUNT(*)` = 2 rows; `COUNT(bonus)` = 1, because it counts only non-NULL bonuses (Ben's is blank); `AVG(salary)` = (90 + 80) / 2 = 85. For EE: 2, 1, (70 + 95) / 2 = 82.5.
+6. **ORDER BY avg_salary DESC**: CS (85) first, then EE (82.5).
+
+| dept | headcount | with_bonus | avg_salary |
+| --- | --- | --- | --- |
+| CS | 2 | 1 | 85.0 |
+| EE | 2 | 1 | 82.5 |
+
+Notice step 6 used the alias `avg_salary`. That works because ORDER BY runs after SELECT has named it. Now try `WHERE avg_salary > 80` or `WHERE COUNT(*) > 1`: both fail, because at station 2 no aliases or boxes exist yet. Conditions on aggregates belong in **HAVING**; plain row conditions belong in **WHERE**, where they also shrink the work early.
+
+### Step by step: where NULL bites
+
+Same table. Four questions that look simple:
+
+1. `WHERE bonus = NULL`: for every row the answer is UNKNOWN (even when bonus is blank, "unknown equals unknown" is unknown). **0 rows.** The correct test is `WHERE bonus IS NULL`, which returns Ben, Chen and Eli.
+2. `WHERE dept <> 'CS'`: Chen and Dev give yes. Eli's dept is NULL, so "unknown is not CS" is UNKNOWN, and Eli is silently dropped. If you wanted him, add `OR dept IS NULL` (or use `IS DISTINCT FROM 'CS'` in PostgreSQL).
+3. `salary + bonus` for Ben: 80 + NULL = **NULL**. Arithmetic with an unknown gives an unknown. Use `salary + COALESCE(bonus, 0)` (COALESCE returns the first non-NULL value), giving 80.
+4. `AVG(bonus)` over everyone: aggregates skip NULLs, so it is (5 + 10) / 2 = 7.5, not (5 + 10) / 5 = 3. Decide which one you mean.
+
+A fifth trap is worth memorising: `x NOT IN (1, NULL)` is never true, because it means "x is not 1 AND x is not unknown", and the second half is UNKNOWN. Use `NOT EXISTS` instead.
+
+### Changing data safely
+
+`INSERT` adds rows, `UPDATE` changes them, `DELETE` removes them. An `UPDATE` or `DELETE` without a `WHERE` hits **every** row. A habit that saves careers: run the same `WHERE` as a `SELECT` first, then make the change inside `BEGIN`, check the reported row count, and `COMMIT` only if it looks right (otherwise `ROLLBACK`). `TRUNCATE` empties a whole table quickly, and `DROP` removes the table itself. In PostgreSQL even these can be rolled back inside a transaction; in MySQL and Oracle they commit immediately.
+
+### Choosing column types, briefly
+
+Use exact `numeric` for money, never floating point (`0.1 + 0.2` is not exactly `0.3` in floating point). Use `timestamptz` (PostgreSQL) and store times in UTC. Remember integer division: in PostgreSQL `1/2` is `0`.
+
+### How to spot it
+
+- A query returns zero rows and you compared with `= NULL`: use `IS NULL`.
+- Rows with blank values vanish from a `<>` or `NOT IN` filter: three-valued logic.
+- "Column does not exist" for an alias you just defined: you used it in WHERE, which runs before SELECT.
+- "Aggregate functions are not allowed in WHERE": move the condition to HAVING.
+- "Must appear in the GROUP BY clause": every selected column must be grouped or inside an aggregate.
+- Totals come out NULL: a NULL inside the arithmetic; wrap it in COALESCE.
+
 ## Core idea
 
 ### The sublanguages
@@ -137,19 +229,6 @@ Types fall into families, each with its own pitfalls.
 | `EXCEPT` (`MINUS` in Oracle) | rows in the first only | removed | customers who are not suppliers |
 
 Use `UNION ALL` unless you truly need deduplication. MySQL added `INTERSECT` and `EXCEPT` only in 8.0.31.
-
-## Explained simply
-
-Think of a SQL query as an assembly line over a pile of spreadsheet rows.
-
-1. `FROM`: bring the tables to the workbench (and glue them with joins).
-2. `WHERE`: throw away rows that do not match the filter.
-3. `GROUP BY`: sort the survivors into labelled boxes (one box per department).
-4. `HAVING`: throw away whole boxes that do not meet a box-level rule ("at least 3 people").
-5. `SELECT`: decide which columns and calculations to show for each box or row.
-6. `ORDER BY` and `LIMIT`: arrange the output and keep only the first few.
-
-NULL is a blank cell that means "we do not know". If you ask "is this blank equal to that blank?", the honest answer is "I do not know", and a filter only keeps rows for which the answer is a definite yes.
 
 ## Example
 

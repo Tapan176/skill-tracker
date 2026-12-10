@@ -5,7 +5,7 @@ parent: null
 order: 50
 level: advanced
 tags: [os, hardware, performance, cache]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.akkadia.org/drepper/cpumemory.pdf
   - https://man7.org/linux/man-pages/man7/numa.7.html
@@ -17,6 +17,87 @@ sources:
 ## TL;DR
 
 A CPU can execute several instructions per nanosecond, but main memory takes about 60 to 100 ns to answer. To hide that gap, hardware stacks small, fast memories (registers, L1, L2, L3 caches) in front of RAM, and moves data in 64-byte **cache lines**. Code that touches memory sequentially and reuses data (good **locality**) runs many times faster than code that jumps around, and multi-threaded code can be slowed badly by **false sharing** and **NUMA** effects.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A modern CPU can do several simple operations every nanosecond (a billionth of a second). Main memory, the RAM sticks in your machine, needs about 60 to 100 nanoseconds to hand back a value it was asked for. If the CPU had to wait for RAM on every read, it would spend almost all its time idle: like a chef who can chop in one second but has to walk to a warehouse across town for each onion.
+
+Hardware designers cannot simply make RAM fast, because fast memory is small and expensive. So they put a few small, fast memories between the CPU and RAM and try to keep the data you are about to use in them. This mostly works without you doing anything. But the way you lay out data and walk through it decides whether it works well, and the difference can easily be several times in speed for the same algorithm.
+
+### The picture to keep in your head
+
+Picture a cook in a kitchen.
+
+- The cutting board in front of the cook holds the few things being worked on right now. These are the **registers**: a few hundred bytes inside the CPU, used instantly.
+- A small shelf within arm's reach is the **L1 cache** (32 to 64 KB per core, about 1 ns away).
+- A bigger cupboard a step away is the **L2 cache** (256 KB to 2 MB per core, about 3 to 5 ns).
+- The pantry shared by all cooks in the kitchen is the **L3 cache** (8 to 100+ MB, shared by all cores, about 10 to 40 ns).
+- The warehouse across town is **main memory**, or **DRAM** (gigabytes, about 60 to 100 ns).
+
+This stack of ever bigger, ever slower stores is the **memory hierarchy**. Each level keeps copies of a subset of what is below it.
+
+When the cook fetches something, the hardware never brings a single item. It brings a whole crate: a fixed block of 64 bytes called a **cache line**. Ask for one byte and the 63 bytes next to it come along for free. If the next thing you need is in that crate, it is already on the shelf. Finding what you need on a shelf is a **cache hit**; having to go further down the hierarchy is a **cache miss**.
+
+Two habits make the crates pay off, and together they are called **locality**:
+
+- **Spatial locality**: you tend to use things stored next to each other (walking through an array).
+- **Temporal locality**: you tend to reuse things you just used (a loop counter, a hot object).
+
+The kitchen also has a helper, the **prefetcher**, who notices "the cook keeps taking the next crate in the row" and fetches the following crate before being asked. The helper is clueless when you jump around randomly, for example following pointers through a linked list whose nodes are scattered in memory.
+
+### Step by step: walking a tiny matrix two ways
+
+Take an 8 by 8 matrix of 8-byte numbers (doubles), stored row after row in memory (**row-major** order, the default in C and NumPy). One row is 8 x 8 = 64 bytes, so each row fills exactly one cache line. Pretend the cache is tiny and can hold only 4 lines, and throws out the oldest line when full.
+
+**Row by row** (read `a[0][0]`, `a[0][1]`, ... `a[0][7]`, then row 1):
+
+1. Read `a[0][0]`: miss. Line for row 0 is loaded.
+2. Read `a[0][1]` to `a[0][7]`: 7 hits, they arrived in the same crate.
+3. Move to row 1: one miss, then 7 hits. And so on.
+
+Total: 64 reads, 8 misses, 56 hits. Miss rate 8/64 = 12.5%.
+
+**Column by column** (read `a[0][0]`, `a[1][0]`, ... `a[7][0]`, then column 1):
+
+| Step | Read | Lines in cache after | Result |
+| --- | --- | --- | --- |
+| 1 | `a[0][0]` | row0 | miss |
+| 2 | `a[1][0]` | row0, row1 | miss |
+| 3 | `a[2][0]` | row0..row2 | miss |
+| 4 | `a[3][0]` | row0..row3 | miss |
+| 5 | `a[4][0]` | row1..row4 (row0 evicted) | miss |
+| ... | ... | ... | ... |
+| 9 | `a[0][1]` | row0 needed again, but evicted at step 5 | miss |
+
+Each column touches 8 different lines, but the cache holds only 4, so by the time you come back for the next column, the line you need has been thrown out. Total: 64 reads, 64 misses. Same arithmetic, same answer, eight times the trips to memory.
+
+Real caches are far bigger than 4 lines, but real matrices are far bigger too (the topic's own example uses 4096 x 4096), so the same effect appears: the column loop uses 8 bytes out of every 64-byte line it pulls in.
+
+### Why small miss rates matter so much
+
+A handy formula is the **average memory access time**: hit time + miss rate x miss penalty. With a 1 ns L1, a 5% miss rate and a 100 ns trip to RAM: 1 + 0.05 x 100 = 6 ns. Five percent of misses made every access six times slower on average. That is why "mostly in cache" is not enough; you want "almost always in cache".
+
+### When several cores share the kitchen
+
+Each core has its own L1 and L2 shelves. If two cores hold copies of the same cache line and one writes to it, the other's copy is now wrong. The hardware fixes this with **cache coherence**: a protocol (the classic one is called **MESI**) that marks each line's state and sends "your copy is invalid" messages between cores. Those messages cost tens to hundreds of cycles (a **cycle** is one tick of the CPU clock, a fraction of a nanosecond).
+
+This causes a nasty surprise called **false sharing**. Two threads each update their own counter, `counter_a` and `counter_b`. The counters have nothing to do with each other, but they sit side by side in the same 64-byte line. Coherence is tracked per line, not per variable, so every write by one core invalidates the other core's copy, and the line ping-pongs back and forth. Adding a second thread makes the program slower. The cure is **padding**: put enough empty bytes between the counters (or align each to 64 bytes) so each owns its own line.
+
+### Two more costs you will hear about
+
+- **NUMA** (non-uniform memory access): on big servers with several CPU sockets, each socket has its own RAM. Memory attached to your own socket is faster than memory attached to another, often by 1.3x to 2x in latency. Like having two warehouses, one near and one far.
+- **Branch prediction**: the CPU guesses which way an `if` will go and starts work early. A wrong guess throws that work away and costs roughly 10 to 20 cycles. Predictable data (sorted, or always true) is fast; random data is slow.
+
+### How to spot it
+
+- Iterating a 2D array is slow in one direction and fast in the other: traversal order versus memory layout.
+- Linked lists or scattered tree nodes are slow even though the big-O looks fine: pointer chasing defeats the prefetcher.
+- A multithreaded counter gets slower as you add threads: suspect false sharing.
+- Code runs fine on a laptop but slower on a two-socket server: suspect remote NUMA memory.
+- An `if` inside a hot loop over random data is slow: suspect branch mispredictions.
+- To measure rather than guess, Linux's `perf stat -e cache-misses,branch-misses ./app` counts these events in hardware.
 
 ## Core idea
 
@@ -151,10 +232,6 @@ The well-known demonstration: summing elements greater than a threshold in a **s
 ### Memory ordering (a short note)
 
 CPUs and compilers reorder memory operations for speed. x86 has a relatively strong model (**TSO**); ARM and POWER are weaker. Correct lock-free code needs **memory barriers** or language-level atomics with ordering (`std::atomic`, Java `volatile`, Go `sync/atomic`). See [[synchronization]].
-
-## Explained simply
-
-Think of a chef (the CPU). Ingredients on the cutting board are **registers**. The small fridge under the counter is **L1**; the bigger fridge in the kitchen is **L2/L3**; the supermarket across town is **RAM**; the warehouse in another city is **SSD**. Fetching from the supermarket one egg at a time would be absurd, so you bring a whole carton (the cache line), because the next recipe step probably needs another egg. If two chefs share one carton and each keeps taking an egg, they constantly pass the carton back and forth (false sharing). On a big kitchen with two separate supermarkets (NUMA), going to the supermarket on your own side of the building is quicker.
 
 ## Example
 

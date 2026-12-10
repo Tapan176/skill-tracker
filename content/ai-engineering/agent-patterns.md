@@ -5,7 +5,7 @@ parent: agents
 order: 10
 level: intermediate
 tags: [agents]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://www.anthropic.com/engineering/building-effective-agents
   - https://academy.claude.com/courses/building-with-the-claude-api
@@ -16,6 +16,69 @@ sources:
 ## TL;DR
 
 Most useful LLM systems are not free-roaming agents but small compositions of model calls arranged in a few recurring shapes. **Prompt chaining** runs steps in sequence; **routing** classifies an input and sends it to a specialised handler; **parallelisation** runs independent calls at once, either splitting the work (sectioning) or repeating it to compare answers (voting); **orchestrator-workers** lets a model break a task into sub-tasks at run time and delegate them; **evaluator-optimizer** has one call produce and another critique until a quality bar is met. Pick the simplest pattern that solves the problem and add autonomy only when it measurably helps.
+
+## Explained simply
+
+### The problem, before any jargon
+
+When people first build with a language model, they usually try one of two extremes. Either they write one giant prompt that asks the model to do everything at once ("read this email, decide what it is about, look up the order, write a reply, check the tone"), or they hand the model a pile of tools and let it run free as an "agent". The giant prompt gets confused and is hard to debug: when the output is wrong, you cannot tell which part failed. The free-roaming agent is slow, expensive and unpredictable.
+
+Most real systems sit in between. They are a handful of model calls wired together with ordinary code, and the wiring falls into a few shapes that keep repeating. Knowing those shapes lets you pick the simplest one that works, instead of reinventing a structure (or reaching for an agent) every time.
+
+### The picture to keep in your head
+
+Think of a restaurant kitchen. Each cook is one **model call**: a single request to the model with a prompt, which returns some text. A cook can be given recipes to look up (**retrieval**), equipment to use (**tools**) and notes from earlier (**memory**). That equipped cook is called the **augmented LLM**, and it is the building block of every pattern. The kitchen's layout (who passes what to whom) is plain code you write.
+
+- **Prompt chaining** is an assembly line: one cook preps, the next cooks, the next plates. Between stations, someone checks the tray. That check is a **gate**: a few lines of ordinary code (is the outline exactly 3 bullets? is this valid JSON?) that stops bad work before it reaches the next step.
+- **Routing** is the waiter reading each order and sending it to the right station: desserts to pastry, steaks to the grill, a glass of water straight from the bar. The waiter is the **router**, a cheap first call that labels the input.
+- **Parallelisation** is several cooks working at the same time. In **sectioning** they make different parts of the same meal. In **voting** three cooks taste the same sauce and the majority decides.
+- **Orchestrator-workers** is the head chef reading an unusual banquet order, deciding on the spot which dishes are needed, assigning them, and assembling the plates. The **orchestrator** is the model that plans; the **workers** are the calls that do each piece.
+- **Evaluator-optimizer** is the chef tasting a dish, saying "more acid", and the cook adjusting until the chef nods. One call generates, another evaluates against stated criteria and sends feedback.
+
+An **agent** is different from all five: a chef dropped into an unfamiliar kitchen with a goal and no recipe, deciding each next step from what just happened, for an unknown number of steps.
+
+### Step by step: one support message through the kitchen
+
+A customer writes: "My card was charged twice and the app now shows a 500 error!" Here is how a small system built from these patterns handles it.
+
+1. **Route.** Code sends the message to a small, fast model (Claude Haiku) with the prompt "Classify as billing, technical or other. One word only." It replies `billing`.
+2. **Check the route.** Code lowercases the label and checks it is one of the three known routes. If the model had replied something odd like "Billing issue.", code would fall back to `other` instead of crashing. This is a gate.
+3. **Run two calls in parallel (sectioning).** At the same moment, code sends two independent requests: the message to a stronger model with a "billing specialist" system prompt, and the message to Haiku with "Rate urgency 1 to 5. Digit only."
+4. **Combine in code.** Both come back. Code builds a result: route `billing`, urgency `4`, and the specialist's answer starting "I'm sorry about the double charge...".
+
+| Step | Pattern | Model | Output |
+| --- | --- | --- | --- |
+| 1 | Routing | Haiku | `billing` |
+| 2 | Gate (code) | none | `billing` accepted |
+| 3a | Sectioning | Opus | drafted reply |
+| 3b | Sectioning | Haiku | `4` |
+| 4 | Combine (code) | none | one result object |
+
+No agent was needed. Four short steps, two of them plain code, and every intermediate value can be printed and inspected.
+
+Now imagine the request was "Write a one-page onboarding guide for a new backend developer." You cannot know in advance how many sections it needs. So an orchestrator call plans the sub-tasks (say, five: setup, codebase tour, code review norms, deployment, who to ask). Five worker calls write them in parallel. One call combines them. Then an evaluator checks "covers setup, review norms and who to ask, under 350 words". In round 0 it rejects the draft (too long); the generator revises; in round 1 it approves. The loop is capped at 3 rounds so it can never run forever.
+
+### Sectioning versus orchestrator-workers
+
+These look alike because both run several calls and combine the results. The difference is who decides the pieces. In sectioning, **you** fix the sub-tasks in code ahead of time (always "answer" plus "rate urgency"). In orchestrator-workers, **the model** decides them for each input (this guide needs five sections, the next might need three). Use sectioning when the split is always the same, and orchestrator-workers when it depends on the input.
+
+### Why each pattern costs something
+
+- Chaining adds **latency**, because steps wait for each other.
+- Parallel calls are faster than running them in sequence, but use more **tokens** (the units models are billed in). Voting multiplies them by the number of votes.
+- Evaluator loops can run several rounds, so always set a **round limit**.
+- Routing can **misroute**, so test the router separately and give it a safe "other" route.
+
+The rule of thumb: start with one well-written prompt. Add a pattern only when a test shows it helps, and add agent-style autonomy last.
+
+### How you will use this
+
+- A task with fixed steps where each step is easier than the whole (extract, validate, report): prompt chaining with a code check between steps.
+- Inputs of clearly different kinds (refunds, bugs, FAQs): routing, with cheap models for easy cases.
+- Independent parts of one job, or a need for more confidence: parallel sectioning or voting.
+- Work whose pieces you cannot list until you see the input: orchestrator-workers.
+- A clear quality bar and output that improves with feedback: evaluator-optimizer, using tests or a linter as the evaluator when one exists.
+- Patterns combine freely: a router can send hard cases to an orchestrator whose final output goes through an evaluator.
 
 ## Core idea
 
@@ -124,18 +187,6 @@ Patterns combine freely: a router may send hard cases to an orchestrator whose w
 ### Framework or plain code?
 
 Agent frameworks can speed up prototyping but add layers that hide the prompts and responses, which makes debugging harder. Every pattern here is a few dozen lines with the plain SDK. Start there, and if you adopt a framework, make sure you understand what it sends to the model.
-
-## Explained simply
-
-Think of a restaurant kitchen.
-
-- **Prompt chaining** is the assembly line: one cook preps, the next cooks, the next plates, and the head chef checks each tray before it moves on (the gate).
-- **Routing** is the waiter reading each order and sending desserts to the pastry station, steaks to the grill and a glass of water straight from the bar.
-- **Parallelisation** is several cooks working at once: either on different parts of the same meal (sectioning) or three cooks tasting the same sauce and voting whether it needs salt (voting).
-- **Orchestrator-workers** is the head chef reading an unusual banquet order, deciding which dishes are needed, assigning them to cooks and combining everything on the pass.
-- **Evaluator-optimizer** is the chef tasting a dish, saying "more acid", and the cook adjusting until the chef nods.
-
-An **agent** is a chef dropped into an unfamiliar kitchen with a goal and no recipe, figuring it out step by step.
 
 ## Example
 

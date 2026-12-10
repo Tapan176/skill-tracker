@@ -5,7 +5,7 @@ parent: big-data-spark
 order: 10
 level: intermediate
 tags: [data-science, data-engineering, etl, airflow, dbt, parquet]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://airflow.apache.org/docs/apache-airflow/stable/
   - https://docs.getdbt.com/docs/introduction
@@ -17,6 +17,83 @@ sources:
 ## TL;DR
 
 A **data pipeline** is an automated chain of steps that moves data from where it is produced (apps, databases, APIs) to where it is analysed (a warehouse, a lake, a model). **ETL** transforms data before loading it; **ELT** loads raw data first and transforms inside the warehouse, which is now the common pattern. Pipelines run in **batches** or as **streams**, are scheduled by an **orchestrator** such as Airflow, are shaped with SQL tools like **dbt**, are guarded by **data quality checks**, and store data in columnar formats like **Parquet**.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A company's data lives in many places: orders in a payments database, clicks in web logs, customer details in a sales tool, targets in a spreadsheet. An analyst who wants "revenue per customer per day" has to collect pieces from each, clean them (one system writes "EUR", another "eur"), remove duplicates and join them. Doing that by hand every morning is slow, error-prone and impossible to check later.
+
+A **data pipeline** is that chore written as code: an automated chain of steps that moves data from where it is produced to where it is analysed, on a schedule, with checks, retries and alerts. Everything else on this page is about how to build that chain well.
+
+### The picture to keep in your head
+
+Think of a town's water system.
+
+- The **sources** are rivers and wells: application databases, APIs, log files.
+- **Extract** is the pump that draws water out of a source.
+- **Load** fills a reservoir: writing the data into storage.
+- **Transform** is the treatment plant: cleaning, fixing types, joining, aggregating.
+- **ETL** (extract, transform, load) puts the treatment plant *before* the reservoir: data is cleaned on a separate machine and only clean data is stored.
+- **ELT** (extract, load, transform) stores raw water first and treats it near the taps, inside the storage system, usually with SQL. You keep the raw copy, so you can change the recipe later without going back to the river. Modern cloud storage is cheap and powerful enough that ELT is now the common choice.
+- **Batch** is a tanker lorry that arrives every night with a full load. **Streaming** is a continuous pipe, where each event (a click, a payment) flows through within seconds.
+- The **orchestrator** is the control-room operator who starts each pump in the right order, retries when one stalls, and phones someone when a valve fails. Airflow, Dagster and Prefect are popular orchestrators.
+- **Data quality checks** are sensors that shut the supply if the water tests dirty.
+
+Storage comes in three styles. A **data warehouse** is a shelf of clean, labelled bottles: structured tables with fixed columns, fast to query with SQL (BigQuery, Snowflake). A **data lake** is a big cheap reservoir of raw files of any kind, which can turn murky (a "data swamp") without care. A **lakehouse** is a lake with a filtration and metering layer on top, giving it the reliability of a warehouse.
+
+### Step by step: one small nightly batch
+
+Six order rows arrive from a shop's export:
+
+| order_id | customer | amount | currency | created_at |
+| --- | --- | --- | --- | --- |
+| 1 | ana | 19.99 | EUR | 2026-12-01 09:15 |
+| 2 | BEN␣ | 5.00 | eur | 2026-12-01 11:02 |
+| 3 | cleo | (empty) | EUR | 2026-12-02 08:30 |
+| 2 | BEN␣ | 5.00 | eur | 2026-12-01 11:02 |
+| 4 | dev | 42.50 | USD | 2026-12-02 14:45 |
+| 5 | eli | −3.00 | EUR | 2026-12-03 10:00 |
+
+(␣ marks a trailing space.) Walk it through:
+
+1. **Extract**: read the export. 6 rows.
+2. **Remove duplicates** on `order_id`. Order 2 appears twice, so 5 rows remain. This also makes the step **idempotent**: running it twice gives the same result, so a retry never doubles the revenue.
+3. **Clean text**: strip and capitalise names ("BEN " becomes "Ben"), uppercase currencies ("eur" becomes "EUR").
+4. **Apply a business rule**: amount must be present and positive. Order 3 (missing) and order 5 (negative) fail. Instead of deleting them silently, put them in a **quarantine** table for someone to look at. 3 rows remain: orders 1, 2 and 4.
+5. **Convert currency** with a toy rate of 0.92: order 4 becomes 42.50 × 0.92 = 39.10 EUR.
+6. **Add a partition key**: `order_date` from `created_at`.
+7. **Load** into storage, one folder per date: `order_date=2026-12-01/` holds orders 1 and 2, `order_date=2026-12-02/` holds order 4.
+
+A later query for 2 December opens only that one folder and finds order 4 at 39.10 EUR. Splitting files into folders by a column like this is called **partitioning**, and skipping the irrelevant folders is why it pays off.
+
+If tomorrow's run fails at step 7, the orchestrator retries it. Because every step is idempotent, the retry is safe.
+
+### Why the file format matters
+
+The data in step 7 is saved as **Parquet**, not CSV. CSV stores each row as a line of text. Parquet is **columnar**: it stores all values of one column together, in binary, with their types. That gives three wins:
+
+- A query that needs 2 of 50 columns reads only those 2.
+- Similar values side by side compress very well. In the topic's own test, one million rows took about 34 MB as CSV and 11.5 MB as Parquet.
+- Each file records the minimum and maximum of each column chunk, so engines can skip chunks that cannot match a filter.
+
+### How the pieces fit together
+
+- An orchestrator describes a pipeline as a **DAG** (directed acyclic graph): tasks as boxes, arrows for "must run before", and no loops. "Extract, then transform, then load" is the simplest DAG.
+- **dbt** (data build tool) handles the transform step of ELT. You write plain `SELECT` statements; dbt turns each into a table in the warehouse, works out the order from their references to each other, and runs tests such as "this column is unique" or "never null".
+- Many teams arrange tables in three layers, the **medallion** pattern: **bronze** (raw, as it arrived), **silver** (cleaned), **gold** (business-ready summaries for dashboards and models).
+- **Incremental** loads copy only rows changed since the last run (using an `updated_at` column or the database's change log) instead of everything each time.
+
+Start with batch. Move to streaming only when someone truly needs second-level freshness, such as fraud checks or live alerts, because streaming adds hard problems like late and out-of-order events.
+
+### How you will use this
+
+- As a data scientist you mostly *consume* pipeline output: the gold tables behind your analysis. Ask when they refresh and what checks they pass.
+- A dashboard number that suddenly drops 90%: usually a broken upstream job, which a **volume** check would have caught.
+- Building training data or features for a model: you are writing a pipeline, so make it idempotent and checked.
+- Seeing `{{ ref('...') }}` in SQL files: that is a dbt project.
+- Seeing Python files with `@dag` and `@task`: that is an Airflow pipeline.
+- Huge CSV exports that are slow to read: convert them to partitioned Parquet.
 
 ## Core idea
 
@@ -144,12 +221,6 @@ Key concepts: the **schedule**, the **logical date** of each run, **retries**, *
 - **Consistency**: totals match across systems.
 
 Place checks at boundaries (after ingestion and after each transformation) and decide on failure policy: **fail the run** for critical rules, or **quarantine** bad rows and continue with a warning. Tools: dbt tests, Great Expectations, Soda, Pandera, and cloud-native monitors. A **data contract** is an agreement with the producing team about the schema and semantics so breaking changes are caught upstream.
-
-## Explained simply
-
-Think of a water system. The **sources** are rivers and wells (databases, apps, APIs). The **pipeline** is the network of pipes. **Extract** pumps the water out, **load** fills the reservoir, **transform** is the treatment plant. In **ETL** the plant sits before the reservoir; in **ELT** you store raw water and treat it near the taps, so you can change the recipe later without going back to the river.
-
-**Batch** is a tanker lorry arriving every night; **streaming** is a continuous pipe. A **warehouse** is a shelf of clean, labelled bottles. A **lake** is a big cheap reservoir that can turn murky. A **lakehouse** is a reservoir with a filtration and metering layer. The **orchestrator** is the control-room operator who starts each pump in order and phones someone when a valve fails, and **data quality checks** are sensors that shut the supply if the water tests dirty.
 
 ## Example
 

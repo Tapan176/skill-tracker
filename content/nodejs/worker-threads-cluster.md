@@ -5,7 +5,7 @@ parent: null
 order: 70
 level: advanced
 tags: [nodejs]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://nodejs.org/api/worker_threads.html
   - https://nodejs.org/api/cluster.html
@@ -18,6 +18,71 @@ sources:
 ## TL;DR
 
 Your JavaScript in Node runs on a single main thread, so one long calculation freezes every other request. Node gives you three escape hatches. **`worker_threads`** runs JavaScript on extra threads inside the same process, ideal for CPU-heavy tasks like image resizing or hashing. **`cluster`** starts several copies of your whole server process that share one port, so a web server can use all CPU cores. **`child_process`** runs any other program (a shell command, Python script, ffmpeg) and talks to it through pipes. Use a worker pool for CPU work, cluster (or a process manager or containers) for scaling a stateless server, and child processes for external tools.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Node runs your JavaScript on one thread, the **main thread**. That is fine while your server is mostly *waiting*: for the database, the network, the disk. Node hands those waits to the operating system and keeps serving other requests. Work like this is called **I/O-bound**.
+
+Now a request asks the server to resize a large image, hash a password synchronously, or parse a 50 MB JSON file. That is **CPU-bound** work: the code is busy calculating, not waiting. While it runs, the main thread cannot do anything else, so every other user's request is stuck. This is **blocking the event loop**.
+
+Meanwhile your machine has several **CPU cores**, each able to run one thread at a time, and a plain Node process uses only one of them for JavaScript. Node gives you three ways out: extra threads, extra copies of your server, and other programs.
+
+### The picture to keep in your head
+
+Picture a café with one barista. Taking orders and handing out drinks is quick, and while the coffee machine runs (I/O) she serves other customers. Then someone orders a hand-carved ice sculpture. If she carves it herself, nobody else is served for an hour.
+
+- **Worker threads** (`worker_threads`): she hires assistants who work in the back room of the *same* café. Each assistant is a **thread**, a separate path of execution inside the same running program (**process**). Each has their own workbench: their own copy of the JavaScript engine (an **isolate**) and their own memory, so they cannot see her variables. They communicate by passing notes: `postMessage` sends a copy of the data, and the reply comes back as a `message` event.
+- **Cluster** (`cluster`): the owner opens several identical cafés side by side, with a doorman at a shared entrance sending each new customer to the next café in turn. The doorman is the **primary** process; each café is a **worker process**, a full copy of your server. They all appear to listen on the same port. If one café burns down, the doorman opens a new one. But a loyalty card stamped at café 1 means nothing at café 3, because processes share no memory.
+- **Child process** (`child_process`): the barista phones an outside bakery, a completely different program such as `git`, `ffmpeg` or a Python script, and waits for the delivery through pipes (its standard output).
+
+Where the café picture misleads: hiring an assistant is not free. Each worker thread takes tens of milliseconds and a few megabytes to start, so you hire a fixed team once and give them a queue of jobs, a **worker pool**, instead of hiring a new assistant for every order.
+
+### Step by step: eight slow jobs, four assistants
+
+Take a deliberately slow function, `fib(36)`, which takes roughly 124 ms of pure calculation on a sample 4-core machine. You need it computed 8 times.
+
+**On the main thread**, the jobs run one after another: 8 × about 124 ms ≈ 994 ms, and the server answers nobody during that time.
+
+**With a pool of 4 workers:**
+
+1. At startup the pool creates 4 workers once and puts them in an "idle" list. They stay alive.
+2. You call `pool.run(36)` eight times. Each call adds a job to a queue and returns a promise.
+3. The pool hands jobs 1 to 4 to the four idle workers with `postMessage(36)`. The queue now holds jobs 5 to 8; the idle list is empty.
+4. Each worker calculates on its own core. The main thread is free the whole time, so it can keep answering other requests.
+5. When a worker finishes, it posts back `14930352`. The pool resolves that job's promise, marks the worker idle, and immediately hands it the next queued job.
+6. After two rounds, all 8 promises are resolved.
+
+| Time (approx.) | Workers busy | Jobs waiting | Jobs done |
+| --- | --- | --- | --- |
+| 0 ms | 4 | 4 | 0 |
+| ~125 ms | 4 | 0 | 4 |
+| ~250 ms | 0 | 0 | 8 |
+
+The measured total was about 351 ms: roughly 3 times faster, not 4. Starting workers, copying messages and sharing cores with other programs all cost something. The speed-up gets closer to the number of cores only when each job is large compared with that overhead.
+
+### Messages, copies and shared memory
+
+When you `postMessage` an object, Node copies it with the **structured clone algorithm**. That handles plain objects, arrays, Maps, Dates and typed arrays, but not functions. Copying a huge object is slow, so for big binary data you can **transfer** an `ArrayBuffer` instead: it moves to the worker and the sender can no longer use it. A `SharedArrayBuffer` is memory both sides see at once, coordinated with `Atomics`; it is powerful but easy to get wrong, so use plain messages unless you have measured a need.
+
+### Cluster in practice
+
+With `cluster`, the primary calls `cluster.fork()` once per core, and each fork reruns your script as a worker that calls `server.listen(3000)`. On Linux and macOS the primary accepts connections and hands them out round-robin, so four requests in a row are answered by four different process IDs. When a worker crashes, the primary receives an `exit` event and forks a replacement.
+
+The catch is memory. A session stored in a `Map` lives in one process only, so a user who logged in on worker 1 looks logged out on worker 2. Shared state goes in Redis or a database. Today many teams skip `cluster` and run one Node process per container, letting Kubernetes run several replicas instead.
+
+### Running other programs safely
+
+`execFile(cmd, args)` and `spawn(cmd, args)` run a program with its arguments as an array, with no shell in between, so a filename like `x; rm -rf ~` is treated as text. `exec(string)` passes the whole string to a shell, which makes it dangerous with user input. `spawn` streams output as it arrives; `execFile` collects it all and gives it to you at the end.
+
+### How to choose
+
+- A CPU-heavy function (image processing, hashing, big parsing) slows every request: a worker pool (the Piscina library in real projects).
+- A stateless HTTP server on one machine should use all cores: `cluster` or a process manager such as PM2.
+- Already on Kubernetes or another orchestrator: one process per container, more replicas.
+- You need git, ffmpeg or a Python script: `execFile` or `spawn`.
+- Database calls and `fetch` feel slow: none of the above. That work is I/O, already non-blocking, and threads will not make it faster.
 
 ## Core idea
 
@@ -94,14 +159,6 @@ In 2026 many deployments skip `cluster` entirely: they run one Node process per 
 | `fork(modulePath)` | Starts a new Node process with an IPC channel | `child.send()` / `process.on('message')` |
 
 `exec` passes a whole string to the shell, so it is dangerous with user input (see [[security-node]]). Prefer `execFile` or `spawn` with an argument array.
-
-## Explained simply
-
-Imagine a busy café with one barista (the main thread). Taking orders and handing out drinks is fast; most of the time she is waiting for the coffee machine (I/O), and she can serve other customers while it runs. Now a customer orders a hand-carved ice sculpture. If the barista carves it herself, nobody else gets served for an hour: that is blocking the event loop.
-
-- **Worker threads**: she hires assistants who work in the back room of the same café. She passes them a note ("carve a swan"), they work, and send back a note when done. They share the building but each has their own workbench.
-- **Cluster**: the owner opens four identical cafés next door to each other, with one doorman at the shared entrance sending each new customer to the next café in turn. If one café closes because of a fire, the doorman opens a new one. But a loyalty card stamped at café 1 is unknown at café 3, because they keep separate books.
-- **Child process**: the barista phones an outside bakery (another program) to make a cake and waits for the delivery.
 
 ## Example
 

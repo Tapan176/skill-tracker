@@ -5,7 +5,7 @@ parent: rag
 order: 20
 level: intermediate
 tags: [ai-engineering, rag, vector-database, search]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://github.com/pgvector/pgvector
   - https://qdrant.tech/documentation/
@@ -17,6 +17,71 @@ sources:
 ## TL;DR
 
 A **vector database** stores embedding vectors next to their text and metadata and answers one question fast: "which stored vectors are closest to this query vector?" Comparing against every vector (**flat search**) is exact but slow at scale, so databases build **approximate nearest neighbour (ANN)** indexes such as **IVF** and **HNSW** that check only a small part of the data and accept a small loss in recall. You choose between pgvector (inside Postgres), managed services (Pinecone), dedicated engines (Qdrant) and lightweight tools (Chroma), then add **metadata filtering** and **hybrid search** to make results usable.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A retrieval system (the "R" in RAG, where a model answers questions using your documents) has to find the few passages that best match a question. Keyword search misses passages that say the same thing in different words, so modern systems turn each passage into an **embedding**: a list of numbers (a **vector**, typically 384 to 3,072 numbers long) produced by a model so that passages with similar meaning get similar vectors. The question is turned into a vector the same way. "Find relevant passages" then becomes "find the stored vectors closest to the question's vector".
+
+Comparing the question against every stored vector works fine for ten thousand passages. For a hundred million it is far too slow for a user waiting on an answer, because each comparison involves hundreds of numbers. A **vector database** is a store built to answer "which vectors are closest to this one?" quickly, at scale, while also keeping the original text and labels next to each vector.
+
+### The picture to keep in your head
+
+Picture a giant warehouse where every box sits at a spot given by its coordinates. Each box is one chunk of text; its spot is its embedding. Boxes about similar topics sit near each other.
+
+- Finding the 10 boxes nearest to a given spot is a **k-nearest-neighbour (k-NN)** search, with k = 10.
+- "Near" is measured with a **distance**. A common one is **cosine distance**: 0 means pointing in exactly the same direction (same meaning), 1 means unrelated.
+- Walking every aisle with a tape measure is **flat search** (brute force). It is always right but slow in a big warehouse.
+- Shortcuts that check only part of the warehouse are **approximate nearest neighbour (ANN)** indexes. They are much faster but can occasionally miss a box. The share of the true top 10 that a shortcut actually finds is its **recall**: 0.98 recall@10 means it finds 9.8 of the true 10 on average.
+- One shortcut splits the warehouse into zones, each with a signpost at its centre (a **centroid**). You check the signposts, walk only to the few nearest zones and measure there. That is **IVF** (inverted file index). How many zones you visit is the knob `nprobe`.
+- Another shortcut is a road network: motorways between distant districts on top, local streets at the bottom. You take the motorway toward the target, then switch to smaller roads. That is **HNSW** (hierarchical navigable small world), a layered graph. The knob `ef_search` sets how many candidates you keep in view near the end.
+- Each box also has a shipping label (department, year, tenant). Only considering boxes with certain labels is **metadata filtering**.
+
+### Step by step: four documents, one question
+
+Take four stored chunks with tiny 3-number embeddings (real ones are far longer) and the query vector `[1, 0, 0]`, which stands for "hotel policy".
+
+| id | text | year | vector | cosine distance to query |
+| --- | --- | --- | --- | --- |
+| 1 | hotel policy: 150 EUR per night | 2026 | [1, 0, 0] | 0.000 |
+| 2 | travel expenses and reimbursement | 2024 | [0.9, 0.1, 0] | 0.006 |
+| 3 | parental leave: 16 weeks | 2026 | [0, 1, 0] | 1.000 |
+| 4 | hotel booking, mixed topic | 2026 | [0.7, 0.7, 0] | 0.293 |
+
+1. **Compute each distance.** Cosine distance is 1 minus (dot product divided by the product of lengths). For row 4: the dot product is 0.7, the length of `[0.7, 0.7, 0]` is about 0.990, so similarity is about 0.707 and distance about 0.293.
+2. **Sort ascending.** Flat search returns 1, 2, 4, 3. Rows 1 and 2 are about hotels and travel, row 3 is unrelated.
+3. **Add a filter `year = 2026`.** Row 2 is dropped, so the top 3 are 1, 4, 3.
+4. **Notice the trap.** If an engine had first fetched the top 2 (rows 1 and 2) and only then applied the filter (**post-filtering**), you would get just one result. With a selective filter, post-filtering can return nothing at all. Good engines apply the filter during the search.
+
+Now the scale effect, from the topic's experiment with 20,000 clustered vectors split into 100 IVF zones:
+
+| nprobe (zones visited) | vectors compared per query | recall@10 |
+| --- | --- | --- |
+| 1 | 241 | 0.68 |
+| 5 | 1,090 | 1.00 |
+| 20 | 4,179 | 1.00 |
+
+Visiting 5 zones compares about 5% of the vectors and still finds every true neighbour in that test. That is the whole bargain of ANN: a fraction of the work for almost the same answer.
+
+### The knobs that matter
+
+- **IVF** must be built after you load representative data, because the zone centres come from clustering that data. More `nprobe` means better recall and slower queries.
+- **HNSW** builds its graph as you insert. `m` (links per node) and `ef_construction` (effort while building) trade memory and build time for graph quality; `ef_search` trades query speed for recall.
+- **Quantisation** stores each number in fewer bits (8, 4 or even 1), cutting memory several times over at a small recall cost.
+- Below roughly 100,000 vectors, flat search is often fast enough and exact, so start there.
+
+### Hybrid search in one paragraph
+
+Embeddings capture meaning but can miss exact tokens such as product codes, names or error IDs. Keyword ranking (BM25 or Postgres full-text search) catches those. **Hybrid search** runs both and merges the two ranked lists, usually with **reciprocal rank fusion (RRF)**: each document scores 1 / (60 + rank) in each list, and the scores are added. A document ranked first in both lists scores 1/61 + 1/61, about 0.033, beating one that appears in only one list.
+
+### How you will use this
+
+- Already on Postgres with up to a few million vectors: add the pgvector extension and keep everything in one database.
+- Want no servers to run: a managed service such as Pinecone. Heavy filtering or tens of millions of vectors: a dedicated engine such as Qdrant. Prototyping: Chroma or a NumPy array.
+- Store chunk ID, source document, embedding model name and dimension with every vector, so you can cite, delete and re-embed.
+- Put tenant and permission checks inside the query as hard filters.
+- Measure recall by comparing your index against flat search on a sample of real queries before tuning anything else.
 
 ## Core idea
 
@@ -92,16 +157,6 @@ flowchart LR
   F --> RRF["Fuse with RRF"]
   RRF --> RR["Rerank: top 5"]
 ```
-
-## Explained simply
-
-Picture a huge warehouse of boxes, each labelled with coordinates. You need the ten boxes closest to a given spot.
-
-- **Flat search** is walking every aisle with a tape measure. Always right, takes forever in a big warehouse.
-- **IVF** splits the warehouse into zones with a signpost at the centre of each. You read the signposts, walk to the three nearest zones and measure only there. Faster, but a perfect box that sits just over a zone boundary can be missed.
-- **HNSW** is a road network: motorways connect distant districts, local streets connect neighbours. You take a motorway toward the target area, then switch to smaller roads as you get close.
-- **Metadata filtering** is "only boxes from the 2026 shipment". If you filter after the walk, you might discover all ten boxes you found were old stock.
-- **Hybrid search** is asking two assistants, one who understands what you mean and one who matches exact labels, and merging their answers.
 
 ## Example
 

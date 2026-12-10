@@ -5,7 +5,7 @@ parent: null
 order: 170
 level: intermediate
 tags: [dsa, math, number-theory, interviews]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://cp-algorithms.com/algebra/euclid-algorithm.html
   - https://cp-algorithms.com/algebra/binary-exp.html
@@ -18,6 +18,72 @@ sources:
 ## TL;DR
 
 Most "math" interview questions need only a handful of tools: **Euclid's algorithm** for gcd/lcm, **modular arithmetic** (answers "modulo 1,000,000,007"), **fast exponentiation** in O(log n), a **sieve** to list primes, **nCr** via Pascal's triangle or modular inverses, and care about **integer overflow**. Randomised questions use **Fisher-Yates** (shuffle) and **reservoir sampling** (pick uniformly from a stream of unknown length).
+
+## Explained simply
+
+### The problem, before any jargon
+
+Some interview questions look like math puzzles: "count the paths through a grid, return the answer modulo 1,000,000,007", "count the primes below n", "implement pow(x, n)", "shuffle an array fairly". They are not testing whether you studied number theory. They reuse the same half-dozen small tools, and they punish two kinds of mistakes: answers so large they no longer fit in a normal integer (**integer overflow**, where the number silently wraps around or loses precision), and loops that are far too slow because they do something n times when log n would do.
+
+This section gives you the core picture behind the most common tool, modular arithmetic, then walks two of the tools by hand so you can reproduce them on a whiteboard.
+
+### The picture to keep in your head
+
+Picture a weekday wheel with 7 slots, numbered 0 to 6. Moving forward past 6 wraps back to 0.
+
+- Doing arithmetic on the wheel is **modular arithmetic**. The size of the wheel, 7, is the **modulus** m. Landing on a slot means taking the **remainder** after dividing by m, written `a mod m` (in code, `a % m`). For example 10 mod 7 = 3: ten steps from 0 lands on slot 3.
+- The wheel never grows. However many steps you take, you are always on one of 7 slots. That is why interview problems say "return the answer modulo 10^9 + 7": the real answer may have hundreds of digits, but on a wheel of size 1,000,000,007 every intermediate value stays small enough for a 64-bit integer.
+- Adding and multiplying work slot by slot. You may reduce at every step: `(a + b) mod m = ((a mod m) + (b mod m)) mod m`, and the same for `*`. So reduce after every operation, before numbers grow.
+- Going backwards needs care. 2 minus 5 on the wheel is slot 4, but in Java, C++ or JavaScript `(2 - 5) % 7` gives -3. Write `((a - b) % m + m) % m`. Python's `%` already returns 4.
+- Dividing is the odd one out. There is no simple "divide on the wheel". Instead, you multiply by a number that undoes the multiplication, the **modular inverse**. On the 7-wheel, the inverse of 3 is 5, because 3 × 5 = 15, and 15 mod 7 = 1. An inverse exists only when the number and m share no common factor (they are **coprime**). When m is prime, like 7 or 10^9 + 7, every non-zero number has one, and it equals `b^(m-2) mod m` (Fermat's little theorem). In Python, `pow(b, -1, m)` computes it directly.
+
+Where the analogy breaks: real moduli are a billion slots wide, so you never draw the wheel. You only apply the rules.
+
+### Step by step: fast power, by hand
+
+Computing `2^10 mod 1000` by multiplying 2 ten times takes 10 steps. For an exponent like 10^9 + 5 that is a billion steps. **Binary exponentiation** uses the binary digits of the exponent and needs only about log₂(n) steps.
+
+10 in binary is `1010`. Start with `result = 1`, `base = 2`, `exp = 10`. Repeat while `exp > 0`: if the lowest bit of `exp` is 1, multiply `result` by `base`; then square `base`; then halve `exp` (shift right). Reduce mod 1000 after every multiply.
+
+| Step | exp (binary) | Lowest bit | result | base after squaring |
+| --- | --- | --- | --- | --- |
+| 1 | 1010 | 0 | 1 | 4 |
+| 2 | 101 | 1 | 1 × 4 = 4 | 16 |
+| 3 | 10 | 0 | 4 | 256 |
+| 4 | 1 | 1 | 4 × 256 = 1024 → 24 | 65536 → 536 |
+
+`exp` is now 0, so the answer is **24**. Check: 2^10 = 1024, and 1024 mod 1000 = 24. Four rounds instead of ten; for an exponent near a billion it is about 30 rounds instead of a billion. The same loop, with "multiply" meaning "multiply matrices", gives Fibonacci numbers in O(log n).
+
+### Step by step: Euclid's gcd, by hand
+
+The **greatest common divisor (gcd)** of two numbers is the largest number that divides both. **Euclid's algorithm** uses one fact: `gcd(a, b) = gcd(b, a mod b)`. Repeat until the second number is 0.
+
+| a | b | a mod b |
+| --- | --- | --- |
+| 48 | 18 | 12 |
+| 18 | 12 | 6 |
+| 12 | 6 | 0 |
+| 6 | 0 | stop |
+
+gcd(48, 18) = **6**. The **least common multiple (lcm)**, the smallest number both divide, follows from `gcd × lcm = a × b`: 48 / 6 × 18 = **144**. Dividing before multiplying keeps the intermediate number small. Each round shrinks the numbers quickly, so the cost is O(log min(a, b)).
+
+### The other tools in one sentence each
+
+- **Primes.** To test one number n, try divisors up to √n (if n = p × q with p ≤ q, then p ≤ √n). To list all primes below n, the **sieve of Eratosthenes** crosses out multiples of each prime starting at p × p; there are 25 primes below 100.
+- **Counting choices.** `nCr`, "n choose r", counts unordered selections. Paths in a grid moving only right or down are a choice of which moves go down: a 3 by 7 grid has C(8, 2) = 28 paths. Never compute n! and then divide; use Pascal's rule `C(n, r) = C(n-1, r-1) + C(n-1, r)`, or tables of factorials and their modular inverses.
+- **Overflow limits.** A 32-bit `int` holds up to 2,147,483,647. JavaScript numbers are exact only up to 2^53 − 1, so multiplying two values near 10^9 needs `BigInt`. Compute a midpoint as `lo + (hi - lo) / 2`, not `(lo + hi) / 2`.
+- **Fair shuffle.** **Fisher-Yates**: for i from the last index down to 1, swap position i with a random position from 0 to i. Picking from the whole array every time is biased.
+- **Fair pick from a stream.** **Reservoir sampling**: keep the first item; replace it with the i-th item with probability 1/i. Every item ends up chosen with equal chance, using O(1) memory.
+
+### How to spot it
+
+- "Return the answer modulo 10^9 + 7": modular arithmetic, reduce after every `+` and `*`, use inverses for division.
+- "pow(x, n)", "a^b mod m", huge n: binary exponentiation.
+- Fractions, slopes, "tile a rectangle", "lcm of a list": gcd.
+- "Count primes", "smallest prime factor": a sieve if n ≤ about 10^6 to 10^7; trial division for a single number.
+- "How many ways", grid paths, "choose k of n": nCr, Pascal's triangle or factorial tables.
+- "Reverse integer", "atoi", products of large values in Java, C++ or JS: overflow checks.
+- "Shuffle", "random pick from a stream", "rand10 from rand7": Fisher-Yates, reservoir or rejection sampling.
 
 ## Core idea
 
@@ -137,16 +203,6 @@ Interviewers like these because the proof of uniformity is the question.
 | Sum formulas | 1+2+...+n, missing number | `n(n+1)/2`; squares `n(n+1)(2n+1)/6` |
 | Floyd cycle detection | Happy number, duplicate number | Slow and fast pointers on the sequence |
 | Geometry by cross product | Collinear points, polygon area | `(b-a) x (c-a) == 0` means collinear; avoid floats |
-
-## Explained simply
-
-Think of a clock. Hours wrap around after 12, so 10 o'clock plus 5 hours is 3 o'clock: that is arithmetic modulo 12. Modular arithmetic in interviews is the same idea with a very large clock (a billion and seven hours), used so numbers stay small enough to store.
-
-Euclid's gcd is "cut the biggest square tiles that exactly fit a rectangle". For 48 by 18: remove two 18-by-18 squares (36 used), leaving 12 by 18; remove one 12-by-12, leaving 12 by 6; two 6-by-6 squares fill it exactly. The tile side, 6, is the gcd.
-
-Fast power is like folding paper: instead of making 1,000 thin folds one at a time, you double the stack and keep doubling; about ten doublings reach 1,024 layers.
-
-Reservoir sampling is a fair raffle with an unknown crowd size. You hold one ticket. Each new person has a 1-in-i chance (i = how many people so far) to swap tickets with you. At the end, every person had the same chance of holding the final ticket.
 
 ## Example
 

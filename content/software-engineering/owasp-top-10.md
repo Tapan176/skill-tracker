@@ -5,7 +5,7 @@ parent: null
 order: 100
 level: intermediate
 tags: [security, owasp, secure-coding]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://owasp.org/Top10/
   - https://owasp.org/Top10/2025/0x00_2025-Introduction/
@@ -17,6 +17,91 @@ sources:
 ## TL;DR
 
 The **OWASP Top 10** is a consensus list of the most critical web application security risks, a good checklist for secure coding and a staple of interviews. The 2021 edition is: Broken Access Control, Cryptographic Failures, Injection, Insecure Design, Security Misconfiguration, Vulnerable and Outdated Components, Identification and Authentication Failures, Software and Data Integrity Failures, Logging and Monitoring Failures, SSRF. A 2025 revision reorders and renames several (notably supply-chain failures and mishandled exceptional conditions). The common fixes: validate input, enforce access on the server, use parameterised queries, keep secrets and dependencies in order, and log what matters.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Most successful attacks on web applications are not clever. They use the same few mistakes that developers have made for twenty years: trusting what a user typed, forgetting to check who is allowed to see something, leaving a default password in place, using a library with a known hole.
+
+The **OWASP Top 10** is a list, published by the Open Worldwide Application Security Project, of the ten most critical categories of these mistakes. It is built from real vulnerability data and community surveys. Think of it as a checklist of what to look for when writing or reviewing code. It is a floor, not a complete standard: for a full list of requirements use the ASVS (Application Security Verification Standard) from the same group.
+
+A few terms first, in plain words:
+
+- A **vulnerability** is a weakness in the app.
+- A **threat** is someone who might exploit it.
+- A **risk** is how likely that is times how bad it would be.
+- An **exploit** is the actual technique used.
+
+### The picture to keep in your head
+
+Think of your application as a **building** with a front desk.
+
+- **Broken access control**: the guard checks badges at the front door but not at the server room door.
+- **Injection**: a form asks for your name, and the clerk reads whatever you wrote aloud as if it were an order. If you wrote "also unlock the vault", the clerk does it.
+- **Cryptographic failures**: sending a postcard instead of a sealed letter.
+- **Security misconfiguration**: the default key is still under the doormat.
+- **Outdated components**: a lock with a known flaw that you never replaced.
+- **Logging failures**: the security cameras are switched off, so you learn about the burglary a month later.
+
+Where the picture breaks: a building has one front door. A web app has hundreds of endpoints, and each one needs its own check.
+
+### Step by step: how injection works, by hand
+
+Take a login lookup written the unsafe way (Python):
+
+```python
+def find_user(conn, email):
+    q = f"SELECT id, name FROM users WHERE email = '{email}'"
+    return conn.execute(q).fetchall()
+```
+
+1. A normal user types `ada@example.com`. The string becomes `SELECT id, name FROM users WHERE email = 'ada@example.com'`. It returns one row. Fine.
+2. An attacker types `x' OR '1'='1`. The string becomes `SELECT id, name FROM users WHERE email = 'x' OR '1'='1'`.
+3. The database reads this as two conditions: the email equals `x`, **or** `1` equals `1`. The second is always true, so **every row is returned**.
+4. The root problem: the attacker's *data* was mixed into the *command* and changed its meaning.
+
+The fix is a **parameterised query** (also called a prepared statement):
+
+```python
+def find_user_safe(conn, email):
+    return conn.execute(
+        "SELECT id, name FROM users WHERE email = %s", (email,)
+    ).fetchall()
+```
+
+Now the database receives the command and the value separately. The value is only ever treated as a value, even if it contains quote marks. The same idea, "keep untrusted data out of the command channel", prevents command injection (use argument arrays, not shell strings) and XSS (encode output for the page it is placed in).
+
+### The 10 categories, one sentence each (2021 labels)
+
+1. **Broken Access Control**: users can do things they should not. The classic case is **IDOR** (insecure direct object reference): changing `/orders/123` to `/orders/124` shows someone else's order. Fix: check ownership on the server for every request (`WHERE id = ? AND owner_id = ?`), deny by default.
+2. **Cryptographic Failures**: data not protected in transit or at rest (HTTP, weak hashes, hard-coded keys). Fix: TLS everywhere, vetted libraries, and hash passwords with a slow algorithm (Argon2id, scrypt or bcrypt), never a fast one like MD5.
+3. **Injection**: the example above, plus **XSS (cross-site scripting)**, where an attacker's script runs in other users' browsers. Fix: parameterised queries, output encoding, avoid `innerHTML` with untrusted text.
+4. **Insecure Design**: the plan itself is flawed, for example no limit on password-reset attempts. Fix: threat modelling and abuse-case tests.
+5. **Security Misconfiguration**: default accounts, debug mode on, open storage buckets, verbose error pages.
+6. **Vulnerable and Outdated Components**: libraries with known **CVEs** (publicly numbered vulnerabilities). Fix: scan dependencies, lock versions, update.
+7. **Identification and Authentication Failures**: weak passwords allowed, no brute-force protection, no MFA.
+8. **Software and Data Integrity Failures**: trusting code or data without checking it, such as deserialising untrusted objects or loading scripts with no integrity hash.
+9. **Security Logging and Monitoring Failures**: attacks go unnoticed because nothing is logged or watched.
+10. **Server-Side Request Forgery (SSRF)**: you let users supply a URL, and the server fetches it, including internal addresses like the cloud metadata service at `169.254.169.254`. Fix: allow-list destinations and block private addresses.
+
+As of December 2026 the current edition is the 2025 revision. It keeps Broken Access Control first (and folds SSRF into it), moves Security Misconfiguration up, widens outdated components into software supply chain failures, and adds a category for mishandled exceptional conditions (for example a check that fails open when an exception occurs). Many tools and interviews still use the 2021 labels, so know both, and confirm exact positions on owasp.org.
+
+### Habits that cover most of the list
+
+- **Never trust input.** Validate on the server, prefer allow-lists, encode output for where it will appear.
+- **Least privilege.** Give each database account and cloud role only what it needs.
+- **Defence in depth.** Several layers, so one mistake is not fatal.
+- **Fail closed.** If a check errors, deny.
+- **Do not invent your own crypto or login system.**
+- **Client-side checks are not security.** Hidden buttons and JavaScript validation are just user experience.
+
+### How you will use this
+
+- Code review: look for untrusted data reaching a **sink** (a SQL string, a shell call, HTML, a URL fetch, a deserialiser) with no validation, and for any object fetched by id with no ownership check.
+- Interviews: you will be shown a snippet and asked to name the bug and the fix. Practise pattern spotting, not just memorising names.
+- Day to day: turn on dependency scanning and secret scanning in CI, keep secrets in a secrets manager and never in the repo, return generic error messages and log the details privately.
+- Related reading: [[backend/api-security]], [[backend/auth]], [[devops/secrets-management]].
 
 ## Core idea
 
@@ -137,10 +222,6 @@ Poor error handling: fail-open logic (an exception in an auth check grants acces
 - **Fail securely**, **secure by default**, **keep it simple**.
 - **Do not roll your own crypto or auth.**
 - **Shift left**: SAST, dependency scanning, secret scanning in CI; DAST and pen tests before release.
-
-## Explained simply
-
-Think of a building. Broken access control is a guard checking badges at the front door but not at the server room. Injection is a form where you write your name but the clerk reads out whatever you wrote as an order. Cryptographic failure is a postcard instead of a sealed letter. Misconfiguration is leaving the default key under the mat. Outdated components are locks with a known flaw you never replaced. Logging failures mean the cameras are off, so you learn about the burglary a month later.
 
 ## Example
 

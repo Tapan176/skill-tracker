@@ -5,7 +5,7 @@ parent: null
 order: 20
 level: intermediate
 tags: [design-patterns, oop, lld]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://refactoring.guru/design-patterns/creational-patterns
   - https://www.oreilly.com/library/view/design-patterns-elements/0201633612/
@@ -16,6 +16,86 @@ sources:
 ## TL;DR
 
 **Creational patterns** hide or control *how* an object is built so the calling code does not depend on concrete classes. The classic set from the Gang of Four (GoF) book is **Singleton**, **Factory Method**, **Abstract Factory**, **Builder** and **Prototype**; in practice you also meet **Simple Factory**, **Object Pool** and, most importantly, **Dependency Injection (DI)**. Use them when construction is complex, varies by context, or needs to be swappable in tests; do not use them to wrap a plain constructor call.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Every program makes objects. The obvious way is to write `new SomeClass(...)` right where you need it. That works until one of three things happens:
+
+- You want to **swap** the thing being made. In a test you want a fake database instead of the real one, but the real class name is written inside your business code, so you have to edit that code to change it.
+- The thing is **awkward to make**. It needs ten settings, most optional, and a call like `new Pizza(true, false, true, null, 2)` tells the reader nothing.
+- You care about **how many** exist. You want exactly one logger, or a small set of database connections reused again and again, or a quick copy of an object that took a long time to set up.
+
+**Creational patterns** are named, well-known answers to these three problems. Each one moves the decision "which class, built how, and how many" out of the code that uses the object and into one dedicated place.
+
+### The picture to keep in your head
+
+Think of a restaurant kitchen. You (the diner) are the **client**: the code that needs something. The dish you get is the **product**: the object being created. You care that it is "a pizza" (the **interface**, the promise of what it can do), not which cook made it or which supplier the flour came from (the **concrete class**, the real implementation).
+
+- **Simple Factory**: you say "pizza" to the waiter and the kitchen decides how to make it. One function with a `switch` or a lookup map picks the class.
+- **Factory Method**: every franchise branch follows the same ordering process, but each branch overrides one step, "make the signature dish". A base class calls an overridable `createX()` method, and subclasses decide.
+- **Abstract Factory**: a themed menu. The Italian kitchen sends a matching starter, main and dessert; you cannot get a Japanese dessert by accident. One object creates a whole **family** of products that must match.
+- **Builder**: building a burger at a counter. Bun? Patty? Cheese? You answer step by step, and only at the end do you receive one finished burger, checked for sense.
+- **Prototype**: photocopying a form that is already half filled out instead of writing it again from scratch. You create by **cloning** an existing object.
+- **Object Pool**: a stack of clean plates. Take one, use it, wash it, put it back.
+- **Singleton**: the restaurant has exactly one head chef and everybody talks to the same person.
+- **Dependency Injection (DI)**: the manager hands the chef the ingredients. The chef never walks to the market to pick a supplier, so you can test the chef with fake ingredients.
+
+### Step by step: from a hard-wired class to an injected one
+
+Take a tiny invoice checker that decides whether a bill is overdue. The first version builds what it needs itself:
+
+```ts
+class InvoiceService {
+  isOverdue(due: Date) { return new Date() > due; } // reads the real clock
+}
+```
+
+1. **Spot the hidden dependency.** `new Date()` reads the computer's real clock. A test written today that checks a due date of 2026-01-01 passes or fails depending on when it runs. You cannot control "now".
+2. **Name what you need as an interface.** The service only needs "something that tells me the time":
+   ```ts
+   interface Clock { now(): Date }
+   class SystemClock implements Clock { now() { return new Date(); } }
+   ```
+3. **Receive it instead of building it.** This is **constructor injection**, the most common form of DI:
+   ```ts
+   class InvoiceService {
+     constructor(private readonly clock: Clock) {}
+     isOverdue(due: Date) { return this.clock.now() > due; }
+   }
+   ```
+4. **Wire the real thing once.** Near program start, in the **composition root** (the single place where the app connects its objects), write `new InvoiceService(new SystemClock())`.
+5. **Wire a fake in tests.** Pass `{ now: () => new Date("2026-01-10") }`. Now `isOverdue(new Date("2026-01-01"))` always returns `true`, on any day and any machine.
+
+| Version | Who picks the clock? | Can a test control "now"? |
+| --- | --- | --- |
+| Hard-wired | The service itself | No |
+| Injected | The composition root (or the test) | Yes |
+
+Nothing about the service's logic changed. Only *who creates the collaborator* moved, and that is the whole idea of this family.
+
+### Picking the class at runtime: a factory
+
+Now say a checkout must charge by card or by UPI depending on what the user chose. A **Simple Factory** is a function like `createPayment("upi")` that returns the right object behind a shared `PaymentMethod` interface. The checkout code only ever sees `pay(amountCents)`. If new payment types keep arriving, store the choices in a map (`"card"` to a function that makes a `CardPayment`, and so on) so adding a type means adding an entry rather than editing a growing `switch`. That keeps to the **Open/Closed Principle**: open to extension, closed to editing.
+
+### Why Singleton is the one to be careful with
+
+A Singleton makes its constructor private and hands out the same instance to everyone through something like `getInstance()`. It feels tidy, but it is a global variable with a nicer name. Tests start sharing its state, and the day you need two of them (two tenants, parallel tests) the design fights you. The usual better answer: create one instance in the composition root and inject it. You still have "only one", but as a choice made at wiring time, not a rule baked into the class. In Java or Go, a lazily created singleton also needs locking, or two threads may each create one.
+
+### Two subtle details worth knowing early
+
+- **Builders should check at the end.** The point of `build()` is to validate the whole object once (for example "a GET request cannot have a body") and then return something that cannot be changed. A builder that hands back half-built objects only moves the original mess.
+- **Copies can be shallow or deep.** A **shallow copy** duplicates the outer object but still shares anything nested inside it, such as a list. Append to the copy's list and the original's list changes too. A **deep copy** duplicates everything. Prototype bugs almost always come from this.
+
+### How to spot the need
+
+- You cannot test a class without a real database, network or clock: inject that collaborator.
+- A constructor call has more than about four arguments, several optional or easy to mix up: use a builder, or an options object in TypeScript or Python.
+- The same `if type == ...` decides which class to create in several places: gather it into one factory.
+- Several objects must always come from the same "family" (all dark theme, all one cloud vendor): consider an abstract factory.
+- Creating the object is slow (opens a connection, loads data) and you make many: pool it or clone a template.
+- If none of these apply, a plain `new` is right. Wrapping it in a factory adds files and no value.
 
 ## Core idea
 
@@ -152,19 +232,6 @@ flowchart TD
   J -- yes --> K["Prototype or Object Pool"]
   J -- no --> L["Plain constructor"]
 ```
-
-## Explained simply
-
-Think of a restaurant.
-
-- **Singleton**: the restaurant has one head chef. Everyone talks to the same person. Handy, but if you ever need two kitchens, you are stuck.
-- **Simple Factory**: you tell the waiter "pizza" or "pasta" and the kitchen decides how to make it. You never see the recipe.
-- **Factory Method**: each franchise branch overrides "how do we make the signature dish?", while the ordering process stays the same.
-- **Abstract Factory**: a themed menu. The "Italian" kitchen gives you Italian starter, main and dessert that go together; you cannot get a Japanese dessert by mistake.
-- **Builder**: building a burger at a counter. Bun? Patty? Sauce? Cheese? You answer step by step and receive one finished burger.
-- **Prototype**: photocopying a form that is already half filled out, instead of writing everything again.
-- **Object Pool**: a stack of clean plates. Take one, use it, wash it, put it back. You do not forge a new plate for every meal.
-- **Dependency Injection**: the waiter hands the chef the ingredients. The chef does not walk to the market and choose a supplier, so you can test the chef with fake ingredients.
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: networking-basics
 order: 20
 level: intermediate
 tags: [devops, networking, nginx, load-balancing, haproxy]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://nginx.org/en/docs/
   - https://nginx.org/en/docs/http/ngx_http_upstream_module.html
@@ -18,6 +18,82 @@ sources:
 ## TL;DR
 
 **nginx** (pronounced "engine-x") is a fast event-driven server that serves static files, acts as a **reverse proxy** in front of your application, and balances requests across several backends defined in an `upstream` block. It also terminates TLS, caches responses and rate-limits abusers. **HAProxy** and cloud load balancers do similar work, and the key choice is **L4** (forward TCP connections without reading HTTP) versus **L7** (understand HTTP and route by host, path or header).
+
+## Explained simply
+
+### The problem, before any jargon
+
+Your web app runs on one server. Traffic grows, the server is busy all day, and when you restart it to deploy a new version, every user gets an error for thirty seconds. The obvious fix is to run the app on three servers. But users type one address, `example.com`, not three. Something has to stand at that one address, accept every request, and hand each one to a server that is alive and not overloaded. It should also handle the boring jobs every app needs: encryption (HTTPS), serving plain files, blocking someone who sends a thousand requests a second.
+
+That "something" is a **reverse proxy**, and when it spreads work across several servers it is called a **load balancer**. **nginx** (pronounced "engine-x") is the most widely used program for this job.
+
+### The picture to keep in your head
+
+Picture a restaurant with one host stand at the entrance and several kitchens behind a wall.
+
+- The **host stand** is nginx. Guests (browsers) only ever talk to the host. They never see the kitchens. A server that sits in front of other servers like this is a **reverse proxy**.
+- The **kitchens** are your app servers, called **backends** (or **upstreams**). The list of kitchens the host may use is an **upstream pool**.
+- The host reads the booking name to decide which restaurant section the guest belongs to. In nginx, each website is a **server block**, chosen by the domain name the browser asked for (sent in the `Host` header).
+- Inside a section, the host looks at the order to decide what to do with it: `/images/` might be served straight from a shelf (static files), `/api/` is sent to a kitchen. Each of these rules is a **location**.
+- How the host picks a kitchen is the **balancing method**. **Round robin** means kitchen A, then B, then C, then A again. **Least connections** means whichever kitchen has the fewest orders in progress right now.
+- If a kitchen stops answering, the host notices after a couple of failed deliveries and skips it for a while. That is a **passive health check**: nginx only learns a backend is down when a real request to it fails.
+- The host keeps a tray of popular dishes ready (a **cache**) and refuses to let one guest place fifty orders a second (**rate limiting**).
+
+Where the analogy breaks: a real host walks the guest to a table once. nginx stays in the middle of every request and reply, relaying them, which is why it can also decrypt HTTPS (**TLS termination**) and add or rewrite headers.
+
+### Step by step: six requests, then a kitchen fails
+
+Here is a pool of three backends on one machine, each answering with its own port number:
+
+```nginx
+upstream app_pool {
+    server 127.0.0.1:9001;
+    server 127.0.0.1:9002;
+    server 127.0.0.1:9003 max_fails=2 fail_timeout=10s;
+}
+server {
+    listen 8080;
+    location / {
+        proxy_pass http://app_pool;
+        proxy_next_upstream error timeout http_502;
+    }
+}
+```
+
+`proxy_pass` means "forward this request to the pool". `proxy_next_upstream` means "if a backend errors or times out, try the next one instead of failing".
+
+1. You test the file with `nginx -t` and apply it with `systemctl reload nginx`. Reload swaps in the new config without dropping open connections.
+2. You send six requests to port 8080. Round robin, the default, rotates through the pool:
+
+| Request | 1 | 2 | 3 | 4 | 5 | 6 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Backend | 9001 | 9002 | 9003 | 9001 | 9002 | 9003 |
+
+3. You kill backend 9002. The next request that nginx sends there fails to connect.
+4. Because of `proxy_next_upstream`, nginx quietly retries that request on another backend. The user still gets a normal reply.
+5. nginx marks 9002 as failed and stops sending it traffic for a while (9002 has no settings of its own, so the defaults apply: 1 failure marks it down for 10 seconds). After that it tries 9002 again in case it came back.
+6. Six more requests now alternate: 9001, 9003, 9001, 9003, 9001, 9003. Capacity dropped by a third, but nobody saw an error.
+
+Two other parameters appeared above: `max_fails=2 fail_timeout=10s` on 9003 means "two failures within 10 seconds mark it down for 10 seconds". You could also add `weight=3` to a stronger server to give it three times the traffic, or `backup` to a server that is used only when all the others are down.
+
+### Things nginx does at the front door
+
+- **HTTPS.** nginx holds the certificate, decrypts traffic from browsers and talks plain HTTP to backends on a private network. You set it up once instead of in every app. A second server block on port 80 usually just redirects everything to HTTPS.
+- **Passing the real visitor along.** Because nginx makes the request to the backend, the backend sees nginx's address as the client. nginx adds headers such as `X-Forwarded-For` (the original client IP) and `X-Forwarded-Proto` (was it HTTPS?) so the app can still log and decide correctly.
+- **Caching.** With `proxy_cache`, nginx stores a backend reply on disk and hands out copies until it expires. A header like `X-Cache-Status` shows `MISS` the first time and `HIT` afterwards.
+- **Rate limiting.** `limit_req` lets each client IP make, say, 2 requests per second, with a **burst** allowance for short spikes. With a rate of 2 per second and `burst=5`, twelve instant requests give six successes (1 plus the burst of 5) and six rejections with status 429 "Too Many Requests".
+
+### Reading only the envelope, or the whole letter
+
+Load balancers come in two kinds, named after layers of the network model. A **layer 4 (L4)** balancer only looks at the envelope: IP address and port. It forwards whole connections without understanding what is inside, so it is fast and works for any protocol, including databases. A **layer 7 (L7)** balancer opens the letter: it reads the HTTP request, so it can send `/api/` to one pool and `/static/` to another, add headers, cache and rate-limit. nginx does L7 in its `http` section and L4 in its `stream` section. **HAProxy** is a dedicated balancer that does both and has active health checks (it probes backends on a schedule instead of waiting for failures). Cloud providers sell managed versions, such as AWS's Application Load Balancer (L7) and Network Load Balancer (L4).
+
+### When you will meet this
+
+- A server has `/etc/nginx/nginx.conf` and files in `conf.d/` or `sites-enabled/`: every edit should be followed by `nginx -t` before a reload.
+- Your app logs show every visitor with the same IP address: the proxy headers are missing or the app does not trust them.
+- Users get "502 Bad Gateway": nginx is up, but it could not get a good reply from any backend.
+- A deploy should cause no downtime: you take one backend out of the pool, update it, put it back, then repeat.
+- A login page is being hammered by a bot: a `limit_req` rule on that one location stops it.
 
 ## Core idea
 
@@ -190,12 +266,6 @@ flowchart LR
 ```
 
 Use L7 for web and API traffic where routing by path or host is useful; use L4 for non-HTTP protocols, extreme throughput, or when you want end-to-end encryption to the backend with zero inspection. nginx can do both: the `http` context is L7 and the `stream` context proxies raw TCP/UDP.
-
-## Explained simply
-
-Picture a restaurant with one host stand at the entrance (nginx) and several kitchens behind a wall (your app servers). Guests never go into the kitchens. The host greets each guest, checks the booking (the `Host` header and `server_name`), and decides which kitchen should handle the order. A **round robin** host sends order 1 to kitchen A, order 2 to kitchen B, order 3 to kitchen C and starts over; a **least connections** host sends it to whichever kitchen has the fewest open orders right now.
-
-If a kitchen stops answering, the host notices after a few failed deliveries and stops sending it orders until it recovers. The host also keeps a tray of popular dishes (the cache) so he can hand them out without bothering the kitchen, and he refuses to let one guest place fifty orders in a second (rate limiting). When the host reads each order slip and routes steaks to the grill and desserts to the pastry kitchen, that is **L7**. If he just points each arriving guest to a kitchen door without reading anything, that is **L4**.
 
 ## Example
 

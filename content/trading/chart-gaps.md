@@ -5,7 +5,7 @@ parent: technical-analysis
 order: 120
 level: intermediate
 tags: [trading, technical-analysis, gaps, gap-risk, earnings]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://chartschool.stockcharts.com/table-of-contents/chart-analysis/gaps-and-gap-analysis
   - https://en.wikipedia.org/wiki/Gap_(chart_pattern)
@@ -16,6 +16,80 @@ sources:
 ## TL;DR
 
 A **gap** is an empty space on a chart where price jumped from one level to another with no trading in between, usually because news arrived while the market was closed. Classic technical analysis sorts gaps into **common** (noise inside a range, usually filled quickly), **breakaway** (price leaves a range and starts a trend), **runaway** or **measuring** (mid-trend, a sign of strength) and **exhaustion** (a last burst before a trend ends), plus the **island reversal** (a gap one way followed by a gap the other way). The saying "all gaps get filled" is not reliable, especially for breakaway and runaway gaps. The most practical lesson is about risk: a stop-loss does not protect you from a gap, because the market can open far beyond your stop.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A stock exchange is not open all the time. Indian stocks trade from 09:15 to 15:30 IST, and between one session and the next the market is shut. News does not stop at closing time: a company announces results in the evening, a US index falls overnight, a regulator issues an order. When the market reopens, buyers and sellers have already changed their minds, so the very first trade can be far from yesterday's last trade.
+
+On a price chart that jump shows up as a **gap**: an empty stretch of prices at which nobody traded. Gaps matter for two reasons. Traders read them as clues about what crowds are doing, and, more practically, they are where the worst surprises in risk happen, because no order you placed can be filled at a price that never traded.
+
+### The picture to keep in your head
+
+Think of a ticket resale market for a concert that closes every evening.
+
+- On Friday the last ticket sells at ₹2,000. That last price of the day is the **close**.
+- Over the weekend the band announces this is their final show. On Monday the first ticket sells at ₹3,500. That first price is the **open**. Nobody ever traded at ₹2,500 or ₹3,000: that empty space is the gap.
+- If Monday's first price is above Friday's close, it is a **gap up**; below, a **gap down**.
+- If Monday's *lowest* price of the day stays above Friday's *highest* price, the two days never overlap at all. That is a **full gap**, and on a bar chart you can see daylight between the bars. If Monday opens higher but later dips back into Friday's range, it is a **partial gap**.
+- If, days later, the price drifts back down to ₹2,000, the gap is **filled** (or closed).
+
+Now the four story types. A gap inside a quiet, sideways stretch of prices (a **range**) is usually noise: a **common** gap. A gap that leaves a long range and starts a new trend is a **breakaway** gap. A gap in the middle of a strong move is a **runaway** gap. A gap at the end of a long, frantic run, when the last excited buyers pile in, is an **exhaustion** gap. Where the ticket analogy breaks: tickets have a fixed event date, while a stock's "news" never stops, so you only learn which story you were in afterwards.
+
+### Step by step: reading one gap by hand
+
+These are the topic's own hypothetical numbers for an NSE stock (in ₹).
+
+| Day | Open | High | Low | Close |
+| --- | --- | --- | --- | --- |
+| 3 March | 503 | 507 | 500 | 505 |
+| 4 March | 516 | 522 | 514 | 520 |
+
+1. **Is there a gap?** The 4 March open (516) is above the 3 March close (505), so yes, a gap up.
+2. **How big?** Gap % = (open ÷ previous close − 1) × 100 = (516 ÷ 505 − 1) × 100 = **2.18%**.
+3. **Full or partial?** The 4 March low (514) is above the 3 March high (507). The bars do not overlap, so it is a **full** gap.
+4. **Where is the fill level?** Using the previous close, ₹505. Watch for a later low at or below 505.
+5. **Did it fill?** Three sessions later (9 March) the low reaches ₹499, below 505. Filled after 3 bars.
+6. **What kind was it?** Context decides. If the stock had been stuck between ₹480 and ₹508 for two months and volume was three times normal, it looked like a breakaway; the quick fill says the breakout failed. If it came after a 30% run in three weeks, exhaustion is the better label.
+
+There is a twist in the same data. On 9 March the stock opened at 503 after closing at 510, and that day's high (506) stayed below the previous day's low (508): a full gap *down*. So the bars of 4 to 6 March are cut off by a gap on each side. That pattern is an **island reversal** (here an island top: a gap up, a few days of trading, then a gap down, which traps whoever bought on the island).
+
+### Why a stop-loss does not save you from a gap
+
+A **stop-loss** is an order to sell automatically if the price falls to a level you chose. The common kind, a **stop-market** order, turns into "sell at whatever the market pays" once the stop level is touched. After a gap, the first price available may be far below your level.
+
+Walk through the topic's US example:
+
+1. You buy 100 shares at $80 and place a stop-market at $76. Planned worst loss: (80 − 76) × 100 = $400.
+2. After the close the company reports weak results.
+3. Next morning the stock opens at $68. Nobody traded at $76, $72 or anywhere in between.
+4. Your stop triggers and sells near $68. Actual loss: (80 − 68) × 100 = **$1,200**, three times the plan.
+
+A **stop-limit** order (sell, but not below a stated price) avoids the bad fill but may not fill at all, leaving you holding a falling stock. The fix is about size, not order type: when you hold through a known event like results, size the position for a plausible gap, not for the distance to your stop. The topic shows a Nifty futures case where one lot fits the normal stop but zero lots fit a plausible 400-point gap.
+
+### Gaps that mean nothing
+
+Some gaps are bookkeeping, not crowd behaviour:
+
+- On the day a stock goes **ex-dividend** (the first day a buyer no longer gets the dividend), the price drops by about the dividend.
+- A **stock split** (one share becomes two, each worth half) looks like a 50% crash on unadjusted data.
+- A continuous futures chart jumps when it switches from one expiry month to the next (a **roll**).
+- On a 1-minute chart of a thinly traded stock, empty space just means no trades happened.
+
+Always check that your chart data is adjusted for dividends and splits before reading anything into a gap.
+
+### The "all gaps fill" saying
+
+It often holds for small common gaps. Breakaway and runaway gaps, though, often stay open for months or years, because the news really changed what the stock is worth. Treat any fill-rate figure you read online as unproven until you have measured it on your own data with your own definition, which is what the topic's Python detector is for.
+
+### How you will use this
+
+- Before holding a position overnight, check the calendar for results or central-bank decisions, and size for a gap.
+- When scanning charts, note whether a gap is full or partial and where its fill level is.
+- Label the gap type tentatively and plan for both outcomes (trend continues, or gap fills fast).
+- Make sure your data is split- and dividend-adjusted before trusting any gap.
+- Test gap-fading or gap-following ideas on history rather than trusting a proverb.
 
 ## Core idea
 
@@ -115,12 +189,6 @@ The saying survives because many *common* gaps do fill quickly, and because ever
 - Gap-fill percentages quoted online vary wildly with the market, the definition of a gap, the minimum size and the time allowed. Treat any single number with suspicion unless you can reproduce it on your own data.
 
 **Gap fading** (trading for a fill) and **gap-and-go** (trading in the gap's direction) are both real day-trading styles ([[day-trading]]). Which one works depends on the market, the gap size, the catalyst and volume. That is a question for testing, not for a proverb.
-
-## Explained simply
-
-Imagine a shop that sells concert tickets. On Friday evening the last sale is at ₹2,000. Over the weekend the band announces it is splitting up after this show. On Monday morning the first buyer happily pays ₹3,500, and nobody ever sold at ₹2,500 or ₹3,000. That empty space between ₹2,000 and ₹3,500 is the gap.
-
-Will the price come back to ₹2,000? Maybe, if the excitement fades (an exhaustion gap). Maybe never, because the news really changed the value (a breakaway gap). And if you had told a friend "sell my ticket if it drops to ₹1,800", that instruction would not help if the band announced bad news over the weekend and the first price on Monday was ₹1,000. Your "stop" triggers, but at ₹1,000, not ₹1,800. That is gap risk.
 
 ## Example
 

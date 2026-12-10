@@ -5,7 +5,7 @@ parent: technical-analysis
 order: 50
 level: intermediate
 tags: [trading, technical-analysis, chart-patterns]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://chartschool.stockcharts.com/table-of-contents/chart-analysis/introduction-to-chart-patterns
   - https://chartschool.stockcharts.com/table-of-contents/chart-analysis/chart-patterns/head-and-shoulders-top
@@ -17,6 +17,87 @@ sources:
 ## TL;DR
 
 **Chart patterns** are larger shapes, built from many candles over weeks or months, that show a shift in the balance between buyers and sellers. **Reversal patterns** (head and shoulders, double top and bottom) suggest a trend is ending; **continuation patterns** (flags, pennants, many triangles) suggest a pause before the trend resumes. Each pattern has a trigger line (a **neckline** or trendline) and a rough **measured-move** target: the pattern's height projected from the breakout. Patterns fail often. Even Thomas Bulkowski's widely cited statistics show roughly half of head-and-shoulders tops reaching their measured target, so patterns are a way to frame a trade with a defined stop, not a forecast.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A price chart over a few months looks like a jagged scribble. Traders want to answer two practical questions from it: "Is this trend running out of steam, or just resting?" and "If I act on that, where am I proved wrong, and how far might price go?" Looking at single candles is too short-sighted for this. So traders look for larger, repeating **shapes** that form over weeks or months, because the same tug-of-war between buyers and sellers tends to draw similar outlines. These shapes are **chart patterns**.
+
+The honest framing up front: patterns do not predict the future reliably. What they give you is a structure: a clear line where the idea is confirmed, a clear place where it is wrong, and a rough first target.
+
+### The picture to keep in your head
+
+Picture a crowd trying to push a heavy door open. Buyers push up; sellers push back.
+
+- **Double top**: the crowd shoves hard and reaches a certain point (first peak), falls back to rest, then shoves just as hard and stops at the same point (second peak). When they then slump back past where they rested (the low between the peaks, called the **valley**), they have clearly given up.
+- **Head and shoulders top**: a push (the **left shoulder**), a rest, a harder push that gets a little further (the **head**), a fall back to the same resting spot, then a *weaker* push (the **right shoulder**). The line joining the two resting spots is the **neckline**. Slumping below it means the effort is over.
+- **Triangle**: two groups, one pushing the door open and one pushing it shut, each giving up less ground every round. The swings shrink until one side suddenly breaks through.
+- **Flag**: a sprinter runs hard (the **flagpole**), stops briefly to catch breath while drifting back a step (the **flag**), then sprints again.
+
+Patterns that suggest a trend is ending (double tops and bottoms, head and shoulders) are **reversal patterns**. Patterns that suggest a pause before the trend carries on (flags, pennants, many triangles) are **continuation patterns**.
+
+Three terms apply to all of them:
+
+- **Confirmation**: a closing price beyond the pattern's boundary (the neckline, the valley, a trendline) in the expected direction. Before that, you only have a *possible* pattern. Moving through the boundary is called a **breakout** (upward) or **breakdown** (downward).
+- **Measured move**: the rule-of-thumb target. Take the pattern's height and project it from the breakout point. For a flag, use the length of the flagpole.
+- **Failure** (or **bust**): price breaks out, then reverses back through the pattern or never moves meaningfully.
+
+Where the door picture breaks: real crowds are not this neat. Five traders will draw five slightly different necklines on the same chart, and patterns are much easier to see after they finish than while they form.
+
+### Step by step: trading a head and shoulders top on paper
+
+A hypothetical US stock has been rising. Then:
+
+1. It rallies to **$112** and pulls back to about **$100**: the left shoulder.
+2. It rallies to a higher high of **$120** and pulls back to about $100 again: the head.
+3. It rallies only to **$111**, a lower high than the head: the right shoulder. This is the first sign buyers are weakening.
+4. You draw the neckline through the two pullback lows: flat at **$100**.
+5. You do nothing yet. The pattern is not confirmed until a daily close below $100.
+6. Price closes at **$99**. Confirmed. You plan a short (a bet on falling price) at $99.
+7. Work out the numbers:
+
+| Item | Calculation | Value |
+| --- | --- | --- |
+| Pattern height | head − neckline = 120 − 100 | $20 |
+| Measured target | neckline − height = 100 − 20 | $80 |
+| Stop (where you are wrong) | just above the right shoulder area | $108 |
+| Risk per share | 108 − 99 | $9 |
+| Reward to target | 99 − 80 | $19 |
+| Reward-to-risk | 19 ÷ 9 | about 2.1 |
+
+8. Plan for disappointment. Because only about half of these patterns reach their target (see below), a realistic plan takes some profit earlier, at the next support level, and moves the stop down once price has stayed below the neckline.
+
+A **double bottom** works the same way, upside down. On the Nifty 50 index with lows at 22,800 and 22,850 and a peak of 23,600 between them, the height is 800 points, confirmation is a close above 23,600, and the target is 23,600 + 800 = 24,400.
+
+### Why volume matters
+
+**Volume** is how many shares or contracts change hands. The classic guideline: volume tends to shrink while a pattern forms (indecision), then jumps on the breakout. A breakout on thin volume is easier to fail, especially in stocks that trade little, where a single large order can push price through a line briefly.
+
+### How often patterns actually work
+
+Thomas Bulkowski's widely cited statistics on US stocks (as published on his site, accessed 2026) report that for head-and-shoulders tops in bull markets, about 19% fail to fall even 5% after the breakdown, about two-thirds pull back to retest the neckline, and only about **51% reach the measured target**. Academic work by Lo, Mamaysky and Wang (2000) found that some patterns carry a little information about later returns, but that is not the same as a profitable strategy after costs, and other researchers warn that many positive studies test so many ideas that some look good by chance.
+
+So treat the measured move as "a reasonable first objective", not a destination.
+
+### The shapes in one sentence each
+
+- **Ascending triangle**: flat ceiling, rising lows; usually breaks up.
+- **Descending triangle**: flat floor, falling highs; usually breaks down.
+- **Symmetrical triangle**: lower highs and higher lows squeezing together; can break either way, often with the prior trend.
+- **Bull or bear flag**: a sharp move, a small channel drifting against it, then continuation.
+- **Pennant**: like a flag, but the pause is a tiny triangle.
+- **Rising wedge**: both lines slope up and converge; usually breaks down because each push higher gains less.
+- **Falling wedge**: the mirror image; usually breaks up.
+- **Cup and handle**: a rounded U-shaped base, a small dip near the rim, then a breakout above the rim.
+
+### How you will use this
+
+- Mark the confirmation line before acting, and wait for a close beyond it.
+- Write down the stop, the target and the reward-to-risk before entering. If the stop is far away (common with big reversal patterns), size the position from that stop, or wait for a retest to get a closer one.
+- Check volume on the breakout bar; be wary of breakouts on thin volume.
+- Prefer patterns that agree with the trend on a higher timeframe.
+- If a pattern busts, do not redraw the lines to keep it alive. A failed bearish pattern is itself information, often followed by a strong move up.
 
 ## Core idea
 
@@ -206,17 +287,6 @@ marks: [{ at: 39, text: Breakout, pos: above }]
 Practical summary: patterns give you a structure (where it's wrong, where it might go) more than a prediction. Measured-move targets are "reasonable first objectives", not destinations.
 
 > **Note:** Pattern identification is subjective. Five traders will draw five slightly different necklines, and recognising a pattern after it completes is far easier than while it forms. Write objective rules before trusting any pattern.
-
-## Explained simply
-
-Think of a crowd trying to push a heavy door open.
-
-- **Double top**: they push hard (first peak), fail, rest, push again just as hard (second peak) and fail again. When they then give up and walk away past where they rested (the valley), it's clear they've lost the will.
-- **Head and shoulders**: they push (left shoulder), rest, push even harder and get a bit further (head), but fall back to the same resting spot. The next push is weaker (right shoulder). When they slump below the resting line (neckline), the effort is over.
-- **Triangle**: two groups, one pushing the door open, one pushing it shut, each giving up less ground every round. The gap narrows until one side suddenly wins.
-- **Flag**: a sprinter runs hard (flagpole), stops to catch breath for a few seconds (the flag, a slight step back), then runs again. The "measured move" assumes the second sprint is about as long as the first.
-
-The measured move is a rule of thumb, like guessing that the second half of a journey takes as long as the first. Sometimes it does, often it doesn't.
 
 ## Example
 

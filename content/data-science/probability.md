@@ -5,7 +5,7 @@ parent: math-for-data-science
 order: 30
 level: beginner
 tags: [math, statistics]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://docs.python.org/3/library/statistics.html#normaldist-objects
   - https://numpy.org/doc/stable/reference/random/generator.html
@@ -17,6 +17,84 @@ sources:
 ## TL;DR
 
 **Probability** is a number between 0 and 1 that measures how likely something is. Data science uses it to describe uncertainty: noisy measurements, random samples, and model outputs like "83% likely to churn". The essentials are the addition and multiplication rules, **conditional probability** (`P(A|B)`, the probability of A once you know B), **Bayes' theorem** for flipping a conditional around, **random variables** with their **distributions** (binomial, Poisson, normal), and the **expected value** and **variance** that summarise them. When the maths gets hard, you can simulate with NumPy instead.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Data is full of uncertainty. A coin flip, whether a customer clicks, how many support tickets arrive in an hour, a measurement that wobbles a little every time: you cannot predict any single one. But you can say how *often* things happen and how much they vary. **Probability** is the language for that. It is a number from 0 (impossible) to 1 (certain) that says how likely something is.
+
+Without it, people make the same mistakes over and over: they trust a handful of results too much, they think a "95% accurate" test means a positive result is 95% likely to be right, or they expect a coin that landed heads five times to "owe" a tails. Probability gives you rules that stop those mistakes, and a simple trick (count an imaginary crowd, or simulate) that makes most questions easy.
+
+### The picture to keep in your head
+
+Picture a big bag of tickets, or an imaginary crowd of people, where every ticket or person is one possible result.
+
+- Pulling one ticket out is an **experiment**: something with an uncertain result. Each possible ticket is an **outcome**, and the whole bag is the **sample space**.
+- A group of tickets you care about, such as "the even numbers", is an **event**.
+- The **probability** of an event is the share of the bag it takes up, when every ticket is equally likely. In a bag numbered 1 to 6, the evens are 3 of 6, so P(even) = 0.5.
+- **Conditional probability**, written P(A|B) and read "the probability of A given B", means: throw away every ticket where B did not happen, then ask what share of the remaining tickets are A. Knowing B shrinks the bag. For a die, P(6 | even) = 1 out of the 3 even tickets = 1/3.
+- Two events are **independent** if shrinking the bag to one of them does not change the share of the other. Two separate coin flips are independent.
+- A **random variable** is a ticket with a number printed on it: the die face, the number of emails opened. Its **distribution** is the full list of which numbers are in the bag and how often.
+- The **expected value** is the average number you would get if you drew tickets (putting them back) thousands of times. The **variance** is how far typical draws land from that average, and the **standard deviation** is its square root, in the same units as the numbers.
+
+Where the picture breaks: for measurements like height, there are infinitely many possible values. Then we talk about how likely a *range* is (between 162 and 178 cm), not one exact value.
+
+### Step by step: a positive medical test
+
+A disease affects 1% of people. A test catches 95% of sick people (its **sensitivity**) but also wrongly flags 5% of healthy people (its **false positive rate**). You test positive. How worried should you be?
+
+Imagine a crowd of 10,000 people and count.
+
+1. **Split by disease.** 1% are sick: 100 sick, 9,900 healthy.
+2. **Test the sick.** 95% of 100 test positive: 95 true positives, 5 missed.
+3. **Test the healthy.** 5% of 9,900 test positive: 495 false alarms.
+4. **Shrink the crowd to the condition you know.** You tested positive, so keep only positives: 95 + 495 = 590 people.
+5. **Count the share.** Of those 590, 95 are sick. P(sick | positive) = 95 / 590 = **0.161**, about 16%.
+
+| Group | People | Test positive |
+| --- | --- | --- |
+| Sick | 100 | 95 |
+| Healthy | 9,900 | 495 |
+| Total | 10,000 | 590 |
+
+A positive result raised the chance from 1% to 16%, but most positives are still false alarms. The reason is the **base rate**: healthy people outnumber sick ones 99 to 1, so even a small error rate on the big group swamps the small group.
+
+### The same counting, as Bayes' theorem
+
+**Bayes' theorem** is the crowd count written as a formula:
+
+P(sick | positive) = P(positive | sick) × P(sick) / P(positive)
+
+- P(sick) = 0.01 is the **prior**: your belief before the evidence.
+- P(positive | sick) = 0.95 is the **likelihood**: how probable the evidence is if the idea is true.
+- P(positive) = 0.95 × 0.01 + 0.05 × 0.99 = 0.059 is the **evidence**: every route to a positive test added up (the **law of total probability**).
+- The answer, 0.161, is the **posterior**: your updated belief.
+
+Note that P(positive | sick) = 0.95 and P(sick | positive) = 0.161 are very different numbers. Swapping them is the most common probability error there is.
+
+### The everyday rules in plain words
+
+- **Complement**: the chance something does not happen is 1 minus the chance it does. P(not six) = 1 − 1/6 = 5/6.
+- **Either one (addition)**: add the two chances, then subtract the overlap so it is not counted twice.
+- **Both (multiplication)**: the chance of the first, times the chance of the second given the first. Two aces from a deck: 4/52 × 3/51. If the events are independent, just multiply the plain chances.
+
+### A few distributions you will see everywhere
+
+- **Bernoulli**: one yes/no trial, such as "did this user click?", with chance p.
+- **Binomial**: how many successes in n independent yes/no trials, such as opens out of 20 emails at p = 0.3. Its average is n × p = 6.
+- **Poisson**: how many events in a fixed time, such as tickets per hour, when you know the average rate.
+- **Normal**: the bell curve, which appears when many small effects add up. About 68% of values fall within one standard deviation of the average, 95% within two and 99.7% within three.
+
+Two results make all of this useful. The **law of large numbers** says the average of many independent draws gets close to the expected value: roll a die 100,000 times and the average lands near 3.5. The **central limit theorem** says that the average of many draws is roughly bell-shaped even if the original data is not, which is why the normal curve shows up in so much of statistics.
+
+### How you will use this
+
+- Any model output like "83% likely to churn" is a probability; ask what the base rate is before acting on it.
+- When reading "X% of A are B", write down which way the condition goes before using it.
+- If a question confuses you, turn the percentages into counts of an imaginary 1,000 or 10,000 people, or simulate it in a few lines of NumPy.
+- Before trusting a result from a small sample, remember that 10 dice rolls can easily show 30% sixes instead of 16.7%.
+- Check whether your rows are really independent (several rows from the same customer usually are not).
 
 ## Core idea
 
@@ -121,14 +199,6 @@ The **variance** `Var[X] = E[(X - E[X])²]` measures spread: the average squared
 
 - **Law of large numbers**: the average of many independent draws gets closer and closer to the expected value. This is why simulation works and why larger samples give better estimates.
 - **Central limit theorem (CLT)**: the average (or sum) of many independent draws is approximately normally distributed, whatever the original distribution looks like, as long as it has finite variance. This is why the normal distribution appears in confidence intervals and A/B tests ([[inferential-statistics]]).
-
-## Explained simply
-
-Think of probability as counting in an imaginary crowd.
-
-Instead of saying "the test has 5% false positives and the disease affects 1%", imagine 1,000 people in a stadium. 10 are sick. The test catches about 9 or 10 of them. Of the 990 healthy people, 5% (about 50) also test positive. Now put all positive testers in a room: about 60 people, of whom only about 10 are sick. So if you test positive, your chance of being sick is about 10 in 60, roughly 1 in 6. Bayes' theorem is just this counting written as a formula.
-
-A random variable is like a vending machine that gives out a number each time you press the button. The distribution is the machine's rulebook: which numbers come out and how often. The expected value is what you would get on average after pressing the button thousands of times. The variance is how much individual presses disagree with that average.
 
 ## Example
 

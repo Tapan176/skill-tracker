@@ -5,7 +5,7 @@ parent: docker-basics
 order: 10
 level: intermediate
 tags: [docker]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://docs.docker.com/build/building/best-practices/
   - https://docs.docker.com/build/building/multi-stage/
@@ -20,6 +20,95 @@ sources:
 ## TL;DR
 
 A good Dockerfile is ordered so that rarely-changing steps (base image, dependency install) come first and your frequently-changing source code comes last, which keeps the **build cache** effective. Use **multi-stage builds** so compilers and dev tools stay in a throwaway build stage and the final image contains only what runs. Start from a small, pinned base image, run as a **non-root user**, use the exec form of `CMD`, keep secrets out of layers with BuildKit secret mounts, and scan the result for vulnerabilities.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A **Dockerfile** is a text file of instructions for building an **image**: a packaged snapshot of an operating system, your app and everything it needs, which Docker then runs as a **container**. Almost any Dockerfile "works". The difference shows up later. The same small Node.js app can produce a 1.1 GB image that reinstalls every dependency whenever you change one line, runs as the all-powerful root user and takes 10 seconds to stop; or a 230 MB image that rebuilds in seconds, runs as an ordinary user and stops instantly. Big, slow, over-privileged images mean slower deploys, slower CI, higher storage bills and more software for attackers to exploit.
+
+Nearly all of that difference comes from a handful of habits about the order of instructions, what you copy, which base you start from and how you start the program.
+
+### The picture to keep in your head
+
+Think of a restaurant kitchen following a recipe card, one line at a time.
+
+- Each line of the card is an **instruction** (`FROM`, `COPY`, `RUN`, `CMD`). After each line, the kitchen takes a photo of the result and files it. Each photo is a **layer**; the image is the stack of photos.
+- Next time you cook the same recipe, the kitchen checks each line: same instruction, same ingredients? Then reuse the photo instead of cooking. That is the **build cache**. For `COPY`, "same ingredients" means the copied files have exactly the same contents.
+- The moment one line differs, that line and **every line after it** must be cooked again. Nothing after a change can be reused. So you want the lines that rarely change (choosing the base, installing dependencies) at the top, and the line that changes all the time (copying your source code) near the bottom.
+- The pile of groceries you hand the kitchen at the start is the **build context**. A **`.dockerignore`** file is a list of things to leave at home: `node_modules`, `.git`, `.env` files.
+- Cooking happens in a messy prep kitchen full of knives and pans (compilers, dev tools). You do not send the prep kitchen to the table, only the finished plate. Preparing in one stage and serving from a clean one is a **multi-stage build**.
+- The plate you start from is the **base image**. A big full-distro base is a buffet table; a **slim** or **distroless** base is a plain plate with only what the dish needs.
+- The cook who serves should carry a staff badge, not the master key to the building. That is running as a **non-root user**.
+- At closing time Docker rings a bell called **SIGTERM** ("please finish and leave"). The process with ID 1 inside the container (**PID 1**) must hear it. If a manager stands in front of the chef and never passes the message on, Docker waits 10 seconds and then cuts the power (**SIGKILL**).
+
+### Step by step: what one code edit costs
+
+Two Dockerfiles for the same app. You change one line in `server.js` and rebuild.
+
+Naive:
+
+```dockerfile
+FROM node:latest
+COPY . .
+RUN npm install
+CMD npm start
+```
+
+Improved (simplified):
+
+```dockerfile
+FROM node:24-slim
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev
+COPY --chown=node:node . .
+USER node
+CMD ["node", "server.js"]
+```
+
+Walk the naive file after the edit:
+
+1. `FROM node:latest`: unchanged, reuse. (But `latest` can silently point at a different version tomorrow.)
+2. `COPY . .`: one copied file changed, so this layer is rebuilt.
+3. `RUN npm install`: comes after a changed step, so it runs again. Every dependency is downloaded and installed, even though none changed.
+4. `CMD npm start`: rebuilt too, cheap.
+
+Walk the improved file:
+
+1. `FROM node:24-slim`: unchanged, reuse.
+2. `WORKDIR /app`: reuse.
+3. `COPY package.json package-lock.json ./`: those two files did not change, reuse.
+4. `RUN npm ci --omit=dev`: its inputs did not change, reuse. The slow step is skipped.
+5. `COPY --chown=node:node . .`: `server.js` changed, rebuild (copying is fast).
+6. `USER node` and `CMD`: rebuilt, cheap.
+
+Same edit, but only the second file skips the dependency install. Now stop each container. The naive `CMD npm start` is written in **shell form**, so PID 1 is `/bin/sh`, which does not pass SIGTERM to node: `docker stop` hangs for 10 seconds and kills it. The improved `CMD ["node", "server.js"]` is **exec form** (a JSON list), so node itself is PID 1, hears the bell, closes cleanly and stops in well under a second.
+
+### Why multi-stage builds shrink images
+
+A Go service needs the whole Go toolchain to compile, but the result is one binary. In a multi-stage build, the first `FROM golang:... AS build` stage compiles; a second `FROM` with a tiny distroless base uses `COPY --from=build` to take only the binary. The compiler and source code never reach the final image, which can be around 10 MB. You can also build just one stage, for example a test stage, with `docker build --target test .`.
+
+### Choosing and pinning the base
+
+- **Slim** images (`node:24-slim`, `python:3.13-slim`) are the usual default for runtime.
+- **Alpine** is smaller but uses a different C library (musl) that can break prebuilt native packages; test before switching.
+- **Distroless** has no shell or package manager, so there is less to attack, but you cannot `docker exec` into it with `sh`.
+- **Pin** versions (`node:24-slim`, not `latest`), and for exact reproducibility pin the digest (`@sha256:...`).
+
+### Keeping layers clean and secrets out
+
+A file deleted in a later `RUN` still exists in the earlier layer and still costs space, so download, use and clean up in the same `RUN`. Never pass passwords or tokens through `ENV`, `ARG` or copied files, because anyone with the image can read its layers and history. BuildKit **secret mounts** (`RUN --mount=type=secret,...`) make a secret available during one step only. **Cache mounts** (`--mount=type=cache,...`) keep package downloads between builds without storing them in the image.
+
+### How to spot it
+
+- Every build reinstalls dependencies after a tiny code change: `COPY . .` comes before the install step.
+- Builds start slowly with "transferring context" of hundreds of MB: missing `.dockerignore`.
+- Images near 1 GB for a small service: full base image, or build tools shipped in the final stage.
+- `docker stop` always takes about 10 seconds: shell-form `CMD`, or the app ignores SIGTERM.
+- `docker exec <container> whoami` prints `root`: add a `USER`.
+- `FROM something:latest` or no tag: unpinned base, so builds can change without any commit.
+- `docker build --check .`, hadolint and image scanners (Docker Scout, Trivy, Grype) flag these in CI.
 
 ## Core idea
 
@@ -130,14 +219,6 @@ flowchart TD
   H --> I["CMD exec form"]
   I --> J["Scan + push"]
 ```
-
-## Explained simply
-
-Imagine a sandwich shop that prepares orders in stacked steps: bread, butter, cheese, then the customer's special sauce. If every new order forced the cook to bake fresh bread, service would crawl. So the shop keeps pre-made stacks for the steps that rarely change and only adds the part that is different at the end. That is cache ordering: dependencies early, your code last.
-
-Multi-stage building is like a furniture factory. The workshop is full of saws, glue and sawdust (compilers, dev dependencies). You would not ship the workshop to the customer; you ship only the finished chair in a neat box. The workshop stage stays behind.
-
-Running as non-root is giving the delivery driver a key to the front door only, not the master key to the whole building. If the driver is tricked, the damage is limited.
 
 ## Example
 

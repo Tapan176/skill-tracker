@@ -5,7 +5,7 @@ parent: null
 order: 30
 level: beginner
 tags: [database]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://www.postgresql.org/docs/current/tutorial.html
   - https://www.postgresql.org/docs/current/ddl-constraints.html
@@ -18,6 +18,89 @@ sources:
 ## TL;DR
 
 A **relational database** stores data in **tables** (rows and columns) with a fixed **schema**, links tables through **keys**, and lets you ask questions in **SQL**. **Constraints** (primary key, foreign key, unique, not null, check) make the database reject bad data for you. **Normalisation** means storing each fact once and joining tables to combine them. **Transactions** group several changes into one all-or-nothing unit with **ACID** guarantees. PostgreSQL is the go-to open-source choice and the one used here.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Most applications need to remember things: customers, products, orders, payments. The obvious first attempt is one big spreadsheet with a row per order line:
+
+| order_id | customer_email | customer_name | product | price |
+| --- | --- | --- | --- | --- |
+| 1 | asha@example.com | Asha | Mug | 12.50 |
+| 1 | asha@example.com | Asha | Pen | 1.99 |
+| 2 | asha@example.com | Asha | Notebook | 6.00 |
+
+It works until it does not. Asha's name is written three times; rename her in one row and forget the others, and the data contradicts itself. You cannot add a customer who has not ordered yet. Delete her last order and she disappears completely. Nothing stops someone typing a negative quantity or an order for a customer who does not exist. And if the server crashes halfway through "create the order, then reduce the stock", you are left with half a sale.
+
+A **relational database** fixes all of this. It splits data into several linked tables, enforces rules on every write, and groups related changes so they happen completely or not at all.
+
+### The picture to keep in your head
+
+Think of a well-run office filing system.
+
+- Each **table** is a filing cabinet for one kind of thing: customers, products, orders.
+- Each **row** is one card in that cabinet (one customer). Each **column** is a printed box on the card ("Name", "Email") with a fixed **data type**, such as text, whole number or timestamp. The set of cabinets, boxes and types is the **schema**.
+- Every card has a unique number stamped in the corner that never changes: the **primary key**.
+- An order card does not copy Asha's details. It just says "customer #1". That reference is a **foreign key**, and the clerk refuses to file an order for "customer #99" if no such card exists.
+- The office rules ("every card needs an email", "no two cards with the same email", "quantity must be above zero") are **constraints**. The clerk checks them on every card, no matter who hands it in.
+- The house rule "write each fact on exactly one card" is **normalisation**. To see an order together with the customer's name, the clerk pulls both cards and lays them side by side. That combining step is a **join**.
+- A clerk handling one sale gathers every card change on a tray first. Only when the whole tray is right do they file it all (**commit**). If anything is wrong, they tip the tray out and the cabinets look exactly as before (**rollback**). The tray is a **transaction**.
+
+You talk to the clerk in **SQL**, a language where you describe *what* you want ("total spent per customer on paid orders") and the database decides *how* to fetch it. The examples on this page use **PostgreSQL**, a popular open-source relational database.
+
+### Step by step: from one spreadsheet to linked tables
+
+Take the spreadsheet above and apply "each fact once".
+
+1. **Customers get their own table.** `customers(id, email, name)`. Asha is one row: `1, asha@example.com, Asha`. Renaming her now touches exactly one row.
+2. **Products get their own table.** `products(id, name, price_cents, stock)`. Prices are stored as whole cents (1250 for 12.50), because decimal fractions in floating point are not exact.
+3. **Orders point to customers.** `orders(id, customer_id, status)`. Order 1 stores `customer_id = 1` instead of copying the email and name.
+4. **Order lines link orders and products.** One order has many products and one product appears in many orders, so a **junction table** `order_items(order_id, product_id, quantity, unit_price_cents)` holds one row per pair. Its primary key is both columns together, a **composite key**.
+5. **One deliberate copy.** `unit_price_cents` copies the product's price at the moment of purchase, so an old order does not change when the catalogue price changes later. Copying on purpose like this is **denormalisation**.
+
+To get the original spreadsheet view back, you join the four tables on their keys. Asha's paid order 1 is 2 mugs at 12.50 plus 5 pens at 1.99: 25.00 + 9.95 = 34.95.
+
+### Step by step: a sale that fails safely
+
+The `products` table has a rule: `CHECK (stock >= 0)`. Notebook stock is 3. Ben places two orders.
+
+1. `BEGIN` opens a transaction.
+2. Insert a new order for Ben, insert an order line for 2 notebooks, and reduce stock by 2: 3 − 2 = 1. No rule is broken.
+3. `COMMIT`. All three changes become permanent together.
+4. `BEGIN` again. Ben now wants 5 notebooks.
+5. Insert a new order and an order line. So far so good.
+6. Reduce stock by 5: 1 − 5 = −4. The check rule rejects it with an error.
+7. The transaction is now marked failed. `COMMIT` turns into `ROLLBACK`, which throws away the order and the order line from step 5 as well.
+
+| Moment | Notebook stock | Ben's orders |
+| --- | --- | --- |
+| Start | 3 | 1 |
+| After first COMMIT | 1 | 2 |
+| After failed attempt | 1 | 2 |
+
+No half-finished order is left behind. One side effect: the order ID used by the failed attempt is not reused, so gaps in ID numbers are normal.
+
+### The four promises, called ACID
+
+- **Atomicity**: all of a transaction happens or none of it does, as in the failed sale.
+- **Consistency**: constraints hold after every commit; stock never goes negative.
+- **Isolation**: other users do not see your half-finished tray while you work on it.
+- **Durability**: once `COMMIT` returns, the change survives a crash, because PostgreSQL first writes it to an append-only log on disk (the **write-ahead log**).
+
+### Why rules belong in the database
+
+Application code can check "does this email already exist?" before inserting, but two servers can run that check at the same instant, both see "no", and both insert. A `UNIQUE` constraint in the database stops the second insert every time. Treat checks in your app as friendly error messages, and constraints as the real guarantee.
+
+### How you will use this
+
+- Start almost any backend with a relational database when data has clear relationships and correctness matters (money, stock, bookings).
+- Give every table a primary key, usually an auto-generated number.
+- Link tables with foreign keys instead of copying data; copy only on purpose (like price at purchase).
+- Write `NOT NULL`, `UNIQUE` and `CHECK` rules into the schema.
+- Use `JOIN` to combine tables, and `LEFT JOIN ... WHERE ... IS NULL` to find rows with no partner (products never sold).
+- Wrap multi-step changes in `BEGIN ... COMMIT`, keep them short, and expect `ROLLBACK` on any error.
+- Store money as integer cents or exact decimals, and timestamps with time zones (`timestamptz`).
 
 ## Core idea
 
@@ -179,17 +262,6 @@ stateDiagram-v2
 ### When relational is the right default
 
 Pick a relational database when data has clear relationships, you need correctness (money, inventory, bookings), and you will ask questions you cannot predict yet (SQL can join and aggregate anything). Most backends start here, and PostgreSQL also handles JSON documents, full-text search and geospatial data well. See [[nosql]] for when other models fit better.
-
-## Explained simply
-
-Think of a well-run office filing system.
-
-- Each **table** is a filing cabinet for one kind of thing: a cabinet for customers, one for products, one for orders.
-- Each **row** is a card in the cabinet; each **column** is a box printed on the card ("Name", "Email").
-- The **primary key** is the card number stamped in the corner, unique and never changes.
-- A **foreign key** is when an order card says "customer #2" instead of copying Ben's whole address. The clerk refuses to file an order for "customer #99" if no such card exists.
-- **Normalisation** is the office rule "write each fact on exactly one card". If Ben moves house, you update one card, and every order automatically points to the right address.
-- A **transaction** is a clerk's tray: they gather all the cards for one sale (new order card, stock card updated). Only when the whole tray is complete do they file it (`COMMIT`). If anything is wrong (not enough stock), they tip the tray back out (`ROLLBACK`) and the cabinets look exactly as before.
 
 ## Example
 

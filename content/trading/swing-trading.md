@@ -5,7 +5,7 @@ parent: trading-strategies
 order: 30
 level: intermediate
 tags: [trading, swing-trading, pullback, breakout, screening]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.investor.gov/introduction-investing/investing-basics/glossary/swing-trading
   - https://www.fidelity.com/learning-center/trading-investing/trading/swing-trading-setups
@@ -17,6 +17,64 @@ sources:
 ## TL;DR
 
 **Swing trading** means holding a position for roughly 2 days to a few weeks to capture one leg (a **swing**) of a larger move. Swing traders mostly use **daily charts**, enter on **pullbacks** within a trend or on **breakouts** from a range, and size positions knowing that prices can **gap** overnight past their stop. It fits people with a day job: analysis can be done in the evening, orders placed before the open. Costs matter much less than in day trading, but overnight and event risk matter much more.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Prices almost never move in a straight line. Even a stock that doubles over a year gets there in a zig-zag: a sharp rise for a week or two, a dip of a few days, another rise, another dip. Two common ways to trade that zig-zag both have drawbacks for most people. Watching every tick during market hours (day trading) needs hours of screen time and pays a lot in costs. Buying and holding for months means sitting through every dip with no plan for when to leave.
+
+**Swing trading** sits in between. You try to catch one leg of the zig-zag: get in near the end of a dip, get out a few days or weeks later when the rise has run. The analysis fits in an evening, so it suits people with a day job. The new problem it brings is that you hold positions overnight, while the market is closed and news can arrive.
+
+### The picture to keep in your head
+
+Think of a surfer on a beach where the tide is coming in.
+
+- The rising tide is the **trend**: the overall direction over weeks or months. A stock in an uptrend makes higher highs and higher lows, and usually trades above its 50-day **moving average** (the average closing price of the last 50 days, a smoothed line of where price has been).
+- The waves are the **swings**. A wave rushing up the beach is an **impulse** leg (a sharp move with the trend). The water sliding back is a **pullback** (a short dip against the trend).
+- The surfer does not try to ride the whole tide (that is a long-term investor) or every ripple (that is a day trader). They wait for the water to slide back, check that the tide is still rising, then catch the next wave in and step off before it breaks. Holding time: roughly 2 days to a few weeks.
+- Before paddling out, the surfer decides two points: where they will bail out if the wave collapses (the **stop**, a price where you exit to cap your loss) and where they will step off if it works (the **target**).
+- The beach closes at night. Next morning the water may be somewhere completely different. That jump is a **gap**: the stock opens far from yesterday's close because of news while the market was shut. You cannot bail out at a level the water skipped over.
+
+A second way in is the **breakout**: price has been stuck in a tight range for weeks (a **base**), and one day it closes above the top of that range on strong trading volume. The surfer here is catching a wave that has just cleared a sandbar.
+
+### Step by step: one pullback trade
+
+Hypothetical stock, account ₹5,00,000. The trader risks 1% of the account per trade: ₹5,000 is the most they accept losing if the stop is hit. That amount is called **1R**.
+
+1. **Evening screen.** A **screener** (a filter run over all stocks) lists names that are liquid, trading above a rising 50-day average, and have dipped for several days toward their 20-day average. This stock qualifies. Earnings are not due in the next two weeks, so no scheduled event falls inside the trade.
+2. **Wait for a trigger.** The dip's lowest point is ₹1,440. The trader will buy only if price closes above the previous day's high, a sign buyers are back. That happens at **₹1,500**.
+3. **Place the stop** just below the dip's low: **₹1,440**. Risk per share = 1,500 − 1,440 = ₹60.
+4. **Size the position** from the risk, not from a hunch: 5,000 ÷ 60 = 83.3, rounded down to **83 shares**. Position value = 83 × 1,500 = ₹1,24,500, about a quarter of the account.
+5. **Set the target** at 2R: 1,500 + 2 × 60 = **₹1,620**. If hit, profit = 83 × 120 = ₹9,960.
+6. **Set a time stop**: if neither stop nor target is reached by the close of day 10, exit anyway. A swing that is not moving is tying up money.
+
+Now three possible endings:
+
+| Ending | Exit price | Result | In R |
+| --- | --- | --- | --- |
+| Target hit | 1,620 | +₹9,960 | +2R |
+| Stop hit during the day | 1,440 | −₹4,980 | about −1R |
+| Bad news overnight, opens at 1,400 | about 1,400 | −₹8,300 | −1.66R |
+
+The third row is the special risk of swing trading. The plan said "lose at most 1R", but the stock jumped straight past the stop, so the stop order filled at the first available price. That is why swing traders keep risk per trade modest (0.5 to 1%), avoid holding through earnings and big scheduled announcements unless that is the plan, and spread positions across different sectors.
+
+### Why the daily chart
+
+Each bar on a **daily chart** shows one day's open, high, low and close. It filters out the minute-to-minute noise that day traders fight, and it can be read once after the market closes. Swing traders sometimes glance at a 4-hour or 1-hour chart to time the entry more precisely, but decisions come from the daily view.
+
+### Costs, time and the trade-off
+
+Because a swing trade aims for a move of several percent (often 3 to 15%) rather than a fraction of a percent, brokerage and taxes eat a much smaller share of the profit than in day trading. Screen time drops to 30 to 60 minutes a day. In exchange you accept overnight risk, and you need patience: many evenings produce no trade, and some setups fail. Breakouts in particular often slip back into the range (a **false breakout**), so a fast exit when that happens is part of the plan.
+
+Short trades (betting on a fall) work the same way in reverse, but the mechanics depend on the market. In India, a short in the cash market must be closed the same day, so overnight shorts need futures or options; in the US, a margin account can hold a short stock position overnight if shares can be borrowed.
+
+### How you will use this
+
+- Run the same screen every evening: liquidity, trend, setup, and no earnings inside the holding period.
+- For every candidate, write down entry trigger, stop, size and target before the market opens. If the numbers do not fit 1R, skip it.
+- Check the calendar for results dates, central bank meetings and budget day.
+- Keep a journal with the R result of each trade, including gap losses, so you can see whether the method works for you.
 
 ## Core idea
 
@@ -84,12 +142,6 @@ stateDiagram-v2
   Exited --> Review
   Review --> [*]
 ```
-
-## Explained simply
-
-Picture a child on a swing in a park. Someone is pushing steadily (the trend), so the swing goes higher over time, but on each push it comes back towards you before going up again. A swing trader does not try to predict where the swing ends up at the end of the afternoon (that is the position trader's job) or every wobble of the chains (the scalper's). They wait for the swing to come back toward them, check that someone is still pushing, then ride the next upward arc and step off.
-
-The danger: you are holding on overnight. If the park closes and reopens with the swing somewhere else entirely (a gap), you can't step off at the point you planned.
 
 ## Example
 

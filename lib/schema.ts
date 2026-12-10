@@ -27,16 +27,23 @@ export const topicSchema = z.object({
   draft: z.boolean().default(false),
 });
 
-/** H2 sections every topic body must contain, in this order. Keep in sync with CONTENT_SPEC.md. */
+/**
+ * H2 sections every topic body must contain, in this order. Keep in sync with CONTENT_SPEC.md.
+ * "Explained simply" comes before "Core idea" so a beginner gets the intuition before the reference
+ * material; older topics with the two swapped are still accepted (see SWAPPABLE_SECTIONS).
+ */
 export const REQUIRED_SECTIONS = [
   "TL;DR",
-  "Core idea",
   "Explained simply",
+  "Core idea",
   "Example",
   "Pitfalls",
   "Revision questions",
   "Related",
 ] as const;
+
+/** Pair of sections that may appear in either order (legacy topics put "Core idea" first). */
+export const SWAPPABLE_SECTIONS = ["Explained simply", "Core idea"] as const;
 
 export type RoadmapMeta = z.infer<typeof roadmapSchema>;
 export type TopicMeta = z.infer<typeof topicSchema>;

@@ -5,7 +5,7 @@ parent: null
 order: 190
 level: intermediate
 tags: [react, interview, hooks, frontend]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://react.dev/learn
   - https://react.dev/reference/react/hooks
@@ -17,6 +17,99 @@ sources:
 ## TL;DR
 
 React interviews test four things: the mental model (UI is a function of state, renders are snapshots), hooks and their rules, rendering and performance (what causes re-renders, memoisation, keys, concurrency) and your ability to build small components live without bugs. Learn the answers below in your own words, then practise the four coding tasks until you can write them from memory, including the cleanup and edge cases interviewers probe.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Most people who know React still struggle in a React interview. The usual reason is not missing knowledge. It is that they have used React for months without ever putting its ideas into words, or they can explain a concept but freeze when asked to write a small component live with someone watching.
+
+An interview tests four things, and it helps to know which one a question is aiming at:
+
+1. **Mental model**: how React thinks. The UI is a function of state (`UI = f(state)`), and each render is a snapshot.
+2. **Hooks**: the built-in functions such as `useState` and `useEffect`, and the rules for using them.
+3. **Rendering and performance**: what makes a component draw again, and what to do about slow screens.
+4. **Live coding**: building a small working component (a counter, a todo list, a search box, an endless list) without bugs.
+
+### The picture to keep in your head
+
+Treat each question like a three-part answer in a restaurant order: **definition, how it works, the trap**.
+
+- **Definition**: one sentence. "`useEffect` runs code after React has put the result on the screen, to sync with something outside React."
+- **How it works**: one or two sentences, ideally with a tiny example.
+- **The trap**: the mistake people make. "If you forget the cleanup function, listeners pile up."
+
+Junior questions stop after the definition. Senior interviewers push on the trap ("what if the dependency changes while the request is still running?"). If you always arrive at the trap before they ask, you sound senior.
+
+Questions also fall into three types, and each needs a different kind of preparation:
+
+- **Facts** ("effects run after paint"): memorise them.
+- **Mechanisms** ("why does the handler see the old `count`?"): be able to explain with a tiny example.
+- **Judgement** ("should I wrap this in `useMemo`?"): state the trade-off. Measure first, add memoisation when a profile shows a problem.
+
+### Step by step: the classic "why does it only add 1?"
+
+An interviewer shows this and asks what happens after one click when `count` starts at 0:
+
+```tsx
+function handleClick() {
+  setCount(count + 1);
+  setCount(count + 1);
+  setCount(count + 1);
+}
+```
+
+Walk through it out loud, like this:
+
+1. A render is a snapshot. During this render, `count` is `0`, and it stays `0` for the whole handler. It does not change halfway through.
+2. So each line is really `setCount(0 + 1)`, which means "set the state to 1".
+3. React batches these updates (collects them and renders once), so the queue is: set to 1, set to 1, set to 1.
+4. Result: the next render shows `1`, not `3`.
+
+The fix is the **updater form**, where you pass a function that receives the latest queued value:
+
+```tsx
+setCount(c => c + 1);
+setCount(c => c + 1);
+setCount(c => c + 1);
+```
+
+| Queue step | Input `c` | Returns |
+| --- | --- | --- |
+| 1 | 0 | 1 |
+| 2 | 1 | 2 |
+| 3 | 2 | 3 |
+
+The next render shows `3`. Now state the trap: "any time the next value depends on the previous one, use the updater form". That is a complete, senior-sounding answer in about thirty seconds.
+
+### Reading a coding task like a checklist
+
+Live-coding tasks are small on purpose. Interviewers are watching your habits. Use the same routine each time and say it aloud:
+
+1. **State shape first.** What must React remember? For a todo list: the list of items and the text in the input. Do not store what you can calculate (a filtered list is derived during render).
+2. **Then events.** What can the user do? Add, toggle, remove.
+3. **Then edge cases.** Empty input, loading, error, and cleanup of timers or requests.
+
+Four tasks come up again and again, each testing a specific habit:
+
+- **Counter**: the updater form, and that Reset restores the initial value.
+- **Todo list**: unique `key`s (an ID, not the array index), and never mutating state (`push` changes the old array, so React may not notice; build a new array with spread, `map` or `filter`).
+- **Debounced autocomplete**: a **debounce** waits until the user pauses typing (for example 300 ms) before searching, and the effect's cleanup cancels old timers and requests so a slow stale response cannot overwrite a newer one.
+- **Infinite scroll**: watch an empty marker element at the bottom with `IntersectionObserver`, load the next page by cursor, stop when there is no next cursor, and disconnect the observer in cleanup.
+
+### Questions that trip people up
+
+- "What makes a component re-render?" Its own state changes, its parent re-renders, or a context it reads changes. A prop changing is not the trigger by itself; the parent rendering is.
+- "Why is React fast?" Do not say "the Virtual DOM". Say it makes declarative updates affordable: React compares the new description with the old one and applies only the differences.
+- "Server Component vs Client Component?" A Server Component runs only on the server and sends no JavaScript for itself; it cannot hold state or use browser APIs. A Client Component (`"use client"`) is interactive.
+
+If you do not know an answer, say what you do know and how you would find out: read the docs, profile, or write a small test. That scores better than a confident wrong answer.
+
+### How you will use this
+
+- Pick a question, answer it out loud in the definition, mechanism, trap order, and time yourself under a minute.
+- Type each of the four tasks from a blank file, without autocomplete help, until the cleanup and edge cases come without thinking.
+- Link each answer back to its full topic when you want depth: [[react-state]] for snapshots and batching, [[react-effects]] for dependencies and cleanup, [[react-performance]] for memoisation and the React Compiler, [[react-server-components]] for the server/client split.
 
 ## Core idea
 
@@ -122,10 +215,6 @@ See [[state-management]] and [[data-fetching-tanstack-query]].
 **Server Components vs Client Components?** Server Components render on the server only, can be `async`, access databases and secrets, and ship no JavaScript for themselves. Client Components (`"use client"`) run in the browser (and are pre-rendered on the server), and are needed for state, effects and event handlers. Props crossing the boundary must be serialisable. See [[react-server-components]].
 
 **SSR vs SSG vs ISR vs CSR?** CSR renders in the browser; SSR renders HTML per request; SSG renders at build time; ISR regenerates static pages in the background after a time or on demand. See [[rendering-strategies]] and [[nextjs-data-caching]].
-
-## Explained simply
-
-Interview answers fall into three types of knowledge. **Facts** ("effects run after paint") you simply memorise. **Mechanisms** ("a render is a snapshot, so a handler sees the old `count`") you must be able to explain with a tiny example. **Judgement** ("should I memoise this?") you answer by stating the trade-off: measure first, memoise when a profile shows a problem. When asked a vague question, restate it, give a one-sentence definition, a short example and the main trap. When coding live, narrate: state shape first, then events, then edge cases (empty, loading, error, cleanup).
 
 ## Example
 

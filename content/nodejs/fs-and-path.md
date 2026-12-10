@@ -5,7 +5,7 @@ parent: null
 order: 40
 level: beginner
 tags: [nodejs]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://nodejs.org/api/fs.html
   - https://nodejs.org/api/path.html
@@ -18,6 +18,93 @@ sources:
 ## TL;DR
 
 Use `node:fs/promises` for file work: `readFile`, `writeFile`, `appendFile`, `mkdir({ recursive: true })`, `readdir`, `stat`, `rename`, `rm({ recursive: true, force: true })`, plus `glob` and `watch`. Use `node:path` to build paths (`path.join`, `path.resolve`, `path.basename`, `path.extname`) instead of gluing strings with `/`, so code works on Windows too. Relative paths in `fs` calls are resolved against the **current working directory**, not the script's folder; use `import.meta.dirname` to find files next to your code. Never pass user input into a path without checking that it stays inside an allowed folder.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Almost every program touches files: it reads a config, saves a report, lists a folder of uploads, deletes old logs. Three things go wrong again and again when people start doing this in Node:
+
+- The program works on your laptop and fails on a colleague's machine, because a path was glued together with `/` and they run Windows, or because they started the program from a different folder.
+- A web server feels slow for everyone, because one request reads a file in a way that makes all the other requests wait.
+- A user asks your app for a file called `../../etc/passwd` and your app happily hands over a file it was never meant to share.
+
+Node gives you two built-in modules to handle all of this: **`fs`** (file system), which actually reads and writes files, and **`path`**, which only builds and takes apart path strings.
+
+### The picture to keep in your head
+
+Picture an office with a big filing cabinet and an assistant.
+
+- The **filing cabinet** is the disk. Drawers are folders, sheets of paper are files.
+- The **assistant** is the `fs` module. You ask for something ("read this file", "make this folder", "shred that one") and the assistant does it. With the **promise API** (`node:fs/promises`) you hand over the request and keep working; when the job is done you get the result (you write `await readFile(...)`). With the **sync API** (`readFileSync`) you stand at the cabinet until the assistant returns, and nobody else in the office is served meanwhile. In a server, "nobody else" means every other user.
+- The **address rules** are the `path` module. They know how to write "drawer `notes`, folder `node`, sheet `streams.md`" correctly, with `/` on Linux and macOS or `\` on Windows. They never open a drawer: `path` only works on strings.
+- The **room you are standing in** is the **current working directory**, `process.cwd()`: the folder the user was in when they typed `node app.mjs`. A **relative path** such as `data/x.json` means "from the room I am in". An **absolute path** such as `/home/tapan/app/data/x.json` starts from the root and means the same thing from any room.
+- The **room where your code lives** is `import.meta.dirname` (in ES modules, Node 20.11+; `__dirname` in CommonJS). Anchoring a path to it means "next to this script", wherever the user happens to be standing.
+
+Where the analogy breaks: a real assistant would notice a weird request. The `fs` module does not. If you give it a path that walks out of the public area, it fetches whatever is there, as long as the operating system allows it.
+
+### Step by step: the same line, two different results
+
+Suppose your script lives at `/home/tapan/app/report.mjs` and contains `await readFile('data/x.json', 'utf8')`. The file really exists at `/home/tapan/app/data/x.json`.
+
+| Where the user runs it | `process.cwd()` | Path Node actually opens | Result |
+| --- | --- | --- | --- |
+| `cd /home/tapan/app && node report.mjs` | `/home/tapan/app` | `/home/tapan/app/data/x.json` | Works |
+| `cd /home/tapan && node app/report.mjs` | `/home/tapan` | `/home/tapan/data/x.json` | Fails with `ENOENT` |
+
+Now fix it with `path.join(import.meta.dirname, 'data/x.json')`:
+
+1. `import.meta.dirname` is `/home/tapan/app`, the script's own folder, no matter where the user stands.
+2. `path.join` glues the pieces with the right separator and tidies up: `/home/tapan/app/data/x.json`.
+3. Both ways of running the script now open the same file.
+
+`ENOENT` is the error **code** for "no such file or directory". Errors in `fs` carry a short `code` like this, and checking it is how you decide what to do: create the file, use a default, or return a 404.
+
+### Step by step: catching a path traversal
+
+**Path traversal** means using `..` (go up one folder) or an absolute path to escape the folder you meant to serve. Say your notes live in `ROOT = /home/tapan/app/notes` and a user asks for a file by name. The safe recipe:
+
+1. Build the full path with `path.resolve(ROOT, userPath)`. `resolve` always returns an absolute path and processes `..` steps.
+2. Ask `path.relative(ROOT, full)` how to get from `ROOT` to that place.
+3. If the answer starts with `..`, or is itself absolute, the target is outside `ROOT`: refuse.
+
+| User asks for | `path.resolve(ROOT, …)` | `path.relative(ROOT, …)` | Decision |
+| --- | --- | --- | --- |
+| `node/streams.md` | `/home/tapan/app/notes/node/streams.md` | `node/streams.md` | Allow |
+| `../notes.mjs` | `/home/tapan/app/notes.mjs` | `../notes.mjs` | Block |
+| `/etc/passwd` | `/etc/passwd` | `../../../../etc/passwd` | Block |
+
+The third row shows why `join` and `resolve` differ: `path.join('uploads', '/etc/passwd')` gives `uploads/etc/passwd`, but `resolve` restarts at any absolute segment and gives `/etc/passwd`. Checking the final location is safer than trying to strip `../` out of the text, because encodings and Windows separators slip past such filters.
+
+### The jobs you will ask for
+
+Each of these is one `await` on `node:fs/promises`:
+
+- **Read** a whole file: `readFile(p, 'utf8')`. Leave out `'utf8'` and you get raw bytes (a Buffer).
+- **Write** or replace: `writeFile(p, data)`. Add `{ flag: 'wx' }` to refuse overwriting; you then get `EEXIST`.
+- **Append** a line: `appendFile(p, data)`.
+- **Make folders**: `mkdir(p, { recursive: true })` creates parents too and does not complain if the folder exists.
+- **List** a folder: `readdir(p, { withFileTypes: true })`. Each entry can tell you whether it is a file or a folder.
+- **Info** about a file: `stat(p)` gives size and last-modified time.
+- **Move or rename**: `rename(from, to)`. On the same disk this happens in one indivisible step (it is **atomic**).
+- **Delete**: `rm(p, { recursive: true, force: true })`.
+- **Find by pattern**: `glob('**/*.md')` finds all Markdown files in all subfolders.
+- **Watch** for changes: `watch(p)` tells you when files change. One save can fire several events, so wait a moment after the last one before reacting.
+
+### Two habits that prevent most bugs
+
+**Try, then handle the error; do not check first.** Code like "if the file exists, read it" has a gap between the check and the read, and the file can vanish in that gap. This is called a **TOCTOU** race (time of check to time of use). Just read it and treat `ENOENT` as "not there".
+
+**Write important files safely.** If the program crashes halfway through `writeFile`, you are left with half a file. Write to a temporary file in the same folder first, then `rename` it over the original. Because rename is atomic, anyone reading sees either the old version or the new one, never a broken mix.
+
+### How to spot it
+
+- A script that "works only when run from its own folder": relative path resolved against `process.cwd()`. Anchor it to `import.meta.dirname`.
+- `dir + '/' + file` in code: replace with `path.join(dir, file)`.
+- `readFileSync` inside a request handler: switch to `fs/promises`.
+- A file name or path coming from a URL, form or API body: resolve it, then check it with `path.relative` before touching the disk.
+- `existsSync` right before a read or write: remove the check and handle the error code instead.
+- `EMFILE` errors (too many open files): limit how many files you open in parallel, and close what you open.
 
 ## Core idea
 
@@ -120,16 +207,6 @@ The key difference between `join` and `resolve`: `path.join('uploads', '/etc/pas
 ### Watching files
 
 `fs.watch` (and the async-iterator version in `fs/promises`) uses the operating system's notification system (inotify on Linux, FSEvents on macOS, ReadDirectoryChangesW on Windows), so it is efficient. It is also low-level: one save in an editor can produce several events, renames show up as `rename` events, and the filename may be missing on some platforms. Recursive watching has long worked on macOS and Windows, and on Linux since Node 19.1. Debounce events, and for production-grade watching consider a library such as `chokidar`. For restarting your own app during development, `node --watch` already does this.
-
-## Explained simply
-
-Think of the file system as a **filing cabinet** and `fs` as the **office assistant** who can fetch, file, copy and shred documents for you. With the promise API you say "please fetch this folder, let me know when you're done" and carry on working; with the sync API you stand next to the cabinet until they come back, and nobody else in the office gets help meanwhile.
-
-The **path module** is the assistant's **address book rules**: it knows how to write "drawer 2, folder B, page 7" correctly whether your office uses `/` or `\`. It only writes addresses; it never opens a drawer.
-
-The **current working directory** is the room you are standing in when you ask. Saying "the folder on the left" (a relative path) means different things depending on the room. `import.meta.dirname` is like giving the full address of the room where your code lives, so the instruction works from anywhere.
-
-**Path traversal** is someone asking the assistant for "the folder on the left, then up two floors, then the manager's safe". A careful assistant checks whether the final location is still inside the public area before fetching anything.
 
 ## Example
 

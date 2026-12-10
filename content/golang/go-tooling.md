@@ -5,7 +5,7 @@ parent: go-basics
 order: 50
 level: beginner
 tags: [golang, tooling, build, cross-compilation]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://go.dev/doc/cmd
   - https://pkg.go.dev/cmd/go
@@ -18,6 +18,88 @@ sources:
 ## TL;DR
 
 Go ships with one command, `go`, that builds, runs, tests, formats, vets and installs code, so you rarely need external build tools. Use `go run` while developing, `go build` for binaries, `go vet` and `gofmt` to catch mistakes and keep style uniform, `go generate` to run code generators, **build tags** to select files per platform, and `GOOS`/`GOARCH` to cross-compile for another operating system with no extra setup. `-ldflags "-X ..."` stamps a version into the binary, and the `go`/`toolchain` lines in `go.mod` pin which compiler is used.
+
+## Explained simply
+
+### The problem, before any jargon
+
+To turn source code into a program people can run, a lot has to happen: find the libraries the code depends on, compile every file, link the pieces into one executable, and do it again for each kind of computer you want to support. Along the way you also want the code formatted consistently, obvious mistakes caught before they reach users, and a way to tell which version of the program someone is running.
+
+In many languages each of those jobs needs a separate tool, chosen and configured by hand: a build system, a formatter, a linter, a cross-compiler, a script to stamp versions. Go took a different route. One program, called `go`, comes with the language and does nearly all of it. This topic is a tour of that one command and the handful of extra tools around it.
+
+### The picture to keep in your head
+
+Think of the `go` command as the **foreman of a workshop**. You hand over a folder of source files and say what you want.
+
+- A **package** is one folder of `.go` files; a **module** is a project made of packages, described by a `go.mod` file at its root. Most commands take a pattern saying which packages to work on: `.` means "this folder", `./...` means "this folder and everything below it".
+- "Try it now and throw it away" is `go run .`: compile to a temporary place, run, delete.
+- "Give me a finished product" is `go build`: write an **executable** (a binary file the computer can run directly).
+- "Put the product on the shared shelf" is `go install`: build and copy the binary to `~/go/bin`, which you add to your `PATH` so any terminal can run it.
+- Before shipping, the foreman can **tidy the paperwork** (`gofmt` rewrites code into Go's one standard layout, with nothing to configure) and send in an **inspector** (`go vet` reports code that compiles but is very likely wrong).
+- **Sticky notes on files** say "only use me on Linux" or "only when the `integration` flag is on". These are **build tags** (also called build constraints), written as a `//go:build` line at the top of a file.
+- An **engraver** at the end writes the version number onto the finished product: the linker flag `-ldflags "-X ..."`.
+- An **instruction card pinned to the project** says which foreman version to use: the `go` and `toolchain` lines in `go.mod`. If your installed Go is older, the `go` command downloads the right one automatically (since Go 1.21).
+
+Where the analogy stretches: the foreman can build for a completely different machine just by changing two labels. That is **cross-compilation**, and it needs no extra tools.
+
+### Step by step: from new folder to a release for two platforms
+
+You are writing a tiny program, `app`, that prints its version and the platform it was built for. You develop on Linux and need to hand a colleague a Windows build.
+
+1. **Create the module.** `go mod init example.com/demo` writes a `go.mod` naming the module and the minimum Go version, for example `go 1.24`.
+2. **Write the code.** `main.go` declares `var version = "dev"` and `var commit = "none"` (string variables, not constants, so the linker can replace them later) and prints them. You also add two files: `platform_linux.go` with the tag `//go:build linux`, and `platform_other.go` with `//go:build !linux` (the `!` means "not"). Each defines a `platform()` function returning a different message. Exactly one of them is compiled in any build.
+3. **Try it.** `go run .` prints:
+
+```text
+app dev (none)
+Linux build
+```
+
+   The version is still the default `dev`, and the Linux file was chosen because you are on Linux.
+4. **Tidy and inspect.** `gofmt -l .` lists files whose layout is off; silence means all good. `go vet ./...` checks for suspicious code. If you had written `fmt.Printf("%d", "text")`, vet would answer `Printf format %d has arg "text" of wrong type string`, a bug the compiler alone does not catch.
+5. **Build with a version stamp.**
+
+```bash
+go build -trimpath -ldflags "-X main.version=1.4.2 -X main.commit=abc123 -s -w" -o app .
+./app
+```
+
+   Output now begins `app 1.4.2 (abc123)`. `-X main.version=1.4.2` overwrote the variable at link time; `-s -w` stripped debug data to shrink the file; `-trimpath` removed your local folder paths from the binary.
+6. **Cross-compile for Windows.**
+
+```bash
+GOOS=windows GOARCH=amd64 go build -o app.exe .
+```
+
+   **`GOOS`** is the target operating system and **`GOARCH`** the target CPU type. Because `GOOS` is now `windows`, the tag `linux` is false and `!linux` is true, so `platform_other.go` is compiled instead. The Windows binary prints `non-Linux build`, even though you built it on Linux.
+
+| Build | GOOS | File chosen | version printed |
+| --- | --- | --- | --- |
+| `go run .` | linux | platform_linux.go | dev |
+| `go build -ldflags ...` | linux | platform_linux.go | 1.4.2 |
+| `GOOS=windows go build` | windows | platform_other.go | dev (no -X given) |
+
+Notice the last row: the Windows build did not get the version, because the `-ldflags` flag was not passed that time. Each build command needs its own flags, which is why release scripts set them once in a variable.
+
+### Why cross-compiling is so easy, and when it is not
+
+Go's compiler already knows how to produce code for every supported pair; `go tool dist list` prints them all (48 pairs on Go 1.24). The catch is **cgo**, Go's way of calling C code. If your code or a dependency uses C, building for another platform needs a C cross-compiler too. Setting `CGO_ENABLED=0` turns cgo off and gives a **static binary** (one file with no outside library needs), which is also ideal for tiny container images.
+
+### The helpers in one sentence each
+
+- **`goimports`**: `gofmt` plus adding missing imports and removing unused ones; editors usually run it on save.
+- **`golangci-lint`**: a separate tool that runs dozens of extra checkers at once; pin its version in CI because it is not part of Go.
+- **`go generate`**: runs commands written in `//go:generate` comments (for example `stringer` to create names for enum values); it only runs when you call it, never during `go build`, and you commit what it produces.
+- **`go env`**: shows settings such as `GOOS`, `GOARCH` and where downloaded modules live.
+- **`go version -m app`**: shows the build information Go embedded in a binary, including the commit it was built from.
+
+### How you will use this
+
+- During development: `go run .` and `go test ./...`.
+- In CI: `gofmt -l .` (fail if it prints anything), `go vet ./...`, and optionally `golangci-lint run`.
+- For releases: `go build -trimpath -ldflags "-X main.version=$VERSION"` once per `GOOS`/`GOARCH` pair.
+- For platform-specific code: file names like `file_windows.go` or a `//go:build` line, followed by a blank line before `package`.
+- When a teammate's build says it needs a newer Go: check the `go` and `toolchain` lines in `go.mod`; the `go` command will usually fetch the right version itself.
 
 ## Core idea
 
@@ -126,12 +208,6 @@ go build -ldflags "-X main.version=1.4.2 -s -w" -o app .
 `go.mod` contains a `go` line giving the minimum Go language version the module needs, for example `go 1.24`. Since Go 1.21 this line is **enforced**, and it can carry a patch version (`go 1.24.3`). A separate optional **`toolchain`** line, such as `toolchain go1.24.7`, suggests the exact toolchain to use.
 
 Go 1.21 introduced **toolchain switching**: if your installed `go` is older than the module requires, the `go` command downloads the needed toolchain (verified through the checksum database) and runs it. The `GOTOOLCHAIN` environment variable controls this: `local` forbids switching, `auto` (the default) switches when `go.mod` demands it, and `go1.25.0+auto` sets a minimum. Change them with `go get go@1.25.0` or `go get toolchain@go1.25.0`. Newer releases are always used with the **`go` line deciding the language features** (for example, per-iteration loop variables appeared with `go 1.22`).
-
-## Explained simply
-
-Think of the `go` command as a workshop foreman. You hand over a folder of source files and say what you want: "run it" (`go run`), "give me a finished product" (`go build`), "put the product on the shelf where everyone can find it" (`go install`). Before shipping you ask the foreman to tidy the paperwork (`gofmt`), have an inspector look for suspicious work (`go vet`, `golangci-lint`), and run the machine that stamps out repetitive parts (`go generate`).
-
-Build tags are sticky notes on files: "only use me on Windows" or "only use me when the integration flag is on". Cross-compilation is telling the foreman "build this for a Raspberry Pi" by changing two labels, `GOOS` and `GOARCH`, with no new tools. `-ldflags -X` is the engraver that writes the version number onto the finished product at the very last moment. The `toolchain` line is the instruction card pinned to the project saying which foreman version to use, and the real foreman fetches that version if he does not have it.
 
 ## Example
 

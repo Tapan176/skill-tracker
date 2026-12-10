@@ -5,7 +5,7 @@ parent: tls
 order: 10
 level: intermediate
 tags: [networking, tls, pki, security]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.rfc-editor.org/rfc/rfc5280
   - https://www.rfc-editor.org/rfc/rfc8555
@@ -18,6 +18,63 @@ sources:
 ## TL;DR
 
 A **certificate** is a signed document that says "this public key belongs to this name". A **certificate authority (CA)** signs it, and your browser or OS trusts a built-in list of root CAs, so a server proves its identity by presenting a **chain** of certificates that leads back to one of those roots. **ACME** (used by Let's Encrypt) automates issuing and renewing them, **revocation** (CRL, OCSP) tries to cancel bad ones, and **Certificate Transparency** logs make mis-issuance publicly detectable.
+
+## Explained simply
+
+### The problem, before any jargon
+
+When your browser connects to `https://example.com`, encryption keeps eavesdroppers out. But encryption alone does not tell you *who* is on the other end. An attacker sitting between you and the real site could set up an encrypted connection with you, pretend to be the bank, and read everything you type. You need a way for a stranger's server to prove "I really am example.com", even though you have never met it before.
+
+The internet's answer is a system of signed documents and trusted signers. The signed document is a **certificate**. The whole arrangement of signers, documents, trust lists and cancellation rules is called **PKI (public key infrastructure)**.
+
+### Two keys, in one paragraph
+
+Certificates rely on a **key pair**. The **private key** is a secret the server keeps. The **public key** can be handed to anyone. Something signed with the private key can be checked by anyone holding the public key, but only the private key holder can produce that signature. This is a **digital signature**, and changing a single bit of the signed data makes the check fail.
+
+### The picture to keep in your head
+
+Think of a passport at a border.
+
+- The passport is the **certificate**. It links a face to a name. Here the "face" is the server's **public key** and the "name" is the domain. The names it covers are listed in a field called the **SAN (Subject Alternative Name)**, for example `example.com` and `www.example.com`.
+- The government that issued it is the **certificate authority (CA)**, an organisation whose job is to check who you are and then sign your certificate.
+- The border guard is your browser. The guard has never seen you, but carries a list of governments whose stamps it accepts. That list is the **trust store**, shipped inside your operating system or browser. The governments on it are **root CAs**.
+- Big governments do not stamp every passport personally. A regional office does the daily work, carrying a letter signed by the national government that says "this office may issue passports". The regional office is an **intermediate CA**. Your passport, the one for your site, is the **leaf certificate**. Leaf, intermediate, root together form the **chain of trust**.
+- A list of stolen passports that the guard can consult is **revocation**.
+- A public newspaper in which every issued passport must be announced is **Certificate Transparency (CT)**: a CA cannot secretly issue a passport in your name without it showing up.
+
+Where the analogy breaks: a real passport photo can be glanced at, but a certificate is only proven by a live test. During the connection the server must sign something fresh with its private key. Someone who copied your certificate but not the key cannot pass.
+
+### Step by step: your browser checks example.com
+
+1. You type `https://example.com`. The server sends its leaf certificate *and* the intermediate certificate. It does not send the root, because your browser already has it.
+2. The browser reads the leaf: SAN `example.com, www.example.com`, issuer "Example Intermediate", valid from 1 Nov 2026 to 30 Jan 2027 (the dates used in this topic's example output).
+3. **Signature check, link 1.** It uses the intermediate's public key to verify the signature on the leaf. Valid.
+4. **Signature check, link 2.** It uses the root's public key (from the trust store) to verify the signature on the intermediate. Valid. The root itself is **self-signed**: it vouches for itself and is trusted only because it is on the list.
+5. **Dates.** Today is inside every certificate's window. If your laptop's clock were wrong, this step could fail on a perfectly good certificate.
+6. **Roles.** The intermediate is marked as allowed to act as a CA; the leaf is marked for server use.
+7. **Name.** The hostname you typed, `example.com`, appears in the leaf's SAN. `api.example.com` would not.
+8. **Revocation and CT.** The browser checks its revocation data and that the certificate carries proofs of having been logged publicly.
+9. **Proof of the key.** The server signs part of the handshake with its private key, and the browser checks it with the public key from the leaf. Only now does the padlock appear.
+
+If the server forgot to send the intermediate in step 1, Chrome may quietly fetch it, but `curl`, Python and Java usually fail with "unable to get local issuer certificate". That one mistake causes a lot of real outages.
+
+### How a site gets its certificate
+
+The site generates its key pair and writes a **CSR (certificate signing request)**: "here is my public key and the names I want". The private key never leaves the server. The CA then needs proof that the requester controls the domain. Today this is usually automated with **ACME**, the protocol Let's Encrypt uses. The CA hands out a random token, and the site proves control by serving it at a special web address (**HTTP-01**) or publishing it as a DNS record (**DNS-01**, required for **wildcard** certificates like `*.example.com`). Tools such as certbot, Caddy and cert-manager do this and renew automatically.
+
+Renewal must be automatic because lifetimes are short and getting shorter. Let's Encrypt certificates have lasted 90 days, and as of December 2026 the industry schedule lowers the maximum for public certificates to 200 days (from March 2026), then 100 days (March 2027) and 47 days (March 2029).
+
+### Cancelling and catching bad certificates
+
+If a private key leaks, the certificate should be cancelled before it expires. CAs publish **CRLs** (lists of cancelled serial numbers) or answer **OCSP** queries ("is this one still good?"). Both are unreliable in practice: if the check cannot be completed, browsers usually let the connection through. That is why the industry prefers short lifetimes: a stolen certificate soon dies on its own. Certificate Transparency covers a different risk, a CA issuing a certificate it should not have. Because every certificate is logged, domain owners can watch the logs (for example on crt.sh) and spot one they did not request.
+
+### When you will meet this
+
+- A site works in the browser but `curl` or a script says "unable to get local issuer certificate": the server is missing its intermediate. Serve `fullchain.pem`, not `cert.pem`.
+- An outage at 00:00 on a certain date: an expired certificate whose renewal was not automated, or the web server was not reloaded after renewal.
+- "Certificate name mismatch": the hostname is not in the SAN.
+- Someone suggests `curl -k` or `verify=False` to "fix" an error: that turns off the identity check entirely.
+- A padlock on a phishing domain: a certificate proves the name, not that the owner is honest.
 
 ## Core idea
 
@@ -130,10 +187,6 @@ A CA that is tricked or compromised can issue a valid certificate for a domain i
 - **CAA records** (DNS) list which CAs are allowed to issue for your domain, e.g. `example.com. CAA 0 issue "letsencrypt.org"`. CAs must check them.
 - **App pinning** in mobile apps pins a public key or CA; it helps against rogue CAs but makes rotation risky.
 - **DANE** (DNSSEC-based TLSA records) is used mainly for SMTP, rarely for web.
-
-## Explained simply
-
-Think of a passport. A passport is a document that links a face (public key) to a name (domain), and a government (CA) signs it. A border guard (your browser) does not know you, but knows which governments' signatures to trust. If the passport was issued by a small regional office, the guard also looks at a letter showing that the office is licensed by the national government (the intermediate and chain). The guard checks it is not expired, the stamp is real, the name matches the person in front of them, and a list of stolen passports (revocation) does not include it. Certificate Transparency is like a public newspaper where every issued passport must be announced, so a government cannot secretly issue a fake one for your name.
 
 ## Example
 

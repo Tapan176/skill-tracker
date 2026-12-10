@@ -5,7 +5,7 @@ parent: null
 order: 40
 level: beginner
 tags: [python]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://docs.python.org/3/tutorial/errors.html
   - https://docs.python.org/3/library/exceptions.html
@@ -18,6 +18,107 @@ sources:
 ## TL;DR
 
 When something goes wrong, Python **raises** an **exception**: an object describing the problem that travels up the call stack until some code **catches** it with `try`/`except`, or the program stops with a **traceback**. Catch only errors you can actually handle, as specifically as possible; use `else` for the success path and `finally` (or better, a `with` block) for cleanup. Define your own exception classes so callers can tell your errors apart, and chain them with `raise ... from e` so the original cause is never lost.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Programs constantly meet situations they cannot handle on the spot: a user types "abc" where a number was expected, a file is missing, a network call times out. The function that notices the problem is often the wrong place to decide what to do about it. `int("abc")` has no idea whether your program should ask the user again, use a default, or give up.
+
+So Python separates the two jobs. The code that hits the problem **raises an exception**: it creates an object describing what went wrong and stops what it was doing. Code further up, which knows the bigger picture, can **catch** that object and decide. If nobody catches it, the program stops and prints a report. Without this mechanism, every function would have to return special "it failed" values and every caller would have to check them, which people forget.
+
+### The picture to keep in your head
+
+Picture a restaurant kitchen with a chain of command: junior cook, sous-chef, head chef.
+
+- A junior cook discovers the fish is off. They cannot fix it, so they stop cooking that dish and shout a specific complaint up the line. Shouting is **raising**. The complaint itself is the **exception**, an object such as `ValueError` or `FileNotFoundError` that carries a message.
+- The complaint travels upward until someone says "I know what to do with that". That person **catches** it with a `try`/`except` block. Travelling upward through callers, each one stopping mid-task, is called **propagating** (or unwinding the stack).
+- If it reaches the top and nobody handles it, the restaurant closes for the night: the program exits and prints a **traceback**, the record of who passed the problem to whom, ending with the line that failed. Read it from the bottom up.
+- Complaint forms come in families. "Missing ingredient" is a kind of "supply problem". In Python, `KeyError` is a kind of `LookupError`, which is a kind of `Exception`. A handler for the family catches every member. This family tree is the **exception hierarchy**.
+- Some rules apply whatever happens: "turn the gas off before you leave the station". That is the **`finally`** clause. Even better is a cooker that switches itself off when you walk away: a **context manager**, used with `with open(path) as f:`, which closes the file however the block ends.
+- You can print your own complaint forms, like `FishSpoiledError`. That is a **custom exception**: a class that inherits from `Exception`. When you replace a low-level complaint with your own, you staple the original to it with `raise MyError(...) from e`. That staple is **exception chaining**.
+
+Note that a **syntax error** (a missing colon, an unclosed bracket) is not part of this picture: Python cannot even read the recipe, so nothing runs at all.
+
+### Step by step: tracing try, except, else and finally
+
+```python
+def read_port(text):
+    return int(text)              # raises ValueError for "abc"
+
+def load(text):
+    try:
+        port = read_port(text)
+    except ValueError:
+        print("bad port, using 8000")
+        port = 8000
+    else:
+        print("port ok")
+    finally:
+        print("load finished")
+    return port
+
+print(load("8080"))
+print(load("abc"))
+```
+
+First call, `load("8080")`:
+
+1. `try` calls `read_port("8080")`, which returns the integer 8080. No exception.
+2. Because `try` finished cleanly, `except` is skipped and **`else`** runs: prints `port ok`.
+3. **`finally`** always runs: prints `load finished`.
+4. `return port` returns 8080, and the outer `print` shows `8080`.
+
+Second call, `load("abc")`:
+
+1. `try` calls `read_port("abc")`. Inside it, `int("abc")` raises `ValueError`. `read_port` has no `try`, so it stops immediately and the exception propagates to `load`.
+2. Python checks the `except` clauses of `load` from top to bottom. `except ValueError` matches, so it runs: prints `bad port, using 8000`, sets `port = 8000`.
+3. `else` is skipped, because there was an exception.
+4. `finally` runs: prints `load finished`.
+5. `return port` returns 8000.
+
+| Call | try outcome | except | else | finally | Returns |
+| --- | --- | --- | --- | --- | --- |
+| `load("8080")` | ok | skipped | runs | runs | 8080 |
+| `load("abc")` | ValueError | runs | skipped | runs | 8000 |
+
+Output:
+
+```text
+port ok
+load finished
+8080
+bad port, using 8000
+load finished
+8000
+```
+
+If `load` had caught `KeyError` instead, nothing would match, `finally` would still print `load finished`, and the `ValueError` would continue up to the top and end the program with a traceback.
+
+### Why each clause exists
+
+- **`try`** holds only the risky line. Keep it short: if you wrap twenty lines, an unrelated error on line 15 gets treated as the one you meant.
+- **`except`** lists the exact types you can actually deal with. Put specific types before general ones, because the first match wins.
+- **`else`** holds the success path, so its own mistakes are not caught by the `except` meant for the risky line.
+- **`finally`** releases things (files, locks, connections). Most of the time a `with` block does this for you more safely.
+
+### Catching wide or narrow
+
+`except Exception:` is the widest catch you should normally write. A bare `except:` also catches `KeyboardInterrupt` (Ctrl+C) and `SystemExit`, so the user can no longer stop the program. Writing `except Exception: pass` is worse: it hides real bugs silently. A good rule: catch an exception only where you can do something useful (retry, fall back, add context, tell the user). Everywhere else, let it propagate.
+
+Python style also prefers to just try the operation and handle failure ("easier to ask forgiveness than permission") rather than check first. Checking `exists()` and then calling `open()` can still fail if the file is deleted in between.
+
+### Many errors at once
+
+Sometimes several independent things fail together, such as three of twenty downloads, or several bad fields in one form. Since Python 3.11 you can bundle them in an **`ExceptionGroup`** and handle each kind with **`except*`**, where several handlers can each run for the same group.
+
+### How to spot it
+
+- A traceback ending in `ValueError`, `KeyError` or `FileNotFoundError`: read the last line for the type and message, then the lines above for where it came from.
+- "The above exception was the direct cause of the following exception": chaining with `from` was used on purpose.
+- "During handling of the above exception, another exception occurred": your `except` block itself failed, which usually means a bug in the handler.
+- A program that "runs but does nothing" may be swallowing errors with a broad `except`.
+- Any time you open a file, lock or connection, reach for `with`.
 
 ## Core idea
 
@@ -101,14 +202,6 @@ You can write one as a class with those two methods, or as a generator function 
 ### Exception groups (Python 3.11+)
 
 Sometimes several independent things fail at once: five of twenty concurrent downloads, or three fields in one form. An **`ExceptionGroup`** (PEP 654) bundles several exceptions into one. You handle it with **`except*`**, which picks out the matching exceptions from the group; several `except*` clauses can each run for the same group. `asyncio.TaskGroup` raises exception groups, so you will meet them in [[asyncio]]. Python 3.11 also added `e.add_note("extra context")`, which attaches lines that the traceback prints under the message.
-
-## Explained simply
-
-Imagine a restaurant kitchen. A junior cook discovers the fish is off. They cannot fix it, so they shout it up the line (the exception **propagates**). The sous-chef can't fix it either and passes it on. The head chef, who knows what to do ("offer the chicken instead"), **catches** it. If nobody can handle it, the restaurant closes for the night (the program crashes and prints the traceback, which is the record of who passed the problem to whom).
-
-`finally` is the rule "whatever happens, turn the gas off before you leave the station". A context manager is a cooker that switches itself off automatically when you walk away, so you cannot forget.
-
-A custom exception is a specific complaint form ("FishSpoiledError") instead of shouting "something is wrong!", so the head chef knows exactly which recovery plan to use. Chaining is stapling the supplier's delivery note to the complaint so everyone can see the original cause.
 
 ## Example
 

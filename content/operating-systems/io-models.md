@@ -5,7 +5,7 @@ parent: null
 order: 70
 level: advanced
 tags: [os, io, networking, performance]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://man7.org/linux/man-pages/man7/epoll.7.html
   - https://man7.org/linux/man-pages/man7/io_uring.7.html
@@ -18,6 +18,63 @@ sources:
 ## TL;DR
 
 Every program that reads a socket or file must decide what to do while the data is not ready. **Blocking I/O** parks the thread; **non-blocking I/O** returns immediately and you retry; **multiplexing** (`select`, `poll`, `epoll`, `kqueue`) waits on many descriptors with one thread; **asynchronous I/O** (Linux `io_uring`, Windows IOCP) lets the kernel perform the operation and notify you on completion. Servers such as nginx, Node.js and Redis use event loops over epoll; Go hides the same machinery behind goroutines.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A server reads from a network connection. Often there is nothing to read yet, because the other side has not sent anything. What should your program do while it waits?
+
+The obvious answer is to wait on that connection. That is simple, but a thread stuck waiting does nothing else, and a server with 10,000 connections would need 10,000 threads. Each thread costs memory (about 1 MB of stack by default on Linux) and scheduling effort. This was famously called the **C10K problem** (serving 10,000 clients at once). The different **I/O models** are the different answers to "what does my thread do while the data is not ready?"
+
+### The picture to keep in your head
+
+A restaurant waiter is the thread, and each table is a connection.
+
+- **Blocking**: the waiter stands at your table until you decide, serving nobody else. Simple, but you need one waiter per table.
+- **Non-blocking with polling**: the waiter keeps walking back to ask "ready yet?" Nothing is blocked, but the waiter wastes effort running around.
+- **Multiplexing** (`select`, `poll`, `epoll`): every table gets a bell. The waiter waits in one place, and when any bell rings goes to that table. One waiter serves thousands of tables, but still carries the plates.
+- **Asynchronous** (`io_uring`, Windows IOCP): you put your order on a conveyor belt. The kitchen cooks it and delivers it to the table, and the waiter just collects "order complete" notes.
+
+Where it breaks: a real kitchen is also a single resource. The point is only about what the waiter does while waiting.
+
+### Step by step: one thread serving three clients with epoll
+
+An I/O operation has two phases: **wait** until data is ready, then **copy** it from a kernel buffer into your program. Here is a single thread with an **epoll** instance (a list of file descriptors the kernel watches for you).
+
+1. The server creates a listening socket and registers it with epoll. It calls `epoll_wait`, which sleeps until something is ready.
+2. Client A connects. The listening socket becomes readable. `epoll_wait` returns it. The server calls `accept` (it will not block, because epoll said it is ready) and registers A's socket too.
+3. Clients B and C connect the same way. Now three sockets are registered.
+4. A sends "hi". `epoll_wait` returns only A's socket, not B or C. The server calls `recv`, gets "hi", and `send`s it back.
+5. B disconnects. Its socket becomes readable, and `recv` returns zero bytes, which means "the peer closed". The server unregisters and closes it.
+6. The loop goes back to `epoll_wait`.
+
+One thread handled three clients without ever blocking on any single one. This loop of wait, dispatch, wait is the **reactor** pattern, and it is how nginx, Node.js and Redis work. Rule one: never block inside the loop. A slow handler stalls every client.
+
+### Level-triggered versus edge-triggered
+
+By default epoll is **level-triggered**: it keeps reporting a socket as long as unread data remains, which is forgiving. **Edge-triggered** mode reports only when the state changes (new data arrives), so you must read until you get `EAGAIN` ("nothing more right now") or the connection can hang with data left unread. It gives fewer wakeups at the cost of more care.
+
+### Readiness versus completion
+
+epoll and kqueue tell you the socket is **ready**, and then you do the copy yourself (**readiness**, the reactor style). **io_uring** (Linux 5.1+) and Windows **IOCP** work differently: you submit an operation with a buffer, the kernel performs it, including the copy, and posts a result when it is **done** (**completion**, the proactor style). io_uring uses two shared ring buffers, one for submitted requests and one for results, so many operations can be queued with one system call. It also works for regular files, which epoll cannot do: regular files always look "ready" and can still block on the disk. That is why Node.js uses a thread pool (4 threads by default) for file system calls and DNS lookups. As of December 2026, check your kernel version and container security policy before adopting io_uring, since some sandboxes restrict it.
+
+### How languages hide this
+
+- **Node.js**: one JavaScript thread, an event loop built on epoll, and a thread pool for files.
+- **Go**: you write blocking-looking code. The runtime parks the goroutine, registers the socket with its poller, and runs other goroutines meanwhile.
+- **Python asyncio, Rust Tokio**: `await` suspends your coroutine, not the thread.
+- **Thread per connection**: still fine for a few hundred connections, and Java 21 virtual threads make blocking-style code scale.
+
+### How to spot it
+
+- Server freezes for everyone when one request is slow: something blocked inside an event loop.
+- A connection that stalls with unread data: edge-triggered epoll without reading until `EAGAIN`.
+- Half a message received: TCP is a byte stream, so one `recv` can return a partial message.
+- `epoll_wait` dominating a `strace`: an idle event-loop server.
+- Memory growing when clients are slow: missing backpressure.
+- "Too many open files": raise the file descriptor limit.
+- Interview wording: epoll is readiness-based multiplexing; io_uring and IOCP are completion-based asynchronous I/O.
 
 ## Core idea
 
@@ -139,10 +196,6 @@ Trade-offs: higher performance potential for high-IOPS storage and network serve
 - **Redis**: a single-threaded command execution loop on its own event library (`ae`, using epoll/kqueue); since Redis 6, optional I/O threads handle reads and writes of sockets.
 - **Python asyncio**: a selector-based event loop (`selectors` picking epoll/kqueue) with coroutines; `uvloop` replaces it with libuv for speed.
 - **Java**: NIO `Selector` (epoll underneath), used by Netty and Vert.x; Java 21 virtual threads let blocking-style code scale.
-
-## Explained simply
-
-A restaurant waiter (the thread). **Blocking**: the waiter stands at your table until you decide, and serves nobody else. **Non-blocking with polling**: they keep walking back to ask "ready yet?", wasting effort. **Multiplexing (epoll)**: they hand every table a bell; when any bell rings they go to that table. The waiter still carries the plates (copying the data). **io_uring or IOCP**: you put your order on a conveyor belt; the kitchen cooks and delivers it to your table, and the waiter just collects "order complete" notes. For one table it makes no difference, but for 10,000 tables the bells and the conveyor belt win.
 
 ## Example
 

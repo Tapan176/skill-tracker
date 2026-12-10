@@ -5,7 +5,7 @@ parent: low-level-design
 order: 10
 level: intermediate
 tags: [lld, design-patterns, oop, interview]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://refactoring.guru/design-patterns/strategy
   - https://www.uml-diagrams.org/class-diagrams-overview.html
@@ -15,6 +15,72 @@ sources:
 ## TL;DR
 
 The parking lot is the standard LLD warm-up. Model `Vehicle`, `ParkingSpot`, `Floor`, `Ticket` and a `ParkingLot` service; use **Strategy** for spot allocation and fee calculation, enums for fixed types, and an atomic "claim the spot" step so two cars can never take the same spot. Park returns a ticket; unpark takes the ticket, computes the fee, frees the spot.
+
+## Explained simply
+
+### The problem, before any jargon
+
+"Design a parking lot" is the classic first low-level design (LLD) exercise. You are not asked for a database or servers. You are asked to decide which **classes** exist, what each one is responsible for, and how they talk, so that the code is easy to extend.
+
+The lot has to answer a few everyday questions:
+
+- A car arrives. Which free spot should it get, and what proof (ticket) does it receive?
+- The car leaves. How much does it owe, and how does its spot become free again?
+- Two entry gates at the same moment: how do we make sure both cars do not get the same spot?
+
+The design challenge is that the *rules* (how to choose a spot, how to price) change from lot to lot, but the *flow* (park, ticket, unpark, pay) does not. A good design keeps those two things separate.
+
+### The picture to keep in your head
+
+Think of a real multi-storey car park building.
+
+- A **guard at the entrance** (the `ParkingLot` class) looks at your vehicle, asks each floor which compatible spaces are free, picks one using a house rule, marks it taken and hands you a paper **ticket** with the time.
+- A **floor** (`Floor`) owns many **spots** (`ParkingSpot`). A spot is small, big or motorcycle-sized, and either empty or holding one vehicle.
+- The **house rule** for picking a spot, for example "lowest floor first" or "smallest spot that fits", is a replaceable policy. In code this is the **Strategy pattern**: put each rule behind an interface (`SpotAllocationStrategy`) so you can swap rules without editing the guard.
+- The **price list** is another Strategy (`FeeStrategy`): hourly rate, free first 15 minutes, daily cap.
+- At exit, a guard reads the ticket, checks it is real and unused, looks up the price list, and marks the spot free.
+
+Which vehicle fits which spot (the assumption used in this topic): a motorcycle fits any spot, a car fits compact or large, a truck fits large only.
+
+Where the picture breaks: a human guard does one thing at a time. Software has several gates running at once, so "is the spot free? then take it" must be one **atomic** step (indivisible: nothing can sneak in between the check and the take).
+
+### Step by step: park, then unpark
+
+Setup: one floor with three spots: `0-M1` (motorcycle), `0-C1` (compact), `0-L1` (large). Rates per hour: motorcycle 10, car 20, truck 50. First 15 minutes are free. Strategy: smallest compatible spot first. Clock starts at 10:00.
+
+1. A car (plate KA01AB1234) arrives. A car may use compact or large.
+2. `park` gathers free compatible spots: `0-C1` and `0-L1`.
+3. The allocation strategy prefers the smallest size: it picks `0-C1`.
+4. `park` calls `tryOccupy` on `0-C1`. That checks "is it empty?" and sets the occupant in one step. It returns true.
+5. A `Ticket` is created and stored as active: id `T1`, plate, spot `0-C1`, entry time 10:00. The ticket is **immutable** (never changed after creation) so nobody can tamper with the entry time.
+6. A second car arrives. `0-C1` is taken, so it gets `0-L1`.
+7. A truck arrives. It needs a large spot, none is free, so `park` fails with a clear "lot is full" message.
+8. At 12:20 (140 minutes later) the first car leaves with ticket `T1`. `unpark` finds the ticket, computes the fee: minus 15 grace minutes gives 125 billable minutes, divided by 60 and rounded up gives 3 hours, 3 x 20 = **60**.
+9. The spot `0-C1` is released and the ticket is removed from the active set, so using it a second time throws an error.
+
+### Why the claim step is atomic
+
+Suppose two gates both look, both see `0-C1` free, and both then set it. That is a **check-then-act race**: the world changed between "check" and "act". The fix is to put the check and the set inside one method (`tryOccupy`) guarded by a lock or an atomic compare-and-set. `park` then loops: choose a candidate, try to occupy it, and if someone else won, choose again. Exactly one gate wins any given spot.
+
+If the lot later runs as several servers, the lock moves into the database as a conditional update, `UPDATE spot SET vehicle = ? WHERE id = ? AND vehicle IS NULL`, and you check how many rows changed. See [[backend/transactions-isolation]].
+
+### Stacking pricing rules
+
+Rather than a class per combination, wrap rules like layers: a `DailyCap` that wraps an `HourlyFee`. This is the **Decorator pattern**: the wrapper has the same interface as the thing inside it and adjusts its result. Adding a new rule means adding a class and changing the wiring, not editing the lot.
+
+### Keep these small habits
+
+- Use enums for fixed sets (vehicle types, spot types).
+- Inject a clock function instead of calling "now" inside the logic, so tests can move time.
+- Do not create a subclass per vehicle type if they behave identically. An enum field is enough.
+- State rounding rules out loud: does a partial hour round up, and does the grace period apply before rounding?
+
+### How you will use this
+
+- In an interview: ask requirements first, list nouns (entities) and verbs (services), draw the class diagram, then say where the two Strategies plug in and where atomicity is enforced. The concurrency answer is usually the "one more thing" the interviewer wants.
+- Expected follow-ups and one-line answers: EV spots (a flag plus an allocation strategy that filters on it), a new vehicle type (add an enum value and a compatibility row), display boards (Observer pattern: spots publish events), lost ticket (look up by plate, charge the maximum daily rate).
+- Faster lookup: keep a free-spot index per spot type instead of scanning every spot. The interface stays the same.
+- See also [[low-level-design]], [[lld-movie-ticket-booking]] and [[solid-principles]].
 
 ## Core idea
 
@@ -174,10 +240,6 @@ sequenceDiagram
   L->>S: release()
   L-->>G: amount due
 ```
-
-## Explained simply
-
-Imagine a real car park building. A guard at the entrance (`ParkingLot.park`) looks at your vehicle, asks the floor managers which compatible spaces are free, picks one using a house rule (the allocation strategy), marks it taken, and hands you a paper ticket with the time. When you leave, another guard reads the ticket, looks up the price list (fee strategy), takes payment, and marks the space free again. The design just writes down these roles as classes, and makes the "house rules" replaceable.
 
 ## Example
 

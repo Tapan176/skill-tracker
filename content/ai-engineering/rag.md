@@ -5,7 +5,7 @@ parent: null
 order: 50
 level: intermediate
 tags: [rag]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://academy.claude.com/courses/building-with-the-claude-api
   - https://platform.claude.com/docs/en/build-with-claude/embeddings
@@ -19,6 +19,68 @@ sources:
 ## TL;DR
 
 **RAG** means: before asking the model, **retrieve** the few passages from your own documents that are most relevant to the question, and paste them into the prompt so the answer is **grounded** in them. You prepare the documents once (split into chunks, index them by keywords and/or embeddings), and at question time you search, optionally rerank, and send the top chunks to Claude with instructions to answer only from them and cite sources. RAG gives a model knowledge it was never trained on, keeps answers current, and makes them checkable.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A language model like Claude learned from a huge snapshot of text that stops at a cutoff date. It has never seen your company's travel policy, your support tickets or last week's contract. Ask it "how much can I spend on a hotel in Berlin?" and it can only guess from general knowledge, and a guess about your rules is worse than no answer.
+
+The obvious fix is to paste your documents into the question. That works when you have a few hundred pages, but not when you have thousands: every question would carry the whole pile, which is slow and expensive, and the model answers better from the 5 right passages than from 5,000 mostly irrelevant ones.
+
+**RAG** (retrieval-augmented generation) is the middle path: for each question, first find the few passages from your own documents that are most likely to contain the answer, then give only those to the model and ask it to answer from them. "Retrieval" is the finding, "generation" is the model writing the answer.
+
+### The picture to keep in your head
+
+Think of an open-book exam in a very large library, with a librarian.
+
+- Before any exam, the librarian cuts every book into index cards, each holding a paragraph or a section. Those cards are **chunks**. Each card keeps a note of which book and section it came from (its **metadata**), so answers can point back to a source.
+- The librarian files every card in two catalogues. One is by exact words, so you can look up "ERR-4021" or "parental leave". That is **keyword search**; the classic scoring formula is called **BM25**. The other is by meaning, so a card about "hotel stays" is filed near "accommodation" even though the words differ. That is **vector search**: each card is turned into a list of numbers called an **embedding**, and cards with similar meaning get similar lists. Building both catalogues ahead of time is **indexing**.
+- When a question arrives, the librarian checks both catalogues and merges the results. That is **hybrid search**.
+- From the 20 or so candidates, the librarian reads each one against the question more carefully and keeps the best few. That is **reranking**.
+- The student (the model) gets those few cards on the desk and must answer only from them, writing the card's name next to each claim. That is **grounded generation** with **citations**.
+
+The analogy breaks in one place: a real librarian understands the question. Vector search only measures how close two lists of numbers are, so it can confidently fetch a card that sounds similar but is wrong. That is why you test retrieval on its own.
+
+### Step by step: answering one question
+
+The topic's tiny knowledge base has four cards: `travel-1` (hotels: up to 150 EUR per night in Europe, 200 USD in North America), `travel-2` (flights: economy under 6 hours), `it-1` (password reset, and ERR-4021 means the account is locked), `hr-1` (16 weeks of parental leave).
+
+Question: "How much can I spend on accommodation?"
+
+1. **Keyword catalogue.** The word "accommodation" appears on no card, so keyword search has little to go on.
+2. **Meaning catalogue.** The question is turned into an embedding and compared with every card's embedding using **cosine similarity** (a score where 1 means "pointing the same way" and 0 means "unrelated"). The hotel card comes out on top, even with no shared words.
+3. **Merge the two rankings.** A simple, robust method is **reciprocal rank fusion (RRF)**: each card gets 1 ÷ (60 + its rank) from each list, and the scores are added. Suppose the two lists came back like this:
+
+| Card | Rank by meaning | Rank by keyword | RRF score |
+| --- | --- | --- | --- |
+| travel-1 | 1 | 2 | 1/61 + 1/62 = 0.03252 |
+| it-1 | 4 | 1 | 1/64 + 1/61 = 0.03202 |
+| travel-2 | 2 | 4 | 1/62 + 1/64 = 0.03175 |
+| hr-1 | 3 | 3 | 1/63 + 1/63 = 0.03175 |
+
+A card ranked well by *both* methods (travel-1) beats a card ranked first by only one (it-1). The 60 keeps any single first place from dominating.
+4. **Rerank.** With only four cards there is nothing to trim, but in a real system you might fetch 50 candidates and keep the best 5.
+5. **Build the prompt.** The top cards go in clearly marked blocks, followed by the question and rules: answer only from these sources, cite them, and say "I don't know" if the answer is not there.
+6. **Answer.** Claude replies "Up to 150 EUR per night in Europe [travel-1]". With Claude's citations feature turned on, each sentence in the reply also carries the exact source sentence it relied on, so you can show footnotes and check every claim.
+
+### Why chunks need context
+
+A chunk that says only "the limit is 150 per night" is useless on its own: 150 of what, for what? Good chunking splits along headings and sections, keeps a little overlap between neighbouring chunks, and stores the title with each one. **Contextual retrieval**, which Anthropic described in 2024, goes further: before indexing, a small model writes one or two sentences placing each chunk in its document ("From ACME's 2026 travel policy, section on hotel limits") and that sentence is stored with the chunk, so a question about hotel costs can find it.
+
+### How you know it works
+
+Test the two halves separately. **Retrieval**: for a set of real questions where you know which chunk holds the answer, check whether that chunk appears in the top few results (this is **recall@k**). If the right chunk never arrives, no prompt can fix the answer. **Generation**: given the right chunks, is the answer correct and does it stick to the sources, without **hallucination** (invented facts)?
+
+And sometimes you do not need RAG at all. If your whole collection fits comfortably in the model's context window and rarely changes, putting all of it in the prompt (with prompt caching) is simpler and lets the model see everything.
+
+### When you will meet this
+
+- A chatbot that answers from a company's handbook, docs or tickets.
+- Answers that must show where each fact came from.
+- A collection too large to paste into every prompt, or one that changes daily.
+- Questions mixing exact codes ("ERR-4021") with loose wording ("I can't log in"): a sign you need hybrid search.
+- Different users allowed to see different documents: retrieval must filter by permission before anything reaches the prompt.
 
 ## Core idea
 
@@ -100,16 +162,6 @@ Evaluate the two halves separately (see [[evals]]):
 ### When not to build RAG
 
 If your whole corpus fits comfortably in the context window (say under a few hundred thousand tokens) and changes rarely, put it all in the system prompt with prompt caching. It is simpler, and the model sees everything. Reach for RAG when the corpus is large, changes often, needs per-user access control, or cost per question matters.
-
-## Explained simply
-
-Think of an open-book exam with a huge library.
-
-- **Without RAG**, the student answers from memory: fast, but out of date and sometimes confidently wrong.
-- **Pasting everything** is wheeling the entire library into the exam room: possible for a small shelf, impossible for a city library.
-- **RAG** is a librarian who, for each question, fetches the five most useful pages and puts them on the desk. The student answers from those pages and writes page numbers in the margin.
-
-Preparing the library is **indexing**: cutting books into page-sized cards (**chunks**) and filing them two ways, by keyword (**BM25**) and by "what it's about" (**embeddings**). The librarian checks both card catalogues (**hybrid search**), skims the candidates to pick the best few (**reranking**), and the student cites the cards they used (**citations**).
 
 ## Example
 

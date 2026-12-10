@@ -5,7 +5,7 @@ parent: null
 order: 70
 level: advanced
 tags: [dbms, recovery, wal, durability]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.postgresql.org/docs/current/wal-intro.html
   - https://www.postgresql.org/docs/current/wal-reliability.html
@@ -17,6 +17,76 @@ sources:
 ## TL;DR
 
 A DBMS must keep **atomicity** (all or nothing) and **durability** (committed data survives crashes) even though memory is lost on a crash and disk writes are slow. The standard answer is **write-ahead logging (WAL)**: record every change in a sequential **log** and force that log to disk before the change (or the commit) is considered done. After a crash, **recovery** replays the log: **redo** what committed but never reached the data files and **undo** what did not commit. **Checkpoints** bound how much log must be replayed. The canonical algorithm is **ARIES**.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A database promises two things about every transaction. **Atomicity**: either all of its changes happen or none do. **Durability**: once it says "committed", the change survives even if the power is cut a millisecond later.
+
+Keeping those promises is hard because of where data lives. Tables are stored on disk in fixed-size blocks called **pages**. To work fast, the database copies pages into memory (the **buffer pool**), changes them there, and writes them back to disk later. A page changed in memory but not yet written back is **dirty**. When the machine crashes, memory is wiped. Some dirty pages reached disk, some did not, and some that did reach disk contain changes from transactions that never committed. Writing every changed page to disk at each commit would fix this, but pages are scattered all over the disk, so commits would be painfully slow.
+
+### The picture to keep in your head
+
+Picture an accountant updating a big set of ledgers, with a **diary** on the desk.
+
+- Before touching any ledger, the accountant writes a diary line: "transaction 2 changed account B from 7 to 8". The diary is the **write-ahead log (WAL)**. "Write-ahead" means the diary line is written down before the ledger change is allowed onto disk.
+- The diary is only ever appended at the end, so writing it is quick. That is the trick: one fast **sequential** write to the log replaces many slow scattered writes to pages.
+- Each diary line gets a running number, the **LSN** (log sequence number). Each ledger page notes the number of the last diary line applied to it, its **pageLSN**, so later you can tell whether a page already contains a change.
+- When a customer says "done", the accountant writes "transaction 1 committed" in the diary and makes sure that line is physically on paper (on disk, using `fsync`) before saying "confirmed". The ledgers themselves can be updated later.
+- Every so often the accountant places a bookmark: "pages dirtied before this point are being written out; here is the list of dirty pages and open transactions". That bookmark is a **checkpoint**. It limits how much of the diary must be reread after a crash.
+
+After a crash, the accountant reads the diary and does two kinds of repair. **Redo**: re-apply changes that were logged but may not have reached the ledgers. **Undo**: reverse changes from transactions that never committed. Those unfinished transactions are called **losers**; committed ones are **winners**.
+
+### Step by step: recovering after a crash
+
+The diary before the crash:
+
+```text
+LSN 10: T1 update page P1 (A: 5 -> 6)
+LSN 20: T2 update page P2 (B: 7 -> 8)
+LSN 30: T1 commit
+LSN 40: checkpoint (dirty pages: P1 first dirtied at 10, P2 first dirtied at 20; open: T2)
+LSN 50: T2 update page P1 (C: 1 -> 2)
+        CRASH
+```
+
+On disk at crash time: P2 had been written out (so B = 8 is on disk, even though T2 never committed). P1 had not (so A = 5 and C = 1 on disk, even though T1 committed A = 6).
+
+1. **Analysis.** Start reading at the checkpoint (LSN 40). The checkpoint says T2 is open and lists P1 and P2 as dirty. Reading on to LSN 50, T2 is still open and no commit appears. So T1 is a winner, T2 is a loser. The earliest LSN that might be missing from disk is 10.
+2. **Redo from LSN 10, replaying everything.** LSN 10: P1's pageLSN is below 10, so apply A = 6. LSN 20: P2's pageLSN is already 20 (it was flushed), so skip. LSN 50: apply C = 2 to P1. Note that redo replays the loser's change too. This is called **repeating history**: first rebuild the exact state at the moment of the crash.
+3. **Undo the loser T2, newest change first.** Undo LSN 50: C back to 1. Undo LSN 20: B back to 7. For each undo, write a diary line describing the undo (a **compensation log record**, CLR), so if the machine crashes again mid-recovery, nothing is undone twice.
+
+| Value | On disk at crash | After redo | After undo |
+| --- | --- | --- | --- |
+| A (T1, committed) | 5 | 6 | 6 |
+| B (T2, not committed) | 8 | 8 | 7 |
+| C (T2, not committed) | 1 | 2 | 1 |
+
+Final state: T1's change survives, T2 left no trace. That is atomicity and durability restored. This three-pass method (analysis, redo, undo) is called **ARIES**, and most serious databases follow it.
+
+### Why both redo and undo are needed
+
+Two choices about writing pages decide what recovery must do:
+
+- If the database is allowed to write a dirty page with **uncommitted** changes to disk (to free memory), it may need to **undo** after a crash. This is called **STEAL**.
+- If it does **not** force every changed page to disk at commit, committed changes may exist only in the log, so it may need to **redo**. This is called **NO-FORCE**.
+
+Almost every real engine picks STEAL plus NO-FORCE because it is the fastest, and the log carries enough information for both repairs. The WAL rule makes it safe: log lines for a page reach disk before the page does, and the commit line reaches disk before the commit is confirmed.
+
+### Checkpoints and fsync in plain terms
+
+Without checkpoints, recovery would read the whole diary since the database was created. Modern databases use **fuzzy** checkpoints: they keep running and write dirty pages out gradually in the background. In PostgreSQL a checkpoint happens every 5 minutes or after 1 GB of WAL by default. Longer gaps mean less background writing but slower recovery.
+
+Writing to a file does not put it on disk; the operating system may keep it in memory. `fsync` asks for it to reach the device. Settings that skip or delay that flush trade safety for speed. In PostgreSQL, `synchronous_commit=off` can lose the last fraction of a second of commits but keeps data consistent, while `fsync=off` can corrupt the database.
+
+### How you will use this
+
+- You see "commit latency" tied to disk speed: that is the log flush at commit, not data page writes.
+- A tuning guide suggests `synchronous_commit=off` or `innodb_flush_log_at_trx_commit=2`: you now know the cost is losing recent commits on a crash.
+- The disk fills with WAL files: look for a stuck replication slot or a failing archive command.
+- Point-in-time recovery and replicas both work by replaying the same WAL.
+- In interviews: name the three ARIES ideas (write-ahead logging, repeating history during redo, logging the undo) and the buffer policy STEAL plus NO-FORCE.
 
 ## Core idea
 
@@ -131,10 +201,6 @@ Writing to a file does not make it durable: data sits in the OS page cache until
 - **Group commit**: many transactions share one fsync, raising throughput.
 - **Torn pages**: an 8 KB page write may be only partly persisted. PostgreSQL logs the **full page image** after each checkpoint on first modification (`full_page_writes=on`); InnoDB uses a **doublewrite buffer**.
 - **Replication** extends durability: synchronous replicas acknowledge WAL before commit returns. WAL is also the basis for **point-in-time recovery (PITR)** and logical decoding.
-
-## Explained simply
-
-Imagine editing a long document on a flaky computer. Saving the full file every few keystrokes is slow (force). Instead you keep a **diary** beside you: before touching the document you write "changed paragraph 3 from X to Y" and make sure that line is truly written down. If the computer dies, you read the diary: finished edits that never reached the file get replayed (redo); half-done edits that did reach it get reversed (undo). A **checkpoint** is a bookmark in the diary saying "everything before here is already safely in the document," so you do not reread old pages. Shadow paging is the opposite habit: write the new version of the page on a fresh sheet and swap the cover page when done.
 
 ## Example
 

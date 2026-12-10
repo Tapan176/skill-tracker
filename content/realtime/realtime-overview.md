@@ -5,7 +5,7 @@ parent: null
 order: 10
 level: beginner
 tags: [realtime, networking, websockets, architecture]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://developer.mozilla.org/en-US/docs/Web/API/WebSockets_API
   - https://html.spec.whatwg.org/multipage/server-sent-events.html
@@ -18,6 +18,60 @@ sources:
 ## TL;DR
 
 HTTP was designed so the client asks and the server answers. **Real-time** features (chat, live scores, collaborative editing, notifications, multiplayer, video calls) need the server, or another peer, to send data without being asked. The main techniques are polling, long polling, Server-Sent Events (SSE), WebSockets, WebRTC, WebTransport and MQTT. Pick the simplest one that meets your latency, direction (one-way or two-way) and scale needs; SSE or plain polling is enough far more often than people expect.
+
+## Explained simply
+
+### The problem, before any jargon
+
+The web was built on one simple conversation: the browser asks, the server answers, and the conversation ends. This is called **request/response**, and it is how the normal web protocol, **HTTP**, works. It is perfect for loading a page. It is awkward for anything where news happens on the server side: a new chat message, a goal in a match, a new order for the kitchen, a colleague typing in the same document. The server knows something changed, but it cannot speak first: it has to wait to be asked.
+
+**Real-time** features are about getting that news to the user quickly without the user pressing anything. On the web, "quickly" usually means **soft real-time**: it feels instant to a person, and a late update is annoying rather than dangerous. Several techniques exist, from very simple to quite complex, and the main skill is picking the simplest one that is fast enough.
+
+### The picture to keep in your head
+
+Imagine you are waiting at home for a parcel.
+
+- **Short polling** is walking to the front door every minute to check. Easy, but most trips find nothing. In code, the browser sends a request on a timer ("anything new?") and the server answers at once.
+- **Long polling** is standing at the door until the courier comes, taking the parcel, going back inside, then immediately returning to the door. The browser asks, and the server holds the request open until it has news (or a time limit passes), then the browser asks again.
+- **Server-Sent Events (SSE)** is a mail slot. The courier can push letters through whenever they like, but you cannot post anything back through it. One long-lived HTTP response through which the server streams messages; the browser's `EventSource` API even reconnects automatically.
+- **WebSockets** is a phone call: once connected, either side can talk at any time until someone hangs up. The connection starts as HTTP and is then **upgraded** to a two-way channel. "Both ways at once" is called **full-duplex**.
+- **WebRTC** is two neighbours passing notes directly between windows, with no courier in the middle (though a helper is needed first so they can find each other). Browser-to-browser audio, video and data.
+- **MQTT** is subscribing at the post office to everything marked "weather". Built for small devices on unreliable networks (the Internet of Things).
+- **WebTransport** is a newer, faster phone line on top of HTTP/3. Browser support is uneven, so check before relying on it.
+
+### Step by step: choosing for a kitchen order screen
+
+A restaurant wants new orders to appear on the kitchen screen within 1 second. Walk through the decision the way an engineer would.
+
+1. **Write a latency budget.** That is the total delay you allow from "event happens" to "user sees it", split across the steps. Estimates for this case: the order API saves to the database and publishes the event, 30 ms. A **gateway** (the server holding the open connections) receives it and writes it out, 20 ms. The mobile network, 100 to 300 ms. Drawing it on screen, 30 ms.
+2. **Add it up.** 30 + 20 + 100 + 30 = 180 ms at best, 30 + 20 + 300 + 30 = 380 ms at worst. Call it roughly 200 to 400 ms. The budget is 1,000 ms, so there is plenty of slack.
+3. **Ask about direction.** Does the kitchen screen send anything back often? No: it only receives. That rules out needing a two-way channel.
+4. **Ask about frequency and fan-out.** A few orders a minute, to a handful of screens. Tiny.
+5. **Pick the simplest fit.** One-way, low volume, sub-second: **SSE**. WebSockets would also work, but would add things to build and run (heartbeats, reconnect logic) for no benefit. Even polling every second could fit, but then an order could wait up to a full second before the screen asks, which uses up most of the budget.
+6. **Plan for disconnects.** A tablet's Wi-Fi drops for 10 seconds. The orders are stored in the database, and each event carries an ID, so on reconnect the screen says "send me everything after ID 517". The connection is just a delivery pipe, never the only copy.
+
+Now flip one fact. If the screen were a stock-trading interface where the user also sends orders many times a second, step 3 changes the answer to WebSockets.
+
+### Why simple polling is not free at scale
+
+Polling is fine for a few users, but its cost grows with every viewer and every tick. Take the page's example: 10,000 viewers watching a live counter for one hour, polling every 2 seconds. Each viewer makes 3,600 / 2 = 1,800 requests, so 10,000 x 1,800 = 18 million HTTP requests in the hour, each carrying headers and cookies, most of them answering "nothing new". With SSE or WebSockets the same audience is 10,000 open connections that receive a small message only when something changes. The trade-off: open connections must be held, kept alive, and routed to the right server.
+
+### The questions that decide the technique
+
+- **Direction**: only the server pushes, or both sides talk often?
+- **Frequency**: one update a minute or sixty a second?
+- **Fan-out**: how many people receive each event, one or a million?
+- **Reliability**: can updates be dropped (a cursor position) or must each arrive, in order (chat, payments)?
+- **Payload**: small text, binary data, or live audio and video?
+
+### When you will meet this
+
+- Notifications, live dashboards, AI chat replies appearing word by word: usually SSE.
+- Chat, collaborative editing, trading screens: usually WebSockets.
+- Video calls and screen sharing: WebRTC.
+- Sensors and devices on poor networks: MQTT.
+- Data that changes every few minutes: plain polling, and stop there.
+- Behind any of these, the server side needs a gateway for connections, a **pub/sub backplane** (a message relay such as Redis pub/sub or Kafka) to pass events between servers, and a database so clients can catch up after a disconnect.
 
 ## Core idea
 
@@ -110,17 +164,6 @@ A shorter rule: start at the top of this list and stop at the first one that wor
 ### Where real-time sits in your architecture
 
 Whatever the client-facing technique, the server side needs the same ingredients: something that holds connections (a **gateway**), something that moves events between servers (a **pub/sub backplane** such as Redis pub/sub, NATS or Kafka, see [[redis/redis-pubsub]]), and a source of truth (a database) so clients can catch up after a disconnect. The connection is a delivery channel, not storage. For a first tour of the WebSocket side in a backend context, read [[backend/websockets-realtime]].
-
-## Explained simply
-
-Imagine waiting for a parcel.
-
-- **Short polling** is walking to the door every minute to check. Most trips find nothing.
-- **Long polling** is standing at the door until the courier arrives, taking the parcel, going back inside, then immediately returning to the door.
-- **SSE** is a mail slot in the door: the courier pushes letters through whenever they like, but you cannot send anything back through it.
-- **WebSockets** is a phone call: both of you can talk at any time until someone hangs up.
-- **WebRTC** is two neighbours running a string between their windows, with no courier in the middle (a helper may be needed to find each other first).
-- **MQTT** is subscribing to a topic at the post office: "tell me about anything marked weather", and the post office delivers even when your address keeps changing.
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: null
 order: 110
 level: intermediate
 tags: [git, workflow, tooling]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://git-scm.com/docs/git-rebase
   - https://git-scm.com/docs/git-bisect
@@ -18,6 +18,94 @@ sources:
 ## TL;DR
 
 Git stores history as a graph of immutable **commits**; branches and `HEAD` are just movable pointers into that graph. Once you see that, advanced tools stop being scary: **merge** joins histories, **rebase** replays commits onto a new base, **reset** moves a pointer, **revert** adds an undo commit, **reflog** records where every pointer used to be (so almost nothing is truly lost), and **bisect** binary-searches history for the commit that broke something. This topic is the intermediate layer on top of [[devops/git-workflows]].
+
+## Explained simply
+
+### The problem, before any jargon
+
+Basic Git (add, commit, push, pull) works fine until something unusual happens. Your branch has fallen behind `main` and the pull request shows conflicts. You committed five times with messages like "wip" and "fix typo" and want one clean commit before review. You ran a command that seemed to delete a day of work. A test that passed last month now fails and nobody knows which of 300 commits broke it. Each of these has a Git command made for it, but the commands feel dangerous until you understand what Git is actually storing. Once you have that picture, almost every "advanced" command turns out to be one of three moves: add new commits, move a label, or look up where a label used to be.
+
+### The picture to keep in your head
+
+Picture history as a **book of permanent pages**, with **sticky notes** marking some of them.
+
+- Each page is a **commit**: a full snapshot of every file, plus the author, a message, and a pointer to the page (or pages) it follows, called its **parent**. Pages are never edited. The page number is a code computed from its content (the commit **ID** or **hash**, like `1a2b3c4`), so a page with a different parent or message is a different page with a different number.
+- A **branch** is a sticky note with a name, like `main` or `feature`, stuck on one page. Making a commit adds a page after the current one and moves the sticky note onto it.
+- **HEAD** is a little arrow saying "this is the sticky note I am using right now".
+- The **reflog** is a private diary listing every page each sticky note has ever been stuck on, with times. Because pages are not thrown away straight away, an old page can almost always be found again by looking it up in this diary.
+
+With that picture:
+
+- **Merge** writes a new page that says "this continues from both page X and page Y". It has two parents. Nothing old changes.
+- **Rebase** photocopies your pages and pastes the copies after the newest page of another branch, then moves your sticky note to the copies. The copies have the same changes but new numbers, because their parent changed.
+- **Reset** peels a sticky note off and puts it on a different page.
+- **Revert** writes a new page that undoes what an earlier page did.
+
+The analogy breaks in one place: work you never committed (edited files that are not yet on any page) is not in the book at all, so the diary cannot bring it back.
+
+### Step by step: rebasing a branch, then recovering from a mistake
+
+Start: `main` has commits A and B. You branched from A and made C and D on `feature`. Meanwhile a teammate added E to `main`.
+
+```text
+A - B - E          (main)
+ \
+  C - D            (feature, HEAD)
+```
+
+1. **Update your branch with rebase.** On `feature`, run `git rebase main`. Git finds the commits on `feature` that `main` lacks (C and D), sets them aside as changes, moves the `feature` note to E, and re-applies C then D. The result is copies C' and D' with new IDs:
+
+   ```text
+   A - B - E - C' - D'   (feature)
+   ```
+
+   The history is now a straight line, and your pull request has no conflicts against `main`.
+
+2. **Tidy it up.** `git rebase -i main` opens a list, oldest first: `pick C'`, `pick D'`. D' was only a typo fix, so you change its line to `fixup`. Git folds D' into C' and you get one commit, C'', again with a new ID.
+
+3. **Push it.** The remote still has the old C and D, so a normal push is refused. You use `git push --force-with-lease`, which overwrites the remote branch only if nobody else has pushed to it since you last fetched. This is safe because `feature` is your own branch.
+
+4. **Make a mistake.** Later you run `git reset --hard HEAD~1`, meaning "move my note back one page and make my files match". C'' seems to be gone.
+
+5. **Recover.** `git reflog` shows the diary:
+
+   ```text
+   e5e5e5e HEAD@{0}: reset: moving to HEAD~1
+   9f9f9f9 HEAD@{1}: rebase -i (finish): returning to refs/heads/feature
+   ```
+
+   `9f9f9f9` is C''. Run `git reset --hard 9f9f9f9` (or `git branch rescue 9f9f9f9`) and the note is back on it. Nothing was lost, because the page was still in the book.
+
+Why could you rebase here? Because only you had C and D. If teammates had already built on them, your rewrite would leave them with the old pages while you have copies, and both versions would collide later. That is the **golden rule**: never rebase commits other people have already pulled.
+
+### Undo commands sorted by how much they touch
+
+There are three places your changes can live: the **working tree** (files on disk), the **staging area** or **index** (what the next commit will contain), and the **repository** (the book). The undo commands differ in which of these they change:
+
+- `git restore --staged file`: take a file out of the staging area. Files on disk untouched.
+- `git reset --soft HEAD~1`: move the branch note back one page; the changes stay staged, ready to recommit.
+- `git reset --mixed HEAD~1` (the default): move the note back and unstage; changes stay on disk.
+- `git reset --hard HEAD~1`: move the note back and make the files on disk match. Uncommitted edits are gone for good.
+- `git revert <id>`: add a new page that undoes an old one. This is the only one safe on a shared branch, because it adds history instead of rewriting it.
+
+### Tools for finding things
+
+- **Cherry-pick** copies the change from one commit onto your current branch. Typical use: a bug fix landed on `main` and you need it on the `release-1.2` branch too.
+- **Bisect** finds which commit broke something by halving the search each time. You mark one good and one bad commit; Git checks out the middle one; you test and say good or bad. With 1,000 commits that takes about 10 tests, because 2^10 is 1,024. `git bisect run ./test.sh` does the testing for you.
+- **Stash** puts uncommitted changes in a temporary drawer; **worktrees** check out a second branch in a second folder that shares the same book.
+
+### Commit messages that tools can read
+
+**Conventional Commits** is a format for messages: `type(scope): description`, for example `fix(auth): reject expired refresh tokens`. `feat` means a new feature, `fix` a bug fix, and `!` or a `BREAKING CHANGE:` footer means an incompatible change. Release tools read these words to pick the next version number and write the changelog.
+
+### When you will meet this
+
+- Your pull request says "This branch has conflicts": rebase onto `main` (or merge `main` in) and resolve them.
+- A reviewer asks for "a cleaner history": interactive rebase with `fixup` and `reword`.
+- You ran `reset --hard` or a rebase went wrong: `git reflog` first, before anything else.
+- "It worked in v2.3.0": `git bisect` between that tag and `HEAD`.
+- A fix must go to an older release branch: `git cherry-pick -x <id>`.
+- A bad commit is already on the shared `main`: `git revert`, never `reset`.
 
 ## Core idea
 
@@ -178,12 +266,6 @@ Closes #482
 | `!` after type or `BREAKING CHANGE:` footer | Incompatible change | MAJOR |
 
 Tools such as semantic-release, release-please and commitlint read these messages to compute version numbers and generate changelogs automatically. Good messages also follow the older rules: a subject of roughly 50 characters in the imperative mood ("add", not "added"), a blank line, then a body that explains **why**, since the diff already shows **what**.
-
-## Explained simply
-
-Think of Git history as a **notebook where every page is permanent**, and branches as **sticky notes** on pages. Merge says "these two notebooks continue from the same page; glue them with a new page that references both". Rebase says "photocopy my pages and re-stick them after the latest page of the main notebook; throw the originals away". The photocopies look the same but are different physical pages, so anyone holding the originals is confused. That is why you only rebase your private pages.
-
-Reset is moving the sticky note to an older page. Revert is writing a new page that says "cancel what page 12 said". The reflog is the notebook's "recently visited" list, which is why moving a sticky note carelessly rarely loses work: the old page is still in the book, you just need its page number.
 
 ## Example
 

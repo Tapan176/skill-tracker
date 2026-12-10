@@ -18,6 +18,86 @@ sources:
 
 An **array** stores elements in one contiguous block of memory, so reading or writing index `i` is O(1), but inserting or deleting in the middle shifts elements and costs O(n). **Dynamic arrays** (Python `list`, JS `Array`, Java `ArrayList`) grow automatically with O(1) amortised appends. **Strings** are arrays of characters that are immutable in Python, JS, Java and Go, so repeated concatenation is a hidden O(n^2) trap; build with a list or builder instead. Most interview array problems come down to indexing carefully, working in place, and choosing a pattern such as [[two-pointers]], [[sliding-window]] or [[prefix-sums]].
 
+## Explained simply
+
+### The problem, before any jargon
+
+A program constantly needs to keep "a bunch of things in order": the scores of a game, the letters of a word, the rows of a spreadsheet. The computer has one big strip of memory with numbered addresses, and it needs a way to put the bunch somewhere so that it can (a) find item number 500 instantly and (b) add or remove items without chaos.
+
+The simplest answer is to put the items side by side, in one unbroken stretch of memory. That is an **array**. Almost every other data structure is built on top of it, and almost every interview problem uses one. The trade-offs it makes (instant lookup, slow insertion in the middle) explain a surprising number of "why is my code slow?" moments.
+
+### The picture to keep in your head
+
+Picture a row of numbered lockers bolted to a wall, every locker the same width.
+
+- The row starts at a known spot on the wall, the **base address**. Every locker has the same width, the **element size** (for example 4 bytes for a 32-bit integer). Locker numbers start at 0: this is the **index**.
+- To find locker `i`, you do not walk along the row. You measure: `base + i * size`. One multiplication and one addition, no matter how long the row is. That is why reading `a[i]` is **O(1)** (constant time).
+- To squeeze a new item into position 2, every locker from position 2 onwards must be emptied into the next one to make room. In the worst case that touches all `n` items: **O(n)**.
+- A fixed row is a **static array**. A **dynamic array** (Python `list`, JavaScript `Array`, Java `ArrayList`) is a row with spare empty lockers at the end. It tracks two numbers: **length** (lockers in use) and **capacity** (lockers that exist). When the spare ones run out, it builds a bigger row elsewhere, moves everything over, and throws the old row away.
+- A **string** is a row of character lockers with a padlock on every door. In Python, JavaScript, Java and Go strings are **immutable**: you can read any letter, but "changing" a letter really builds a whole new row.
+
+### Step by step: lookup, insert and growth by hand
+
+Take an array of 4-byte integers starting at address 1000, holding `[10, 20, 30, 40]` in a dynamic array with capacity 6.
+
+**Lookup.** Where is `a[3]`? 1000 + 3 x 4 = 1012. Read it: 40. One calculation.
+
+**Insert 15 at index 1.** There is spare capacity, but the middle is full, so the tail moves right, starting from the end so nothing is overwritten:
+
+| Step | Action | Array (capacity 6) |
+| --- | --- | --- |
+| 0 | start | [10, 20, 30, 40, _, _] |
+| 1 | copy a[3] to a[4] | [10, 20, 30, 40, 40, _] |
+| 2 | copy a[2] to a[3] | [10, 20, 30, 30, 40, _] |
+| 3 | copy a[1] to a[2] | [10, 20, 20, 30, 40, _] |
+| 4 | write 15 into a[1] | [10, 15, 20, 30, 40, _] |
+
+Three moves for a 4-item array. For a million items inserted at the front, a million moves. Appending at the end needs zero moves, which is why the end is the cheap place to add things.
+
+**Growth.** Now start from an empty dynamic array with capacity 1 that doubles when full, and append 5 items:
+
+| Append | Capacity before | Full? | Items copied | Capacity after |
+| --- | --- | --- | --- | --- |
+| 1st | 1 | no | 0 | 1 |
+| 2nd | 1 | yes | 1 | 2 |
+| 3rd | 2 | yes | 2 | 4 |
+| 4th | 4 | no | 0 | 4 |
+| 5th | 4 | yes | 4 | 8 |
+
+Seven copies for five appends. Keep going and the total number of copies never exceeds the number of appends: the copies are 1 + 2 + 4 + ..., and that sum is always smaller than the size of the next resize. So a single append is occasionally slow, but on average each one is constant time. This is called **amortised O(1)**. Real runtimes use different growth factors (CPython's list over-allocates by roughly 12.5% plus a small constant), but the idea is the same.
+
+### Why strings need a builder
+
+Because strings cannot change, this innocent loop is a trap:
+
+```python
+s = ""
+for ch in "abcd":
+    s += ch
+```
+
+Each `+=` may build a new string and copy everything so far: 1 letter, then 2, then 3, then 4, for 10 copies in total. For `n` letters that is about `n * n / 2` copies, which is **O(n^2)**. The fix is to collect pieces in a list and join once at the end (`"".join(parts)` in Python, `strings.Builder` in Go, `StringBuilder` in Java): each letter is copied once, so O(n).
+
+Two more string facts that bite beginners:
+
+- "Length" depends on what you count. Python counts Unicode code points, JavaScript counts 16-bit units (an emoji can have length 2), Go counts bytes, so `"héllo"` is 5 in Python and 6 in Go.
+- Comparing or hashing a string looks at every character, so it costs O(length), not O(1).
+
+### Working in place and in grids
+
+Many problems ask you to work **in place**, meaning with O(1) extra memory: you rearrange the input array instead of building a new one. The usual tricks are swapping two elements, keeping a separate "write" position that trails behind the "read" position, and filling from the back so you never overwrite something you have not read yet.
+
+A **matrix** (grid) is an array of rows, read as `grid[r][c]`. Most grid bugs come from the edges: check bounds before you step to a neighbour, and do not assume `grid[0]` exists when the grid might be empty.
+
+### How to spot it
+
+- Code uses `insert(0, x)`, `pop(0)`, `shift()` or `unshift()` inside a loop: an O(n) operation repeated n times. Use a deque or rethink the order.
+- A string grows with `+=` in a loop: switch to a builder.
+- `x in some_list` inside a loop: each check is a full scan. A set is O(1) on average.
+- An interview problem says "in place" or "O(1) extra space": think read and write pointers, or swaps.
+- A grid problem: write down the directions array and the bounds check before anything else.
+- Text with emoji or accents: ask whether input is plain ASCII before indexing characters.
+
 ## Core idea
 
 ### Memory layout
@@ -101,12 +181,6 @@ String representations differ too:
 - **Mutable builders** (`StringBuilder`, list of characters): for repeated edits, then convert once.
 
 Example: `len("héllo")` is 5 in Python (code points) but 6 in Go (bytes). Choose a plain array for fixed dense data, a dynamic array by default, a bitset for flag sets, and a hash map for sparse data.
-
-## Explained simply
-
-An array is a row of numbered lockers, all the same size, bolted to a wall in one line. Because every locker is the same width, you can jump straight to locker 500 by measuring, no searching. But if you want to squeeze a new locker in at position 3, everything to the right has to be unbolted and shifted along. A dynamic array is the same row, with a rule: when the wall is full, build a bigger wall next door and move everything over, leaving spare space for growth.
-
-A string is a row of lockers with a lock: you can read any letter, but to change one, you copy the whole row into a fresh row. If you change one letter at a time in a loop, you keep copying; so collect the letters in a scratch list first and make one final copy.
 
 ## Example
 

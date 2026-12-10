@@ -18,6 +18,77 @@ sources:
 
 An **IPv4 address** is a 32-bit number written as four decimal bytes (`192.168.10.37`). A **prefix length** (`/24`) says how many leading bits identify the **network**; the remaining bits identify the **host**. This notation is **CIDR**. A host sends directly to addresses in its own subnet and sends everything else to its **default gateway** (a router). Subnetting is dividing address space by moving the prefix boundary; it is mostly binary arithmetic on powers of two.
 
+## Explained simply
+
+### The problem, before any jargon
+
+When your laptop sends something, it has to answer one question before anything else: is the destination right here on my local network, or somewhere else? If it is local, the laptop can hand the data straight to that device. If it is elsewhere, it must give the data to a router and let the router carry it onward. Getting this decision wrong means the data goes nowhere.
+
+To make that decision, every device needs an address that says two things at once: which network it belongs to, and which device it is on that network. IP addresses do exactly this. Subnetting is the skill of deciding where the "which network" part ends and the "which device" part begins, and of slicing a big range of addresses into smaller, sensibly sized networks.
+
+### The picture to keep in your head
+
+Think of a postal address. The country and town tell the postal system which sorting office the letter goes to. The street and house number tell the local postman which door.
+
+- An **IPv4 address** is that whole postal address, packed into a 32-bit number. It is written as four numbers from 0 to 255 separated by dots, like `192.168.10.70`. Each of the four numbers is an **octet** (8 bits).
+- The **network part** is the "town": the leading bits shared by every device on the same local network. The **host part** is the "house number": the remaining bits, unique to one device in that town.
+- A **subnet** is one such town: a block of consecutive addresses that share the network part. Devices in the same subnet can talk directly.
+- The **prefix length**, written after a slash as in `/26`, says how many leading bits are the town. Writing addresses this way is **CIDR** notation. A bigger number means a longer town name and fewer houses: `/24` is a village of 256 addresses, `/16` a city of 65,536.
+- The **subnet mask** says the same thing as the prefix, in dotted form: 26 ones followed by 6 zeros is `255.255.255.192`. Ones mark the town, zeros mark the house.
+- Two addresses in each subnet are reserved. The first (house bits all zero) is the **network address**, the name of the town itself. The last (house bits all one) is the **broadcast address**, meaning "every house in town".
+- The **default gateway** is the post office at the end of your street: a router. Anything not for your own town goes there.
+
+Where the analogy breaks: real towns come in any size. Subnets only come in powers of two (1, 2, 4, 8, 16, 32, 64, 128, 256 and so on), and each one must start at a multiple of its own size.
+
+### Step by step: working out 192.168.10.70/26
+
+1. **Count the house bits.** 32 total bits minus 26 town bits leaves 6 host bits.
+2. **Size of the town.** 2^6 = 64 addresses. This number is the **block size**.
+3. **Mask.** 26 ones: the first three octets are full (255.255.255) and the last octet has 2 ones then 6 zeros: `11000000` = 192. Mask = `255.255.255.192`. Shortcut: block size = 256 minus the mask octet, and 256 − 192 = 64.
+4. **Find the network address.** Only the last octet matters here. Write 70 in binary and keep only the bits where the mask has ones (this is an AND):
+
+| | Binary | Decimal |
+| --- | --- | --- |
+| Last octet of address | 01000110 | 70 |
+| Last octet of mask | 11000000 | 192 |
+| AND (keep where mask is 1) | 01000000 | 64 |
+
+   So the network address is `192.168.10.64`. The shortcut gives the same answer: the largest multiple of 64 that is not above 70 is 64.
+5. **Broadcast address.** The next town starts at 64 + 64 = 128, so this one ends at 127: `192.168.10.127`.
+6. **Usable addresses.** Everything between: `.65` to `.126`, which is 64 − 2 = **62** hosts.
+
+### Step by step: the "same town?" decision
+
+The device `192.168.10.70/26` wants to send to two addresses.
+
+1. **To 192.168.10.100.** 100 in binary is `01100100`; AND with `11000000` gives `01000000` = 64. Same network address as mine (64), so it is local. The laptop finds the neighbour's hardware address with **ARP** (a "who has this IP?" shout on the local network) and sends directly.
+2. **To 192.168.10.130.** 130 is `10000010`; AND gives `10000000` = 128. Network 128 is not my 64, so it is in a different town. The laptop sends the data to its default gateway, leaving the destination IP unchanged, and the router takes over.
+
+That AND-and-compare is all a host ever does to choose between "deliver it myself" and "send it to the router". A wrong mask breaks it: a host that wrongly believes it is on a `/16` will try to deliver off-subnet traffic directly, and it will fail.
+
+### Splitting a block into smaller subnets
+
+**Subnetting** means making the prefix longer. Each extra bit doubles the number of towns and halves their size. Take `192.168.10.0/24` (256 addresses) and split it into 4: you need 2 extra bits (2^2 = 4), so the new prefix is `/26` and each piece has 64 addresses, starting at .0, .64, .128 and .192. Our example address .70 sits in the second piece.
+
+When the pieces need different sizes, use **VLSM** (variable-length subnet masks): give out the biggest block first, at a multiple of its own size, then the next biggest. Going the other way, four neighbouring `/24` blocks that line up correctly can be advertised as one `/22`. This is called **summarisation** and keeps router tables small.
+
+### Ranges you will see everywhere
+
+- **Private ranges** `10.0.0.0/8`, `172.16.0.0/12` and `192.168.0.0/16` are reused inside every home and office. They are never routed on the public internet; a **NAT** device swaps them for a public address on the way out.
+- `127.0.0.1` is **loopback**: the machine talking to itself.
+- `169.254.x.x` is a self-assigned address, usually a sign that automatic setup (**DHCP**) failed.
+- `0.0.0.0/0` means "every address": the default route in a routing table, or a wide-open firewall rule.
+
+**IPv6**, the successor, uses 128-bit addresses written in hexadecimal (like `2001:db8::1`), and almost every IPv6 subnet is a `/64`. The same town-and-house idea applies.
+
+### How you will use this
+
+- Reading `ip addr` output such as `192.168.1.20/24` and knowing which neighbours are directly reachable.
+- Writing firewall rules and cloud security groups with CIDR blocks, using the network address of the block.
+- Designing cloud networks: sizing each subnet with headroom (cloud providers such as AWS reserve 5 addresses per subnet, not 2) and making sure two networks you may connect later do not overlap.
+- Debugging "can reach some hosts but not others": check the mask and gateway first.
+- Interview and certification questions: almost all of them reduce to finding the block size and the multiple of it below the address.
+
 ## Core idea
 
 ### What an IP address is
@@ -155,14 +226,6 @@ Before CIDR, addresses were split into fixed **classes** by the leading bits. Yo
 | E | 240 to 255 | n/a | n/a | Reserved |
 
 Classful addressing wasted space (a company needing 300 hosts took a class B). **CIDR** removed the fixed boundaries, which is why you now subnet with arbitrary prefix lengths.
-
-## Explained simply
-
-Think of a postal address: **country and city** tell the postal system which sorting office to send the letter to (the network part); the **street and house number** tell the local postman which door (the host part). The prefix length is how many leading characters of the address belong to the "city" bit. A `/24` is a small village where only the last number changes; a `/16` is a big city with many streets.
-
-Your default gateway is the post office at the end of your street. If the letter is for a neighbour on your street, you deliver it yourself. For anywhere else, you drop it at the post office and let them figure it out.
-
-Subnetting is just deciding how big each village should be. Because the binary system doubles at each step, village sizes are always 1, 2, 4, 8, 16, 32, 64, 128, 256... and they have to start at a multiple of their own size.
 
 ## Example
 

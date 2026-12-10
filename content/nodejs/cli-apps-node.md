@@ -5,7 +5,7 @@ parent: fs-and-path
 order: 10
 level: intermediate
 tags: [nodejs, cli, npm]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://nodejs.org/api/util.html#utilparseargsconfig
   - https://nodejs.org/api/util.html#utilstyletextformat-text-options
@@ -18,6 +18,72 @@ sources:
 ## TL;DR
 
 A **CLI** (command-line interface) tool is a Node script that users run by typing a command. To make one: write a script whose first line is the **shebang** `#!/usr/bin/env node`, register it in `package.json` under `"bin"`, parse arguments with `util.parseArgs` (built in) or `commander` (richer), ask questions with `node:readline/promises` or `@inquirer/prompts`, print data to stdout and errors to stderr, return a meaningful exit code, and publish to npm so anyone can run it with `npx your-tool`.
+
+## Explained simply
+
+### The problem, before any jargon
+
+You wrote a useful Node script, say one that greets people or tidies a folder. Right now you run it with `node scripts/greet.js Ada` from inside the project folder. You would rather type `greet Ada` from anywhere, like `git` or `ls`, accept options such as `--loud`, show help when someone types `--help`, and let a colleague try it with one command without cloning your repository. That is what turning a script into a **CLI** (command-line interface) tool means. The work is less about clever code and more about following a handful of conventions that the operating system, npm and users all expect.
+
+### The picture to keep in your head
+
+Think of your tool as a vending machine in a hallway.
+
+- **It must stand where people walk.** When you type a command, the shell searches a list of folders called the **PATH** for a file with that name. npm puts your tool there using the **`bin` field** in `package.json`, which maps a command name (`greet`) to a file (`./bin/greet.js`). On install, npm creates a link to that file in a folder on the PATH.
+- **It must say what powers it.** The first line of the file, the **shebang** `#!/usr/bin/env node`, tells Unix-like systems "find `node` and run me with it". It must be the very first line.
+- **It needs a front panel.** **Positional arguments** are the coin slot: values whose meaning comes from their position, like `Ada`. **Options** (or flags) are buttons: `--loud`, its short form `-l`, or `--times 3`, which carries a value. An **argument parser** wires the panel: it turns the raw list of words into a tidy object your code can read. Node has one built in, `util.parseArgs`; the popular library **commander** adds automatic help and sub-commands (like `git commit`).
+- **It may ask questions.** An **interactive prompt** is the machine asking "Sugar? (y/n)" on its little screen. Humans can answer; an automated job cannot, so every question should also be answerable with a button (a flag).
+- **It reports back in three ways.** The snack drops into the tray: results go to **stdout** (standard output). Warnings appear on the display: messages and errors go to **stderr** (standard error). A green or red light tells the technician whether it worked: the **exit code**, where `0` means success and anything else means failure.
+
+### Step by step: what happens when you type `greet Ada -l --times 2`
+
+Assume the package's `bin` field is `{ "greet": "./bin/greet.js" }` and you have run `npm link` in the project, which creates a global link so the command works anywhere while you develop.
+
+1. **The shell looks up `greet`.** It walks the PATH folders and finds a link that points at `bin/greet.js`.
+2. **The OS reads the first line.** It sees `#!/usr/bin/env node`, so it starts Node and hands it the file. Node ignores the shebang line itself.
+3. **Node collects the words.** `process.argv` holds the path to `node`, the path to the script, then your words. `process.argv.slice(2)` drops the first two:
+
+   ```text
+   [ 'Ada', '-l', '--times', '2' ]
+   ```
+
+4. **The parser sorts them.** The script describes its options to `parseArgs`: `loud` is a boolean with short form `l`, `times` is a string with short form `t` and default `'1'`, and positionals are allowed. The result:
+
+   | Word | Interpreted as |
+   | --- | --- |
+   | `Ada` | positional, `positionals[0]` |
+   | `-l` | `values.loud = true` |
+   | `--times 2` | `values.times = '2'` (a string) |
+
+5. **The script checks and converts.** `parseArgs` never makes numbers, so the code runs `Number('2')` and confirms it is a whole number of at least 1.
+6. **It does the work.** The loop runs twice and, because `loud` is true, prints `HELLO, ADA!` to stdout each time.
+7. **It exits.** Nothing went wrong, so the exit code is `0`.
+
+Now type `greet --bogus`. In its default **strict** mode, `parseArgs` throws an error for the unknown option. The script catches it, prints the message and a usage summary to stderr, and exits with code `2`, the usual code for "you used me wrong". Running `echo $?` right afterwards in a Unix shell shows `2`.
+
+### Why prompts need a fallback
+
+Prompts read from the keyboard, which only exists when a person is at a **TTY** (a real terminal). In a CI pipeline, or when input is piped from another program, `process.stdin.isTTY` is falsy and a prompt would wait forever. So good tools accept every answer as a flag (`--yes`, `--name Ada`) and only prompt for what is still missing when a terminal is attached. For one simple question, the built-in `node:readline/promises` is enough. For menus, checkboxes and hidden password input, `@inquirer/prompts` provides ready-made functions; if the user presses Ctrl+C, it rejects with an `ExitPromptError` that you catch to exit quietly.
+
+### Output habits that make a tool pleasant
+
+- Keep results on stdout and everything else on stderr, so `greet Ada | grep HELLO` sees only results.
+- Colours help people scan output. `util.styleText('green', text)` is built into Node (from 20.12 and 21.7). Skip colour when output is piped or when the `NO_COLOR` environment variable is set.
+- Prefer setting `process.exitCode = 1` over calling `process.exit()` in the middle of work, so pending output is flushed before Node stops.
+- Keep the `bin` file tiny: parse input, then call a function from another module, so the logic can be tested without starting a process.
+
+### Sharing it with npx
+
+To let others use it, you **publish** the package to the npm registry with `npm publish`, after setting `name`, `version` and `bin`, and checking the contents with `npm pack --dry-run`. Each release needs a new version number because a version can never be reused. A user can then run `npx greet-cli Ada`: **npx** downloads the package into a cache, runs its matching `bin` command and reuses the cache next time, with no permanent install.
+
+### How to spot problems
+
+- "command not found": the `bin` entry is missing, or the package was never installed or linked.
+- "permission denied" or the file opens as text: missing shebang, or the shebang is not on line 1 (Windows line endings can also break it).
+- The tool hangs in CI: it is waiting at a prompt with no terminal.
+- `--times 3` behaves like the text `"3"`: the string was never converted to a number.
+- A script that pipes your output gets error text mixed in: messages are going to stdout instead of stderr.
+- A failing run reports success to CI: the exit code was left at `0`.
 
 ## Core idea
 
@@ -120,16 +186,6 @@ sequenceDiagram
   Reg-->>User: download package to cache
   User->>User: run bin script with node
 ```
-
-## Explained simply
-
-Think of your CLI as a **vending machine** in a hallway. The machine is a Node script. For people to use it, three things must be true.
-
-First, it must be **standing somewhere people walk** (a folder on the PATH), which is what the `bin` field and `npm link` arrange. Second, when someone presses a button, the machine must know which **engine** powers it. The shebang is the label on the front: "powered by node". Third, it needs a clear **front panel**: buttons (options like `--loud`), a slot for coins (positional arguments like `Ada`), and a help sticker (`--help`). Argument parsers are the panel's wiring: they translate the buttons pressed into a tidy order slip your code can read.
-
-Interactive prompts are the machine **asking a question** on its little screen: "Sugar? (y/n)". That is friendly for humans, but a robot (a CI job) cannot answer, so a good machine also lets you pre-select everything with buttons.
-
-Outputs: the snack falls into the tray (stdout), warnings appear on the display (stderr), and a green or red light tells the technician whether it worked (exit code). Finally, `npm publish` is installing copies of your machine in every building, and `npx` is the shortcut where someone rolls a machine up on demand, uses it once, and the cleaners tidy up later (the cache).
 
 ## Example
 

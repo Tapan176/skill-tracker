@@ -5,7 +5,7 @@ parent: kubernetes-basics
 order: 5
 level: beginner
 tags: [devops, kubernetes, workloads]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://kubernetes.io/docs/concepts/workloads/
   - https://kubernetes.io/docs/concepts/configuration/configmap/
@@ -18,6 +18,79 @@ sources:
 ## TL;DR
 
 You almost never create a bare **Pod** in Kubernetes. You declare a **workload** controller that creates Pods for you and keeps them alive: a **Deployment** for stateless apps, a **StatefulSet** for apps needing stable identity and storage, a **DaemonSet** for one Pod per node, and a **Job** or **CronJob** for run-to-completion tasks. You feed them settings with **ConfigMaps** and **Secrets**, tell Kubernetes whether they are healthy with **probes**, bound their resource use with **requests and limits**, and let the **HPA** add or remove replicas under load.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A container is just a running program. If it crashes, or the machine under it dies, nothing brings it back on its own. If you need three copies for traffic, someone must start three and keep counting. If you ship a new version, someone must swap old copies for new ones without a moment where nobody answers. And the program needs settings (a greeting, a database password) that differ between test and production.
+
+Kubernetes solves this with one trick: you write down what you want ("three copies of this image, with these settings"), and a background loop keeps checking reality against your note and fixing any difference. This topic covers the main kinds of note you can write.
+
+### The picture to keep in your head
+
+Picture a cafe run by a manager who never sleeps.
+
+- **A barista on shift is a Pod.** A **Pod** is the smallest unit Kubernetes runs: one or more containers sharing a network address. A Pod on its own is not replaced if it dies.
+- **The manager's standing instruction is the desired state.** You declare it in a YAML file. A **controller** is the part of the manager that keeps comparing the instruction to what is happening and fixes gaps.
+- **"Always three baristas on shift" is a Deployment.** A **Deployment** is the usual controller for **stateless** apps (apps that keep no data of their own, like a web API). It works through a **ReplicaSet**, the roster that keeps exactly N identical Pods running.
+- **Named bank tellers are a StatefulSet.** A **StatefulSet** gives each Pod a fixed name (`db-0`, `db-1`) and its own disk that follows it. Used for databases and similar.
+- **"One guard at every entrance" is a DaemonSet.** A **DaemonSet** runs one Pod on every **node** (machine in the cluster), for things like log shippers.
+- **A one-off errand is a Job; a nightly stock count is a CronJob.** A **Job** runs Pods until the task finishes. A **CronJob** creates Jobs on a schedule.
+- **The notice board is a ConfigMap; the drawer with the safe code is a Secret.** A **ConfigMap** holds ordinary settings; a **Secret** holds passwords and tokens. The drawer's lock is weak by default: Secrets are only **base64-encoded** (a reversible text format), not encrypted.
+- **The manager's three questions are probes.** "Finished setting up?" is the **startup probe**. "Can you take a customer now?" is the **readiness probe**: if not, you are taken off the counter but not replaced. "Are you conscious?" is the **liveness probe**: if not, you are replaced (the container is restarted).
+- **"At least one table, never more than three" is requests and limits.** A **request** is what is reserved for the Pod; a **limit** is the most it may use.
+- **Calling in extra staff when the queue grows is the HPA.** The **HorizontalPodAutoscaler** adds or removes Pods based on load.
+
+### Step by step: a rolling update, then autoscaling
+
+Take a Deployment `web` with `replicas: 3`, running `nginx:1.27`, with `maxSurge: 1` (at most one extra Pod during an update) and `maxUnavailable: 0` (never fewer than 3 ready). You run `kubectl set image deploy/web web=nginx:1.28`.
+
+| Step | Old ReplicaSet (1.27) | New ReplicaSet (1.28) | Total Pods |
+| --- | --- | --- | --- |
+| Start | 3 ready | 0 | 3 |
+| 1. Surge one new Pod | 3 ready | 1 starting | 4 |
+| 2. New Pod passes readiness, remove one old | 2 | 1 ready | 3 |
+| 3. Surge again | 2 | 2 (1 starting) | 4 |
+| 4. Ready, remove one old | 1 | 2 ready | 3 |
+| 5. Surge again | 1 | 3 (1 starting) | 4 |
+| 6. Ready, remove last old | 0 | 3 ready | 3 |
+
+At no point are fewer than 3 Pods ready, and the readiness probe decides when each new Pod counts. The old ReplicaSet is kept, scaled to 0, so `kubectl rollout undo` can switch back instantly.
+
+Now autoscaling. The HPA uses one formula:
+
+```text
+desiredReplicas = ceil( currentReplicas * currentMetric / targetMetric )
+```
+
+1. Say 4 replicas average 90% CPU and the target is 60%. That gives 4 x 90 / 60 = 6, so the HPA sets 6 replicas.
+2. CPU percent is measured against the **request**. With a request of `100m` (100 millicores, a tenth of a core), a Pod using 180m is at 180%.
+3. With 2 replicas at 180% and a target of 50%: 2 x 180 / 50 = 7.2, rounded up to 8. If the HPA has `maxReplicas: 6`, it stops at 6.
+4. When load drops, it scales down only after a 5-minute stabilization window, so a brief dip does not cause flapping.
+
+### Why config lives outside the image
+
+You build one image and run it everywhere; only the settings change. ConfigMaps and Secrets reach the container as environment variables or as mounted files. The catch: environment variables are read once, when the Pod starts. Editing the ConfigMap later does not change a running Pod; you restart the Deployment (`kubectl rollout restart`). Mounted files do refresh, after about a minute.
+
+### Why the three probes must stay separate
+
+The readiness probe can check whether the app's database is reachable, because failing it only takes the Pod out of traffic. The liveness probe must check only the process itself. If liveness checked the database and the database went down, every Pod would be restarted at once, turning one outage into two. The startup probe exists so slow starters (a Java app warming a cache) are not killed by liveness before they finish booting.
+
+### What happens when a Pod uses too much
+
+CPU and memory behave differently. A container over its CPU limit is **throttled**: slowed down, not killed. A container over its memory limit is **OOMKilled** (out of memory, exit code 137) and restarted. Memory is written in bytes (`64Mi`), CPU in cores (`500m` is half a core). Pods with no requests at all are the first to be evicted when a node runs short.
+
+### How to spot it
+
+- You need a web API or worker that scales freely: Deployment.
+- Each replica needs its own name and disk (a database, Kafka): StatefulSet.
+- Something must run on every machine: DaemonSet.
+- A migration or batch script that should finish: Job. The same on a timer: CronJob.
+- Pods show `OOMKilled` or exit code 137: the memory limit is too low or the app leaks.
+- `kubectl get hpa` shows `<unknown>` targets: metrics-server is missing or the container has no CPU request.
+- Errors spike during every deploy: there is probably no readiness probe.
+- Your HPA keeps resetting to 3 after each deploy: remove `replicas` from the manifest so the HPA owns it.
 
 ## Core idea
 
@@ -150,14 +223,6 @@ So 4 replicas at 90% average CPU with a target of 60% gives `ceil(4 * 90 / 60) =
 - Do not manually set `spec.replicas` in the Deployment manifest if an HPA owns it, or every apply resets the count.
 
 Other scalers: the **Vertical Pod Autoscaler** (adjusts requests) and the **Cluster Autoscaler** or **Karpenter** (add nodes when Pods are unschedulable).
-
-## Explained simply
-
-Think of running a cafe. A **Deployment** is the manager's instruction "always have three baristas on shift." The **ReplicaSet** is the shift roster that makes sure three names are on it; if one calls in sick, a replacement appears. When you introduce a new espresso machine, the manager swaps baristas one at a time so the counter is never empty (rolling update) and keeps the old machine in the back in case the new one is awful (rollback).
-
-A **StatefulSet** is like named regular tellers at a bank: "Teller 1" always sits at window 1 with their own drawer of cash. A **DaemonSet** is "one security guard at every entrance." A **Job** is a one-off errand ("deliver this parcel and report back") and a **CronJob** is "do the stock count every night at 2 am."
-
-**ConfigMaps** are the pinned notice board (opening hours, menu) and **Secrets** are the locked drawer with the safe code, though the drawer's lock is flimsy unless you upgrade it. **Probes** are the manager checking: "have you finished setting up?" (startup), "can you take a customer now?" (readiness, if no you are taken off the counter) and "are you conscious?" (liveness, if no you are replaced). **Requests and limits** are "I need at least one table" versus "you may never take more than three". The **HPA** is the manager calling in extra baristas when the queue is out the door.
 
 ## Example
 

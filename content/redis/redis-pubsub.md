@@ -5,7 +5,7 @@ parent: null
 order: 30
 level: intermediate
 tags: [redis, pubsub, messaging, keyspace-notifications]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://redis.io/docs/latest/develop/interact/pubsub/
   - https://redis.io/docs/latest/develop/pubsub/keyspace-notifications/
@@ -16,6 +16,74 @@ sources:
 ## TL;DR
 
 **Pub/Sub** lets publishers send a message to a named **channel** and delivers it instantly to every client currently subscribed to that channel. There is no storage, no acknowledgement and no replay: a subscriber that is offline or slow simply misses messages (**at-most-once** delivery). It suits live notifications, cache-invalidation broadcasts and chat fan-out; use [[redis-streams]] or a real broker when you cannot lose messages.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Imagine ten programs that all need to know the moment something happens: a settings change, a new chat message, a cache entry that is now stale. Without a shared mechanism, the program that notices the event would need a list of every other program and would have to call each one. Add an eleventh program and you must update that list.
+
+**Publish/subscribe** (Pub/Sub) solves this by putting a middleman between them. The program with news does not know who is interested. It just says the news aloud on a named topic. Anyone who has said "I am interested in that topic" hears it.
+
+Redis has this built in. It is very fast and very simple, with one big catch: Redis does **not remember** anything. If you are not listening at the exact moment, you never hear it.
+
+### The picture to keep in your head
+
+Pub/Sub is a **radio broadcast**.
+
+- The **channel** is the frequency. It is just a name (a string like `alerts` or `news.sports`). You do not create it first. Using the name is enough.
+- The **publisher** is the station speaking. The command is `PUBLISH channel message`.
+- A **subscriber** is a radio tuned to that frequency. The command is `SUBSCRIBE channel`.
+- Everyone tuned in at that moment hears the message at the same time (**fan-out**: one message, many copies).
+- The station records nothing. If your radio is off, or you were disconnected for a minute, you simply missed it. This delivery style is called **at-most-once**: a message arrives zero times or one time, never repeated, never retried.
+- The station does not know who listened, except that `PUBLISH` tells it how many radios received the message. If it says `0`, the message went nowhere and is gone.
+
+A **pattern subscription** (`PSUBSCRIBE news.*`) is a radio that picks up every station whose name starts with `news.`.
+
+The opposite of a radio is a **voicemail box**: messages wait until you collect them. That is what [[redis/redis-streams]] or a message queue gives you. Pub/Sub is not that.
+
+### Step by step: two terminals
+
+Terminal A (subscriber), in `redis-cli`:
+
+1. Type `SUBSCRIBE alerts`. Redis answers with three lines saying you are subscribed (count 1). The terminal now just waits.
+
+Terminal B (publisher):
+
+2. Type `PUBLISH alerts "disk almost full"`. Redis replies `(integer) 1`: one subscriber got it.
+3. Terminal A immediately prints `message`, `alerts`, `disk almost full`.
+4. Type `PUBLISH other "no subscribers"`. Redis replies `(integer) 0`. Nobody was listening to `other`. The message is gone for good.
+5. Close terminal A, then `PUBLISH alerts "hello?"` again. Reply `0`. Reopen A and subscribe: it prints nothing. The missed message is not coming back.
+
+That is the entire mental model.
+
+### Two things that go wrong in practice
+
+**Slow subscribers.** Redis does not slow down publishers. If a subscriber reads slower than messages arrive, Redis stacks the waiting messages in that client's **output buffer** (memory inside the server). To protect itself, Redis closes the connection if the buffer passes 32 MB, or stays above 8 MB for 60 seconds (the default limit as documented, `client-output-buffer-limit pubsub 32mb 8mb 60`). The slow client loses messages and must reconnect.
+
+**A subscribing connection is special.** With the older protocol (RESP2), once a connection has subscribed it can only run subscribe, unsubscribe, `PING` and `QUIT`. So your app keeps one dedicated connection for listening and another for normal commands. (The newer RESP3 lifts this.)
+
+### The safe pattern: notify, then reload
+
+Because messages can be lost, do not put important data inside them. Use the message as a **hint**:
+
+1. The program that changes a setting writes it to a durable place (a Redis hash, a database), then publishes `changed` on `config.flags`.
+2. Every subscriber, on seeing the hint, re-reads the durable data.
+3. On startup and after every reconnect, subscribers reload anyway.
+
+If a hint is lost, the next hint (or the next reload) fixes things. Nothing is permanently wrong.
+
+### Two extras you will see in the docs
+
+- **Sharded Pub/Sub** (Redis 7.0 and later): in a Redis Cluster, a normal `PUBLISH` is copied to every node, which does not scale. `SPUBLISH` and `SSUBSCRIBE` send a channel's messages only inside the one shard that owns it. Use these at high volume on a cluster.
+- **Keyspace notifications**: Redis can itself publish events like "key `session:42` expired" on special channels. They are off by default (they cost CPU) and, being Pub/Sub, they are lost if your listener is down. The `expired` event also fires when Redis actually deletes the key, which can be slightly after the time-to-live ran out.
+
+### How you will use this
+
+- Broadcasting "config changed" or "invalidate this cache" to many app servers.
+- Backplane for a chat or WebSocket fleet: each server subscribes to rooms it has users in (see [[realtime/scaling-websockets]]).
+- Live notifications where missing one is acceptable.
+- If you catch yourself asking "what if the consumer is offline?" or "how do I retry?", you have outgrown Pub/Sub. Use Streams or a real queue.
 
 ## Core idea
 
@@ -99,10 +167,6 @@ Uses: reacting to `expired` events (session timeout hooks), cache invalidation l
 - The `expired` event is emitted when the key is actually **deleted** (by lazy or active expiry), not exactly at the TTL instant, so it can be late on a busy server.
 - Events fire per node and are not forwarded in Cluster the way you might expect; subscribe to every node.
 - At large scale a flood of notifications is itself a load problem. For reliable "run this at time T" use a sorted set scheduler or a stream (see [[redis-use-cases]]).
-
-## Explained simply
-
-Pub/Sub is a **radio broadcast**. The station (publisher) speaks on a frequency (channel); anyone with a radio tuned to that frequency (subscriber) hears it live. If your radio is off or out of range, you simply miss the show; the station does not record anything and does not know who listened. Patterns are like tuning to every station whose name starts with "news". A streams or a queue is a **voicemail box** instead: messages wait until picked up.
 
 ## Example
 

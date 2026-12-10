@@ -5,7 +5,7 @@ parent: null
 order: 100
 level: intermediate
 tags: [time-series, timescaledb, influxdb, prometheus]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://docs.timescale.com/
   - https://docs.influxdata.com/
@@ -18,6 +18,62 @@ sources:
 ## TL;DR
 
 A **time-series database (TSDB)** stores measurements tagged with a timestamp (metrics, sensor readings, prices, events) and is tuned for append-heavy writes, queries over time ranges, aggregation into time buckets, strong compression, and automatic expiry of old data. Main options: **TimescaleDB** (Postgres extension), **InfluxDB**, the **Prometheus** TSDB (monitoring), plus VictoriaMetrics, QuestDB and ClickHouse.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Some data is a never-ending stream of "at this moment, this was the value": the CPU load of a server every 10 seconds, the temperature from a sensor every minute, a stock price on every trade. This data has a distinctive shape. New points arrive in time order and are almost never edited. Questions are about time ranges ("CPU for the last hour", "average per 5 minutes over 30 days"). Recent data is looked at closely, while old data matters only as a summary. And there is a lot of it: 10,000 devices sending one point every 10 seconds is 1,000 points per second, or 86.4 million points a day.
+
+An ordinary database copes badly. Its indexes grow heavy under constant inserts, and deleting old rows with `DELETE` is slow and leaves clutter behind. A **time-series database (TSDB)** is built around the shape of this data.
+
+### The picture to keep in your head
+
+Imagine a diary where each page is one day and you jot down the temperature every minute.
+
+- Looking up "last Tuesday afternoon" is easy because the pages are in date order. This is **partitioning by time**: the database keeps data in time-based pieces (TimescaleDB calls them **chunks**), so a query for one afternoon touches only that piece.
+- Entries are so regular that you can write them in shorthand: "same as before, plus 15 seconds". That is **compression**.
+- After a year, you replace each old page with one line: "average 18, high 24, low 11". That is **downsampling**: swapping detailed points for summaries.
+- After five years you throw out the oldest binder whole, instead of erasing it line by line. That is **retention**: automatic expiry of old data, done by dropping whole pieces, which is fast.
+
+Some vocabulary: a **data point** is a timestamp plus a value. A **series** is the ordered points for one identity (CPU of host web1). **Tags** or **labels** are indexed name-value pairs that identify a series (`host=web1`). **Cardinality** is the number of distinct series.
+
+### Step by step: why time data compresses so well
+
+Suppose a sensor reports every 15 seconds, and the timestamps (in seconds) are 1000, 1015, 1030, 1045, 1061.
+
+1. Store the first timestamp in full: 1000.
+2. Store the **deltas** (difference from the previous one): 15, 15, 15, 16.
+3. Store the **delta of delta** (difference between consecutive deltas): 0, 0, 1.
+4. Regular data produces mostly zeros, and a zero can be stored in a single bit. This is the idea from Facebook's Gorilla paper.
+
+Values get a similar trick: successive readings often share most of their bits, so XOR-ing each with the previous one gives mostly zeros. Prometheus averages roughly 1 to 2 bytes per sample in practice, against 16 bytes raw for a timestamp-value pair. Your own ratio depends on how regular your data is.
+
+A storage estimate to try on paper: 1,000 points per second is 86.4 million per day. At 16 bytes each that is about 1.4 GB a day. At about 2 bytes each it is about 173 MB a day, or about 5 GB for 30 days.
+
+### Downsampling without lying
+
+When you replace raw points by summaries, keep several: min, max, sum and count. Do not store only the average, because an average of averages is wrong. Example: hour A has two readings, 8 and 12 (average 10). Hour B has one reading, 20 (average 20). The average of the two averages is 15, but the true average of all three readings is (8 + 12 + 20) / 3 = 13.33. If you stored sum (40) and count (3), you can divide later and get it right. The same applies to percentiles, which need histograms rather than rollups.
+
+### The big danger: cardinality
+
+Every unique combination of labels is its own series, with its own index entry and memory. Put something unbounded in a label, such as `user_id` or a URL containing ids, and a million users makes a million series. That is **cardinality explosion**, and it can exhaust memory in Prometheus. Labels should have a small set of possible values (method, status class, region). Unbounded ids belong in logs or traces.
+
+### Which tool, in one sentence each
+
+- **Prometheus**: monitoring. It pulls (scrapes) metrics, stores them on local disk (15 days by default), and is queried with PromQL. For long-term storage, add Thanos, Mimir or VictoriaMetrics.
+- **TimescaleDB**: an extension to PostgreSQL. You keep SQL and joins, and a **hypertable** is automatically split into chunks by time. **Continuous aggregates** keep rollups up to date.
+- **InfluxDB**: a purpose-built TSDB with measurements, tags, fields and a timestamp. Version 3 is rewritten in Rust and handles high cardinality better. Editions have been changing, so check the docs.
+- **ClickHouse and QuestDB**: fast column-oriented databases that work well for very large analytics.
+
+### How to spot it
+
+- The table has a timestamp on every row, grows constantly and is rarely updated.
+- Queries nearly always say "between time A and time B" and group by time buckets.
+- Old data can be summarised or dropped.
+- Monitoring and dashboards: start with Prometheus plus Grafana.
+- Need to join sensor data with business tables: TimescaleDB or plain PostgreSQL with partitioning.
+- Memory climbing in a metrics system: look for an id sneaking into a label.
 
 ## Core idea
 
@@ -125,10 +181,6 @@ flowchart TD
   H -->|"yes"| C["ClickHouse, QuestDB or InfluxDB 3"]
   H -->|"no"| I["InfluxDB"]
 ```
-
-## Explained simply
-
-Imagine a diary where each page is one day, and you jot down the temperature every minute. Looking up "last Tuesday afternoon" is easy because pages are ordered by date. After a year you do not need minute-by-minute entries for old pages, so you replace each old page with a single line: "average 18, high 24, low 11". After five years you throw the oldest pages away by removing the whole binder, which is much faster than erasing line by line. A time-series database is that diary with automatic page-making, summarising and binder-removal, and it writes numbers in a very compact shorthand ("same as before plus 1").
 
 ## Example
 

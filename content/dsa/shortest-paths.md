@@ -5,7 +5,7 @@ parent: graphs-basics
 order: 10
 level: advanced
 tags: [dsa, graph, shortest-path, dijkstra]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://mitpress.mit.edu/9780262046305/introduction-to-algorithms/
   - https://algs4.cs.princeton.edu/44sp/
@@ -17,6 +17,74 @@ sources:
 ## TL;DR
 
 A **shortest path** problem asks for the minimum total edge weight between nodes. Pick the algorithm from the graph: BFS for unweighted edges, 0-1 BFS for weights 0 and 1, Dijkstra for non-negative weights, Bellman-Ford when negative edges exist, a topological-order sweep for DAGs, and Floyd-Warshall when you need every pair on a small graph. Dijkstra is the interview workhorse: O((V + E) log V) with a binary heap.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A map app needs the fastest route from your home to the airport. A network needs to know how long a signal takes to reach every machine. A game character needs the cheapest way through a maze. All of these are the same question: given places connected by roads, and a cost on each road, what is the cheapest way to get from one place to another?
+
+The obvious approach, trying every possible route, explodes: even a small city has more routes than you could ever list. Shortest-path algorithms avoid that by keeping only the best cost found so far for each place, and improving those numbers until they cannot improve any more.
+
+### The picture to keep in your head
+
+Imagine planning a drive with a stack of sticky notes, one on each town.
+
+- The towns are **nodes**, the roads are **edges**, and the minutes on each road are its **weight**. A road map with numbers on the roads is a **weighted graph**.
+- The total minutes of a route is its **path weight**, the sum of its road weights.
+- Each sticky note holds the best time found so far to reach that town. This is `dist[town]`. Home starts at 0; every other town starts at "infinity" (not reached yet).
+- The single move behind every algorithm here is **relaxation**: looking at one road from town `u` to town `v` with weight `w` and asking "does going through `u` beat what is written on `v`'s note?" If `dist[u] + w < dist[v]`, cross out the old number, write the smaller one, and note that you came from `u` (the **parent**). Following parents backwards later gives you the route itself.
+- **Dijkstra's algorithm** decides which notes to trust first: always pick the unfinished town with the smallest number. A **min-heap** (a priority queue that always hands you the smallest item) makes that pick fast.
+
+Where the picture breaks: real roads never pay you to drive on them, but graphs can have **negative edges** (for example, a trade that earns money). Those break Dijkstra, as you will see below.
+
+### Step by step: Dijkstra on four towns
+
+Roads (one-way): A to B costs 4, A to C costs 1, C to B costs 2, B to D costs 1, C to D costs 5. Start at A.
+
+1. Notes: A = 0, B = C = D = infinity. Heap: (0, A).
+2. Pop (0, A). Relax A to B: 0 + 4 = 4, better than infinity, so B = 4. Relax A to C: C = 1. Heap: (1, C), (4, B).
+3. Pop (1, C), the smallest. Relax C to B: 1 + 2 = 3, better than 4, so B = 3. Relax C to D: D = 6. Heap: (3, B), (4, B), (6, D).
+4. Pop (3, B). Relax B to D: 3 + 1 = 4, better than 6, so D = 4. Heap: (4, B), (4, D), (6, D).
+5. Pop (4, B). B's note already says 3, so this entry is out of date (a **stale** entry). Skip it.
+6. Pop (4, D). D is final at 4. Pop (6, D): stale, skip. The heap is empty.
+
+| Step | A | B | C | D |
+| --- | --- | --- | --- | --- |
+| Start | 0 | ∞ | ∞ | ∞ |
+| After A | 0 | 4 | 1 | ∞ |
+| After C | 0 | 3 | 1 | 6 |
+| After B | 0 | 3 | 1 | 4 |
+
+Final route to D: follow parents back from D to B to C to A, so A, C, B, D with cost 1 + 2 + 1 = 4. Notice the direct-looking road A to B (4) lost to the detour through C (3). Pushing a fresh entry whenever a note improves, then skipping stale ones, is called **lazy deletion**; it is how Dijkstra is written with standard library heaps.
+
+### Why Dijkstra can trust the smallest note
+
+When a town has the smallest number among unfinished towns, any other route to it would have to pass through some unfinished town that already costs at least as much, then add a road of zero or more. So it cannot be cheaper, and the number is final. That argument needs every road to be zero or more.
+
+Add a road that pays you: A to B costs 1, A to C costs 4, C to B costs −5. Dijkstra finalises B at 1 first, but A, C, B actually costs 4 − 5 = **−1**. The "smallest is final" promise was false.
+
+### When roads can be negative: Bellman-Ford
+
+**Bellman-Ford** is humbler. It simply relaxes every road, over and over. A shortest route in a graph with V towns uses at most V − 1 roads (more would mean visiting a town twice), so V − 1 full passes are enough. With 3 towns and roads 0 to 1 (4), 1 to 2 (−2), 0 to 2 (5), it ends with distances 0, 4, 2.
+
+If a road still improves on an extra pass, there is a **negative cycle**: a loop whose total is below zero. You could drive it forever and keep lowering the cost, so "shortest" has no answer, and Bellman-Ford reports that.
+
+### The rest of the toolbox in one line each
+
+- **BFS** (breadth-first search): when every road costs 1, exploring level by level reaches each town first by its shortest route.
+- **0-1 BFS**: when roads cost only 0 or 1, a double-ended queue (0-cost neighbours to the front, 1-cost to the back) does Dijkstra's job without a heap.
+- **DAG relaxation**: in a graph with no cycles, process towns in dependency order once; negative roads are fine.
+- **Floyd-Warshall**: for every pair of towns, ask "would going via town 1 help? via town 2?" and keep the best. It costs V × V × V steps, so it suits a few hundred towns at most.
+- **A\***: Dijkstra plus a guess of the remaining distance (like straight-line distance on a map), so it heads toward the goal instead of spreading in all directions.
+
+### How to spot it
+
+- The problem says "minimum cost", "fastest time", "fewest moves" or "cheapest route" between points.
+- All edge costs are equal: reach for BFS. Costs differ but none is negative: Dijkstra. Some are negative: Bellman-Ford.
+- You need answers between every pair of a small number of nodes: Floyd-Warshall.
+- "At most K stops" or similar limits: run Bellman-Ford for exactly K + 1 passes.
+- The "node" is really a state, like (city, stops used) or (cell, keys held): same algorithms on a bigger graph.
 
 ## Core idea
 
@@ -115,14 +183,6 @@ In a **directed acyclic graph**, process nodes in topological order (see [[topol
 - **Minimax path (bottleneck)**: minimise the maximum edge on the path. Use Dijkstra with `max(d, w)` instead of `d + w` (Path With Minimum Effort), or a minimum spanning tree ([[minimum-spanning-tree]]).
 - **Counting shortest paths**: when relaxing, if `new == dist[v]` add `ways[u]` to `ways[v]`.
 - **Product or probability paths**: for "maximum probability" use a max-heap with multiplication (all factors in 0..1), or take `-log` and run ordinary Dijkstra.
-
-## Explained simply
-
-Imagine you are driving and want the fastest route. You write the time to reach each town on a sticky note, starting with "infinity" everywhere except your home (0). You always look at the town with the smallest note that you have not yet finished, and ask for each road out of it: "does going through here beat the number on the neighbour's note?" If yes, you cross out and write the smaller number. Once you pick a town as the smallest, no later route can beat it, because every other route is already longer and roads cannot have negative length. That is Dijkstra.
-
-If some roads pay you to drive them (negative cost), that "no later route can beat it" promise is false. So Bellman-Ford does something humbler: it re-checks every road again and again, V - 1 times, until nothing improves. If something still improves after that, a toll-paying loop exists and there is no best route.
-
-Floyd-Warshall asks, for every pair of towns, "would it help to go via town 1? via town 2? via town 3?" in turn, and keeps the best.
 
 ## Example
 

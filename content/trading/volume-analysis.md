@@ -5,7 +5,7 @@ parent: technical-analysis
 order: 60
 level: intermediate
 tags: [trading, technical-analysis, volume, vwap, obv]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://chartschool.stockcharts.com/table-of-contents/technical-indicators-and-overlays/technical-indicators/on-balance-volume-obv
   - https://chartschool.stockcharts.com/table-of-contents/technical-indicators-and-overlays/technical-overlays/volume-weighted-average-price-vwap
@@ -17,6 +17,90 @@ sources:
 ## TL;DR
 
 **Volume** is how many shares or contracts changed hands in a period. Price tells you *where* the market went; volume tells you *how many people cared*. A breakout on unusually high volume is more believable than one on thin volume, and a trend whose rallies come on rising volume is healthier than one that rises on fading volume. The common tools are **relative volume**, **On-Balance Volume (OBV)**, **VWAP** (the volume-weighted average price of the session) and **volume profile** (how much traded at each price). None of them predicts the future on its own; they add context to price.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A price chart tells you where the market went. It does not tell you how many people were involved in getting it there. A stock can rise 2% because thousands of buyers pushed it up, or because a handful of small trades nudged it in a quiet hour. The two moves look identical on a line chart, but the first is far more likely to stick.
+
+**Volume** is the missing piece: the number of shares (or futures and options contracts) that changed hands in a period. Reading volume next to price helps you judge whether a move has real participation behind it or is flimsy and likely to fade.
+
+### The picture to keep in your head
+
+Picture a street market where one stall raises the price of mangoes from ₹100 to ₹120 per kilo.
+
+- If a **crowd** keeps buying at ₹120, the new price is probably real. That is **high volume** confirming the move, called **volume confirmation**.
+- If **one person** buys a single kilo at ₹120 and everyone else walks away, the new price is flimsy. The next sale may be back at ₹100. That is a move on **low volume**.
+- Every kilo sold was also bought. Volume does not say "more buyers than sellers". It says how many people cared enough to trade at that price. It measures **participation**, not direction.
+- The stall keeps a running tally: on days the price closed higher, add the kilos sold; on days it closed lower, subtract them. That tally is **On-Balance Volume (OBV)**. If prices keep inching up but the tally stops growing, fewer people are buying the higher prices.
+- At the end of the day, the stall works out the average price everyone paid, counting each kilo once, so a busy hour counts more than a quiet one. That is **VWAP** (volume-weighted average price). If the current price is above it, most of today's buyers are in profit.
+- Over a week, the stall draws a sideways bar chart of how many kilos sold at each price. That is a **volume profile**. The price with the most trading is the **Point of Control (POC)**: where buyers and sellers felt the deal was fair.
+
+Where the analogy breaks: in real markets volume is only trustworthy where there is a central exchange. Spot forex shows "tick volume" (the number of price changes), which is only a rough stand-in, and some crypto venues inflate their numbers.
+
+### Comparing like with like: relative volume
+
+"2 million shares" means nothing on its own: that is huge for a small company and tiny for a giant one. So traders divide by the usual amount:
+
+```text
+RVOL = current volume / average volume over the last N periods
+```
+
+**RVOL** (relative volume) of 2.0 means "twice the usual". Take a hypothetical US stock that averages 2,000,000 shares a day and has been stuck below $50 for a month. On Tuesday it closes at $50.80 on 5,000,000 shares: RVOL 2.50. On Thursday it pulls back to $50.90 on 1,400,000 shares: RVOL 0.70. The break above $50 had a crowd behind it, and the pullback was quiet. That pattern fits a genuine breakout, though it is still a clue, not a guarantee.
+
+### Step by step: OBV and VWAP for a morning session
+
+Six hypothetical 5-minute bars for an NSE stock:
+
+| Time | High | Low | Close | Volume |
+| --- | --- | --- | --- | --- |
+| 09:15 | 1012 | 1000 | 1010 | 50,000 |
+| 09:20 | 1015 | 1008 | 1013 | 30,000 |
+| 09:25 | 1014 | 1009 | 1010 | 20,000 |
+| 09:30 | 1018 | 1012 | 1017 | 45,000 |
+| 09:35 | 1022 | 1016 | 1020 | 60,000 |
+| 09:40 | 1021 | 1015 | 1016 | 25,000 |
+
+**OBV**, starting the tally at 0:
+
+1. 09:15 has no previous close, so OBV stays **0**.
+2. 09:20 closed higher (1013 > 1010): add 30,000. OBV = **30,000**.
+3. 09:25 closed lower (1010 < 1013): subtract 20,000. OBV = **10,000**.
+4. 09:30 closed higher: add 45,000. OBV = **55,000**.
+5. 09:35 closed higher: add 60,000. OBV = **115,000**.
+6. 09:40 closed lower: subtract 25,000. OBV = **90,000**.
+
+The number 90,000 itself means nothing (it depends on where you started). What matters is the direction: it rose with price, and the down bars were lighter.
+
+**VWAP**, using each bar's **typical price** (TP) = (high + low + close) / 3:
+
+| Bar | TP | TP × volume | Running total of TP × volume | Running volume | VWAP |
+| --- | --- | --- | --- | --- | --- |
+| 09:15 | 1007.33 | 50,366,667 | 50,366,667 | 50,000 | 1007.33 |
+| 09:20 | 1012.00 | 30,360,000 | 80,726,667 | 80,000 | **1009.08** |
+| 09:25 | 1011.00 | 20,220,000 | 100,946,667 | 100,000 | 1009.47 |
+
+Each VWAP is the running total divided by the running volume. The busy first bar pulls VWAP toward its price, and a quiet bar barely moves it. Price stayed above VWAP after the first bar, so the average buyer this morning was in profit.
+
+### The four patterns traders look for
+
+- **Confirmation:** moves in the trend's direction come on rising volume, and pullbacks come on falling volume. The trend has participants behind it.
+- **Spike:** one bar trades 2 to 3 times normal volume or more. Something happened: news, a breakout, or a panic sell-off.
+- **Divergence:** price makes a new high but volume or OBV does not. Fewer people are pushing, so the move may be tiring. Divergences can last for weeks, so treat them as a warning, not a signal.
+- **Dry-up:** volume shrinks to very low levels in a range. Pressure on one side may be exhausted, and a move may follow.
+
+### Why VWAP and the volume profile matter to big players
+
+A fund buying a large order is often judged on whether its average price beat the day's VWAP, so big orders cluster around it and price often reacts there. Intraday VWAP resets every session, so on daily charts traders use an **anchored VWAP** started from a chosen event such as an earnings day. In a volume profile, prices with heavy trading (**high-volume nodes**) often act like support or resistance, because many people hold positions there, while prices with little trading (**low-volume nodes**) tend to be crossed quickly.
+
+### How you will use this
+
+- When price breaks out of a range, check RVOL. Above about 1.5 is participation; below 1 is a weak breakout with higher fakeout risk.
+- Compare intraday volume with the average at the same time of day, because the first 15 minutes of a session are always busier than lunchtime.
+- Use VWAP as a bias line for the day: above it buyers are in control, below it sellers are.
+- Ignore huge volume on index rebalancing days, F&O expiry days and block deals, which tells you little about conviction.
+- Treat volume as supporting evidence that filters setups, and test any volume rule before trusting it.
 
 ## Core idea
 
@@ -124,17 +208,6 @@ flowchart TD
   E -->|"No"| G["Divergence, be cautious"]
   D --> H["Wait for retest or more volume"]
 ```
-
-## Explained simply
-
-Imagine a street market. A stall raises the price of mangoes from ₹100 to ₹120 per kilo.
-
-- If a **crowd** is still buying at ₹120 (high volume), the new price is probably real: lots of people agree mangoes are worth ₹120 today.
-- If **one person** bought a single kilo at ₹120 and everyone else walked away (low volume), the "new price" is flimsy. The next sale may be back at ₹100.
-
-That is **volume confirmation**. **OBV** is like a tally the stall keeps: "on days prices went up, how many kilos sold; on days prices went down, how many kilos sold", added up over time. If prices keep inching higher but the tally stops growing, fewer people are buying the higher prices.
-
-**VWAP** is the average price *everyone* paid today, counting each kilo once. If the current price is above that average, most of today's buyers are smiling. **Volume profile** is a sideways bar chart showing at which prices the most mangoes changed hands this week: the price where the most trades happened is where buyers and sellers felt the deal was fair.
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: technical-analysis
 order: 90
 level: intermediate
 tags: [trading, technical-analysis, volatility, atr, bollinger-bands]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://chartschool.stockcharts.com/table-of-contents/technical-indicators-and-overlays/technical-indicators/average-true-range-atr
   - https://chartschool.stockcharts.com/table-of-contents/technical-indicators-and-overlays/technical-overlays/bollinger-bands
@@ -18,6 +18,76 @@ sources:
 ## TL;DR
 
 **Volatility** is how much and how fast price moves, regardless of direction. Volatility indicators do not tell you *which way* price will go; they tell you *how far* it typically goes, which is exactly what you need to place stops, size positions and set realistic targets. **ATR** measures the average bar range including gaps. **Bollinger Bands** put bands two standard deviations around a 20-period average; **Keltner Channels** put bands a multiple of ATR around an EMA. **Historical volatility** is measured from past returns; **implied volatility** (VIX, India VIX) is the market's forecast priced into options. The single most useful practical idea here: set stops in ATR units and size the position so a stop-out costs a fixed amount.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Suppose a stock drops ₹5 today. Is that a big deal? You cannot say without knowing what is normal for that stock. If it usually moves ₹40 a day, ₹5 is nothing. If it usually moves ₹3, ₹5 is a lot. Every practical trading decision depends on this sense of "normal": how far away to put a stop so ordinary wobbles do not knock you out, how many shares to buy so one losing trade does not hurt too much, and whether a target is realistic.
+
+**Volatility** is that sense of normal, measured: how much and how fast price moves, *regardless of direction*. Volatility indicators never tell you whether price will go up or down. They tell you how far it typically travels, which is exactly what stops and position sizes need.
+
+### The picture to keep in your head
+
+Think of your daily commute. On an ordinary day the trip takes 40 minutes, give or take 5. In the monsoon it takes 40 minutes, give or take 25.
+
+- **ATR (Average True Range)** is "how much does my trip time usually vary these days?". It is the average size of a day's price move over the last 14 days, in rupees or dollars. A 5-minute buffer is fine on dry days and hopeless in the monsoon; likewise a stop tighter than the market's normal daily move will be hit by noise.
+- The "move" ATR averages is the **True Range (TR)** of each bar (a bar is one day's open, high, low and close). It is the day's high minus low, but stretched to include any overnight jump from the previous close, called a **gap**. If traffic was already terrible before you left home, that still counts toward your trip.
+- **Bollinger Bands** draw a "normal range" around your average trip time: an average line with a band above and below whose width grows and shrinks with recent variation. Width is set by the **standard deviation**, the usual statistical measure of how spread out numbers are.
+- A **squeeze** is when that range becomes unusually narrow. Long calm stretches tend to end in a big move, but the range does not tell you whether you will be early or late.
+- **Historical volatility** is how variable your trips *were* last month. **Implied volatility** is what the traffic forecast *expects* next month; in markets the forecast is read from option prices. The **VIX** (for the S&P 500) and **India VIX** (for Nifty 50) are such forecasts, quoted as yearly percentages.
+
+Volatility also **clusters** (wild weeks follow wild weeks) and **mean-reverts** (extremes do not last forever), just like rainy seasons.
+
+### Step by step: from one day's prices to a stop and a share count
+
+**Part 1: the True Range of a gap day.** Yesterday's close was ₹100. Today the stock opened higher, with a high of ₹106 and a low of ₹103.
+
+1. High minus low: 106 − 103 = 3.
+2. High minus yesterday's close: |106 − 100| = 6.
+3. Low minus yesterday's close: |103 − 100| = 3.
+4. TR is the largest of the three: **6**. Plain high minus low would have said 3 and missed the overnight jump.
+
+**Part 2: updating ATR.** ATR uses Wilder's smoothing, a running average where today's TR gets a weight of 1/14: new ATR = (yesterday's ATR × 13 + today's TR) / 14. If yesterday's ATR was ₹4.00:
+
+5. (4.00 × 13 + 6) / 14 = (52 + 6) / 14 = 58 / 14 ≈ **₹4.14**. One gap day nudged it up, but did not jump it to 6. ATR reacts steadily, not wildly.
+
+**Part 3: using ATR for a stop and size.** A different stock: entry ₹2,000, ATR(14) = ₹40. Account ₹5,00,000, and you risk 1% per trade, which is ₹5,000.
+
+6. Stop 2 × ATR below entry: distance 2 × 40 = ₹80, stop at ₹1,920.
+7. Shares = rupee risk ÷ stop distance = 5,000 ÷ 80 = 62.5, rounded down to **62**.
+8. Loss if the stop is hit: 62 × 80 = ₹4,960, just under the budget (before costs, and more if price gaps through the stop).
+
+| Stock | ATR | Stop distance (2 × ATR) | Shares for ₹5,000 risk |
+| --- | --- | --- | --- |
+| Jumpy | ₹40 | ₹80 | 62 |
+| Calm | ₹20 | ₹40 | 125 |
+
+Same rupee risk, very different share counts. That is the main practical payoff of this topic: the volatile stock automatically gets a wider stop and a smaller position.
+
+### Reading Bollinger Bands without fooling yourself
+
+The default bands use the last 20 closes: the middle line is their simple average, and the outer bands are 2 standard deviations above and below. Say Nifty's 20-day average is 22,000 and the standard deviation is 250 points.
+
+- Upper band: 22,000 + 2 × 250 = 22,500. Lower band: 21,500.
+- If today's close is 22,400, it sits 90% of the way up the band. That position is called **%b** (0 = lower band, 1 = upper band), so %b = 0.90.
+- **BandWidth** is the band's width as a fraction of the middle: 1,000 / 22,000 ≈ 4.55%. If that is the narrowest in six months, it is a squeeze.
+
+Touching the upper band is **not** a sell signal by itself. In a strong trend, price can ride along the band for weeks. And market returns have more extreme days than a textbook bell curve, so more than 5% of closes land outside the bands.
+
+**Keltner Channels** are the same idea built from ATR instead of standard deviation: an exponential moving average (EMA, an average that weights recent prices more) with bands a multiple of ATR above and below. They move more smoothly. When Bollinger Bands shrink inside the Keltner Channels, volatility is very compressed.
+
+### Turning a yearly number into a daily one
+
+Volatility figures like VIX are quoted per year. To get a typical one-day move, divide by √252 ≈ 15.9 (252 is roughly the number of trading days in a year). VIX at 16 means about a 1% daily move for the S&P 500; India VIX at 13 means about 0.8% a day for Nifty. These are one standard deviation, so many days will be bigger.
+
+### How you will use this
+
+- Set stops a multiple of ATR from entry (commonly 1.5 to 3), or check that a chart-based stop is at least about 1 ATR away.
+- Size every position from the stop distance so each loss costs the same amount.
+- Compare instruments with ATR% (ATR divided by price) rather than raw ATR.
+- Treat a squeeze as "a big move may be coming", never as "it will go up".
+- Before buying options, compare implied volatility with recent historical volatility: if implied is much higher, you are paying for a storm the market already expects.
 
 ## Core idea
 
@@ -130,14 +200,6 @@ flowchart LR
 - **ATR stop**: place the stop k × ATR away from entry (k is commonly 1.5–3). It adapts automatically: wider in volatile markets, tighter in calm ones.
 - **Chandelier exit** (Chuck LeBeau): a trailing stop for longs at the highest high of the last 22 bars (or since entry) minus 3 × ATR(22).
 - **ATR sizing**: risk the same money on every trade by dividing your rupee risk by the ATR-based stop distance. Volatile stocks automatically get smaller positions. Detail in [[stop-loss-placement]] and [[position-sizing]].
-
-## Explained simply
-
-Think of daily commuting. On a normal day your trip takes 40 minutes give or take 5. On a rainy monsoon day it takes 40 give or take 25.
-
-- **ATR** is "how much does my trip time usually vary these days?" If you plan to leave a buffer, a 5-minute buffer is fine on dry days and hopeless in the monsoon. Stops work the same way: a stop tighter than the market's normal wiggle will get hit by noise.
-- **Bollinger Bands** draw a "normal range" around your average trip time. When the range is very narrow (a squeeze), something unusual is often about to happen, but you cannot tell from the range whether you'll be early or late.
-- **Historical volatility** is how variable your trips *were* last month; **implied volatility** is what the traffic forecast *expects* for next month. They can differ, and the forecast is sometimes wrong.
 
 ## Example
 

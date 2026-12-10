@@ -5,7 +5,7 @@ parent: structs-methods
 order: 10
 level: intermediate
 tags: [golang]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://go.dev/ref/spec#Interface_types
   - https://go.dev/tour/methods/9
@@ -18,6 +18,112 @@ sources:
 ## TL;DR
 
 An **interface** is a type defined by a list of method signatures. Any type that has those methods **automatically** satisfies the interface; there is no `implements` keyword. An interface value holds two things: a concrete **type** and a **value** of that type, and it is `nil` only when both are empty. Use **type assertions** and **type switches** to get the concrete type back out. Keep interfaces small (often one method) and define them where they are used.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Say you write a function that saves a report. Today it writes to a file. Tomorrow someone wants it sent over the network, and in tests you want it kept in memory so you can check the text. Without help you would write three nearly identical functions, one per destination, and every new destination means another copy.
+
+What the function really needs is not "a file" but "something I can write bytes to". If the language lets you say exactly that, one function works for every destination, including ones invented later. That is what a Go **interface** is: a description of *behaviour* ("has these methods") that many different types can fit. Using one piece of code with many types like this is called **polymorphism**.
+
+### The picture to keep in your head
+
+Think of a wall **socket**.
+
+- The socket does not care whether you plug in a lamp, a kettle or a laptop charger. It only cares that the plug has the right shape. The socket is the **interface**: a list of method names and signatures, such as `Write(p []byte) (n int, err error)`. That exact one is `io.Writer` from the standard library.
+- An appliance with the right plug is a **concrete type** (a real struct or other type with real code). If its set of methods (its **method set**) includes everything the interface lists, it **satisfies** the interface. Files, in-memory buffers and network connections all have that `Write` method, so they all fit `io.Writer`.
+- Nobody registers the kettle with the socket maker. In Go, a type never writes "I implement Writer"; having the methods is enough. This is **implicit satisfaction**, and it means you can write an interface *after* the types exist, even for types in packages you cannot change.
+- A socket with something plugged in is an **interface value**. It holds two things: *what kind* of appliance is plugged in (the **dynamic type**) and *the appliance itself* (the **dynamic value**). Calling a method looks up the plugged-in type's version and runs it (**dynamic dispatch**).
+- Unplugging the device to ask "is this a kettle?" is a **type assertion**, written `x.(T)`.
+
+Where the analogy helps with the famous trap: an interface value is `nil` only when *nothing at all* is plugged in. A plug with an empty cable attached (a typed pointer that happens to be `nil`) still counts as "something plugged in".
+
+### Step by step: shapes and the totalling function
+
+```go
+type Shape interface {
+	Area() float64
+	Perimeter() float64
+}
+type Rect struct{ W, H float64 }
+type Circle struct{ R float64 }
+```
+
+`Rect` and `Circle` each get `Area` and `Perimeter` methods. Neither mentions `Shape`. Then:
+
+```go
+shapes := []Shape{Rect{3, 4}, Circle{1}}
+total := 0.0
+for _, s := range shapes {
+	total += s.Area()
+}
+```
+
+Trace it:
+
+| Step | `s` dynamic type | `s` dynamic value | Method actually run | `s.Area()` | `total` |
+| --- | --- | --- | --- | --- | --- |
+| start | | | | | 0 |
+| 1 | `Rect` | `{3 4}` | `Rect.Area`: 3 * 4 | 12.00 | 12.00 |
+| 2 | `Circle` | `{1}` | `Circle.Area`: pi * 1 * 1 | 3.14 | 15.14 |
+
+1. Putting `Rect{3, 4}` into the slice wraps it in a `Shape` value: type `Rect`, value `{3 4}`. The compiler checked that `Rect` has both methods; if it did not, this line would not compile.
+2. In the loop, `s.Area()` looks at the stored type, finds `Rect.Area`, and runs it.
+3. Same for the circle, with `Circle.Area`.
+4. The loop's code never names `Rect` or `Circle`. Add a `Triangle` with the two methods and it works unchanged.
+
+One restriction: through `s` you can only call methods `Shape` lists. `Circle` might also have a `String` method, but `s.String()` will not compile, because the static type of `s` is `Shape`.
+
+### Step by step: the nil trap
+
+```go
+type MyErr struct{}
+func (*MyErr) Error() string { return "my error" }
+
+func mayFail(fail bool) error {
+	var e *MyErr        // a nil pointer of type *MyErr
+	if fail { e = &MyErr{} }
+	return e
+}
+```
+
+Call `mayFail(false)`:
+
+1. `e` is a `*MyErr` pointer whose value is `nil`.
+2. `return e` converts it to the interface type `error`. The interface value now holds: type `*MyErr`, value `nil`.
+3. The caller checks `err != nil`. An interface is nil only when **both** parts are nil. The type part is `*MyErr`, so the check says "not nil", and the caller treats success as a failure.
+
+| Returned | Type part | Value part | `== nil`? |
+| --- | --- | --- | --- |
+| `return e` (e is nil `*MyErr`) | `*MyErr` | nil | false |
+| `return nil` | nil | nil | true |
+
+The fix is simple: on success, write `return nil` literally.
+
+### Getting the concrete type back
+
+Sometimes you need the real type out of an interface value.
+
+- `v := x.(string)` says "I am sure this is a string". If it is not, the program **panics** (crashes).
+- `v, ok := x.(string)` is the safe form: `ok` is false and `v` is the zero value if the guess was wrong.
+- A **type switch**, `switch v := x.(type) { case int: ... case string: ... }`, tries several types in turn, and inside each case `v` has that case's type.
+
+`any` (the same as `interface{}`) is the interface with no methods, so every type fits it. It is used for truly unknown data such as decoded JSON, but you give up compile-time checks and must assert your way back to real types.
+
+### How the pieces fit in real code
+
+- **Keep interfaces small.** One or two methods (`io.Reader`, `io.Writer`, `fmt.Stringer`) fit thousands of types; a 15-method interface usually fits one.
+- **Accept interfaces, return concrete types.** A function takes the smallest behaviour it needs, which makes it easy to call and to test, and returns a real struct so callers get everything.
+- **Define the interface where it is used.** An `OrderService` that only needs `Notify(to, msg string) error` declares that one-method interface itself. In tests you pass a tiny fake that records the messages; in production, a real email sender.
+
+### How to spot it
+
+- A function parameter typed as an interface (`io.Writer`, `error`, your own `Notifier`): any type with those methods can be passed.
+- `var _ io.Writer = (*MyWriter)(nil)` near a type: a compile-time check that it really satisfies the interface.
+- `if err != nil` behaving strangely: suspect a typed nil pointer returned as `error`.
+- `x.(T)` or `switch x.(type)`: code recovering a concrete type from an interface value.
+- `map[string]any` or `...any` parameters: data whose type is only known at run time.
 
 ## Core idea
 
@@ -150,14 +256,6 @@ Interfaces can **embed** other interfaces to combine them: `io.ReadWriteCloser` 
 - **Define interfaces at the consumer.** The package that *uses* a dependency declares the narrow interface it needs. This makes **mocking** in tests trivial: write a tiny fake type with the same methods.
 - **Do not create an interface for a single implementation "just in case".** Introduce it when a second implementation or a test needs it.
 - Name one-method interfaces with **-er**: `Reader`, `Formatter`, `Notifier`.
-
-## Explained simply
-
-Think of an electrical socket. The socket does not care whether you plug in a lamp, a laptop charger or a kettle; it only cares that the plug has the right shape. The socket is the interface ("has a plug of this shape", that is, "has a `Write` method"), and every appliance with that plug fits automatically. Nobody had to register the kettle with the socket manufacturer: that is implicit satisfaction.
-
-An interface value is a socket with something plugged in. To know if it is empty, you check both "is anything plugged in?" (the type) and "is it switched on?" (the value). A plug with no appliance attached (a typed nil pointer) still counts as "something plugged in", which is why `err != nil` can surprise you.
-
-A type assertion is unplugging the device and asking "is this a kettle?" If you are sure, you just grab it (and if you are wrong, it hurts: panic). If you are not sure, you ask politely and get a yes/no answer (comma-ok).
 
 ## Example
 

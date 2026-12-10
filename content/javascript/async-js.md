@@ -5,7 +5,7 @@ parent: null
 order: 60
 level: intermediate
 tags: [javascript, async, promises]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Using_promises
   - https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise
@@ -17,6 +17,94 @@ sources:
 ## TL;DR
 
 JavaScript runs your code on one thread, so slow work (network, timers, disk) is started and finished later through callbacks. A **Promise** is an object representing a future result (pending, then fulfilled or rejected). `async/await` is syntax that lets you write promise code in a straight-line style. Master the combinators (`all`, `allSettled`, `race`, `any`), know how errors propagate, and cancel work with `AbortController`.
+
+## Explained simply
+
+### The problem, before any jargon
+
+JavaScript runs your code on a single thread: it does one thing at a time. Yet a web page constantly has to wait for slow things: a network request takes 300 ms, a timer fires in 2 seconds, a file read in Node takes a while. If the code simply stopped and waited, the whole page would freeze, with no clicks and no scrolling, until the answer arrived.
+
+So JavaScript never waits on the spot. It starts the slow job, hands the actual waiting to the browser or Node in the background, and carries on running other code. When the job finishes, a piece of your code is scheduled to run with the result. This is **asynchronous** code. The hard part is writing it so that you can still read it top to bottom, handle errors in one place, and say "do these three things, then that". Over the years the language gained three styles for this: **callbacks**, **promises**, and **async/await**.
+
+### The picture to keep in your head
+
+Think of a busy restaurant with a pager system.
+
+- You order at the counter. That is **starting an async operation**, such as `fetch(url)`.
+- Instead of food, you get a **pager**. That is a **Promise**: an object that stands for a result that does not exist yet.
+- While the kitchen cooks, the pager is **pending**. You go and sit down; the restaurant keeps serving other customers. The thread is free.
+- The pager buzzes once, with one of two messages: "your food is ready" (**fulfilled**, with a **value**) or "sorry, we ran out" (**rejected**, with a **reason**, usually an `Error`). After it buzzes it never changes its mind. Fulfilled or rejected is called **settled**.
+- Telling a waiter "when my pager buzzes, bring the food to table 4 and then order dessert" is `.then(...)`. Saying "if it says they ran out, order something else instead" is `.catch(...)`. "Whatever happens, return the pager" is `.finally(...)`.
+- **`await`** is writing your plan as if you just stood and waited ("get food, then eat it"), while the restaurant still serves everyone else. Only your **`async` function** pauses; the thread does not.
+- Before pagers, you left your phone number and the kitchen called you back. That is a **callback**: a function you pass in to be called later. It works, but each step nested inside the previous one, and every call had to check for errors separately.
+
+Where the picture breaks: a real pager can be returned to cancel your order. A promise cannot be cancelled by itself. For that JavaScript has a separate tool, **AbortController**, covered below.
+
+### Step by step: sequential versus parallel
+
+Here `wait(ms, v)` is a helper that returns a promise fulfilled with `v` after `ms` milliseconds.
+
+```js
+const wait = (ms, v) => new Promise((resolve) => setTimeout(() => resolve(v), ms));
+
+async function main() {
+  console.log("start");
+  const a = await wait(300, "A");
+  const b = await wait(200, "B");
+  console.log(a, b);
+  const [c, d] = await Promise.all([wait(300, "C"), wait(200, "D")]);
+  console.log(c, d);
+}
+
+main();
+console.log("main returned");
+```
+
+Trace it with a clock:
+
+| Time | What happens | Printed |
+| --- | --- | --- |
+| 0 ms | `main` starts, prints | `start` |
+| 0 ms | `wait(300)` starts; `await` pauses `main`, which hands back a pending promise | |
+| 0 ms | the line after `main()` runs, because the thread is free | `main returned` |
+| 300 ms | first pager buzzes, `a = "A"`; `wait(200)` starts, `main` pauses again | |
+| 500 ms | second buzzes, `b = "B"` | `A B` |
+| 500 ms | `wait(300)` and `wait(200)` **both start now**; `Promise.all` waits for both | |
+| 700 ms | D is ready, but `all` keeps waiting for C | |
+| 800 ms | C is ready, `all` fulfils with `["C", "D"]` in input order | `C D` |
+
+Two lessons. First, `main returned` prints before `A B`: an `async` function returns at its first `await`, and the caller keeps going. Second, two `await`s in a row cost 300 + 200 = 500 ms, while starting both and awaiting `Promise.all` costs only the slowest, 300 ms. When jobs do not depend on each other, start them all first, then wait.
+
+### How errors travel
+
+A chain of `.then` calls is like an assembly line with a detour lane. If any step throws, or a promise rejects, every following `.then` is skipped until the first `.catch`. Whatever `.catch` returns becomes a normal value again, so the line continues from there. With `async/await` the same thing is written as an ordinary `try { ... } catch (err) { ... }` around the `await`s.
+
+Two traps catch almost everyone:
+
+- `fetch` only rejects when the network itself fails. A 404 or 500 reply is still a fulfilled promise, so you must check `res.ok` and throw yourself.
+- A rejected promise that nobody `await`s or `.catch`es becomes an **unhandled rejection**. Browsers report it in the console; Node 15 and later crash the process by default.
+
+### The four ways to wait for a group
+
+All four take a list of promises.
+
+- **`Promise.all`**: wait for every one to fulfil and get all the values. Rejects as soon as **one** rejects (the others keep running, their results are ignored).
+- **`Promise.allSettled`**: wait for every one to finish, then get a report of each: `{ status: "fulfilled", value }` or `{ status: "rejected", reason }`. Never rejects.
+- **`Promise.race`**: take whichever finishes first, success or failure. Classic use: race the real work against a timer.
+- **`Promise.any`**: take the first one that **succeeds**. Only rejects (with an `AggregateError`) if all of them fail. Useful for several mirrors of the same data.
+
+### Stopping work you no longer need
+
+Because promises cannot be cancelled, you create an **AbortController** and pass its `signal` to the operation, for example `fetch(url, { signal })`. Calling `controller.abort()` makes the fetch stop and its promise reject with an `AbortError`. `AbortSignal.timeout(5000)` gives you a signal that aborts itself after 5 seconds, which is the cleanest way to add a timeout.
+
+### How to spot it
+
+- A list of items loads in a time equal to the sum of each request: an `await` inside a `for` loop where `Promise.all` would do.
+- A JSON parse error or an error page rendered as data after a 404: a missing `res.ok` check.
+- "Uncaught (in promise)" in the console: a promise with no `.catch` and no `await` inside `try`.
+- A function that returns `Promise { <pending> }` when you expected data: you forgot `await`.
+- Stale results appearing after the user moved on: start a new request, abort the old one with `AbortController`.
+- Hundreds of requests fired at once and the API answering 429 (too many requests): add a concurrency limit instead of mapping everything into `Promise.all`.
 
 ## Core idea
 
@@ -151,12 +239,6 @@ Helpers: `AbortSignal.timeout(ms)` (aborts with `TimeoutError`) and `AbortSignal
 3. Check `res.ok` for `fetch`.
 4. Distinguish expected failures (return a result type or specific error classes) from bugs.
 5. Use `allSettled` when one failure should not hide other results.
-
-## Explained simply
-
-A promise is a restaurant pager. You order (start the work) and get a pager (the promise). You do not stand at the counter; you keep doing other things. When the food is ready the pager buzzes: either "your order is ready" (fulfilled) or "sorry, we ran out" (rejected). `.then` is "when it buzzes, do this next". `await` is a polite way of writing "wait for the buzz here, but let everyone else in the restaurant carry on meanwhile".
-
-`Promise.all` is ordering for a group and refusing to sit until every dish arrives (and leaving if one is cancelled). `allSettled` waits for every dish and reports which came and which did not. `race` takes whichever dish lands first, `any` takes the first dish that is actually good. `AbortController` is walking up and saying "cancel my order".
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: null
 order: 60
 level: intermediate
 tags: [security]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://owasp.org/API-Security/editions/2023/en/0x11-t10/
   - https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html
@@ -19,6 +19,72 @@ sources:
 ## TL;DR
 
 An API is a front door that attackers can call directly with any input they like, skipping your UI. Secure it in layers: enforce authorization on every object, validate every input against a strict schema, use parameterized queries, return only the fields the client needs, limit request rates and sizes, configure CORS and cookies correctly, block requests to internal addresses, and keep secrets out of code. The **OWASP API Security Top 10 (2023)** is the standard checklist of what goes wrong most often.
+
+## Explained simply
+
+### The problem, before any jargon
+
+An **API** is the set of web addresses your server answers, such as `GET /orders/101`. Your app calls it, but so can anyone. A person with a terminal can send any request they like: change the number in the address, add extra fields to the data, or send ten thousand requests a minute. Your nicely designed screen never gets a say.
+
+So every rule that matters has to be checked on the server, for every request. If the app hides the "delete" button from normal users but the server never checks who is calling `DELETE`, the rule does not exist. Most API breaches are not clever hacking. They are a missing check: the server returns order 102 to someone who only owns order 101.
+
+### The picture to keep in your head
+
+Think of a bank branch, and follow one customer from the street to the counter.
+
+- **The front door guard** checks your ID card. This is **authentication**: proving *who* you are, usually with a token sent in each request.
+- **The queue barrier** lets only so many people in per minute. This is **rate limiting**: a cap on how many requests one caller can make in a time window. When the cap is hit, the server answers `429 Too Many Requests`.
+- **The form check** at the counter: the amount box must contain a number, the name must be under 80 characters, and you may not write anything in the "bank use only" boxes. This is **input validation**: checking type, format, length and range against a strict description of allowed input, called a **schema**. Writing in the "bank use only" box and having it accepted is **mass assignment**.
+- **The ownership check**: the teller confirms the account you are asking about is actually yours, not just that you are a customer. This is **authorization**, and checking it per object is the defense against **BOLA** (broken object level authorization), the most common API flaw.
+- **What the teller reads out**: your balance, not the internal fraud notes on your file. This is **output filtering**: returning only the fields the client should see.
+- **The vault code** is not written on a sticky note at the counter. That is **secrets management**: passwords and API keys live in a secret manager or environment variables, never in code.
+- **The errand request**: someone hands the teller a note saying "please fetch whatever is in the manager's office". If the teller goes, that is **SSRF** (server-side request forgery): tricking your server into fetching a URL that points at internal systems the attacker cannot reach directly.
+
+Where the analogy breaks: a bank sees faces, but your API sees only bytes, so every layer must assume the request might be hostile.
+
+### Step by step: five attacks on one small API
+
+Our API has users and orders. User 1 owns order 101 (a keyboard). User 2 owns order 102 (a monitor). Here is what an attacker logged in as user 1 tries, and which layer stops each attempt.
+
+1. **Change the id.** They call `GET /orders/102`. A naive server runs `SELECT ... WHERE id = 102` and returns the monitor. The fix is to make ownership part of the query: `WHERE id = 102 AND user_id = 1`. No row comes back, so the server answers `404 order not found`. A 404 (not 403) also avoids confirming order 102 exists.
+2. **Inject SQL.** They call `GET /orders/101 OR 1=1`, hoping the text gets glued into the query and matches every row. This is **SQL injection**. Two things stop it. The id must parse as an integer, so validation rejects it first. And the query uses **parameterized queries**: placeholders like `?`, where the database receives the SQL text and the values separately, so a value can never become code.
+3. **Promote themselves.** They sign up with `{"email": "eve@example.com", "name": "Eve", "age": 30, "role": "admin"}`. The input schema allows only `email`, `name` and `age` and forbids extra fields, so the server answers `422` before any of your code runs.
+4. **Flood the server.** They send 5 requests in quick succession. A **token bucket** limiter holds at most 3 tokens and refills 1 per second; each request spends one (trace below).
+5. **Make the server fetch internal data.** The API has an "import image from URL" feature. The attacker submits `http://169.254.169.254/latest/meta-data/`, the cloud metadata address that can hand out credentials. The server resolves the hostname, sees a link-local address, and refuses. Only public addresses, or an allow-list of known hosts, may be fetched.
+
+Attack 4, traced:
+
+| Request | Tokens before | Result | Tokens after |
+| --- | --- | --- | --- |
+| 1 | 3 | 200 | 2 |
+| 2 | 2 | 200 | 1 |
+| 3 | 1 | 200 | 0 |
+| 4 | 0 | 429 | 0 |
+| 5 | 0 | 429 | 0 |
+
+One second later a token is back, so normal use keeps working while bursts are cut off.
+
+None of these needed a stolen password: each was a normal-looking request that one missing check would have accepted.
+
+### CORS and CSRF without the confusion
+
+Browsers have one built-in protection: JavaScript on one site cannot *read* responses from another site. A site's identity is its **origin**: scheme, host and port, like `https://app.example.com`.
+
+- **CORS** (cross-origin resource sharing) is how your server *loosens* that rule for specific origins, by sending headers that say "this origin may read my responses". It is a setting, not an attack. Keep an explicit list of allowed origins.
+- **CSRF** (cross-site request forgery) is an attack: a malicious page makes your browser *send* a request to your bank, and the browser attaches your login cookie automatically. CORS does not stop the request being sent, it only hides the reply. Defenses are cookies marked `SameSite`, an anti-CSRF token, or checking the `Origin` header. APIs that use an `Authorization: Bearer` header instead of cookies avoid classic CSRF, because browsers never add that header on their own.
+
+### The standard checklist
+
+**OWASP**, a non-profit security group, publishes the **API Security Top 10**. The 2023 edition is still the current one as of December 2026. Three of its ten items are authorization failures: objects (BOLA), fields (reading or writing properties you should not), and functions (a normal user calling an admin endpoint). Authentication answers "who is this?". The API must still ask "may this caller do this action, to this object, with these fields?"
+
+### How you will use this
+
+- In every handler that loads data by id, check the query also filters by the caller's user or tenant id.
+- Define separate input and output schemas for each endpoint. Reject unknown fields on input, and return only listed fields on output.
+- Never build SQL, shell commands or HTML by joining strings with user input. Use placeholders, argument lists and escaping.
+- Limit rate per user and API key (not only per IP), and also cap body size, page size and timeouts.
+- If the server ever fetches a URL a user gave it, block private and internal address ranges.
+- Load secrets from the environment, for example `$DATABASE_URL`, and never commit them to git.
 
 ## Core idea
 
@@ -113,10 +179,6 @@ flowchart LR
   H --> O["Output schema: only allowed fields"]
   O --> C
 ```
-
-## Explained simply
-
-Picture a bank branch. The front door has a guard who checks ID (authentication) and limits how many people come in at once (rate limiting). The teller checks that the withdrawal form is filled in properly: a number in the amount field, not a paragraph of text (input validation). Before handing over money, the teller checks that the account actually belongs to you, not just that you are a customer of the bank (object-level authorization, the BOLA defense). The teller only shows your balance, not the internal fraud notes on your file (response filtering). The vault combination is not written on a sticky note at the counter (secrets management). And if someone hands the teller a note saying "please go fetch the contents of the manager's office", the teller refuses (SSRF).
 
 ## Example
 

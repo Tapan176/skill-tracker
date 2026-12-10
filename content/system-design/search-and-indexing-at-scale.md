@@ -5,7 +5,7 @@ parent: null
 order: 125
 level: advanced
 tags: [system-design, search, indexing, ranking]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.elastic.co/guide/en/elasticsearch/reference/current/index-modules.html
   - https://lucene.apache.org/core/
@@ -17,6 +17,85 @@ sources:
 ## TL;DR
 
 A **search engine** answers "which documents contain these words, and which are the best matches?" without scanning every document. It does this with an **inverted index** (word to list of documents), split into immutable **segments**, spread over **shards**, and queried with **scatter-gather**: ask every shard for its top results, then merge. Good results come from a multi-stage **ranking pipeline** (cheap retrieval of thousands, expensive re-ranking of tens). Typeahead, fuzzy, geo and vector search are variations on the same machinery. For engine basics see [[backend/search-engines]]; this page is about scaling and designing it.
+
+## Explained simply
+
+### The problem, before any jargon
+
+You type "red running shoes" into a shop's search box and expect the best ten products back in a fraction of a second. The shop has a billion product descriptions. The obvious approach, reading every description and checking whether it contains those words, takes minutes at that size. A normal database index does not help much either: it is good at "find the row whose ID is 42" or "names starting with Sm", not "any text that contains the word running somewhere".
+
+So search systems need three things a plain database does not give you:
+
+1. A way to jump straight to the documents containing a word, without reading the rest.
+2. A way to split that work over many machines, because one machine cannot hold or search it all.
+3. A way to put the *best* matches first, not just any matches.
+
+### The picture to keep in your head
+
+Think of the index at the back of a textbook. To find "photosynthesis" you do not read 800 pages; you look the word up at the back and get a list of page numbers.
+
+- That back-of-book index is an **inverted index**: a map from each word to the list of documents that contain it. "Inverted" because a document normally lists its words; here each word lists its documents.
+- Each word in it is a **term** (a cleaned-up word, for example lowercased).
+- The list of document numbers next to a term is its **posting list**, kept sorted.
+- Before words go into the index, a set of cleaning rules called an **analyzer** splits text into words and normalises them: lowercase, drop words like "the", reduce "running" to "run". The same rules must run on the user's query, or the words will not match.
+
+Now make the textbook a library of a million books. You hire 100 librarians, each owning 10,000 books and keeping their own back-of-book index for just those books. Each librarian's portion is a **shard**. A receptionist, the **coordinator**, takes your question, shouts it to all 100, collects each one's ten best matches with a score, and picks the overall best ten. That pattern is called **scatter-gather**. The catch: the receptionist must wait for the slowest librarian before answering.
+
+### Step by step: three documents, one query
+
+Take three tiny documents:
+
+- doc1: "Red running shoes"
+- doc2: "Blue running jacket"
+- doc3: "Red jacket"
+
+1. **Analyze each document.** Lowercase and split: doc1 becomes `red`, `running`, `shoes`, and so on.
+2. **Build the inverted index** by writing each document's number next to each of its terms:
+
+| Term | Posting list |
+| --- | --- |
+| red | 1, 3 |
+| running | 1, 2 |
+| shoes | 1 |
+| blue | 2 |
+| jacket | 2, 3 |
+
+3. **Analyze the query** "Red Running" with the same rules: `red`, `running`.
+4. **Look up each term**: `red` gives [1, 3], `running` gives [1, 2].
+5. **Intersect** the two lists for an AND query. Because both are sorted, walk them side by side like merging two sorted piles: 1 and 1 match (keep 1), then 3 against 2, advance the smaller, the list ends. Result: [1].
+6. **Score** the matches (next section) and return doc1.
+
+Nothing outside those two short lists was read. That is why search is fast. Now spread it out: put doc1 and doc2 on shard A and doc3 on shard B, each with its own small inverted index. The coordinator sends "red running" to both, A answers [doc1], B answers nothing, and the coordinator merges. With a hundred shards it is the same, just more answers to merge.
+
+### Why the best results come first
+
+Finding matches is half the job; ordering them is the other half. Systems use a funnel, because the expensive judgments can only be made on a few documents:
+
+1. **Retrieval**: cheaply pull perhaps 10,000 candidates from the index.
+2. **BM25 scoring**: the standard text-relevance formula. It gives more weight to rare words (matching "shoes" says more than matching "the"), gives diminishing credit for repeating a word, and adjusts for document length. Keeps about 1,000.
+3. **Re-ranking**: a trained model (called **learning to rank**) looks at richer signals such as freshness, popularity and past clicks, and reorders the top 100 or so.
+4. **Business rules**: remove near-duplicates, add ads, apply safety filters, and show 10.
+
+It is like hiring: a quick keyword screen on thousands of CVs, phone screens for a hundred, full interviews for ten.
+
+### Why new documents take about a second to appear
+
+Popular engines (Elasticsearch, OpenSearch and Solr, all built on a library called Lucene) never edit an index file in place. New documents collect in memory, and roughly every second (Elasticsearch's default refresh) they are written out as a new small, read-only index file called a **segment**. Queries search all segments. In the background, small segments are **merged** into bigger ones. So search is **near-real-time**: a new product shows up after the next refresh, not instantly.
+
+### The scaling traps in plain words
+
+- **Waiting for the slowest shard.** With 100 shards, any one being slow makes the whole query slow. Engines keep **replicas** (copies) of each shard so a request can go to the least busy copy.
+- **Deep pages.** Asking for page 10,000 at 10 results per page makes every shard send its top 100,010 candidates to the coordinator. Use a cursor ("continue after this last result") instead.
+- **Too many tiny shards.** Each shard costs memory and coordination; Elastic's rough guidance is 10 to 50 GB per shard.
+- **Two kinds of search.** Word-matching (**lexical**) search is great for exact names and codes. **Vector** search turns text into lists of numbers that capture meaning, so "sneakers" can find "trainers". **Hybrid** search runs both and merges the lists.
+
+### How to spot it
+
+- A document exists in the database but search cannot find it: the analyzer used at index time differs from the one used at query time.
+- Results look right but slow at the 99th percentile: one shard or node is lagging in scatter-gather.
+- "I saved it but it is not in search yet": refresh delay, the near-real-time behaviour.
+- Product search that misses obvious synonyms or typos: lexical only, no fuzzy matching, synonyms or vector retrieval.
+- In a system design interview, "design search for X": expect inverted index, document-based shards, scatter-gather, and a ranking funnel.
 
 ## Core idea
 
@@ -164,12 +243,6 @@ Each is a different index structure or query on top of the same cluster.
 | Geo | BKD, S2/H3 | n/a | n/a | Low | Maps, nearby |
 | Vector ANN | HNSW, IVF, PQ | Somewhat | Yes | High memory | Semantic, RAG, recommendations |
 | Hybrid + rerank | Both + fusion | Yes | Yes | Highest | Best quality for product and doc search |
-
-## Explained simply
-
-Think of the index at the back of a textbook. Instead of reading 800 pages to find "photosynthesis", you look it up in the back and get page numbers. That is an inverted index. Now imagine the textbook is a library of a million books. You hire 100 librarians, each owning 10,000 books and keeping their own back-of-book index. When you ask a question, a receptionist (the coordinator) shouts it to all 100, each hands back their 10 best matches with a score, and the receptionist picks the overall best 10. That is scatter-gather. The tail-latency problem is that you must wait for the slowest librarian.
-
-Ranking is like hiring: a quick keyword screen on 10,000 resumes (retrieval), a 15-minute phone screen for the top 100 (BM25 plus features), and in-depth interviews for the final 10 (re-ranker). You spend expensive effort only where it matters.
 
 ## Example
 

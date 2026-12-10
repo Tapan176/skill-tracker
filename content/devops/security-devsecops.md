@@ -5,7 +5,7 @@ parent: null
 order: 100
 level: advanced
 tags: [security]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://owasp.org/www-project-devsecops-guideline/
   - https://owasp.org/www-project-top-ten/
@@ -24,6 +24,65 @@ sources:
 ## TL;DR
 
 **DevSecOps** means security is everyone's job and is automated into the delivery pipeline, not a final gate run by a separate team. In practice: keep **secrets** out of code and in a secrets manager, scan code (**SAST**), dependencies (**SCA**) and container images on every pull request, give every person and workload **least privilege**, and protect the **software supply chain** by pinning dependencies, producing an **SBOM**, and **signing** what you build so you can verify it before it runs.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Picture a team that writes code for six months, then hands it to a separate security team two weeks before launch. The security team finds a password typed straight into the code, a library with a famous hole in it, and a server that runs with full administrator rights. Fixing all of that now means rewriting parts nobody remembers, so the launch slips or, more often, the problems are "accepted" and shipped anyway.
+
+Modern software also contains far more code you did not write than code you did: hundreds of open-source libraries, a base operating-system image, build tools and CI plugins. An attacker does not need to break your code if they can poison one of those ingredients.
+
+**DevSecOps** is the answer to both problems: security checks run automatically at every step of delivery, owned by the same people who write and ship the code, instead of one late gate. Moving checks earlier in the timeline is called **shifting left**, because on a left-to-right timeline of "write, review, build, deploy", the checks move toward the start.
+
+### The picture to keep in your head
+
+Think of a factory that makes boxed food.
+
+- The **keys to the building** are **secrets**: passwords, API keys, tokens. You never tape them to the front door (commit them to Git). You keep them in a locked key safe, a **secrets manager**, and hand out visitor passes that expire after an hour, **short-lived credentials**.
+- **Inspectors** stand at each stage. One reads the recipe for dangerous steps: **SAST** (static application security testing) reads your source code without running it. One checks every delivered ingredient against a list of recalled batches: **SCA** (software composition analysis) checks your library versions against public lists of known holes. Each known hole has an ID called a **CVE**, like `CVE-2023-30861`. Another inspector checks the sealed box itself: **image scanning** looks inside the container image you ship.
+- Every employee's badge opens only the doors they need. The night cleaner can enter corridors, not the safe. This is **least privilege**, and the damage one stolen badge can do is the **blast radius**.
+- Every box carries an **ingredients list**, the **SBOM** (software bill of materials), and a **tamper-evident seal**, a cryptographic **signature**. The shop (your cluster) refuses boxes with a broken seal or from an unknown factory.
+
+The analogy breaks in one place: a real recall is rare, but new CVEs are published every day against software that was clean yesterday. Your inspection cannot be a one-time event.
+
+### Step by step: one pull request through the pipeline
+
+A developer adds a payment feature and opens a pull request. Here is what a DevSecOps pipeline does with it.
+
+1. **Secret scan.** The developer pasted `PAYMENT_API_KEY = "Zk8q..."` into `config.py` while testing. The secret scanner **gitleaks** spots a long random-looking string, reports rule `generic-api-key`, and exits with code `1`. In CI, any non-zero exit code fails the job, so the pull request is blocked.
+2. **The fix for the secret.** The developer changes the code to read `os.environ["PAYMENT_API_KEY"]`. Because the key was already pushed, it sits in Git history forever, so they also **rotate** it: revoke the old key at the payment provider and create a new one. Deleting the commit alone is not enough.
+3. **Dependency and image scan.** CI builds the container image and runs **Trivy** with "fail only on fixable HIGH or CRITICAL". It finds 9 problems (8 high, 1 critical), including `flask 2.0.0` with `CVE-2023-30861`, fixed in versions 2.3.2 and 2.2.5. The job fails again.
+4. **Config scan.** Trivy also reads the Dockerfile and reports that there is no `USER` line, so the app runs as **root** (the all-powerful Linux user). That is a least-privilege failure.
+5. **Fixes.** The developer moves to a newer base image (`python:3.13-slim`), upgrades Flask, adds `USER 10001`, and pushes. All scans pass.
+6. **Build outputs.** CI pushes the image to the registry by its **digest** (a hash of its exact bytes, `@sha256:...`), generates an SBOM listing every package inside (183 packages in the example further down), and signs the digest with **cosign**.
+7. **Deploy.** When Kubernetes is asked to run the image, an **admission controller** (a gatekeeper that inspects every new workload) checks the signature. Signed by our CI: allowed. Unsigned or signed by someone else: rejected.
+
+| Stage | Check | Result before fix | Result after fix |
+| --- | --- | --- | --- |
+| PR | gitleaks | 1 leak, exit 1 | 0 leaks |
+| Build | Trivy image | 9 high/critical, exit 1 | pass |
+| Build | Trivy config | runs as root | non-root user |
+| Deploy | signature check | n/a | verified |
+
+Total delay for the developer: a few minutes of feedback while the code was fresh, instead of a launch-blocking surprise months later.
+
+### Why pin and sign instead of trusting names
+
+A **tag** such as `nginx:latest` or `actions/checkout@v4` is a label that can be moved to different content tomorrow. If an attacker takes over a package or a CI action and moves its tag, everyone who trusts the tag runs the attacker's code. That happened in March 2025 with the `tj-actions/changed-files` GitHub Action. **Pinning** means referring to the exact content by its hash (an image digest or a full commit SHA), so moving a tag changes nothing for you. Signing the digest then proves who built those exact bytes.
+
+### Why short-lived credentials matter
+
+Assume something will leak eventually. A static key stored in CI works until someone notices, which may be months. With **OIDC federation**, the CI platform hands each job a signed identity card ("this is repo X, branch main"), and the cloud exchanges it for credentials that expire quickly (one hour by default on AWS). Nothing permanent is stored, so there is nothing permanent to steal.
+
+### How to spot it
+
+- A Git repo with no secret scanning in pre-commit or CI, or keys found in `config` files: secrets management is missing.
+- CI that builds an image but never runs Trivy, Grype or Docker Scout on it: you ship whatever CVEs the base image carries.
+- Dockerfiles with no `USER` line, Pods without `runAsNonRoot`, CI tokens with write access to everything: least privilege is missing.
+- `FROM node:22` or `uses: some/action@v3` with no digest or SHA: you trust a movable label.
+- Nobody can answer "are we running the vulnerable library from today's news?" in minutes: you have no SBOMs.
+- A scanner that fails every build on hundreds of low, unfixable findings: teams will start ignoring it. Gate on fixable high and critical issues instead.
 
 ## Core idea
 
@@ -111,17 +170,6 @@ sequenceDiagram
 ```
 
 Frameworks that tie this together: the **NIST SSDF** (Secure Software Development Framework), **OWASP SAMM** and the **OWASP Top 10** for application risks.
-
-## Explained simply
-
-Think of software delivery as a food factory.
-
-- **Secrets** are the keys to the building. You do not tape them to the front door (commit them to Git); you keep them in a key safe (secrets manager) and hand out temporary visitor passes (short-lived credentials).
-- **Scanning** is the quality inspection at every stage: checking raw ingredients from suppliers (dependencies), the recipe (code), and the sealed product (image). Catching a problem when the ingredient arrives is far cheaper than recalling products from shops.
-- **Least privilege** means the night cleaner's card opens the corridors, not the safe.
-- **Supply-chain security** is the label and tamper seal. The **SBOM** is the ingredients list printed on the box, so when a supplier recalls a batch of flour you can check which products contain it. The **signature** is the tamper-evident seal: the shop (cluster) refuses any box whose seal is broken or comes from an unknown factory.
-
-DevSecOps is simply having inspectors on every production line, working with the line workers, instead of one inspector at the loading dock.
 
 ## Example
 

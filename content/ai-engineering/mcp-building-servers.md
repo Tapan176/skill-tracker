@@ -5,7 +5,7 @@ parent: mcp
 order: 10
 level: intermediate
 tags: [mcp]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://py.sdk.modelcontextprotocol.io/
   - https://py.sdk.modelcontextprotocol.io/get-started/first-steps/
@@ -22,6 +22,70 @@ sources:
 ## TL;DR
 
 An MCP server is a small program where you register functions as **tools**, data as **resources** and templates as **prompts**; the SDK turns your type hints into JSON Schemas and handles the protocol. In Python (SDK 2.x) you decorate functions on an `MCPServer`; in TypeScript (SDK v2) you call `registerTool` with a Zod schema. Test it in memory with the SDK's `Client`, try it in the MCP Inspector, then register the launch command with a host such as Claude Code.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A language model on its own can only produce text. To look up a customer, read a file or check stock, something has to run real code on its behalf. Every AI app used to solve this its own way: one plugin format for one chat app, a different function-calling format for another, and you rewrote the same integration for each.
+
+The **Model Context Protocol (MCP)** is a shared standard for this. You write one small program, an **MCP server**, that offers some abilities, and any app that speaks MCP (Claude Code, Claude Desktop, IDEs, your own agent) can connect to it and use them. This topic is about writing that server. The good news is that the official software kits (**SDKs**) handle almost all of the protocol; you mostly write ordinary functions and describe them well.
+
+### The picture to keep in your head
+
+Think of an MCP server as a vending machine you build for a robot customer (the model), installed in a shop (the **host**, the app such as Claude Code that starts your server and talks to it).
+
+- Each button on the machine is a **tool**: a function the model can ask to run, such as `search_books` or `get_author`. A button needs a clear label (the tool's **name** and **description**, which in Python is the function's docstring) and a sign saying which coins it accepts (the **input schema**, a JSON Schema describing the arguments). The SDK builds that schema for you from type hints like `title: str`.
+- The robot cannot see inside the machine. It only reads the labels and signs. So the description and argument descriptions are the only documentation the model ever gets, and they matter as much as the code.
+- A display window shows read-only items the host can fetch, such as a list of all titles at `catalog://titles`. These are **resources**.
+- A menu of ready-made combo orders a human can pick by name are **prompts**: reusable message templates.
+- What comes out of the slot is the **result**. It has two trays: `content`, text (or images) meant for the model to read, and optional `structuredContent`, JSON for application code, which must match an **output schema** if you declared one.
+- If an item is sold out, the machine should light a "sold out" sign the robot can read: a result marked `isError: true`. It should not drop an empty wrapper that looks like a normal sale (an error message returned as a normal result).
+- The coin slot and wiring are the **transport**. **stdio** means the host starts your program and they talk over its standard input and output (good for local use). **Streamable HTTP** means your server listens on a URL (good for sharing with a team).
+
+### Step by step: one tool call, from list to answer
+
+Take the bookshop server with two tools, `search_books(query: str)` and `get_author(title: str)`, and a catalog of three books (Dune, Neuromancer, The Left Hand of Darkness). A user in Claude Code asks "who wrote Dune, and who wrote Nothing?".
+
+1. **The host starts the server.** With stdio, Claude Code launches your command (for example `uv run server.py`) as a child process. The SDK answers the opening handshake and agrees on a protocol version.
+2. **The host asks what is available** with a `tools/list` request. The SDK replies with, for each tool, its name, its description, and the input schema it built from your type hints, for example `{"title": {"type": "string"}}` marked as required.
+3. **The model decides.** It reads "Look up the author of a book by its exact title" and chooses `get_author` with arguments `{"title": "Dune"}`.
+4. **The host sends `tools/call`.** The SDK checks the arguments against the schema, then calls your Python function `get_author("Dune")`.
+5. **Your function returns `"Frank Herbert"`.** The SDK wraps it: `content` gets a text block "Frank Herbert", and because a plain string is not a JSON object, `structuredContent` becomes `{"result": "Frank Herbert"}`.
+6. **Second call: `{"title": "Nothing"}`.** Your function raises `ToolError("No book titled 'Nothing' in the catalog.")`. The SDK turns this into a normal result with `isError: true` and that message as text.
+7. **The model reacts.** It sees a failure it can read, so it can tell the user, or try `search_books` with a looser query instead.
+
+| Call | Your code does | `isError` | What the model reads |
+| --- | --- | --- | --- |
+| `get_author {"title": "Dune"}` | returns `"Frank Herbert"` | false | Frank Herbert |
+| `get_author {"title": "Nothing"}` | raises `ToolError` | true | No book titled 'Nothing' in the catalog. |
+| same, but `return "not found"` | returns a string | false | "not found", treated as success |
+
+The third row is the classic bug: the host and the model both think the call worked.
+
+### Two kinds of failure
+
+A **tool error** means the tool ran but could not do the job (unknown title, an outside API returned 404). It should come back as a result with `isError: true`, so the model can adapt. A **protocol error** means the request itself was broken (unknown method, malformed message). The SDK turns that into a low-level JSON-RPC error that the model usually never sees. Use the first kind for anything the model could fix by trying differently.
+
+### The SDKs in one paragraph (as of December 2026)
+
+In Python, the `mcp` package version 2.x gives you an `MCPServer` class; you decorate functions with `@mcp.tool()`, `@mcp.resource(...)` and `@mcp.prompt()`, and call `mcp.run()`. In TypeScript, the v2 package `@modelcontextprotocol/server` gives you `McpServer`; you call `registerTool` with a Zod schema. Old tutorials use v1 names (`FastMCP` in Python, `@modelcontextprotocol/sdk` and `server.tool(...)` in TypeScript), which no longer match. A handler can also accept a **Context** object to report progress or read request details; the model never sees that parameter.
+
+### What makes a tool easy for a model to use
+
+- A few task-shaped tools (`find_overdue_invoices(customer)`) beat dozens of thin wrappers around every API endpoint.
+- Every argument has a description; names state the action (`delete_note`, not `do_thing`).
+- Results contain what the model needs, not everything; offer `limit` and paging for big lists.
+- Side effects are obvious in the name and description, so hosts can ask the user for approval.
+
+### How you will use this
+
+- Write the handler functions first, then names, docstrings and typed arguments.
+- Test with the SDK's in-memory `Client`, which runs the real protocol without starting a process, so it fits in CI.
+- Explore by hand in the **MCP Inspector** (`uv run mcp dev server.py`).
+- Register with Claude Code: `claude mcp add name -- command` for stdio (use absolute paths), or `claude mcp add --transport http name URL` for HTTP.
+- On stdio, never print to standard output; log to standard error instead, or one stray `print` breaks the connection.
+- Before exposing an HTTP server beyond your own machine, add authentication.
 
 ## Core idea
 
@@ -94,12 +158,6 @@ flowchart TD
 - **Describe every argument** (Python `Field(description=...)`, Zod `.describe(...)`). Argument descriptions are the only documentation the model gets.
 - **Return what the model needs, not everything.** Trim large payloads; offer a `limit` argument and pagination.
 - **Make side effects obvious** in names and descriptions (`delete_note`, "Permanently deletes...") so hosts and users can apply approval rules.
-
-## Explained simply
-
-Think of an MCP server as a vending machine you build for a robot customer. Each button (tool) needs a clear label saying what it gives you and what coins it takes (description and input schema). The machine also has a window showing items the shop owner can display (resources), and a menu of combo meals the human can order by name (prompts).
-
-The SDK is the machine's frame and wiring: you only decide which buttons exist and what each one dispenses. If an item is sold out, the machine should light up "sold out" (a tool error the robot can read), not silently drop an empty wrapper (an error string pretending to be success).
 
 ## Example
 

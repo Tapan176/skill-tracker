@@ -11,7 +11,7 @@ import rehypeAutolinkHeadings from "rehype-autolink-headings";
 import rehypeHighlight from "rehype-highlight";
 import rehypeStringify from "rehype-stringify";
 import { CHART_BLOCK_RE, renderChart } from "./chart";
-import { REQUIRED_SECTIONS, roadmapSchema, slug as slugSchema, topicSchema, type RoadmapMeta, type TopicMeta } from "./schema";
+import { REQUIRED_SECTIONS, SWAPPABLE_SECTIONS, roadmapSchema, slug as slugSchema, topicSchema, type RoadmapMeta, type TopicMeta } from "./schema";
 
 export const CONTENT_DIR = path.join(process.cwd(), "content");
 const ROADMAP_FILE = "roadmap.md";
@@ -158,7 +158,9 @@ export function loadContent(): LoadResult {
       const missing = meta.data.draft ? [] : REQUIRED_SECTIONS.filter((s) => !heads.includes(s));
       if (missing.length) errors.push(`${file}: missing section(s): ${missing.map((m) => `"## ${m}"`).join(", ")}`);
       else {
-        const idx = REQUIRED_SECTIONS.map((s) => heads.indexOf(s));
+        const [a, b] = SWAPPABLE_SECTIONS;
+        const order = heads.indexOf(b) < heads.indexOf(a) ? REQUIRED_SECTIONS.map((s) => (s === a ? b : s === b ? a : s)) : REQUIRED_SECTIONS;
+        const idx = order.map((s) => heads.indexOf(s));
         if (idx.some((v, i) => i > 0 && v < idx[i - 1])) warnings.push(`${file}: sections are out of the standard order`);
       }
 

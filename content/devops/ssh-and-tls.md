@@ -5,7 +5,7 @@ parent: networking-basics
 order: 10
 level: intermediate
 tags: [devops, networking, ssh, tls, security, certificates]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.openssh.com/manual.html
   - https://man.openbsd.org/ssh_config
@@ -19,6 +19,70 @@ sources:
 ## TL;DR
 
 **SSH** gives you an encrypted shell and file transfer on remote machines, logging in with a **key pair** instead of a password. **TLS** is the encryption layer behind HTTPS: the server proves its identity with a **certificate** signed by a trusted **certificate authority**, then both sides agree on keys. Learn the same ideas once (public/private keys, trust, fingerprints) and you understand both. In practice: use Ed25519 keys, a `~/.ssh/config`, jump hosts and tunnels, disable password login, and automate certificates with Let's Encrypt and certbot.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Every message you send to a server crosses networks you do not control: café Wi-Fi, your provider, routers in other countries. Anyone along that path could read it, change it, or pretend to be the server. Two questions follow. How do you keep the conversation secret? And how do you know you are really talking to your server, not an impostor in the middle (a **man-in-the-middle**, or MITM, attack)?
+
+Passwords make this worse: they can be guessed, phished or sniffed. **SSH** (for logging into remote machines) and **TLS** (the "S" in HTTPS) both answer these questions with the same toolkit. Learn the toolkit once and both make sense.
+
+### The picture to keep in your head
+
+Think of a padlock and its key, with a twist.
+
+- **A key pair.** You own a **private key** that never leaves your hands, and a matching **public key** you can hand out to anyone. They are created together by **asymmetric cryptography**: what one does, only the other can check.
+- **Proving who you are: signing.** Someone sends you a random puzzle. You solve it with your private key (you **sign** it). Anyone holding your public key can confirm the answer came from you, yet nobody learns your private key. This is how SSH logs you in without a password.
+- **Agreeing on a secret: key exchange.** Two parties can each mix a private ingredient with a public one and arrive at the same shared secret, even if an eavesdropper sees every public ingredient. That shared secret becomes a fast **symmetric key** (one key both sides use) that encrypts the actual traffic.
+- **Checking the other side: fingerprints and certificates.** A **fingerprint** is a short hash of a public key, easy to compare by eye. SSH asks you to trust the server's fingerprint once. TLS instead uses a **certificate**: a document saying "this public key belongs to example.com", signed by a **certificate authority** (a **CA**), an organisation your browser already trusts. It is like a passport, trusted because a government signed it.
+
+Where the analogy breaks: real keys are just numbers in files, so "never leaves your hands" means file permissions, passphrases and backups, not a pocket.
+
+### Step by step: your first key-based SSH login
+
+1. **Make a key pair.** `ssh-keygen -t ed25519 -C "dec2026-laptop"`. You get `~/.ssh/id_ed25519` (private, permissions `600`) and `~/.ssh/id_ed25519.pub` (public). **Ed25519** is the recommended key type: short, fast and strong. A **passphrase** encrypts the private key on disk.
+2. **Give the server your public key.** `ssh-copy-id deploy@203.0.113.10` uses your password one last time to append the public key to the server's `~/.ssh/authorized_keys`.
+3. **Connect.** `ssh deploy@203.0.113.10`. SSH runs on TCP port 22. The server proves its identity first, by showing its **host key** fingerprint.
+4. **Trust it once.** On the first visit you are asked whether the fingerprint is right. Yes stores it in `~/.ssh/known_hosts`. On every later visit, a different key triggers "REMOTE HOST IDENTIFICATION HAS CHANGED": either the server was rebuilt or someone is impersonating it.
+5. **The client proves its identity.** The server sends a challenge; your client signs it with the private key; the server checks the signature with the public key in `authorized_keys`. You are in, and no password crossed the network.
+6. **Stop typing the passphrase.** An **ssh-agent** keeps the unlocked key in memory: `ssh-add ~/.ssh/id_ed25519`.
+7. **Turn off passwords on the server.** In `sshd_config` set `PasswordAuthentication no` and `PermitRootLogin no`, check with `sudo sshd -t`, reload, and test a new login in a second terminal before closing the first.
+
+| Step | Who proves what | Stored where |
+| --- | --- | --- |
+| 3 to 4 | Server proves it holds its host key | `known_hosts` on your laptop |
+| 5 | You prove you hold your private key | `authorized_keys` on the server |
+
+### Reaching machines you cannot see directly
+
+Private servers usually accept SSH only from one hardened machine facing the internet, the **bastion** (or jump host). `ssh -J bastion.example.com app1` connects to the bastion and runs a second encrypted session through it, so your private key stays on your laptop.
+
+SSH can also carry other traffic inside its encrypted pipe, called **port forwarding** or a **tunnel**. `ssh -L 5433:db.internal:5432 bastion` opens port 5433 on your laptop; anything you send there comes out at the private database on port 5432. A `~/.ssh/config` file saves all of this under short names, so `ssh web1` replaces a long command line.
+
+### How a TLS connection starts
+
+When your browser opens `https://example.com`, it runs a **handshake** (TLS 1.3 needs one round trip):
+
+1. The browser says which encryption methods it supports, sends its half of the key exchange, and names the site it wants (**SNI**, so one IP address can host many sites).
+2. The server sends its half of the key exchange, its certificate, and a signature proving it holds the matching private key.
+3. The browser checks three things: the name in the certificate (its **Subject Alternative Name** field) matches `example.com`, today is between the "not before" and "not after" dates, and the signature traces back through **intermediate CAs** to a **root CA** in its built-in **trust store**.
+4. Both sides now hold the same fresh session keys, and the HTTP traffic flows encrypted. Because the keys are new for each connection, a later leak of the server's private key cannot decrypt old recordings (**forward secrecy**).
+
+The server must send its own certificate plus the intermediates (the **chain**, usually `fullchain.pem`). Missing intermediates is a classic cause of "works in my browser, fails in curl".
+
+### Why certificates are renewed automatically
+
+Certificates expire on purpose. **Let's Encrypt** is a free CA that issues 90-day certificates using the **ACME** protocol: your server proves it controls the domain, either by serving a token over HTTP (**HTTP-01**) or by publishing a DNS record (**DNS-01**, needed for wildcards like `*.example.com`). **certbot** is the usual tool: it obtains the certificate and renews it when 30 days are left, so in practice about every 60 days. As of December 2026, the industry is moving to much shorter lifetimes (a maximum of 47 days by 2029 for public certificates), so manual renewal is not an option.
+
+### How you will use this
+
+- Setting up a new server: create an Ed25519 key, copy it over, disable password login.
+- "REMOTE HOST IDENTIFICATION HAS CHANGED": find out why before deleting the old line from `known_hosts`.
+- Reaching a private database from your laptop: an SSH local tunnel through the bastion.
+- Putting a site on HTTPS: certbot with Let's Encrypt, and check the renewal timer exists.
+- A browser or `curl` rejects a certificate: inspect it with `openssl s_client -connect host:443 -servername host` and look at names, dates and the chain.
+- Monitoring: `openssl x509 -checkend 2592000 -noout -in cert.pem` fails if the certificate expires within 30 days.
 
 ## Core idea
 
@@ -154,12 +218,6 @@ Alternatives to certbot include `acme.sh`, `lego`, Caddy (automatic HTTPS built 
 - `openssl s_client -connect example.com:443 -servername example.com` opens a TLS connection and prints the chain; `-showcerts` dumps every certificate.
 - `openssl x509 -checkend 2592000 -noout -in cert.pem` exits non-zero if the certificate expires within 30 days (a monitoring one-liner).
 - `openssl verify -CAfile ca.pem cert.pem` validates a chain.
-
-## Explained simply
-
-SSH is like a private door to a building. Instead of a password that anyone could guess, you carry a special key shaped so that only your lock accepts it, and you can prove you own it without ever handing it over (the lock gives a random puzzle and only your key can solve it). The first time you visit, the guard shows you the building's official photo ID (the host fingerprint) and you check it. If the building looks different next time, you get an alarm. A bastion is the reception desk through which all visitors to the private floors must pass, and a tunnel is a sealed pipe that runs from your desk through the reception to a room deep inside.
-
-TLS is how a shop proves it is really the shop. When you go to a website, the shop shows an ID signed by an authority your browser already trusts (a **CA**), the way a passport is trusted because a government signed it. The browser checks the name on the ID matches the shop, the dates are valid and the signature is genuine, and then you two agree on a secret handshake that nobody listening in can reproduce. Let's Encrypt is a free passport office that checks you really control the web address, by asking you to put a specific note on your site, and certbot is the clerk who goes back every two months to renew it for you.
 
 ## Example
 

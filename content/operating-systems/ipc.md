@@ -5,7 +5,7 @@ parent: processes
 order: 30
 level: intermediate
 tags: [os, ipc, linux, sockets]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://man7.org/linux/man-pages/man7/pipe.7.html
   - https://man7.org/linux/man-pages/man7/fifo.7.html
@@ -18,6 +18,74 @@ sources:
 ## TL;DR
 
 Processes have separate address spaces, so they cannot just read each other's variables. **Inter-process communication (IPC)** is the set of kernel-provided mechanisms for moving data or signals between them. The main ones are **pipes** (byte streams between related processes), **FIFOs** (named pipes), **signals** (tiny notifications), **shared memory** (fastest, needs synchronization), **message queues**, and **sockets** (Unix domain for same host, TCP/UDP across hosts). Pick based on data volume, direction, relationship between the processes and whether they are on the same machine.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A **process** is a running program: your browser, a database server, a `grep` command. The operating system gives every process its own private memory, called its **address space**. A variable at some address in one process means nothing in another, and one process cannot read or overwrite another's memory. This isolation is deliberate: a crash or bug in one program cannot corrupt another.
+
+But programs constantly need to cooperate. `ls | grep txt` needs `ls`'s output to reach `grep`. A web server needs to send queries to a database on the same machine. A supervisor needs to tell a worker "shut down now". Since they cannot just share variables, they have to ask the **kernel** (the core of the OS, the only code allowed to touch every process's memory) to carry data or notifications across. The set of mechanisms for that is **inter-process communication (IPC)**.
+
+### The picture to keep in your head
+
+Picture each process in its own soundproof room. Nobody can shout through the walls. The building manager (the kernel) installs different ways to pass things between rooms:
+
+- A **pipe** is a one-way tube through the wall. One person drops items in; the other takes them out in the same order. The tube is a small buffer in the kernel. It carries a **byte stream**: a continuous flow with no built-in gaps between "messages".
+- A **FIFO** (named pipe) is the same tube with a label on the door, a name in the file system like `/tmp/myfifo`, so people in unrelated rooms can find it.
+- A **signal** is a doorbell. It says "something happened" (`SIGTERM` means "please stop") but carries no letter.
+- **Shared memory** is a window onto a shared whiteboard. Both rooms read and write it directly, with no manager carrying anything, which makes it the fastest. But if two people write at once, the board turns to garbage, so they need a rule about whose turn it is. That rule is **synchronization** (locks, semaphores or atomic operations).
+- A **message queue** is a mailbox of separate letters. Unlike the tube, each letter keeps its edges: you always get one whole message.
+- A **socket** is a telephone. It is two-way. A **Unix domain socket** is an internal extension that only works inside the building (same machine, addressed by a file path such as `/var/run/docker.sock`). A **TCP or UDP socket** dials an IP address and port, so it can reach another building entirely.
+
+This splits IPC into two styles. With **message passing** (pipes, sockets, queues), the manager copies every item from one room to the other: simple and safe, but each transfer costs a system call and a copy. With **shared memory**, the manager only sets up the window once, and after that no copying happens at all.
+
+Where the analogy breaks: when a tube is full, the person putting things in is made to wait until there is space. That waiting (**back-pressure**) is useful: a fast writer cannot overwhelm a slow reader.
+
+### Step by step: a parent and child talk through a pipe
+
+This is the Python pipe example from this topic. A **file descriptor** (fd) is a small number a process uses to refer to an open file, pipe or socket. Every process starts with 0 (input), 1 (output) and 2 (errors), so new ones typically get 3, 4 and so on.
+
+1. `r, w = os.pipe()`: the kernel creates a pipe buffer (64 KiB by default on Linux) and gives the process two fds, say `r = 3` (read end) and `w = 4` (write end).
+2. `os.fork()`: the process is copied. Now parent and child each hold fds 3 and 4, pointing at the same pipe. The pipe has two write ends open.
+3. Child closes 3 (it will only write). Parent closes 4 (it will only read). Now there is exactly one write end (the child's) and one read end (the parent's).
+4. Parent calls `os.read(3, 100)`. The pipe is empty, so the parent **blocks** (sleeps) until data arrives.
+5. Child writes 17 bytes, `hello from child\n`. The kernel copies them into the buffer and wakes the parent.
+6. Parent's `read` returns those 17 bytes and prints `hello from child`.
+7. Child exits, which closes the last write end. Any further `read` by the parent would now return 0 bytes, meaning **EOF** (end of input).
+
+| After step | Write ends open | Read ends open | Bytes in pipe | Parent is |
+| --- | --- | --- | --- | --- |
+| 2 | 2 | 2 | 0 | running |
+| 3 | 1 | 1 | 0 | running |
+| 4 | 1 | 1 | 0 | blocked |
+| 5 | 1 | 1 | 17 | woken |
+| 6 | 1 | 1 | 0 | printing |
+| 7 | 0 | 1 | 0 | would see EOF |
+
+Step 3 is the one people forget. If the parent kept its own copy of fd 4 open, step 7 would never reach zero write ends, and a parent waiting for EOF would hang forever.
+
+The shell does the same thing for `ls | grep txt`: it creates a pipe, starts both programs, and connects `ls`'s fd 1 to the write end and `grep`'s fd 0 to the read end.
+
+### Streams versus messages
+
+A pipe or a TCP socket does not remember where one write ended and the next began. Two writes of "ab" and "cd" may come out as one read of "abcd", or "a" then "bcd". If your data has messages, you must mark them yourself, for example with a newline after each or a length prefix in front. Message queues and datagram sockets keep boundaries for you.
+
+### Picking a mechanism
+
+- Data flowing one way from parent to child, or between shell commands: a pipe.
+- Unrelated programs on the same machine in a client-server style: a Unix domain socket. It is faster than TCP to `localhost`, and it can tell the server which user is connecting.
+- Large data at a high rate (video frames, database buffers): shared memory, plus a lock or atomic flag so readers never see half-written data.
+- Just an event ("reload your config", "your child exited"): a signal.
+- Different machines: TCP or UDP sockets, usually with a protocol like HTTP or gRPC on top.
+
+### When you will meet this
+
+- A script hangs waiting for output that never ends: an unused pipe write end is still open somewhere.
+- A process dies silently with `SIGPIPE` after the reader went away (for example `myprog | head -1`).
+- "Address already in use" when binding a Unix socket after a crash: a stale socket file is left behind.
+- `docker` talks to its daemon through `/var/run/docker.sock`; anyone who can open that file controls Docker.
+- PostgreSQL keeps its shared buffers in shared memory so all its worker processes see the same cached pages.
 
 ## Core idea
 
@@ -136,10 +204,6 @@ Message-passing mechanisms synchronize implicitly via blocking reads and back-pr
 - **Process-shared mutexes** (`PTHREAD_PROCESS_SHARED`) placed in the shared region. Use robust mutexes (`PTHREAD_MUTEX_ROBUST`) so a crashed holder does not deadlock others.
 - **Semaphores** or **futex** words.
 - **Lock-free ring buffers** (single-producer single-consumer needs only atomics and memory ordering; see [[cpu-caches-memory-hierarchy]] for false sharing).
-
-## Explained simply
-
-Processes live in separate soundproof rooms, so they cannot shout across. IPC is the set of ways to pass things through the wall. A **pipe** is a tube through the wall: one person drops items in, another picks them out in order. A **FIFO** is a labelled tube anyone can find. A **signal** is a doorbell: it means "something happened" but carries no letter. **Shared memory** is a window to a common whiteboard in the next room: very fast, but if two people write at once the text turns to garbage, so you need a rule about whose turn it is. A **message queue** is a mailbox with separate letters. A **socket** is a telephone: two-way, and if you dial an IP address you can call another building entirely.
 
 ## Example
 

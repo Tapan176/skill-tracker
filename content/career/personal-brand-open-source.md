@@ -5,7 +5,7 @@ parent: null
 order: 50
 level: beginner
 tags: [career, portfolio, open-source]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://opensource.guide/how-to-contribute/
   - https://docs.github.com/en/account-and-profile/setting-up-and-managing-your-github-profile
@@ -16,6 +16,64 @@ sources:
 ## TL;DR
 
 Hiring is a trust problem: employers cannot see inside your head, so they look for **evidence**. A few well-finished projects, visible contributions to real open-source software, and clear writing are evidence that survives the AI era, because they show judgement, follow-through and communication, not just that you can type code. Aim for quality and a coherent story over quantity and daily streaks.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Hiring is a trust problem. An employer cannot see inside your head, and a resume is just claims. So they look for **evidence**: something they can open and check. For years, a simple app on your GitHub counted as evidence. Today anyone can generate a plausible to-do app in minutes, so a to-do app proves almost nothing.
+
+What is still hard to fake: software that real people actually use, contributions that strangers reviewed and accepted, and writing that shows you understand trade-offs. Recruiters also skim a profile in well under a minute, so you need a clear, fast signal and easy proof behind it. A **personal brand** here is not self-promotion. It is simply a small, coherent, visible body of evidence that says "this person finishes things and communicates well".
+
+### The picture to keep in your head
+
+You are a chef without a restaurant. Nobody can taste your cooking from a CV. So:
+
+- **A food stall** is a deployed project with real users. People can taste it.
+- **Helping in a famous kitchen** is contributing to open source. Respected cooks reviewed your work and let it onto the menu.
+- **Writing down your recipes, including what failed** is a blog. It shows how you think.
+- **Chatting with other cooks at the market** is networking. It is how people learn your name.
+
+Over time people vouch for you, and the restaurant owner already knows your name before the interview. The analogy breaks in one place: food is tasted once, while code and writing stay public, so quality matters more than volume. Three finished projects beat twenty abandoned ones.
+
+### Step by step: your first open-source contribution
+
+**Open source software (OSS)** is software whose source code is public under a licence that lets others use and modify it. Contributing proves you can read unfamiliar code, talk to strangers and handle review. Here is a small, realistic path.
+
+1. **Pick a project you already use.** You know its pain points. Say it is a command-line tool you run weekly, and its docs have a wrong example.
+2. **Read the rules.** Open `README`, `CONTRIBUTING` and the code of conduct. Scan the last few merged pull requests to see the tone and speed of review.
+3. **Find or file an issue.** Search the issue list for the problem. If none exists, open one with a clear title, the page, what is wrong, and what you propose. For bugs, include a minimal reproduction (the smallest steps that show the problem).
+4. **Say you will take it.** Comment "I would like to fix this, is that okay?" Large changes should always be discussed first.
+5. **Make a small, focused change.** One pull request, one concern. Fix the example, run the project's tests, and write a short description: what was wrong, what changed, how you checked.
+6. **Respond to review quickly and politely.** If the maintainer asks for a rename or a reworded sentence, do it, even on minor points where you disagree. You are a guest in their project.
+7. **Celebrate, then repeat.** One merged pull request is a real artefact: a link, with a stranger's approval, that you can show. Next time, try a bug fix or a missing test.
+
+Contribution is not only code. Documentation fixes, bug reports, triaging other people's issues, tests and tooling all count. Many maintainers now receive floods of low-effort AI-generated pull requests. Do not submit generated changes you do not understand, disclose significant AI help if the project asks, and follow each project's AI policy.
+
+### What makes a portfolio project convincing
+
+A strong project has four properties:
+
+1. **A real user or problem,** even if the user is you or a friend. "I built this to track my gym sets and used it for six months" beats a cloned tutorial.
+2. **Evidence of engineering, not only features:** tests, CI, a deployed URL, a README with the architecture, a short decision log (why Postgres, why a queue) and known limitations.
+3. **Depth in one area** that matches the role you want. Backend: auth, migrations, rate limiting and a load test result. Data: a pipeline with quality checks. AI: an app with a real evaluation set and cost numbers.
+4. **Honest AI disclosure.** Using AI to code is normal. But you must be able to explain every line and design choice, because that is exactly what an interviewer will test. See [[ai-productivity/reviewing-ai-code]].
+
+Pin your best three repositories. Give each a README with what it is, a screenshot or demo link, how to run it and the architecture in a paragraph. Do not game the contribution graph, archive dead experiments, and rotate any secret you ever committed by mistake.
+
+### Writing, profile and networking
+
+- **Writing** compounds. Good topics: a bug that took two days, a comparison with real numbers, a design decision and its trade-offs. A simple format is: problem, what I tried, what worked, what I would do differently. One post a month beats a burst then silence.
+- **LinkedIn and your headline:** state the value ("Backend engineer building reliable payment APIs"), not "seeking opportunities". Write experience bullets as outcomes ("cut p95 latency, the response time 95% of requests beat, from 800 ms to 200 ms"), not duties. See [[software-engineering/resume-and-job-search]].
+- **Networking** is building mutual relationships, not collecting contacts. Give first: answer a question, review a pull request, share a resource. Be specific when you ask: "I read your post on X, how did you decide Y?" beats "can I pick your brain?". Acquaintances (weak ties) often bring more new opportunities than close friends, because they connect you to different circles. Many roles are filled partly through referrals, because a referral is a trust shortcut.
+
+### How you will use this
+
+- Choose one target role, then pick one project that signals it, with evidence (tests, a live URL, numbers).
+- Make one small open-source contribution this month, starting with docs or a bug report.
+- Write down one thing you learned each month, in problem, tried, worked, changed form.
+- Keep your GitHub profile clean: a short README, three pinned repos, no leaked secrets.
+- Keep a list of people you have helped or talked to, and check in every few months with something useful.
 
 ## Core idea
 
@@ -106,10 +164,6 @@ Writing is a compounding asset. Good topics: a bug you spent two days on, a comp
 - Maintain **weak ties**: acquaintances often bring more new opportunities than close friends because they connect you to different networks.
 - Join where your target peers gather: a project's Discord, local meetups, conferences, internal communities.
 - Keep a simple list of people and last contact date, and check in every few months with something useful.
-
-## Explained simply
-
-Imagine you are a chef without a restaurant. Nobody can taste your cooking from a CV. You could cook at a food stall (a deployed project), help in a famous kitchen (open source), write down the recipes with notes on what failed (blog), and chat with other cooks at the market (networking). Over time, people vouch for you, and the restaurant owner already knows your name before the interview.
 
 ## Example
 

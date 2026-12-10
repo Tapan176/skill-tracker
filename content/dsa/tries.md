@@ -5,7 +5,7 @@ parent: null
 order: 120
 level: intermediate
 tags: [dsa, trie, strings, prefix-tree]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://en.wikipedia.org/wiki/Trie
   - https://leetcode.com/problems/implement-trie-prefix-tree/
@@ -17,6 +17,72 @@ sources:
 ## TL;DR
 
 A **trie** (pronounced "try", also called a **prefix tree**) stores a set of strings as paths in a tree where each edge is one character. Insert, exact search and prefix search all cost O(L) where L is the length of the word, independent of how many words are stored. Tries shine for autocomplete, prefix counting and multi-word search on a grid (Word Search II), at the price of memory for pointers.
+
+## Explained simply
+
+### The problem, before any jargon
+
+You type "ca" into a search box and it instantly suggests "car", "card", "care" and "cat". How does it find those words without checking every word in its list? A plain list would have to compare "ca" against all of them. A hash set (Python `set`, JavaScript `Set`) can tell you instantly whether "car" is a stored word, but it has no idea which stored words *start with* "ca": hashing scrambles strings, so similar words end up in unrelated places.
+
+What you want is a structure where words that begin the same way are stored together, so that reaching "ca" takes you straight to every word that begins with it. That structure is the **trie** (pronounced "try"), also called a **prefix tree**. A **prefix** is simply the start of a word: "c", "ca" and "car" are prefixes of "card".
+
+### The picture to keep in your head
+
+Think of a paper dictionary with thumb tabs, but taken further. You open the "c" tab, inside it there is an "a" tab, inside that an "r" tab, and so on. Each tab narrows the pile to words that share everything you have matched so far.
+
+- Each tab is a **node** in a tree. The starting point, before any letter, is the **root**.
+- From each node, there is one link (an **edge**) per possible next letter. The nodes you can reach in one step are that node's **children**.
+- Spelling a word means walking from the root, following one edge per letter. Words that share a beginning share the same path for that beginning, so "car", "card" and "care" all walk through c, a, r.
+- Some nodes carry a little star saying "a stored word ends here". This is the **end-of-word** flag (also called **terminal**). It is needed because the path c-a-r exists whenever "card" is stored, even if "car" itself was never added. The star is what tells the two cases apart.
+
+Where the analogy breaks: a dictionary prints every word in full, while a trie never stores a whole word anywhere. The word is the path.
+
+### Step by step: building and querying a tiny trie
+
+Insert five words, in order: car, card, care, cat, dog. Each node also keeps a **count** of how many words pass through it, which lets us answer "how many words start with this prefix?".
+
+| Insert | New nodes created | Nodes reused | Star placed on |
+| --- | --- | --- | --- |
+| car | c, a, r | none | r |
+| card | d (under r) | c, a, r | d |
+| care | e (under r) | c, a, r | e |
+| cat | t (under a) | c, a | t |
+| dog | d, o, g (under root) | none | g |
+
+1. After all five, there are 9 nodes below the root. The five words have 17 letters in total, so sharing saved 8 nodes.
+2. Counts: the `c` node has 4 (car, card, care, cat pass through it), `a` has 4, `r` has 3, and each of `d`, `e`, `t` under them has 1. On the other branch, `d`, `o` and `g` have 1 each.
+3. **search("car")**: root to c to a to r. Every edge exists and `r` has a star, so the answer is true.
+4. **search("ca")**: root to c to a. The edges exist, but `a` has no star, so the answer is false. "ca" is a prefix, not a stored word.
+5. **startsWith("ca")**: the same walk, but we only ask whether the path exists. It does, so true.
+6. **count of words starting with "car"**: walk to `r` and read its count: 3.
+7. **search("cow")**: root to c, then look for an `o` child under c. There is none, so stop at once: false.
+8. **autocomplete("ca")**: walk to `a`, then explore everything below it in alphabetical order, writing down a word each time you pass a star: car, card, care, cat.
+
+Every one of these took as many steps as the length of the word or prefix (written **L**), never more. That is the central property: the cost is **O(L)**, whether the trie holds five words or five million.
+
+### How a node remembers its children
+
+Each node needs some way to look up "the child for letter x". Two common choices:
+
+- **An array of 26 slots**, one per lowercase letter. Finding a child is a direct index, so it is very fast, but every node pays for 26 slots even if only one is used, and anything outside a to z (capitals, apostrophes, accents) does not fit.
+- **A hash map** (`dict` in Python, `Map` in TypeScript) holding only the children that exist. Slightly slower, much more flexible, and the usual choice in interview code.
+
+### What it costs
+
+Tries trade memory for prefix power. A hash set stores each word once and is much smaller. A trie creates a node per letter that is not shared, and each node is an object with its own table of children, which in Python can mean hundreds of bytes each. For a large dictionary that adds up quickly. Variants exist to shrink it: a **compressed trie** (or **radix tree**) merges chains of single-child nodes into one edge labelled with several letters, so "rom" becomes one edge instead of three.
+
+### Why tries help with Word Search II
+
+In the Word Search II problem you have a grid of letters and a list of words, and must find which words can be traced through neighbouring cells. Searching the grid separately for each word repeats the same exploration again and again. Instead, put all the words in one trie and explore the grid once, stepping down the trie as you step across the grid. The moment your path spells something that is not a prefix of any word (say "qz"), the trie has no such edge and you stop exploring that direction.
+
+### How to spot it
+
+- The question mentions prefixes: "starts with", "autocomplete", "suggestions", "how many words begin with".
+- Many words must be searched for at once in the same text or grid.
+- A dictionary of words is fixed and many queries run against it.
+- Bits of integers are treated like letters (the "maximum XOR of two numbers" problem uses a trie whose alphabet is just 0 and 1).
+- In system design: routing tables and URL routers matching the longest prefix of an address or path, usually with a compressed trie.
+- If you only need "is this exact word stored?", a hash set is simpler and smaller; reach for a trie only when prefixes matter.
 
 ## Core idea
 
@@ -123,14 +189,6 @@ A trie node can carry extra data to answer richer queries in O(L):
 **Pattern 6: replace words / stream of characters** (LeetCode 648, 1032): store the dictionary (sometimes reversed) and walk it as characters arrive.
 
 **Pattern 7: max XOR with a bitwise trie** (LeetCode 421).
-
-## Explained simply
-
-Think of a paper dictionary with thumb tabs. You do not scan every word: you flip to the tab for "c", then to "ca", then "car". Each step narrows the pile to only words that share what you have already matched. A trie is that thumb-tab system turned into a tree: every level is "one more letter of the word so far".
-
-Autocomplete is just "stand at the page for what the user typed, then read everything on that page and the pages after it". The trie lets you stand at the right place instantly.
-
-Memory is the cost: for every letter position you may keep a small table of "which letters can come next". If most tables are nearly empty, you are paying for a lot of blank space. Compressed tries and hash-map children are two ways to avoid that.
 
 ## Example
 

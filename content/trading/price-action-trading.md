@@ -5,7 +5,7 @@ parent: technical-analysis
 order: 110
 level: intermediate
 tags: [trading, technical-analysis, price-action, market-structure, supply-demand]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://en.wikipedia.org/wiki/Price_action_trading
   - https://britannica.com/money/price-action-trading-explained
@@ -17,6 +17,73 @@ sources:
 ## TL;DR
 
 **Price action trading** means making decisions from the bars themselves (their highs, lows, closes and the sequence of swings) instead of from indicators. The toolkit is small: **market structure** (is price making higher highs and higher lows?), a few **signal bars** (pin bars, inside bars, outside bars), **locations** where those bars matter (pullbacks to support, retests of broken levels, **supply and demand zones**), and an awareness of **liquidity**: stop orders cluster just beyond obvious highs and lows, and price often runs those stops before reversing. Done well it gives precise entries and clear invalidation. Its weakness is subjectivity: two traders can label the same chart differently, and rigorous evidence that it beats the market after costs is thin.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Open a price chart and you see hundreds of little bars going up and down. Without a method, every wiggle looks like a reason to buy or sell, and you end up reacting to noise: buying after a big green bar right before it fades, selling after a red bar right before it bounces.
+
+Many traders add **indicators** (lines calculated from past prices, like moving averages). **Price action trading** takes the opposite route. It reads the bars themselves: where each bar opened, how high and low it went, where it closed, and how the swings line up. The goal is to answer a few concrete questions before any trade: which side is in control, is price at a place that matters, did the last bar show a reaction, and where exactly am I wrong?
+
+### The picture to keep in your head
+
+Think of crossing a busy road.
+
+- **The direction of traffic is market structure.** Prices move in waves. Each wave has a peak (a **swing high**) and a dip (a **swing low**). If each peak is higher than the last (a **higher high, HH**) and each dip is higher than the last (a **higher low, HL**), traffic is flowing up: an **uptrend**. Lower highs (**LH**) and lower lows (**LL**) mean a **downtrend**. You do not step out expecting cars to reverse.
+- **Zebra crossings are locations.** These are price levels where the market stopped or turned before: **support** (a floor where buyers stepped in), **resistance** (a ceiling where sellers did), and **supply and demand zones** (small areas where price paused briefly and then shot away, suggesting big orders were waiting).
+- **The traffic light is the signal bar.** At a crossing, you wait for a bar that shows one side winning. A **pin bar** has a small body and one long wick (the thin line beyond the body): price was pushed one way and then rejected. An **inside bar** sits entirely within the previous bar's range (a pause). An **outside bar** covers the whole previous bar's range in both directions (a fight one side won).
+- **The crowd on the kerb is liquidity.** Many traders put their **stop-loss** (an automatic exit order) just below the same obvious low. When price dips there, all those stops fire at once, which can push price a bit further and then snap back. That quick poke through a level is a **liquidity grab** or **stop run**.
+
+Two labels you will hear constantly: a **break of structure (BOS)** is a new swing in the trend's direction (a fresh higher high in an uptrend), meaning "still going". A **change of character (CHoCH)** is the first break against the trend (in an uptrend, a close below the latest higher low), meaning "warning, this may be ending". It is an alert, not proof.
+
+Where the analogy breaks: traffic rules are fixed, but chart readings are not. Two traders can label the same chart differently, which is the method's biggest weakness.
+
+### Step by step: one trade from start to finish
+
+A hypothetical Indian stock on a daily chart. Account size ₹5,00,000. You risk at most 1% per trade, which is ₹5,000.
+
+1. **Structure.** The stock is making higher highs and higher lows. The last swing high is ₹812. So you only look for buys.
+2. **Location.** Price pulls back into a demand zone at ₹720 to ₹735, an area where it previously paused and then rallied hard.
+3. **Signal.** A bar prints with open ₹740, high ₹748, low ₹718, close ₹744. Check whether it is a bullish pin bar:
+
+| Measure | Calculation | Value | Rule | Passes? |
+| --- | --- | --- | --- | --- |
+| Range | 748 − 718 | ₹30 | | |
+| Body | 744 − 740 | ₹4 (13% of range) | at most a third | Yes |
+| Lower wick | 740 − 718 | ₹22 (73% of range) | at least two thirds | Yes |
+
+4. **Trigger.** Place a buy-stop order at ₹748.50, just above the bar's high. It only fills if buyers keep pushing. If price never gets there, there is no trade.
+5. **Invalidation.** Put the stop-loss at ₹716, a little below the wick's low. If price goes there, the rejection failed and the idea is wrong.
+6. **Target.** The last swing high, ₹812.
+7. **Arithmetic.** Risk per share = 748.50 − 716 = ₹32.50. Reward per share = 812 − 748.50 = ₹63.50. Reward divided by risk is about 1.95, written **1.95R** (R means "one unit of what you risked").
+8. **Size.** ₹5,000 / ₹32.50 = 153.8, rounded down to **153 shares**. If the stop is hit, you lose about ₹5,000 (plus costs). If the target is hit, you make about ₹9,700.
+
+Notice the order: you decided where you were wrong *before* deciding how much to buy. The stop distance sets the position size, not the other way round.
+
+### Why the place matters more than the bar
+
+Pin bars and inside bars appear all the time. In the middle of a range, far from any level, they carry little information. The same pin bar at a level that held twice before, in the direction of the trend, tells a clearer story: sellers tried, failed at a known floor, and buyers took control by the close. That is why the checklist always runs structure, then location, then signal.
+
+Two common location setups:
+
+- **Pullback in a trend**: price dips back towards support in an uptrend, then shows a bullish signal bar.
+- **Breakout-retest**: price breaks through resistance, comes back to touch it from above, and the old ceiling now acts as a floor (**role reversal**). Entering on the retest gives a closer stop than chasing the breakout.
+
+### Reading a stop run
+
+Imagine two swing lows at ₹1,200 and ₹1,201. Plenty of buyers have stops around ₹1,198. One morning price drops to ₹1,194, triggering them, then closes at ₹1,208 with a long lower wick. The useful signal is not the dip but the **reclaim**: price got back above the level and held. If the next day closes at ₹1,190 instead, it was a real breakdown, not a grab. Research at the New York Fed on currency markets supports the mechanism (stops do cluster at round and obvious levels, and triggered stops can accelerate moves), but that does not make any particular setup profitable.
+
+### What the evidence says, in plain words
+
+Price action is **discretionary**: it relies on judgement. Academic studies of chart patterns find, at best, a little information in them, not enough on its own to show profits after costs. The honest way to use it is to write your rules precisely (how you define a pin bar, a zone, an entry, a stop), then count results in a backtest and a trading journal before risking real money.
+
+### How you will use this
+
+- Before any trade, write one line each for structure, location, signal, trigger, stop and target.
+- Size every position from the stop distance, as in the walkthrough.
+- Keep your stop a little beyond the obvious level, not exactly at it, so you are not part of the crowd.
+- Log every setup, including the ones you skipped, so you learn from counts rather than memories.
 
 ## Core idea
 
@@ -141,12 +208,6 @@ Be realistic:
 - Survivorship bias is strong in trading education: you hear from the few who succeeded, not from the many who did not.
 
 > **Note:** Treat every price action rule as a hypothesis. Define it precisely enough to code or at least log consistently, then test it with [[backtesting]] and a [[trading-journal]] before risking real money.
-
-## Explained simply
-
-Picture a busy road crossing. Market structure is the direction of traffic: if cars keep going north in waves, you do not step into the road expecting them to go south. Locations are the zebra crossings: places where traffic has stopped before and is likely to slow again. Signal bars are the traffic lights at those crossings: a pin bar at support is a light turning green for buyers.
-
-Liquidity grabs are like a crowd that all stands at exactly the same spot on the kerb. A bus swerves close, everyone jumps back at once (their stops trigger), and a moment later the bus has passed and the road is clear. If you know crowds gather at the obvious spot, you stand a little further back, or you wait to cross until after the swerve.
 
 ## Example
 

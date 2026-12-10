@@ -5,7 +5,7 @@ parent: realtime-overview
 order: 20
 level: intermediate
 tags: [realtime, sse, http, streaming]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://html.spec.whatwg.org/multipage/server-sent-events.html
   - https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events/Using_server-sent_events
@@ -17,6 +17,95 @@ sources:
 ## TL;DR
 
 **Server-Sent Events (SSE)** let a server push a stream of text events to a browser over one long-lived HTTP response with `Content-Type: text/event-stream`. The browser's `EventSource` API parses the stream, reconnects automatically, and resumes from the last event ID. It is one-way, simple, works with normal HTTP infrastructure, and is the standard way LLM APIs stream tokens. Watch out for proxy buffering, connection limits on HTTP/1.1, and `EventSource` not supporting custom headers.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Normally a browser asks and a server answers, once. If you want live updates (a score, a stock price, an AI answer appearing word by word), the browser would have to keep asking "anything new?" every second. That wastes requests and still feels slow.
+
+Server-Sent Events (SSE) fixes this with a small trick: the browser makes one ordinary web request, and the server **never finishes answering**. It keeps writing little pieces of text into that same response whenever it has news. The browser reads them as they arrive.
+
+So SSE is one-way: server to browser. If the browser needs to say something, it uses a separate normal request.
+
+### The picture to keep in your head
+
+SSE is a **radio broadcast**.
+
+- You tune in once. That is the HTTP `GET` request. The station answers with a content type of `text/event-stream`, which means "this is a live stream, do not wait for it to end".
+- The station speaks in short announcements. Each one is an **event**.
+- Each announcement can carry a number, its **id**. Your radio remembers the last number it heard.
+- If your signal drops, your radio **automatically retunes** and says "the last one I heard was number 42" (the `Last-Event-ID` header). The station continues from 43. This reconnect-and-resume is built into the browser's `EventSource` object, so you do not write it.
+- The station hums quietly now and then (**heartbeat comments**) so nobody on the way thinks the line is dead and hangs up.
+- You cannot talk back over the radio. To ask something you phone the station on a separate line, a normal `fetch`.
+
+Where the picture breaks: a real station does not keep recordings. For the "continue from 43" part to work, your server must actually keep recent events (a **replay buffer**) or read them from a log.
+
+### What the text on the wire looks like
+
+The stream is plain text. An event is some lines ending with a blank line. Each line is `name: value`.
+
+```text
+id: 41
+event: price
+data: {"symbol":"ACME","px":101.2}
+
+: ping
+
+id: 42
+data: line one
+data: line two
+
+```
+
+The fields, in plain words:
+
+- `data:` is the payload. Several `data:` lines in one event are joined with a newline, so event 42 arrives as `line one\nline two`.
+- `event:` gives the event a name. Without it the name is `message`.
+- `id:` is the number the browser remembers.
+- `retry:` suggests how many milliseconds to wait before reconnecting.
+- A line starting with `:` is a comment, ignored by the browser. It is the heartbeat.
+
+### Step by step: connect, drop, resume
+
+Using the browser's `EventSource`:
+
+```ts
+const es = new EventSource("/stream");
+es.onmessage = (e) => console.log(e.data);
+es.addEventListener("price", (e) => console.log("price", e.data));
+```
+
+Trace:
+
+1. The browser sends `GET /stream`.
+2. The server replies `200` with `Content-Type: text/event-stream` and keeps the response open.
+3. The server writes `id: 1` and `data: hello`, then a blank line. `onmessage` fires with `hello`.
+4. The server writes event 2. The browser now remembers id 2.
+5. The wifi drops. The browser notices, waits (about 3 seconds by default, or the `retry:` value), and sends `GET /stream` again with the header `Last-Event-ID: 2`.
+6. The server looks up events with an id above 2, sends them first, then carries on with live ones.
+7. To stop for good, call `es.close()`. Otherwise it reconnects forever.
+
+One detail worth knowing: if the server answers with an error status or the wrong content type, the browser does not retry. Replying `204 No Content` is the standard way to tell it "stop reconnecting".
+
+### What can go wrong with the connection
+
+- **Buffering in the middle.** A proxy such as nginx, or a compression layer, may hold your small events until a buffer fills. Result: nothing arrives, then a burst. Fixes: turn off proxy buffering for this route (`X-Accel-Buffering: no` from the app) and do not gzip the stream.
+- **Idle timeouts.** Load balancers often close silent connections after about 60 seconds. Send a comment heartbeat every 15 to 30 seconds.
+- **Six-connection limit.** Over HTTP/1.1, browsers allow roughly 6 connections per site, shared across tabs. Each open SSE stream uses one for good, so several tabs can block normal requests. HTTP/2 shares one connection among many streams and removes the problem.
+- **No custom headers.** `EventSource` can only do `GET`, and cannot set an `Authorization` header. Use cookies, a short-lived single-use token in the URL, or read the stream yourself with `fetch`.
+- **Text only.** Binary data must be encoded (for example base64), or you should use WebSockets.
+
+### How it compares in one breath
+
+SSE is simpler than WebSockets because it is just HTTP, passes through most proxies, and reconnects for you. Choose WebSockets when the browser also needs to send a lot of data quickly, or you need binary. See [[websockets-protocol]].
+
+### How you will use this
+
+- AI chat apps: the model API streams tokens as SSE-style events. Your backend forwards them to the browser. Because that request is a `POST` with an auth header, the browser reads it with `fetch` and a stream reader instead of `EventSource`, and the API key stays on your server.
+- Live dashboards, notifications and progress bars where only the server talks.
+- Debugging: run `curl -N http://localhost:3000/stream` (`-N` turns off curl's own buffering) and watch the raw text appear.
+- If events show up late in production but not locally, suspect a proxy or compression layer first.
 
 ## Core idea
 
@@ -137,10 +226,6 @@ Chat APIs commonly stream with SSE-style framing, since the response is a series
 | Proxy friendliness | High, unless buffered | Mostly good with `Upgrade` support |
 
 See [[websockets-protocol]] for the alternative and [[realtime-overview]] for choosing.
-
-## Explained simply
-
-SSE is a radio broadcast. You tune in once (the HTTP request) and the station keeps talking (events). If your signal drops, your radio automatically retunes and tells the station "the last thing I heard was number 42, please continue from there" (`Last-Event-ID`). You cannot talk back over the radio; to ask a question you phone the station on a separate line (a normal `fetch`). Station staff also hum quietly now and then (heartbeat comments) so the line is never considered dead.
 
 ## Example
 

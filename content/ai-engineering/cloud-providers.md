@@ -5,7 +5,7 @@ parent: claude-api
 order: 30
 level: intermediate
 tags: [api, aws]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://academy.claude.com/courses/claude-with-amazon-bedrock
   - https://academy.claude.com/courses/claude-with-google-cloud-s-vertex-ai
@@ -22,6 +22,87 @@ sources:
 ## TL;DR
 
 You can reach the same Claude models through your company's cloud account instead of directly through Anthropic. **Amazon Bedrock** and **Google Cloud Vertex AI** are run by AWS and Google: you authenticate with cloud credentials (IAM), pay on your cloud bill, and get the core Messages API, but some newer Anthropic features arrive later or not at all. **Claude Platform on AWS** and **Claude Models on Google Cloud (Anthropic managed)** are run by Anthropic and keep full API parity while billing through the cloud marketplace. In code, you swap the client class and the model ID format; the `messages.create(...)` call stays the same.
+
+## Explained simply
+
+### The problem, before any jargon
+
+You build a small app that calls Claude. On your laptop it works: you signed up with Anthropic, got an API key, and the Python SDK sends your question to Anthropic's servers. Then you try to ship it at work, and the security team says no. The company already runs everything on AWS (or Google Cloud). They do not want a new vendor contract, a new bill, or a secret API key sitting in an environment file. They want every service to log in with the company's existing cloud accounts and to be paid from the existing cloud budget.
+
+The good news: the same Claude models are sold through the big cloud providers too. Your code can stay almost the same. What changes is how you prove who you are, which name you use for the model, and which extra features are available. This page is about those differences.
+
+### The picture to keep in your head
+
+Think of Claude as a famous restaurant's recipes, and your company as an office building.
+
+- The **Claude API** (api.anthropic.com) is eating at the **original restaurant**. Every new dish appears here first. You pay the restaurant directly and show a membership card: your **API key**.
+- **Amazon Bedrock** and **Google Cloud Vertex AI** are the same recipes served in your **office cafeteria**, run by the cafeteria company (AWS or Google). You pay with your staff card (your cloud bill). Security already knows you, because you use the building's badge system, called **IAM** (identity and access management): rules saying which person or program may do what. The menu is a bit shorter, and new dishes can arrive later. These are **partner-operated** routes.
+- **Claude Platform on AWS** and **Claude Models on Google Cloud (Anthropic managed)** are the **restaurant's own staff running a counter inside your building**. You still use your badge and staff card, but you get the full menu. These are **Anthropic-operated** routes.
+- The **recipe** itself is the **Messages API**: the shape of the request (`model`, `max_tokens`, `messages`, and so on) and the shape of the answer. It is the same everywhere.
+
+Three things differ per route:
+
+- The **door** you walk through: each route has its own SDK **client class**, such as `Anthropic()`, `AnthropicBedrockMantle()` or `AnthropicVertex()`.
+- How you **show ID**: on AWS the SDK signs each request with your AWS credentials (a scheme called **SigV4**); on Google Cloud the SDK finds your credentials automatically through **ADC** (Application Default Credentials). No Anthropic key is involved.
+- The **name on the menu**: the **model ID** format. Bedrock adds a prefix (`anthropic.claude-opus-5-5`); Vertex AI and the Anthropic-operated routes use the bare name (`claude-opus-5-5`).
+
+### Step by step: moving one call from your laptop to Bedrock
+
+Start with the laptop version:
+
+```python
+from anthropic import Anthropic
+
+client = Anthropic()  # reads $ANTHROPIC_API_KEY
+response = client.messages.create(
+    model="claude-opus-5-5",
+    max_tokens=1000,
+    messages=[{"role": "user", "content": "Summarise this ticket in one line."}],
+)
+```
+
+Now move it to Amazon Bedrock:
+
+1. **Enable the model.** In the AWS console, open Bedrock's model catalog and enable Claude for your account. Without this, the very first call fails with an access error, even if your code is perfect.
+2. **Install the extra.** `pip install "anthropic[bedrock]"` adds the AWS signing support.
+3. **Get credentials the AWS way.** On a laptop, `aws configure` or AWS SSO; in production, an **IAM role** attached to the server. The role must be allowed to invoke the model. Delete the Anthropic key from the environment: it is not used here.
+4. **Swap the client.** Replace `Anthropic()` with `AnthropicBedrockMantle(aws_region="us-east-1")`. A **region** is required because AWS runs Bedrock separately in each region, and not every model is in every region.
+5. **Change the model ID.** `claude-opus-5-5` becomes `anthropic.claude-opus-5-5`. If you forget, you get a 400 or not-found error.
+6. **Leave the rest alone.** `messages.create(...)` with the same `max_tokens` and `messages` works unchanged, and so do streaming, tool use, prompt caching and structured outputs.
+
+| Item | Laptop (Claude API) | Bedrock |
+| --- | --- | --- |
+| Client | `Anthropic()` | `AnthropicBedrockMantle(aws_region=...)` |
+| Credentials | `$ANTHROPIC_API_KEY` | AWS IAM role or profile |
+| Model ID | `claude-opus-5-5` | `anthropic.claude-opus-5-5` |
+| Bill | Anthropic | AWS |
+| Request body | Messages API | same |
+
+For Vertex AI the steps are the same shape: enable Claude in Model Garden, run `gcloud auth application-default login`, use `AnthropicVertex(project_id=..., region="global")`, and keep the bare model ID.
+
+A good habit is to put these three differences (client, credentials, model ID) in one small factory function, so the rest of the app never knows which route it is on.
+
+### What you lose on the partner routes
+
+The core Messages API works everywhere, but some newer Anthropic features are only on the Anthropic-operated routes. As of December 2026, Bedrock and Vertex AI do not offer the Message Batches API, the Files API, or the web fetch and code execution server tools; Vertex offers only a basic web search. Rate limits are the cloud provider's **quotas**, raised through that provider, and prices are set by the provider. This list changes often, so check the platform's documentation before you design around a feature.
+
+### Why Bedrock has two doors
+
+Bedrock has an older endpoint (`bedrock-runtime`, with AWS's own request shapes) and a newer one called **Mantle** that speaks the Messages API directly. The `AnthropicBedrockMantle` client uses Mantle, and you should prefer it. A few models are only reachable through the older endpoint, with longer IDs.
+
+### How to choose
+
+- Need the newest features and no cloud billing requirement: the Claude API.
+- Need the newest features but must bill through AWS or Google Cloud: the Anthropic-operated route on that cloud.
+- Core features are enough and the company lives in one cloud: Bedrock (AWS), Vertex AI (Google Cloud) or Microsoft Foundry (Azure).
+
+### How to spot which route you are on
+
+- The import: `AnthropicBedrockMantle`, `AnthropicVertex`, `AnthropicAWS` or plain `Anthropic`.
+- The model ID: an `anthropic.` prefix means Bedrock.
+- No Anthropic API key anywhere, but AWS or Google credentials instead: a cloud route.
+- An "access denied" error on the first call in a new cloud project: the model has not been enabled yet.
+- A feature from Anthropic's docs that returns "not supported": check the platform's feature list.
 
 ## Core idea
 
@@ -109,16 +190,6 @@ flowchart TD
   Q3 -->|"Google Cloud"| B2["Vertex AI"]
   Q3 -->|Azure| B3["Microsoft Foundry"]
 ```
-
-## Explained simply
-
-Think of Claude as a famous restaurant's recipes.
-
-- The **Claude API** is eating at the original restaurant: every new dish appears here first, and you pay the restaurant directly.
-- **Bedrock** and **Vertex AI** are the restaurant's dishes served in your office cafeteria, run by the cafeteria company (AWS or Google). You pay with your staff card (cloud billing), security already knows the building (IAM), but the menu is a little shorter and new dishes may take a while to arrive.
-- **Claude Platform on AWS** and the **Anthropic-managed Google Cloud** option are the restaurant's own staff running a counter inside your office: full menu, but you still pay with your staff card.
-
-The recipe (the Messages API) is the same everywhere. What changes is the door you walk through (client class), how you show ID (credentials), and the name on the menu (model ID format).
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: agents
 order: 60
 level: intermediate
 tags: [ai-engineering, agents, frameworks, langgraph]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://code.claude.com/docs/en/agent-sdk/overview
   - https://code.claude.com/docs/en/agent-sdk/quickstart
@@ -19,6 +19,72 @@ sources:
 ## TL;DR
 
 An **agent framework** is a library that packages the repetitive parts of building an agent: the tool-calling loop, tool definitions, conversation state, retries, tracing and multi-agent coordination. Good ones save time on long-running or multi-step systems, and bad fits add layers you must debug through. Start with plain API calls to learn the loop ([[agents]], [[tool-use]]), then adopt a framework only when it removes real work: the **Claude Agent SDK** when you want Claude Code's agent harness as a library, **LangGraph** for explicit stateful graphs, **LlamaIndex** for data-heavy retrieval agents, the **OpenAI Agents SDK** and **CrewAI** for their styles of handoffs and role-based teams.
+
+## Explained simply
+
+### The problem, before any jargon
+
+An **agent** is a program where a language model works in a loop: it reads the task, decides to use a **tool** (a function you provide, such as "get the weather" or "read a file"), your code runs that tool and hands back the result, and the model decides what to do next, until it can answer. Writing that loop once is easy. But as soon as an agent does real work, the same chores pile up: describing tools to the model, limiting how many steps it may take, saving progress so a run can pause for a human and resume tomorrow, recording every call so you can debug it, and coordinating several agents.
+
+An **agent framework** is a library that packages those chores. The catch is that every layer it adds is a layer you have to understand when something goes wrong. So the real question this topic answers is not "which framework is best?" but "do I need one at all, and if so, which kind?"
+
+### The picture to keep in your head
+
+Think of building a house.
+
+- **Plain code** is building with a hammer and nails, straight on the model provider's API. You see every board. For a shed, it is the fastest and cheapest way.
+- A **framework** is a prefabricated kit: walls and roof already assembled. For a big house it saves months, but you follow its floor plan, and when a pipe leaks you must understand its walls to find the leak.
+
+The kits on the market differ in what they pre-build:
+
+- The **Claude Agent SDK** lends you the complete workshop behind Claude Code (Anthropic's coding agent) as a library: the loop, ready-made tools for reading and editing files, running shell commands and searching, plus **permissions** (which tools may run without asking) and **hooks** (your code that runs before or after each tool call to log or block it). It works with Claude models only.
+- **LangGraph** is a detailed blueprint. You draw the agent as a **graph**: **nodes** are steps (call the model, run a tool), **edges** connect them, and a **conditional edge** picks the next step based on the current **state** (the shared data flowing through). A **checkpointer** saves the state after every step, like a site logbook, so the crew can leave and come back. **LangChain** is its companion catalogue of connectors to models, document loaders and databases.
+- **LlamaIndex** is a master librarian: strongest when the job is loading, splitting and searching your documents.
+- The **OpenAI Agents SDK** is a small kit built around **handoffs** (one agent passes the conversation to another) and **guardrails** (checks that can stop a run).
+- **CrewAI** is a staffing agency: you list job titles like "researcher" and "writer", and it role-plays a team.
+
+Where the house analogy breaks: no kit supplies the parts that actually decide whether an agent works. Good prompts, well-designed tools and **evals** (tests that score the agent's output) are always your job.
+
+### Step by step: the loop a framework would hide
+
+Here is what happens when a plain-code agent with one tool, `get_weather(city)`, is asked: "Which is warmer right now, Paris or Rome?" The code allows at most 6 steps.
+
+1. **Step 1.** Your code sends the question plus a description of `get_weather` (its name, what it does, and that it takes a `city` string). The model replies with two tool requests: `get_weather("Paris")` and `get_weather("Rome")`. Its **stop reason** is `tool_use`, meaning "I am waiting for tool results".
+2. Your code appends the model's reply to the message list, runs both functions, and gets `"18C, cloudy"` and `"24C, sunny"`.
+3. Your code appends those as **tool results**, each tagged with the ID of the request it answers.
+4. **Step 2.** Your code sends the whole list again. The model now has what it needs and replies with text. The stop reason is no longer `tool_use`, so the loop ends.
+5. Output: "Rome is warmer right now: 24C and sunny, compared with 18C and cloudy in Paris."
+
+| Step | Sent to model | Model replies | Stop reason |
+| --- | --- | --- | --- |
+| 1 | question + tool description | two weather requests | tool_use |
+| 2 | question, requests, two results | final answer | end of turn |
+
+That is the entire skeleton: about 25 lines of code. Every framework wraps exactly this loop. What it adds is around the loop: saved state, retries, tracing, approvals and ready-made tools.
+
+### What the same job looks like with a framework
+
+With the Claude Agent SDK you call `query()` with a prompt like "Review utils.py for bugs that would cause crashes. Fix any issues you find", allow the `Read` and `Glob` tools, and set the permission mode to auto-approve edits. The SDK reads the file, notices a division that crashes on an empty list, edits the file to add a guard, and streams each step back to you. You wrote no loop and no file tools.
+
+With LangGraph you might draw three nodes: `classify` (ask the model whether a message is low or high urgency), `quick_reply` and `escalate`. A conditional edge sends "My payment failed and my site is down!" to `escalate` and "Do you have a dark mode?" to `quick_reply`. The value is that the flow is explicit, auditable and can pause and resume.
+
+### When to skip the framework
+
+Anthropic's own guidance on building agents is to start with direct API calls, because many patterns take only a few lines, and frameworks can hide the prompts and responses you need to see when debugging. Plain code is usually better when:
+
+- the task is one call or a fixed sequence of steps, not an open loop;
+- you have one agent and only a handful of tools;
+- you need to tune every prompt, or cost and speed matter a lot.
+
+A framework earns its place when you need state that survives hours or crashes, tracing across many steps and people, many integrations, or a ready-made file-and-shell harness.
+
+### How you will use this
+
+- Build your first agent by hand so you know what any framework is doing underneath.
+- When you catch yourself hand-writing persistence, approvals, tracing and subagents, that is the moment to adopt one.
+- Keep tool functions, prompts and evals in your own plain files, so switching frameworks is a day of work, not a rewrite. Exposing tools through **MCP** (a standard protocol for tools) makes them usable from many frameworks.
+- Turn on tracing and read the real requests: some frameworks add hidden prompts and extra calls that raise cost.
+- Pin library versions; agent frameworks rename things often (examples here follow the docs as of December 2026).
 
 ## Core idea
 
@@ -131,19 +197,6 @@ flowchart TD
 ### A portability habit
 
 Whatever you choose, keep these in your own code, not buried in the framework: the **tool functions** (plain functions with docstrings), the **prompts** (in files you can read and version), the **eval suite** ([[evals]]) and the **business logic**. Then the framework is a thin shell you can swap, and migrating between SDKs is a day of work rather than a rewrite. **MCP** servers ([[mcp]]) are another portable layer: a tool exposed over MCP works with the Claude Agent SDK, many other frameworks and other clients.
-
-## Explained simply
-
-Think of building a house.
-
-- **Plain code** is building with a hammer and nails. You control every board, and for a shed it is the fastest and cheapest approach.
-- A **framework** is a prefabricated kit with walls and a roof already assembled. For a big house it saves months, but you must follow its floor plan, and when a pipe leaks you have to understand its walls to find the problem.
-- The **Claude Agent SDK** is like hiring the crew that builds Claude Code's workshop and borrowing its whole toolbench: saws, drills and safety rules already installed.
-- **LangGraph** is a detailed blueprint with numbered rooms and doors that open only under set conditions, plus a logbook of every step so a crew can leave and return.
-- **LlamaIndex** is a master librarian who organises all your books so the right one is found quickly.
-- **CrewAI** is a staffing agency: you list the job titles and the agency role-plays a team.
-
-Before buying a kit, try building a shed. If you understand the shed, you will know whether the kit saves you work or only hides the plumbing.
 
 ## Example
 

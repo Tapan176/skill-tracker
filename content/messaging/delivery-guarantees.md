@@ -5,7 +5,7 @@ parent: messaging-fundamentals
 order: 10
 level: intermediate
 tags: [messaging, reliability, idempotency, ordering]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://kafka.apache.org/documentation/#semantics
   - https://www.rabbitmq.com/docs/confirms
@@ -18,6 +18,69 @@ sources:
 ## TL;DR
 
 Networks and processes fail, so a sender can never be sure whether a message arrived. Brokers therefore pick between **at-most-once** (may lose, never duplicates), **at-least-once** (never loses, may duplicate) and **exactly-once** (the effect happens once, achievable only within a controlled boundary). In practice you run at-least-once delivery and make consumers **idempotent**, order only where the broker guarantees it, and send repeatedly failing messages to a **dead-letter queue**.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A program (the **producer**) sends a message through a **broker** (the middleman server that holds messages) to another program (the **consumer**). Now ask: how many times does the consumer see the message? You would like "exactly once". But computers and networks fail at awkward moments, and there is one situation nobody can fully escape: the consumer does the work, then crashes before telling the broker it is finished. The broker cannot tell "the consumer never got it" from "the consumer did the work but the confirmation was lost". Whatever it does next is a gamble.
+
+That gamble gives three standard options, called **delivery guarantees**. Understanding them explains why almost every messaging system asks you to write consumers that can safely see the same message twice.
+
+### The picture to keep in your head
+
+You mail a parcel and ask for a signed receipt. The receipt never comes back. You cannot tell whether the parcel was lost or only the receipt was. You have three choices.
+
+- **Never resend** (**at-most-once**). The parcel arrives zero or one times. If it was lost, it stays lost. Fine for things like metrics, where missing one reading does not matter.
+- **Resend until you get a receipt** (**at-least-once**). The parcel arrives one or more times. Nothing is lost, but the recipient may get two. This is the default for almost all business messaging.
+- **Ask the recipient to keep a list of parcel numbers and throw away repeats.** The effect happens once even though the parcel may arrive twice. This is **exactly-once processing** (also called effectively-once). The recipient's list is what makes it work, and a consumer built this way is **idempotent**: doing the same thing twice has the same result as doing it once.
+
+An **ack** (acknowledgement) is the signed receipt: the consumer telling the broker "this one is handled". Different systems spell it differently: RabbitMQ `basic.ack`, Kafka committing an **offset** (a bookmark meaning "everything before here is done"), SQS deleting the message.
+
+Where the analogy breaks: true exactly-once *delivery* between two arbitrary systems is impossible (the unsolvable receipt problem above). Products that advertise it only guarantee it inside their own boundary, for example Kafka plus its own transactions.
+
+### Step by step: the crash that creates a duplicate
+
+Take a consumer that adds money to a bank balance when it receives a message `M` with id `msg-7` and amount 100. The starting balance is 500.
+
+1. Broker delivers `M` to the consumer.
+2. The consumer writes to the database: balance becomes 600.
+3. The consumer crashes before sending the ack.
+4. The broker never saw an ack, so after a timeout it delivers `M` again.
+5. A naive consumer adds 100 again: balance 700. Wrong.
+
+Now the fix, an **inbox** (dedup) table. The consumer, in one database transaction, does two things: insert `msg-7` into a `processed_messages` table (with a unique key), and update the balance.
+
+1. First delivery: the insert succeeds, the balance becomes 600, the transaction commits. The consumer crashes before acking.
+2. Redelivery: the insert of `msg-7` hits the unique key and does nothing, so the consumer knows it is a duplicate, skips the update and just acks.
+3. Balance stays at 600.
+
+Because the dedup row and the balance change commit together, they cannot disagree. The id must come from the **producer** (or from business data such as an order id), not from the broker, because a producer retry creates a new broker-level message with a different broker id.
+
+### Ordering, and why it costs parallelism
+
+**Ordering** means consumers see messages in the order they were sent. Guarantees are always limited to a scope:
+
+- Kafka orders within a **partition** (one lane of the topic).
+- SQS FIFO orders within a **message group id**.
+- SQS standard queues give no ordering promise.
+
+The reason: if two workers take messages 1 and 2 at the same time, message 2 may finish first. So order needs one reader at a time per ordering key. The trick used everywhere is to order *within a key* (all events of `order-17`) and run different keys in parallel. A very busy key (a "hot key") then limits throughput to one consumer. If you cannot guarantee order, put a version number in each event and ignore anything older than what you have applied.
+
+### Retries, poison messages and dead-letter queues
+
+- **Retry only temporary failures** (timeouts, 503 errors). Do not retry permanent ones (corrupt data) ever.
+- Wait longer after each failure: **exponential backoff**, such as 200 ms, 400 ms, 800 ms. Add **jitter** (a random amount) so many failed clients do not all retry at the same instant and overload the recovering service.
+- A **poison message** is one that always fails, for example malformed JSON. If it is retried forever it can block the queue. After a maximum number of attempts, move it to a **dead-letter queue (DLQ)**, a side queue where engineers inspect it, fix the cause and **redrive** (replay) it. Treat the DLQ like a pager: alert when it is not empty.
+- **Backpressure** is slowing producers down when consumers cannot keep up, for example with a maximum queue length or a limit on unacked messages per consumer. Without it, queues grow until memory or disk runs out.
+
+### How to spot it
+
+- Your handler does something that must not happen twice (charge a card, send an email, add to a balance): make it idempotent, with a dedup table, a conditional update (`WHERE version = ...`) or an idempotency key sent to the other service.
+- You ack first and process afterwards: you have chosen at-most-once and will lose messages on a crash.
+- You see "the same message processed twice" in logs: a visibility timeout (SQS) or ack timeout was shorter than the processing time, or a crash happened between work and ack ([[amazon-sqs]]).
+- Someone says "we have exactly-once": ask "between which two systems, and what about side effects outside them?" See [[kafka-exactly-once]].
+- Messages arrive out of order after a retry: a retried message comes after later ones, so use sequence numbers or per-key serial processing.
 
 ## Core idea
 
@@ -132,16 +195,6 @@ Operate a DLQ like a pager, not a graveyard: alert when it is non-empty, store t
 - **Pull-based consumption**: consumers fetch only what they can process.
 - **Broker protection**: RabbitMQ raises memory and disk alarms that block publishing connections; Kafka relies on quotas and `buffer.memory`/`max.block.ms` on the producer.
 - **Autoscale on queue depth or age** (the age of the oldest message is often the better signal than depth).
-
-## Explained simply
-
-You mail a parcel and ask for a signed receipt. If the receipt never comes back you cannot tell whether the parcel was lost or the receipt was. Choices:
-
-- Never resend (**at-most-once**): risk losing the parcel.
-- Resend until you get a receipt (**at-least-once**): the recipient may get two parcels.
-- Ask the recipient to keep a list of parcel numbers and discard repeats (**idempotent consumer**, which yields effectively exactly-once).
-
-Ordering is like parcels numbered 1 to 10 sent by different couriers: they can arrive in any order unless one courier carries all parcels for one customer (a partition or message group).
 
 ## Example
 

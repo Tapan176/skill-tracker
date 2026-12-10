@@ -5,7 +5,7 @@ parent: null
 order: 80
 level: intermediate
 tags: [career, business, product]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.investopedia.com/terms/i/income-statement.asp
   - https://www.intercom.com/blog/rice-simple-prioritization-for-product-managers/
@@ -17,6 +17,65 @@ sources:
 ## TL;DR
 
 A company stays alive by earning more money than it spends. Engineers who can say how their work changes **revenue**, **cost** or **risk** get funded, promoted and trusted with scope, and are harder to replace with automation, because deciding what is worth building is a business judgement, not a coding task. Learn the revenue models, a handful of unit-economics ratios, the true cost of an engineer, one prioritisation method and how to read a simple profit and loss statement.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Every company has the same basic survival rule: more money has to come in than goes out, at least eventually. Engineers sit right in the middle of that, because almost everything they build either brings money in, saves money, or reduces the chance of an expensive disaster. Yet many engineers describe their work only in technical terms: "I refactored the payment service", "I cut p99 latency by 200 ms". The people who decide budgets, headcount and promotions hear that and cannot tell whether it mattered.
+
+The result is predictable. Good projects lose to louder ones, engineers are surprised when "their" feature is cancelled, and the team ends up working on whatever the last meeting decided. **Business literacy** is simply the ability to ask and answer: who pays us, for what, how much does it cost us to deliver, and how does this piece of work change any of that?
+
+### The picture to keep in your head
+
+Think of a **lemonade stand**, and keep the same stand through every term.
+
+- **Revenue**: cups sold times the price. This is the "top line".
+- **COGS** (cost of goods sold, also called cost of revenue): the lemons, sugar and cups that go into each sale. For software: cloud hosting, payment fees, support, and, for AI products, the model tokens used on each request.
+- **Gross profit** is revenue minus COGS, and **gross margin** is that as a share of revenue. If a cup sells for 1.00 and its ingredients cost 0.25, gross margin is 75%.
+- **Operating expenses** (**opex**): costs that do not scale with each cup, such as rent for the stand and your helper's wages. In a software company, engineering salaries live here (usually under **R&D**).
+- **Net income**: what is left after everything, including taxes.
+- **CAC** (customer acquisition cost): what you spend on flyers and signs, divided by the new customers they bring.
+- **Churn**: the share of regular customers who stop coming each month.
+- **LTV** (lifetime value): the gross profit one customer brings over all the time they keep buying.
+
+If a 2-dollar flyer brings a customer who buys 3 cups over their life at 1 dollar profit each, you made a good deal. If each customer buys once and never returns, every new customer loses money, however good the lemonade is. Engineers decide how fast the stand serves, how rarely it runs out of cups, and whether to buy a bigger machine: all of these move the numbers above.
+
+### Step by step: should the team fix onboarding or build a new feature?
+
+You work on a subscription (SaaS) product. A product manager asks whether the team's next quarter should go to a new reporting feature or to fixing a confusing onboarding flow that makes new customers give up. You pull these figures from the finance dashboard:
+
+- **ARPU** (average revenue per user): 50 per month
+- Gross margin: 80%
+- Monthly churn: 3%
+- CAC: 600
+
+1. **How long does an average customer stay?** If 3% leave each month, the average lifetime is 1 / 0.03, about 33.3 months.
+2. **What is a customer worth?** LTV = 50 x 0.80 x 33.3, about 1,333.
+3. **Is that healthy?** LTV / CAC = 1,333 / 600, about 2.2. A common rule of thumb is about 3 or more, so the business is spending a lot to win customers who do not stay long enough.
+4. **How long to earn back the acquisition cost?** CAC / (ARPU x margin) = 600 / 40 = 15 months. A common rule of thumb is under 12 to 18 months, so this is borderline.
+5. **What if onboarding fixes cut churn to 2%?** Lifetime becomes 50 months, LTV becomes 50 x 0.80 x 50 = 2,000, and LTV / CAC becomes 3.3. Every future customer is now worth 667 more.
+6. **What does the work cost?** Use the **fully loaded cost** of engineers, not just salary: salary plus bonus, equity, benefits, payroll taxes, equipment and overhead, commonly about 1.3 to 1.5 times salary. At an illustrative 15,000 per engineer-month, 3 engineers for 3 months cost 135,000.
+7. **Make the case in business words:** "Onboarding fixes cost about 135,000 of engineering time. If churn drops from 3% to 2%, each new customer's lifetime value rises from about 1,333 to 2,000 and we cross the 3x LTV:CAC line. The reporting feature has no evidence yet that it changes churn or price."
+
+The product manager may still choose the feature, for reasons you did not know (a big customer asked for it). That is fine. You have turned an opinion contest into a discussion about numbers, and you will now hear those reasons.
+
+### Ranking several ideas at once
+
+When there are ten candidate projects, teams use simple scoring formulas. The most common is **RICE**: Reach (how many users it touches) times Impact times Confidence, divided by Effort. With the topic's numbers, "Faster checkout" (reach 8,000, impact 2, confidence 0.8, effort 3) scores about 4,267, while "SSO for teams" (reach 300, impact 3, confidence 0.7, effort 4) scores about 158. But if five enterprise deals are blocked waiting for SSO, the score misses the real value. Treat scores as a conversation starter, not a verdict. Security, reliability and debt rarely score well, so many teams reserve a fixed share of capacity (for example 20%) for them.
+
+### The money statement you will see most
+
+A **P&L** (profit and loss statement, or income statement) lists revenue and costs over a period, top to bottom: revenue, minus COGS, gives gross profit; minus R&D, sales and marketing, and general and administrative costs, gives operating income; minus interest and taxes, gives net income. As an engineer, watch two lines: gross margin (are delivery costs such as cloud or AI tokens growing faster than revenue?) and R&D (your team's salaries show up here). Remember that profit is not cash: a profitable company can still run short of cash if customers pay late.
+
+### How you will use this
+
+- Ask, early in any project: who pays, for what, how often, and how much?
+- Translate wins into levers: faster pages into conversion, fewer incidents into churn and support cost, cloud savings into gross margin, security work into deals unblocked.
+- Price your own proposals with fully loaded cost and ongoing run and maintenance costs, not just the build.
+- In build-versus-buy debates, compare total cost over several years, not the first invoice.
+- Quote a baseline with every improvement: "20% of what, measured how, over which period".
+- Read the "Management's Discussion" section of a public company's annual report (10-K) to learn how a business describes its own model.
 
 ## Core idea
 
@@ -151,10 +210,6 @@ A useful translation table:
 | Security hardening | Risk and deal closing | Audit pass, deals unblocked |
 | Developer tooling | Capacity | Lead time, engineer-hours saved |
 | Platform consolidation | Opex | Services retired, on-call hours |
-
-## Explained simply
-
-Think of a lemonade stand. Revenue is cups sold times the price. COGS is lemons and sugar. Gross profit is what is left per cup. Rent for the stand and your helper's wages are opex. If it costs 2 dollars in flyers to bring in a customer who buys 3 cups over their life at 1 dollar profit each, you made a good deal (LTV 3 vs CAC 2). If each customer buys once, you lose money on every new customer, no matter how nice the lemonade is. Engineers decide how fast the stand can serve, how rarely it runs out of cups, and whether to buy a bigger machine.
 
 ## Example
 

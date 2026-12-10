@@ -5,7 +5,7 @@ parent: http-evolution
 order: 10
 level: advanced
 tags: [networking, http2, hpack, multiplexing]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.rfc-editor.org/rfc/rfc9113
   - https://www.rfc-editor.org/rfc/rfc7541
@@ -18,6 +18,79 @@ sources:
 ## TL;DR
 
 **HTTP/2** (RFC 9113) keeps HTTP's semantics but replaces the text format with **binary frames** that belong to numbered **streams**, so many requests share one TCP connection concurrently (**multiplexing**). **HPACK** compresses headers, per-stream and per-connection **flow control** prevents a fast sender from overwhelming a receiver, and prioritisation hints order delivery. Server push is effectively dead. Its weakness is TCP head-of-line blocking, which HTTP/3 fixes.
+
+## Explained simply
+
+### The problem, before any jargon
+
+With HTTP/1.1, a browser connection to a server can carry only one request and its answer at a time. If the server takes two seconds to send a big JavaScript file, a tiny 200-byte API reply queued behind it waits two seconds too. Browsers work around this by opening about six connections per website, which costs extra setup time and memory and still caps you at six things in flight. On top of that, every request repeats the same hundreds of bytes of text headers (browser name, cookies, accepted formats).
+
+**HTTP/2** keeps everything that HTTP *means* (the same `GET`, `POST`, status codes and headers) but changes how it is carried, so that many requests can share one connection at the same time without blocking each other, and repeated headers cost almost nothing.
+
+### The picture to keep in your head
+
+Think of a single wide road between the browser and the server, carrying crates.
+
+- The road is one **TCP connection**, the reliable, ordered byte pipe that HTTP/2 runs on (usually inside TLS encryption).
+- Every request-and-response pair is a **shipment**, called a **stream**. Each stream has a number, its **stream ID**. Streams the browser starts get odd numbers (1, 3, 5, ...), and numbers are never reused on a connection.
+- Shipments are cut into small labelled crates called **frames**. Every frame starts with a 9-byte label saying how long it is, what kind it is, and which stream it belongs to. The two kinds you meet most: a **HEADERS** frame (the request or response headers) and **DATA** frames (the body). A flag called **END_STREAM** on the last frame says "this side is finished".
+- Crates from different shipments travel mixed together and are sorted by label at the other end. That mixing is **multiplexing**.
+- Instead of writing the full paperwork on every shipment, both ends share a codebook. That is **HPACK**, the header compression scheme. It has a fixed **static table** of 61 common entries (entry 2 is `:method GET`), plus a **dynamic table** that remembers headers already sent on this connection, so a repeated cookie becomes a one- or two-byte reference.
+- The receiving dock has limited storage, so it hands out credit: "you may send me 65,535 more bytes for this shipment". When the credit runs out the sender must wait for a **WINDOW_UPDATE** frame topping it up. That is **flow control**, and it exists both per stream and for the whole connection.
+- A few crates are about the road itself rather than any shipment, and use stream 0: **SETTINGS** (each side's limits), **PING** (are you there, and how far away?) and **GOAWAY** (closing soon, no new shipments).
+
+Where the analogy breaks badly: the road has no overtaking. TCP delivers bytes strictly in order, so if one packet is lost, every crate behind it, from every shipment, waits until it is resent. That is **TCP head-of-line blocking**, the one problem HTTP/2 cannot fix and the reason HTTP/3 exists.
+
+### Step by step: three requests on one connection
+
+The browser needs `/app.js` (big), `/style.css` (medium) and `/api/me` (a tiny JSON reply).
+
+1. **Agree on HTTP/2.** During the TLS handshake the browser offers `h2` and `http/1.1`; the server picks `h2`. This negotiation is called **ALPN**.
+2. **Exchange settings.** The browser sends a fixed opening string (the **connection preface**) and a SETTINGS frame; the server answers with its own, for example "at most 128 streams at once".
+3. **Send three requests at once.** HEADERS on stream 1 (`GET /app.js`), stream 3 (`GET /style.css`) and stream 5 (`GET /api/me`). The browser does not wait for any answer before sending the next.
+4. **The server answers as each is ready.** The frames on the wire might look like this:
+
+| Order on the wire | Frame | Stream | Note |
+| --- | --- | --- | --- |
+| 1 | HEADERS `:status 200` | 5 | API reply is ready first |
+| 2 | DATA (small JSON), END_STREAM | 5 | Stream 5 finished |
+| 3 | HEADERS `:status 200` | 3 | |
+| 4 | DATA chunk 1 | 1 | Script starts arriving |
+| 5 | DATA (all CSS), END_STREAM | 3 | Stream 3 finished |
+| 6 | DATA chunk 2, END_STREAM | 1 | Stream 1 finished |
+
+   The tiny API reply arrived first even though it was requested last. Under HTTP/1.1 on one connection, it would have waited for the whole script.
+5. **The next request is cheaper.** When the browser later requests `/api/orders`, most headers (`user-agent`, `accept`, the cookie) are already in the dynamic table and are sent as short indexes. Hundreds of bytes shrink to a few dozen.
+
+Notice the new header names: `:method`, `:path`, `:status`, `:authority` (which replaces `Host`). These **pseudo-headers** start with a colon, and all header names in HTTP/2 are lowercase.
+
+### Step by step: running out of credit
+
+The default window is 65,535 bytes, and by default a DATA frame carries at most 16,384 bytes of body.
+
+1. The server sends three full frames: 3 × 16,384 = 49,152 bytes. Credit left: 65,535 − 49,152 = 16,383.
+2. It sends one more frame of 16,383 bytes. Credit left: 0. It must stop sending on this stream.
+3. The browser processes the data and sends WINDOW_UPDATE granting more credit. Only then can sending continue.
+
+If the server is 100 ms away, at most 65,535 bytes can be in flight per round trip, so one stream tops out at about 65,535 ÷ 0.1 s ≈ 655 KB/s, around **5 Mbit/s**, however fast the line is. That is why real browsers and servers announce much larger windows.
+
+### Things that did not survive
+
+- **Server push** let a server send files before the browser asked. It often sent files the browser already had cached. Chrome removed it in version 106 (2022) and others followed; the replacement is the `103 Early Hints` response, which tells the browser what to fetch early.
+- **The original priority tree** (which stream depends on which, with weights) was complex and inconsistently implemented, and is deprecated. The simpler replacement is a `Priority: u=3` header (urgency 0 to 7).
+
+### Why servers had to add limits
+
+Because opening a stream is cheap, attackers abused it. In **Rapid Reset** (CVE-2023-44487, 2023), a client opens a stream and instantly cancels it with **RST_STREAM**, again and again; the server does the work but the stream limit never fills. Servers now cap how fast streams may be reset and close abusive connections with GOAWAY.
+
+### When you will meet this
+
+- `curl -v --http2` printing `ALPN: server accepted h2` and `using HTTP/2`.
+- `nghttp -nv` showing SETTINGS, HEADERS and DATA frames with their stream IDs.
+- nginx config: `http2 on;` and `http2_max_concurrent_streams 128;`.
+- gRPC, which runs on HTTP/2 streams, often as cleartext **h2c** inside a data centre.
+- Large downloads that are slow on high-latency links: check the flow-control window sizes.
+- A mobile app that stalls on lossy networks even on HTTP/2: TCP head-of-line blocking, a case for HTTP/3.
 
 ## Core idea
 
@@ -122,10 +195,6 @@ A page needs critical CSS and JS before images. HTTP/2 originally (RFC 7540) use
 - **Settings/ping floods, zero-window slowloris** variants: limit rates and idle times.
 - **Connection coalescing**: browsers reuse one connection for several hostnames that resolve to the same IP and share a certificate, saving handshakes but complicating routing and `421 Misdirected Request` handling.
 - **TCP head-of-line blocking** remains: this is the reason for [[http3-quic]].
-
-## Explained simply
-
-Imagine a motorway between your browser and a server. HTTP/1.1 is one lane per car, and each car has to finish its trip before the next starts, so browsers build six parallel roads. HTTP/2 is one wide road where cargo is cut into small labelled crates (frames) that belong to different shipments (streams); crates from many shipments travel mixed together and are sorted at the destination by label. A header codebook (HPACK) means each truck writes "same as before, item 17" instead of the full paperwork. Flow control is the receiving dock telling senders "I only have room for 64 KB per shipment right now". The one flaw: it is still a single road with no overtaking, so if one crate falls off, every truck behind it waits.
 
 ## Example
 

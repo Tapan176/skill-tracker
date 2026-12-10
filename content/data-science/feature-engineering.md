@@ -5,7 +5,7 @@ parent: null
 order: 60
 level: intermediate
 tags: [features]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://scikit-learn.org/stable/modules/preprocessing.html
   - https://scikit-learn.org/stable/modules/compose.html
@@ -18,6 +18,79 @@ sources:
 ## TL;DR
 
 A **feature** is an input column a model uses to make predictions. **Feature engineering** is creating and transforming features so the patterns in the data become easy for the model to find: turning categories into numbers, putting numbers on comparable scales, taming skewed values with logs, extracting parts of dates, combining columns into ratios. The golden rule is to avoid **data leakage**: every transform that learns something from data (a mean, a category list, a scale) must be fitted on the training data only, which scikit-learn pipelines do for you.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A machine learning model only sees numbers, and it only sees what you hand it. Raw data is rarely in a helpful form. A timestamp like `2026-03-07 21:40` is just a big number to a model; it cannot tell on its own that this is a Saturday evening. A city name is text, which most models cannot use at all. An order total of 400 next to totals of 12 and 30 can drown out everything else.
+
+**Feature engineering** is reshaping raw columns into inputs that make the real pattern easy to find. A **feature** is one input column the model uses. The **target** (or **label**) is the column you want to predict, such as "will this delivery be late?". Good features often improve a model more than switching to a fancier algorithm.
+
+There is one big trap that comes with it: accidentally letting the answer leak into the inputs. That is covered after the walkthrough.
+
+### The picture to keep in your head
+
+You are training a new employee to guess which delivery orders will arrive late.
+
+- You could hand them raw records: a timestamp, an address, a weight in grams. Or you could hand them facts like "Friday evening", "rural area", "heavy parcel", "driver has 12 other stops". Same information, but the second version makes the pattern obvious. Preparing that second version for a model is feature engineering.
+- Translating a city name into checkboxes ("Lisbon: yes/no, Porto: yes/no") is **encoding** a **categorical** feature (one whose values are labels, not quantities). One checkbox column per category is **one-hot encoding**.
+- Converting distances in metres and weights in tonnes onto comparable scales so neither shouts over the other is **scaling**.
+- Now the trap. Suppose that in last month's records, late parcels were moved into red envelopes after they arrived late. The employee studies the records, notices "red means late", and scores perfectly. On their first real day no envelope is red yet, and they are useless. That is **data leakage**: information in the training data that would not exist at the moment you make a real prediction.
+
+### Step by step: one order becomes model-ready
+
+Raw row: ordered at `2026-03-07 21:40`, city `Porto`, 3 items, total 45.0.
+
+1. **Day of week**: 7 March 2026 is a Saturday. With Monday = 0, `dow = 5`, so `is_weekend = True`.
+2. **Hour**: 21. Hours are circular (23:00 is right next to 00:00), but the plain numbers 23 and 0 look far apart. So place the hour on a circle: `sin(2π × 21 / 24) = -0.707` and `cos(2π × 21 / 24) = 0.707`. Hour 23 gives (-0.259, 0.966) and hour 0 gives (0, 1), which are close, as they should be. This is **cyclical encoding**.
+3. **Ratio**: `total / items = 45 / 3 = 15.0`, the average item price. A ratio often captures what actually matters better than either column alone.
+4. **Log transform**: money is usually **right-skewed** (many small values, a few huge ones). `log(1 + 45) = 3.829`. In the same dataset an order of 400 becomes 5.994, so a raw spread of 12 to 400 (33 times) shrinks to 2.6 to 6.0.
+5. **Binning**: 3 items falls in the range "more than 1, up to 4", labelled `small`.
+6. **One-hot city**: the cities seen in training are Faro, Lisbon and Porto, so this row gets `city_Faro = 0, city_Lisbon = 0, city_Porto = 1`.
+
+One raw row of four values became a dozen numbers, each telling the model something a human expert would look at.
+
+### Step by step: scaling without peeking
+
+**Standard scaling** turns a number into "how many standard deviations from the average": `(x - mean) / std`. The question is: whose average?
+
+Training ages, after filling one missing age with the training median of 30, are 20, 30, 30 and 50. Their mean is 32.5 and their standard deviation is 10.897. A test customer aged 40 becomes `(40 - 32.5) / 10.897 = 0.688`.
+
+The rule: the mean and standard deviation are **learned** from training data only (this is called **fitting**), then **applied** unchanged to test and production data (called **transforming**). If you had computed the mean over training and test rows together, the model's preparation would already contain a little information from the test set, and your evaluation score would be slightly too optimistic. scikit-learn's `Pipeline` enforces fit-on-train for you, even inside cross-validation.
+
+### The leak that fools people: target encoding
+
+Some categories have thousands of values, like zip codes. One-hot would create thousands of columns. **Target encoding** instead replaces each category with the average target for that category, for example the churn rate per zip code.
+
+Tiny case: zip A has two customers with churned = 1 and 0; zip B has one customer with churned = 1.
+
+| Row | Zip | Churned | Naive encoding (mean of all rows in zip) |
+| --- | --- | --- | --- |
+| 1 | A | 1 | 0.5 |
+| 2 | A | 0 | 0.5 |
+| 3 | B | 1 | 1.0 |
+
+Row 3's feature is 1.0 only because its own answer is the only data point for zip B. The feature literally contains the label. With many rare categories, a model learns "copy this column" and looks brilliant in training. This topic's example shows it on random data: a target with no real signal still correlates about 0.5 with the naive encoding.
+
+The fix is **out-of-fold** encoding: split the training rows into groups (folds), and encode each group using averages computed from the other groups only, so no row ever sees its own label. scikit-learn's `TargetEncoder` does this automatically.
+
+### The encodings in one sentence each
+
+- **One-hot**: one 0/1 column per category; best for a few dozen categories at most.
+- **Ordinal**: categories numbered 0, 1, 2; only honest when there is a real order (small, medium, large).
+- **Target**: category replaced by its average target; powerful for many categories, but must be out-of-fold.
+- **Frequency**: category replaced by how often it appears; a quick baseline.
+
+Tree-based models (random forests, gradient boosting) do not need scaling, but still benefit from good ratios and date parts. Linear models and distance-based models need scaling and explicit combinations.
+
+### How to spot problems
+
+- A validation score that looks too good to be true usually is: hunt for leakage.
+- For every feature ask: "would I know this at the moment of prediction?" A refund status when predicting fraud fails that test.
+- Any scaler, imputer or encoder fitted before the train/test split is contaminated.
+- An ID column with millions of values lets the model memorise individuals; drop it or group it.
+- Training and test data with different one-hot columns means `get_dummies` was run separately on each.
 
 ## Core idea
 
@@ -111,12 +184,6 @@ flowchart LR
 The **fit / transform** split is how scikit-learn prevents contamination. `fit` learns parameters (the mean, the list of categories) from training data. `transform` applies them to any data. A **`Pipeline`** chains the steps so that inside cross-validation each fold refits them on its own training part. Details in [[scikit-learn]].
 
 **Target encoding** is the most leakage-prone technique. If you replace each category with the mean target of all rows in that category, each row's own label is part of its feature. For rare categories that is nearly the answer itself. The fix is **out-of-fold** (cross-fitted) encoding: split training data into k folds and encode each fold using means learned from the other folds. scikit-learn's `TargetEncoder.fit_transform` does exactly this, and also **smooths** rare categories towards the overall mean. Example 3 below shows the leak in numbers.
-
-## Explained simply
-
-Imagine teaching a new employee to guess which delivery orders will arrive late. You could hand them raw records: a timestamp, an address, a weight in grams. Or you could hand them engineered facts: "Friday evening", "rural area", "heavy parcel", "driver has 12 other stops". Same information, but the second version makes the pattern obvious. Feature engineering is preparing the second version for a model.
-
-Leakage is like letting the employee study last month's records with the "arrived late" stamp still visible on the envelope colour, because late parcels were put in red envelopes after the fact. In training they guess perfectly ("red means late"). On their first real day, no envelope is red yet, and they are useless.
 
 ## Example
 

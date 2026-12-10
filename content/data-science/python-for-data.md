@@ -5,7 +5,7 @@ parent: null
 order: 30
 level: beginner
 tags: [python, tooling]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://docs.python.org/3/library/venv.html
   - https://docs.astral.sh/uv/
@@ -20,6 +20,79 @@ sources:
 ## TL;DR
 
 Python is the default language for data science because of its libraries: **NumPy** for fast numeric arrays, **pandas** for tables, **Matplotlib** and **seaborn** for charts, and **scikit-learn** for machine learning. Install them inside a per-project **virtual environment** (with `venv` + `pip`, or the faster `uv`) so projects do not break each other, and pin versions so results are reproducible. Use **Jupyter** notebooks for exploring and explaining, and move code into `.py` scripts or modules once it needs to be reused, tested or scheduled.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Plain Python can add numbers and read files, but it is not built for data work. Summing a million numbers in a Python loop is slow, there is no built-in table type with named columns, and there is no way to draw a chart. Data scientists solve this by installing **libraries**: bundles of code other people wrote, whose heavy lifting runs in fast compiled languages like C or Rust. You write a short, readable line of Python; the library does the crunching.
+
+Libraries bring a second problem. Project A was written last year against an older version of a library. Project B needs the newest version, which changed some behaviour. If both projects share one Python installation, upgrading for B quietly breaks A. And a colleague who installs "the latest everything" next month may get different results from yours. Most of the setup in this topic exists to stop that from happening.
+
+### The picture to keep in your head
+
+Think of Python as a kitchen.
+
+- Bare Python is a kitchen with a stove and a sink. The libraries are appliances you bring in:
+  - **NumPy** is a powerful food processor for numbers. Its core object is the **array**: a grid of numbers of one type that can be processed all at once instead of one by one.
+  - **pandas** is a set of labelled containers. Its **DataFrame** is a table with named columns and a row label (the **index**); a single column is a **Series**.
+  - **Matplotlib** is the plating station where you make charts; **seaborn** is a pre-set plating style on top of it for common statistical charts.
+  - **scikit-learn** is a set of recipe machines that learn patterns from examples (machine learning).
+- A **virtual environment** is a separate kitchen for each project, with its own Python and its own appliances. One project's old blender cannot clash with another's new one.
+- A **package** is an installable library, fetched from **PyPI** (the Python Package Index). A **dependency** is a package your project needs.
+- A **lock file** is the shopping list with exact brands and sizes. It records the precise version of every package, so anyone can rebuild an identical kitchen later. Being able to do that is called **reproducibility**.
+- A **Jupyter notebook** is the cook's scratch notebook: try a step, taste, write a note, try the next. Each block is a **cell**, and all cells run against one live Python process called the **kernel**. A **script** (a `.py` file) is the final printed recipe, followed from top to bottom the same way every time.
+
+### Step by step: two projects that need different pandas
+
+You have an old project, `report-2025`, that was written for pandas 2.3, and a new one, `coffee-sales`, that should use pandas 3.0. Here is what happens, with and without environments.
+
+**Without environments:**
+
+1. You run `pip install pandas==2.3` for the old project. Python's one shared installation now has pandas 2.3.
+2. Later you start the new project and run `pip install pandas` (latest). The shared installation is upgraded to 3.0.
+3. You reopen `report-2025`. A line like `df["price"][df.qty == 0] = 0` used to change the table. Under pandas 3.0 it silently does nothing to `df` and only prints a warning. The old report now shows wrong numbers.
+
+**With environments:**
+
+1. In `report-2025/`, run `python3 -m venv .venv`. This creates a folder `.venv` with a private copy of Python.
+2. Run `source .venv/bin/activate`. Your prompt now shows `(.venv)`, meaning `pip` installs go into this folder only.
+3. Run `python -m pip install pandas==2.3`, then `python -m pip freeze > requirements.txt`. The file now lists exact versions.
+4. In `coffee-sales/`, with uv instead: `uv init`, then `uv add pandas numpy matplotlib`. uv creates its own `.venv` and writes `uv.lock`.
+5. Check each project:
+
+| Project | Tool | Environment | pandas | Pinned in |
+| --- | --- | --- | --- | --- |
+| report-2025 | venv + pip | report-2025/.venv | 2.3 | requirements.txt |
+| coffee-sales | uv | coffee-sales/.venv | 3.0 | uv.lock |
+
+6. A teammate clones `coffee-sales` and runs `uv sync`. They get exactly the versions in `uv.lock`, not whatever is newest that day. For the old project they would run `pip install -r requirements.txt`.
+
+Both projects now work side by side, and each can be deleted and rebuilt with one command.
+
+### Three ways to make an environment
+
+- **`venv` + `pip`**: built into Python, always available. Fine for learning and small projects.
+- **uv**: a very fast tool that creates the environment, installs packages, manages Python versions and writes a lock file for you. A good default for new projects.
+- **conda** (usually installed via Miniforge): has its own package repository (conda-forge) and can install non-Python pieces, such as geospatial or GPU libraries, that are painful with pip. Avoid mixing pip and conda installs of the same package in one environment.
+
+### Notebook or script?
+
+Notebooks shine when you are exploring: you load a file, look at the first rows, draw a quick chart, and the output sits right under the code. Their weakness is **hidden state**. If you run cell 5, then edit and rerun cell 2, the kernel still remembers variables from the old cell 2. The notebook works for you and fails for anyone running it from the top. The fix is **Restart Kernel and Run All** before sharing.
+
+Scripts run top to bottom every time, work well with git, and can be tested and scheduled. A healthy habit: explore in a notebook, then move code that has settled down into functions in a `.py` file that the notebook imports.
+
+### How the libraries pass data along
+
+In a typical first analysis, NumPy generates or holds raw numbers, pandas wraps them into a table with dates and labels so you can group by region and month, Matplotlib draws the result, and scikit-learn fits a model to it. They all share the same underlying array format, so handing data from one to the next is cheap. You rarely write a loop over rows: you operate on whole columns at once (for example `sales["revenue"] = sales["units"] * sales["price"]`), which is called **vectorised** code and is far faster.
+
+### How you will use this
+
+- Starting any new project: create a fresh environment first (`uv init` or `python3 -m venv .venv`), before installing anything.
+- After installing or upgrading packages: make sure `uv.lock` or a pinned `requirements.txt` is updated and committed.
+- Seeing "it works on my machine" problems: compare library versions first.
+- Before sending a notebook to someone: restart the kernel and run all cells.
+- Keep original data files in a read-only `data/raw/` folder, and keep large data and secrets out of git.
 
 ## Core idea
 
@@ -105,14 +178,6 @@ coffee-sales/
 ```
 
 Treat raw data as read-only and regenerate everything else with code. Keep large data and secrets (API keys, passwords) out of git.
-
-## Explained simply
-
-Think of Python as a kitchen. The bare kitchen (plain Python) has a stove and a sink. The libraries are specialised appliances: NumPy is a powerful food processor for numbers, pandas is a labelled set of containers for organising ingredients (tables), Matplotlib is the plating station where you make things look good, and scikit-learn is a set of recipe machines that learn from examples.
-
-A virtual environment is a separate kitchen for each dish you cook. If one recipe needs an old blender and another needs the new model, they can each have their own without fighting. The lock file is the shopping list with exact brands and sizes, so anyone can rebuild the same kitchen later.
-
-A Jupyter notebook is like a cook's notebook where you try a step, taste it, write a note, and try the next step. A script is the final printed recipe that anyone can follow from start to finish and get the same dish.
 
 ## Example
 

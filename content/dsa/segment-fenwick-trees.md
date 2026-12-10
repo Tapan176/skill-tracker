@@ -5,7 +5,7 @@ parent: null
 order: 180
 level: advanced
 tags: [dsa, segment-tree, fenwick-tree, range-query]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://cp-algorithms.com/data_structures/segment_tree.html
   - https://cp-algorithms.com/data_structures/fenwick.html
@@ -18,6 +18,95 @@ sources:
 ## TL;DR
 
 A **segment tree** stores a summary (sum, min, max, gcd...) of every dyadic block of an array, so a **range query** and a **point update** each take O(log n). A **Fenwick tree** (**binary indexed tree**, BIT) does prefix sums with updates in O(log n) using about ten lines of code. Reach for them when an array changes between queries; if it never changes, [[prefix-sums]] or a sparse table is simpler and faster.
+
+## Explained simply
+
+### The problem, before any jargon
+
+You have a list of numbers, say daily sales for every store in a chain, and two kinds of requests keep arriving:
+
+- **Range query**: "what is the total (or the smallest, or the largest) from position 120 to position 740?"
+- **Update**: "position 300 just changed to a new value."
+
+The simple ways each fail one of the two. Adding up the range every time is fast to update but slow to ask: 621 additions for that one question. Keeping a running total for every position (a **prefix sum**: total of everything up to here) makes questions instant, one subtraction, but a single change forces you to fix every running total after it. With a million positions and a million requests, both are far too slow.
+
+Segment trees and Fenwick trees make **both** operations take about log2(n) steps: around 20 steps for a million items.
+
+### The picture to keep in your head
+
+Think of a school that keeps book-borrowing counts.
+
+- Each **student** has a count. Students are the original array.
+- Students are grouped into **classes**, classes into **grades**, grades into the **whole school**, and every group has its total written on a board. That is a **segment tree**: a tree where each **node** stores a summary of one contiguous stretch (a **segment**) of the array. The top node, the **root**, covers everything. Each node splits its stretch into two halves for its two children. The bottom nodes, the **leaves**, are single students.
+- To answer "students 120 to 740", you do not add 621 numbers. You pick the few biggest groups that fit entirely inside the range, plus a few small pieces at the edges, and add their board totals.
+- When one student's count changes, you fix that student and then only the boards above them: their class, their grade, the school. That is one board per level.
+- The summary does not have to be a sum. It can be a minimum, a maximum or a greatest common divisor, anything you can compute by combining two halves in any grouping (an **associative** operation).
+
+A **Fenwick tree** (also called a **binary indexed tree** or **BIT**) is a compact version of the same idea for prefix totals. Instead of a full tree, it uses one array where each cell holds the total of a block whose length is decided by the binary digits of its position. A small bit trick tells you which cells to hop between.
+
+### Step by step: a segment tree on six numbers
+
+Array (positions 0 to 5): `[1, 3, 5, 7, 9, 11]`. The tree stores these totals:
+
+| Node covers | Total |
+| --- | --- |
+| 0..5 (root) | 36 |
+| 0..2 | 9 |
+| 3..5 | 27 |
+| 0..1 | 4 |
+| 3..4 | 16 |
+| single positions | 1, 3, 5, 7, 9, 11 |
+
+**Query: sum of positions 1 to 3.**
+
+1. Start at the root, 0..5. It sticks out past the range on both sides, so look at its children.
+2. Node 0..2 partly overlaps (position 0 is outside). Look at its children.
+3. Node 0..1 partly overlaps. Its child "position 0" is outside, skip. Its child "position 1" is inside: take **3**.
+4. Node "position 2" is fully inside: take **5**.
+5. Back at the root's right child, 3..5: partly overlaps. Its child 3..4 partly overlaps. Its child "position 3" is inside: take **7**. Position 4 and node 5 are outside, skip.
+6. Answer: 3 + 5 + 7 = **15**.
+
+**Update: set position 2 to 10.**
+
+1. Change the leaf for position 2 from 5 to 10.
+2. Recompute its parent 0..2: 4 + 10 = **14**.
+3. Recompute the root: 14 + 27 = **41**.
+4. Ask the same query again: 3 + 10 + 7 = **20**.
+
+Only three boxes changed. With n items the tree is about log2(n) levels deep, so an update touches about that many boxes, and any range can be covered by at most about 2 × log2(n) boxes.
+
+### Step by step: a Fenwick tree on the same numbers
+
+A Fenwick tree counts positions from 1, so the array is a[1..6] = `1, 3, 5, 7, 9, 11`. The **lowest set bit** of a number (written `i & -i` in code) decides how long a block each cell covers: cell 4 (binary 100) covers 4 items, cell 6 (110) covers 2, cell 5 (101) covers 1.
+
+| Cell | Binary | Covers | Stored total |
+| --- | --- | --- | --- |
+| 1 | 001 | a[1] | 1 |
+| 2 | 010 | a[1..2] | 4 |
+| 3 | 011 | a[3] | 5 |
+| 4 | 100 | a[1..4] | 16 |
+| 5 | 101 | a[5] | 9 |
+| 6 | 110 | a[5..6] | 20 |
+
+**Prefix total of the first 6:** take cell 6 (20), then strip the lowest bit: 6 becomes 4. Take cell 4 (16), strip: 4 becomes 0, stop. Total **36**.
+
+**Prefix total of the first 5:** cell 5 (9), then 5 becomes 4: cell 4 (16). Total **25**, which is 1 + 3 + 5 + 7 + 9.
+
+A range total like positions 2 to 5 is prefix(5) minus prefix(1): 25 − 1 = 24. An update goes the other way, adding the lowest bit to climb: changing a[3] touches cells 3, 4, 8 and so on until past the end.
+
+### Which one to use
+
+- **Fenwick tree**: tiny code, very fast, but it only works when you can "subtract" one prefix from another. Sums, counts and xor work. Minimum and maximum do not, because you cannot un-take a minimum.
+- **Segment tree**: more code, but works for any associative summary, including min and max. With an extra trick called **lazy propagation**, it can also add a value to a whole range at once: a node fully covered by the update records "my children still owe +v" and stops, and passes that note down only when someone later needs to look inside.
+- **Neither**: if the array never changes, plain prefix sums (or a **sparse table** for min and max) are simpler and faster.
+
+### When you will meet this
+
+- "Array with updates and many range queries" (Range Sum Query - Mutable).
+- "For each element, count smaller elements to its right" and counting inversions: a Fenwick tree over values replaced by their rank (**coordinate compression**).
+- "Maximum in a range with updates": a segment tree.
+- Calendar booking and skyline problems: segment trees over coordinates.
+- Interviews at mid level rarely require them; if they come up, first say whether the array changes, then pick the simplest tool that fits.
 
 ## Core idea
 
@@ -155,15 +244,6 @@ Honestly, rarely at mid level, more often in senior or competitive-style rounds.
 - Count inversions: BIT or merge sort, both O(n log n).
 
 If no updates exist, prefer [[prefix-sums]], a sparse table, or a [[monotonic-stack-queue]] / [[sliding-window]] solution first. Always state this when you propose a tree.
-
-## Explained simply
-
-Imagine a school with 1,000 students and a question: "how many books did students 120 to 740 borrow?" and the numbers change all day.
-
-- A list: you add 620 numbers each time. Slow.
-- A running total up to each student (prefix sums): one subtraction, but when one student's count changes, every later running total changes. Slow updates.
-- A **segment tree** is like grouping students into classes, classes into grades, grades into the whole school, each with a stored total. To answer, you use the few biggest groups that fit exactly inside 120..740 and a few single students at the edges. To update, you fix the one student and the totals above them, only about ten.
-- A **Fenwick tree** is a clever compression of the same idea: each cell is the total of a block whose size is the lowest set bit of its index, so you only need a bit-trick to hop between blocks.
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: math-for-data-science
 order: 20
 level: intermediate
 tags: [math]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://mml-book.github.io/
   - https://www.deeplearningbook.org/contents/numerical.html
@@ -17,6 +17,73 @@ sources:
 ## TL;DR
 
 Training a model means finding weights that make a **loss** (error score) as small as possible. Calculus gives the tool for that: the **derivative** says how the loss changes when you nudge one number, the **gradient** collects those slopes for every weight, and **gradient descent** repeatedly steps the weights a little way downhill. The **chain rule** lets you compute gradients through many nested functions, which is exactly what **backpropagation** does in neural networks. Libraries such as PyTorch compute gradients automatically, but you need the ideas to choose learning rates and debug training.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A machine learning model is a formula with adjustable numbers in it, called **weights**. Training means finding the weights that make the model's mistakes as small as possible. We measure those mistakes with a single score, the **loss**: high when predictions are bad, low when they are good.
+
+The trouble is that a model can have thousands or millions of weights. You cannot try every combination. You need a way to ask, for each weight, "if I nudge this a little, does the loss go up or down, and by how much?" Then you nudge every weight in the helpful direction and repeat. Calculus is the tool that answers that question exactly and cheaply. You do not need to solve textbook integrals; you need three ideas: the derivative, the gradient and the chain rule.
+
+### The picture to keep in your head
+
+Imagine you are standing on a foggy hillside and want to reach the bottom of the valley. You cannot see more than a metre, but you can feel the ground under your feet.
+
+- Your position on the hill is the current set of **weights**. Your height is the **loss**. The whole landscape of heights is the **loss function** `L(w)`.
+- Feeling whether the ground tilts up or down in one direction is the **derivative**: the slope at the point where you stand. Written `f'(x)` or `df/dx`, it says how much the output changes per tiny change in the input. Positive slope means uphill as `x` grows; negative means downhill; zero means flat ground.
+- On a real hill you can move north-south or east-west. The slope in just one of those directions, holding the other fixed, is a **partial derivative**, written `∂L/∂w₁`.
+- Put all the partial slopes together in a list and you get the **gradient** `∇L`. It points in the steepest uphill direction, so you walk the opposite way.
+- Your stride length is the **learning rate**, written `η` (eta). Small strides are safe but slow. Huge strides can leap right over the valley onto the opposite slope, higher than where you started.
+- The routine "feel the slope, step downhill, repeat" is **gradient descent**: `w_new = w_old − η × gradient`.
+
+Where the analogy breaks: a real hill has two directions. A neural network's "hill" has one direction per weight, often millions, which you cannot picture. The maths works the same way.
+
+### Step by step: walking down a parabola
+
+Take a loss with one weight: `f(x) = x² − 4x + 5`. Its lowest point is at `x = 2`, where `f = 1`. Pretend you do not know that.
+
+1. **Find the slope formula.** Two rules do it: the **power rule** (the slope of `x²` is `2x`) and the **sum rule** (slopes of added pieces add up; the slope of `−4x` is `−4`, and a constant like `5` has slope `0`). So `f'(x) = 2x − 4`.
+2. **Start somewhere.** `x = 0`, learning rate `η = 0.1`.
+3. **Repeat: measure the slope, step against it.**
+
+| Step | x | f(x) | slope 2x − 4 | new x = x − 0.1 × slope |
+| --- | --- | --- | --- | --- |
+| 0 | 0.000 | 5.000 | −4.000 | 0.400 |
+| 1 | 0.400 | 3.560 | −3.200 | 0.720 |
+| 2 | 0.720 | 2.638 | −2.560 | 0.976 |
+| 3 | 0.976 | 2.049 | −2.048 | 1.181 |
+| 4 | 1.181 | 1.671 | −1.638 | 1.345 |
+
+4. **Read the table.** The slope is negative, so subtracting it increases `x`, moving toward 2. The loss falls every step. Steps shrink on their own because the slope flattens near the bottom. Keep going and `x` settles at 2.
+5. **Now try a stride that is too long,** `η = 1.1`. From `x = 0` you jump to 4.4 (loss 6.76), then to −0.88 (loss 9.29), then to 5.46 (loss 12.94). Each leap overshoots further and the loss grows. This is **divergence**, and in real training it shows up as a loss that becomes `nan`.
+
+You can check any slope formula without trusting your algebra: compute `(f(x + h) − f(x − h)) / (2h)` with a tiny `h` like 0.00001. At `x = 0` it gives −4, matching `2x − 4`. This **numerical derivative** is how people test hand-written gradients.
+
+### The chain rule: gears in a clock
+
+Models are functions inside functions. Logistic regression computes a score `z = w·x + b`, turns it into a probability `p = σ(z)` with the **sigmoid** function, then scores the error with a loss. To know how the loss changes when you nudge `w`, you need to pass through every layer.
+
+The **chain rule** says: multiply the slopes along the chain. Think of gears. If gear A turns gear B twice as fast, and B turns C three times as fast, turning A turns C six times as fast. With numbers: for `(3x + 1)²` at `x = 1`, the inner part `3x + 1` equals 4 and changes 3 times as fast as `x`; the outer square changes `2 × 4 = 8` times as fast as its input. Total slope: `8 × 3 = 24`.
+
+For logistic regression with log loss, multiplying the gears simplifies neatly: the slope of the loss with respect to `w` is `(p − y) × x`, where `y` is the true answer. Prediction too high, step `w` down; too low, step it up.
+
+**Backpropagation** is the chain rule applied through every layer of a neural network, from the loss backward to each weight, reusing intermediate results so it costs about one extra pass. PyTorch, JAX and TensorFlow do it for you (**automatic differentiation**), but you still choose the learning rate and debug when training goes wrong.
+
+### The variants in one sentence each
+
+- **Batch gradient descent** computes the slope from the whole dataset every step: accurate, slow on big data.
+- **Stochastic gradient descent (SGD)** uses one example or a small **mini-batch** per step: noisy, much faster, the deep learning standard.
+- **Adam** adjusts the stride for each weight separately using past slopes, and is the common default.
+- An **epoch** is one full pass over the training data.
+
+### How to spot it
+
+- Training loss is `nan` or growing: the learning rate is probably too large; divide it by 10 first.
+- Loss falls painfully slowly: the learning rate may be too small, or features are on wildly different scales (standardise them).
+- A loss that drops then zig-zags: you are bouncing across a narrow valley.
+- A gradient you derived by hand: compare it with a numerical estimate before trusting it.
+- Writing `w += lr * grad` by mistake climbs uphill; minimising always subtracts.
 
 ## Core idea
 
@@ -117,17 +184,6 @@ The solid arrows are the **forward pass** (computing the output); the dotted arr
 ### Second derivatives, briefly
 
 The **second derivative** measures curvature: how quickly the slope itself changes. A positive second derivative means a valley (minimum). With many weights this becomes the **Hessian** matrix. You rarely compute it in data science, but curvature explains why one learning rate can be too large in one direction and too small in another, which is the problem that Adam-style optimisers address.
-
-## Explained simply
-
-Imagine you are standing on a foggy hillside and want to reach the lowest point of the valley. You cannot see more than a metre, but you can feel the ground under your feet.
-
-- The **derivative** is feeling the slope under your feet in one direction: "the ground drops if I step forward".
-- The **gradient** is feeling the slope in every direction at once and finding the steepest uphill direction. You walk the opposite way.
-- The **learning rate** is your stride length. Tiny steps get you there safely but slowly. Giant leaps might jump right over the valley onto the opposite hillside, higher than where you started.
-- **Gradient descent** is the routine: feel the slope, take a step downhill, repeat until the ground is flat.
-
-The **chain rule** is like gears in a clock. If gear A turns gear B twice as fast, and gear B turns gear C three times as fast, then turning A turns C six times as fast. To know how much the final loss moves when you nudge an early weight, multiply the "gear ratios" of every step in between.
 
 ## Example
 

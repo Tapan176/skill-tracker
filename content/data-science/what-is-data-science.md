@@ -5,7 +5,7 @@ parent: null
 order: 10
 level: beginner
 tags: [workflow]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://www.datascience-pm.com/crisp-dm-2/
   - https://pandas.pydata.org/docs/user_guide/10min.html
@@ -16,6 +16,78 @@ sources:
 ## TL;DR
 
 Data science is using data to answer a question well enough that someone can make a better decision. The work follows a loop: frame the question, get the data, clean it, explore it, build a model (or just a good chart), evaluate it honestly against a simple baseline, and communicate the result. Most of the time goes into the unglamorous middle steps, and the loop usually runs several times before anything is shipped.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Every organisation records things: sales, clicks, sensor readings, survey answers. Recorded facts like these are **data**. But a spreadsheet with a million rows does not tell anyone what to do. A shop manager still has to guess how much stock to order, a bank still has to decide which transactions look like fraud, and a doctor still wants to know whether a treatment works.
+
+**Data science** is the work of turning data into an answer good enough to make a better decision. It mixes three skills: **statistics** (telling a real pattern from luck), **programming** (handling data too big or messy to do by hand, mostly Python in this roadmap) and **domain knowledge** (understanding the business well enough to ask the right question and to notice nonsense). The hard part is rarely the fancy model. It is asking a useful question and checking the answer honestly.
+
+### The picture to keep in your head
+
+Think of a doctor seeing a patient.
+
+- The patient says "I feel bad". The doctor turns that into a specific question: is it an infection? That is **framing the question**.
+- The doctor orders tests and reads the patient's records. That is **getting the data**.
+- Some lab results are missing or were entered twice; the doctor sorts that out before reading them. That is **cleaning**.
+- The doctor looks over the results for anything unusual before deciding anything. That is **exploration**, or **exploratory data analysis (EDA)**: summaries and charts to understand the data.
+- The doctor applies a rule of thumb or a scoring system to reach a diagnosis. That is the **model**: a simplified description of how inputs relate to an output.
+- A good doctor checks whether the diagnosis beats a lazy guess ("it's probably just a cold") and whether it holds for new patients, not just the textbook case. That is **evaluation against a baseline**.
+- Finally the doctor explains the decision and the uncertainty to the patient. That is **communication** (or, when a model runs automatically inside a product, **deployment**).
+
+Real doctors loop back: a test result can change the question. Data science does the same. The standard description of these steps is called **CRISP-DM**, published in 1999 and still the default.
+
+A doctor gives one of three kinds of answer, and so does data science. A **description**: what happened ("weekend sales fell 12%"). A **prediction**: what will happen ("this customer will probably cancel"). A **causal estimate**: what would happen if we act ("the discount raised sales by 5%"). They need different methods, and mixing them up is a classic mistake.
+
+### Step by step: a coffee shop that keeps running out of milk
+
+A coffee shop with two stores (North and South) sometimes runs out of milk and sometimes pours it away.
+
+1. **Frame.** The real question is "how many cups will each store sell tomorrow?", because milk follows cups. Success means less waste and fewer shortages.
+2. **Get the data.** The till exports 9 rows: date, store, temperature in °C, whether a promotion ran, and cups sold. Each row is an **observation**; each column is a **feature**; cups sold is the **target**, the thing to predict.
+3. **Clean.** One day's temperature is blank (a **missing value**), and one row was exported twice. Drop the duplicate, leaving 8 rows. Fill the blank with the median temperature, 8 °C.
+4. **Explore.** Promotion days average 233.3 cups versus 186.4 without, about 47 more. Temperature and cups have a correlation of -0.62: colder days sell more. With 8 rows this is a hint, not proof.
+5. **Hold data back.** Keep the last 2 days aside as **test data**. Fit only on the first 6, the **training data**. Otherwise you would be marking your own homework.
+6. **Baseline.** The laziest sensible guess is "always predict the training average", 191.2 cups.
+7. **Model.** Fit a straight-line rule on the 6 training days: cups = 237.4 - 7.1 × temperature + 55.9 × promotion.
+8. **Evaluate on the 2 unseen days.**
+
+| Test day | Actual | Baseline guess | Model guess |
+| --- | --- | --- | --- |
+| 3 °C, no promo | 223 | 191.2 (off by 31.8) | 216.2 (off by 6.8) |
+| 4 °C, promo | 262 | 191.2 (off by 70.8) | 265.0 (off by 3.0) |
+
+The average miss (the **mean absolute error**) is 51.3 cups for the baseline and 4.9 for the model. The model clearly earns its place.
+
+9. **Communicate.** Tell the manager: "order milk for the predicted cups plus a 10% buffer", then watch whether waste goes down. With two test days this is a promising start, not a guarantee, and saying so is part of the job.
+
+### Why evaluation is the heart of it
+
+Anyone can draw a line through points. The core skill is knowing whether a pattern will hold on new data, and whether it means what it seems to mean. Three traps catch most beginners:
+
+- **Overfitting**: a model memorises quirks of the training rows and does badly on new ones. Testing on held-back data catches it.
+- **No baseline**: 95% accuracy sounds great until you learn that 95% of customers never cancel, so "predict nobody cancels" also scores 95%.
+- **Correlation is not causation**: promo days sell more, but maybe promotions only ran on cold days. Prediction does not care; the decision "run more promotions" does.
+
+### Who does what
+
+- A **data analyst** asks "what happened and why?" and produces reports and dashboards, mostly with SQL and BI tools.
+- A **data scientist** asks "what will happen and what should we do?" and produces models, experiments and analyses.
+- An **ML engineer** makes models run reliably in production.
+- A **data engineer** builds the pipelines that deliver clean data to everyone on time.
+
+The titles overlap a lot in practice.
+
+### How you will use this
+
+- Before any analysis, write down the decision it will change and how you will measure success.
+- Expect more than half the time to go into getting and cleaning data.
+- Always keep test data aside and report a simple baseline next to your model.
+- For data over time, train on the past and test on the future.
+- For each feature ask: "would I know this at the moment I need the prediction?" If not, it is **leakage** and will make results look falsely good.
+- Give ranges, not single numbers, when you report a prediction.
 
 ## Core idea
 
@@ -81,20 +153,6 @@ Job titles overlap a lot, but the centre of gravity differs.
 ### Why "honest" evaluation is the heart of it
 
 Anyone can draw a line through points. The core skill of a data scientist is knowing whether a pattern will hold up on new data and whether it means what it seems to mean. That is why this roadmap spends so long on [[probability]], [[inferential-statistics]] and [[model-evaluation]] before the fancy models.
-
-## Explained simply
-
-Imagine you run a coffee shop and you keep running out of milk on some days and pouring it away on others. You want to know how much milk to order.
-
-- **Frame the question:** "How many cups will I sell tomorrow?" is the real question, because milk follows cups.
-- **Get the data:** your till already records every sale. You export a spreadsheet.
-- **Clean it:** one day the thermometer broke so the temperature is blank, and one day was exported twice. You fix both.
-- **Explore it:** you notice cold days and promotion days sell more coffee.
-- **Model it:** you write a rule: "start at about 237 cups, take off 7 for every degree warmer, add 56 if there is a promotion".
-- **Evaluate it:** you check the rule on the last two days, which you did not use to build it. It is off by about 5 cups. Simply guessing "the usual average" would have been off by about 51. The rule is clearly better.
-- **Communicate:** you tell the manager "order milk for the predicted cups plus a 10% buffer" and you watch whether waste goes down.
-
-That is data science in miniature. Real projects have more rows, more columns and more mess, but the steps are the same.
 
 ## Example
 
