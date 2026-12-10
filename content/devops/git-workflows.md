@@ -5,7 +5,7 @@ parent: null
 order: 30
 level: beginner
 tags: [devops]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://git-scm.com/docs
   - https://git-scm.com/book/en/v2
@@ -20,6 +20,82 @@ sources:
 ## TL;DR
 
 **Git** records your project as a chain of **commits** (snapshots), and a **branch** is just a movable label pointing at one commit. You combine work by **merging** (keeps history as it happened) or **rebasing** (rewrites your commits on top of the latest main for a straight line). **Tags** mark releases. A **branching workflow** is the team agreement on how branches flow into `main`; for teams doing CI/CD the modern default is short-lived feature branches merged quickly through pull requests (**GitHub Flow**, close to **trunk-based development**), while long-lived **Git Flow** suits only products with several supported releases.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Three people work on the same web shop. One adds a cart, one fixes a price bug, one starts a checkout page that will take a week. Without a system they email zip files, overwrite each other's work, and nobody can answer "what exactly was live last Tuesday?" or "which change broke the prices?"
+
+**Git** solves the storage half: it keeps every saved version of the project and lets people work on separate lines of changes, then combine them. A **branching workflow** solves the people half: it is the team's agreement on how those separate lines flow back into the shared version, and when that version gets released.
+
+### The picture to keep in your head
+
+Think of a photo album for a book you are writing with friends.
+
+- Every time you finish a piece of work, you photograph the whole manuscript and glue the photo in with a short note. That photo is a **commit**: a snapshot of the whole project plus author, message and time. Each photo also records which photo came before it, its **parent**. Photos are labelled with a fingerprint of their contents called a **SHA** (such as `3f2a1c0`). Change an old photo and every fingerprint after it changes, so history cannot be quietly edited.
+- A **branch** is a sticky note saying "the cart work is at this photo". When you add a photo on that branch, the sticky note moves to it. Sticky notes are free, so you make one per task. `main` is just the sticky note everyone agrees is the shared version.
+- **HEAD** is a pin meaning "you are here", usually stuck to the branch you are on.
+- Before a photo goes in the album you lay out the pages you want in it. That table is the **staging area**: `git add` puts changes on the table, `git commit` takes the photo.
+- A **remote** (normally called `origin`, for example on GitHub) is a copy of the album somewhere else. `git push` sends your photos there, `git fetch` brings theirs back, `git pull` fetches and then combines.
+- A **tag** is a gold star on one photo labelled `v1.5.0`. Unlike a sticky note, it never moves.
+
+### Step by step: two lines of work, then combine them
+
+Start with a repo whose `main` has two commits: `3f2a1c0 chore: initial commit` and `8b7d9e2 feat: add cart`.
+
+1. `git switch -c feat/checkout` creates a new sticky note at `8b7d9e2` and moves HEAD to it.
+2. You commit `feat: add checkout`. Call it C. The `feat/checkout` note moves to C. `main` stays at `8b7d9e2`.
+3. Meanwhile someone commits `fix: price rounding` on main, at `1c4e5a7`. Now the two lines have **diverged**: both grew from `8b7d9e2` in different directions.
+
+| Branch | Points at | Its history |
+| --- | --- | --- |
+| main | `1c4e5a7` fix | initial, cart, fix |
+| feat/checkout | C checkout | initial, cart, checkout |
+
+Now you must combine them. Two choices:
+
+4a. **Merge**: on main, `git merge feat/checkout`. Git creates a new **merge commit** with *two* parents (the fix and C). Nothing is rewritten; the album shows the two lines joining.
+
+4b. **Rebase**: on feat/checkout, `git rebase main`. Git lifts your checkout commit off and replays it on top of the fix, producing a *new* commit with a new SHA, `d93b0f1`. The old C is discarded. Then `git switch main && git merge --ff-only feat/checkout` simply slides main's note forward to `d93b0f1`. Sliding a note forward without creating a merge commit is called a **fast-forward**.
+
+5. With the rebase route, `git log --oneline --graph` shows one straight line:
+
+```text
+* d93b0f1 (HEAD -> main, feat/checkout) feat: add checkout
+* 1c4e5a7 fix: price rounding
+* 8b7d9e2 (feat/cart) feat: add cart
+* 3f2a1c0 chore: initial commit
+```
+
+Rule of thumb: merging keeps history exactly as it happened; rebasing makes it read as one clean story, at the cost of rewriting your commits.
+
+### Why rebasing shared work is dangerous
+
+Rebasing throws away the old photos and makes new ones. If a teammate already copied your old C and built on it, their work now hangs off a photo that no longer exists in your album. So the **golden rule**: only rebase commits nobody else has based work on, typically your own branch before review. After rebasing a branch you already pushed, the remote will reject a normal push, and you use `git push --force-with-lease`, which refuses if someone else pushed in the meantime.
+
+### How the workflows differ
+
+All common workflows build on the **feature branch** habit: each change gets its own branch and reaches main through a **pull request** (PR), where teammates review it and automated tests (**CI**) run. They differ in how long branches live.
+
+- **GitHub Flow**: only `main` lives long and is always deployable. Branch, commit, open a PR, get approval and green CI, merge, deploy. The default for most web teams.
+- **Trunk-based development**: everyone merges into main (the **trunk**) at least daily, with branches that last hours. Unfinished features hide behind **feature flags** (switches in the code) rather than long branches. Small merges mean small conflicts.
+- **Git Flow**: adds a long-lived `develop` branch plus `release/*` and `hotfix/*` branches. Useful when you ship numbered versions and support old ones (desktop apps, libraries), heavy for a web app that deploys on every merge.
+
+When a PR is accepted, platforms often **squash merge**: all its commits become one commit on main, easy to read and easy to undo.
+
+### Releases and protection
+
+Releases get an **annotated tag** following **Semantic Versioning**, `MAJOR.MINOR.PATCH`: bump MAJOR for breaking changes, MINOR for new features, PATCH for fixes. Discount codes are a new feature, so `v1.4.0` becomes `v1.5.0`. Tags are not pushed automatically: `git push origin v1.5.0`. Teams also turn on **branch protection** for main: require a PR, passing checks and an approval, and block force pushes.
+
+### How you will use this
+
+- Every task: `git switch main && git pull`, then `git switch -c feat/...`, small commits, push, open a PR.
+- Your branch is behind main: rebase it onto main if only you use it, otherwise merge main in.
+- Pushing after a rebase: `--force-with-lease`, never plain `--force`.
+- A branch older than a few days: split it or merge part of it behind a flag.
+- Shipping a version: annotated tag, then push the tag, which often triggers the release pipeline.
+- Lost a commit after a bad rebase or reset: `git reflog` lists where your branch notes pointed recently, so you can recover it.
 
 ## Core idea
 
@@ -114,16 +190,6 @@ flowchart LR
 ### Protecting main
 
 **Branch protection rules** (or GitHub **rulesets**) on `main` enforce the workflow: require PRs, require passing status checks, require approvals, block force pushes, and optionally require linear history or signed commits. A **CODEOWNERS** file auto-requests reviews from the owners of specific paths.
-
-## Explained simply
-
-Imagine writing a book with friends using a photo album. Each time you finish a bit of work you take a photo of the whole manuscript and glue it into the album with a note: that is a **commit**. Every photo says which photo came before it.
-
-A **branch** is a sticky note saying "Tapan's version is at this photo". When you take a new photo, you move your sticky note to it. Making a sticky note is free, so you make one for every experiment.
-
-When your experiment is done, you need to combine it with the shared "main" album. **Merging** glues in a special photo saying "this combines Tapan's photos and the main photos". **Rebasing** instead re-takes your photos as if you had started from the newest main page, so the album reads as one clean story; the old photos are thrown away, which is why you should not do it to photos your friends already copied.
-
-A **tag** is a gold star on one photo labelled "1st edition". A **workflow** is the house rule about who moves which sticky notes and when, for example "nobody writes in main directly; everything goes through a friend's review".
 
 ## Example
 

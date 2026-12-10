@@ -5,7 +5,7 @@ parent: supervised-learning
 order: 20
 level: intermediate
 tags: [ml]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://scikit-learn.org/stable/modules/tree.html
   - https://scikit-learn.org/stable/modules/ensemble.html
@@ -18,6 +18,63 @@ sources:
 ## TL;DR
 
 A **decision tree** predicts by asking a sequence of yes/no questions about the features ("income > 50k?"), learned by repeatedly choosing the split that makes the groups purest. Single trees are easy to read but overfit. **Ensembles** combine many trees: a **random forest** averages hundreds of deliberately different trees to cut variance, and **gradient boosting** builds trees one after another, each fixing the previous ones' errors. Gradient-boosted trees (scikit-learn's `HistGradientBoosting*`, XGBoost, LightGBM, CatBoost) are the default strong choice for tabular data.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Much of the world's useful data sits in tables: loan applications, customer records, medical measurements. Each row is a case, each column a fact about it (a **feature**), and one column is what you want to predict, such as "approved or not". You could write the rules by hand: "if income is low, reject; if the applicant has debt, look closer". But which column should you check first, and where exactly is the cut-off? A **decision tree** learns those if/else rules from the data itself. One tree on its own tends to learn rules that are too specific, so in practice we combine many trees into an **ensemble**, which is the strongest everyday tool for tabular data.
+
+### The picture to keep in your head
+
+Think of the game "20 Questions". To guess an animal, you first ask the question that splits the possibilities best ("Does it live in water?"), then the best next question for each answer, and so on until you are sure.
+
+- The first question is the **root node**. Later questions are **internal nodes**. Where questioning stops is a **leaf**, which holds the answer: the most common class among its training rows for classification, or their average value for regression.
+- Each question is a **split**: one feature compared with one threshold, such as `income <= 50`.
+- **Depth** is how many questions you ask on the longest path.
+- **Impurity** measures how mixed a group still is. A group of all "approved" is pure. The usual score, **Gini impurity**, is 1 minus the sum of each class's squared share: 0 for a pure group, 0.5 for a 50/50 mix of two classes.
+- **Overfitting** is the player who memorised past games and asks "was it seen on a Tuesday at 3 pm?". The question fits one old case and is useless on new ones.
+
+### Step by step: ten loan applicants
+
+Here are ten applicants: income (in thousands), whether they have debt, and the decision (1 = approved).
+
+| Income | 20 | 25 | 30 | 35 | 40 | 60 | 70 | 80 | 90 | 100 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Has debt | 1 | 0 | 1 | 0 | 1 | 1 | 0 | 1 | 0 | 0 |
+| Approved | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 1 | 1 |
+
+1. **Score the starting group.** 4 of 10 are approved, so shares are 0.4 and 0.6. Gini = 1 − 0.4² − 0.6² = 1 − 0.16 − 0.36 = **0.48**.
+2. **Try the split `has_debt`.** With debt: 20, 30, 40, 60, 80, one approved of five, Gini = 1 − 0.2² − 0.8² = 0.32. Without debt: three approved of five, Gini 0.48. Weighted by group size: 0.5 × 0.32 + 0.5 × 0.48 = **0.40**.
+3. **Try the split `income <= 50`.** Left: five applicants, all rejected, Gini 0. Right: four approved of five, Gini 0.32. Weighted: 0.5 × 0 + 0.5 × 0.32 = **0.16**.
+4. **Keep the best.** Income drops impurity from 0.48 to 0.16, far better than debt (0.40). It becomes the root. The left side is pure, so it becomes a leaf: "reject".
+5. **Repeat on the right side** (60, 70, 80, 90, 100). Split on `has_debt`: no debt gives 70, 90, 100, all approved (pure). With debt gives 60 approved and 80 rejected, Gini 0.5. Weighted: 2/5 × 0.5 = 0.20, down from 0.32.
+6. **The overfitting moment.** Left unchecked, the tree adds one more split, `income <= 70`, purely to separate the 60k and 80k applicants. That rule describes two individuals, not a pattern. Limiting the depth to 2 removes it.
+
+This trial-and-keep-the-best process, one node at a time without looking ahead, is called **greedy** splitting, and the standard algorithm is **CART**.
+
+### Why one tree is not enough
+
+A deep tree has **high variance**: change a few training rows and you can get a completely different tree. Ensembles fix this in two different ways.
+
+- A **random forest** trains hundreds of trees, each on a **bootstrap sample**: a new table of the same size made by drawing rows at random *with replacement*, so some rows appear twice and roughly a third are left out. At each split a tree may also only look at a random subset of features. Each tree is wrong in its own way, and when they vote (or average), the quirks cancel out. This approach of averaging trees trained on resampled data is called **bagging**. The left-out rows give a free check of accuracy, the **out-of-bag** score.
+- **Gradient boosting** is a relay of tutors. The first gives a rough answer (say, the average). The next small tree looks only at what is still wrong (the **residuals**) and learns a correction. A **learning rate** such as 0.05 to 0.1 shrinks each correction so no single tree dominates. You keep adding trees until a held-back validation set stops improving (**early stopping**). Popular implementations are scikit-learn's `HistGradientBoosting`, XGBoost, LightGBM and CatBoost.
+
+On a standard breast cancer dataset (569 tumours, 30 features), five-fold cross-validated accuracy is roughly 0.92 for one tree, 0.96 for a random forest and 0.97 for gradient boosting, with almost no tuning. That gap is typical.
+
+The two ensembles differ in one important way: adding more trees to a forest never makes it overfit (it just levels off), while adding more boosting rounds without early stopping eventually does.
+
+### Asking which features matter
+
+Hundreds of trees are no longer readable, so people ask "which features did the model use?". The quick answer, **impurity-based importance**, adds up how much each feature reduced impurity during training. It is biased: it favours columns with many distinct values and can even give a column of random noise a real-looking score. **Permutation importance** is more honest: shuffle one column in held-out data and measure how much accuracy drops. Shuffling noise changes nothing, so it scores about zero. Either way, importance tells you what the model relies on, not what causes the outcome.
+
+### When you will meet this
+
+- A tabular prediction task (churn, fraud, credit, prices): gradient-boosted trees are the default strong choice, a random forest the low-tuning runner-up.
+- You need rules a person can read and audit: a single shallow tree.
+- Your data has mixed units (euros, ages, yes/no flags): trees need no feature scaling.
+- A regression tree predicts the average of its leaves, so it can never predict above the largest value it saw in training. Watch for that with values that keep rising over time.
+- Someone shows a feature importance chart: ask whether it is impurity-based or permutation-based, and whether it was computed on held-out data.
 
 ## Core idea
 
@@ -114,16 +171,6 @@ Ensembles are harder to read than one tree, so we ask "which features matter?" T
 - **SHAP values** (the `shap` package) explain individual predictions additively and are popular for boosted trees.
 
 Importance tells you what the *model* relies on, not what *causes* the outcome.
-
-## Explained simply
-
-A decision tree is the game "20 Questions". To guess an animal you first ask the question that splits the possibilities best ("Does it live in water?"), then the next best question for each answer, and so on. A tree learns which questions to ask, and in which order, from labelled examples.
-
-The trouble is that a tree trained to answer every past example perfectly will invent oddly specific questions ("Was it seen on a Tuesday at 3 pm?") that only fit one case. That is overfitting.
-
-A random forest is like asking 500 people who each studied a slightly different random subset of the examples and were only allowed to consider random subsets of clues. Each one is a bit wrong in their own way, but when they vote, the individual quirks cancel out. This is the "wisdom of crowds".
-
-Gradient boosting is more like a relay of tutors. The first tutor gives a rough answer. The second looks only at what the first got wrong and tries to correct that. The third corrects what is still wrong, and so on. Each tutor is told to be modest (the learning rate), so no single one can wreck the answer, and you stop the relay once corrections no longer help on fresh questions (early stopping).
 
 ## Example
 

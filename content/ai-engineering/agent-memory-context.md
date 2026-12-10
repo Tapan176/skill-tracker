@@ -5,7 +5,7 @@ parent: agents
 order: 70
 level: advanced
 tags: [ai-engineering, agents, memory, context-engineering]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents
   - https://platform.claude.com/docs/en/agents-and-tools/tool-use/memory-tool
@@ -18,6 +18,81 @@ sources:
 ## TL;DR
 
 A model has no memory of its own: it only sees what is in its **context window** on this call. **Context engineering** is the craft of deciding what goes in that window at each step, so the model has what it needs and nothing that distracts it. For one session you manage **short-term memory** by trimming, summarising ("compacting") and clearing old tool results. For many sessions you add **long-term memory**: files, a database or Claude's memory tool that the agent reads and writes, plus retrieval to pull back only the relevant pieces. Anything you want to survive a crash must be saved as **state** outside the model.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A language model remembers nothing between calls. Each time your code calls it, the model sees only the text you send in that one request, and then forgets it. When a chatbot seems to "remember" what you said five minutes ago, that is your application sending the earlier messages again, every time.
+
+This causes two opposite problems. In a long session, the re-sent pile keeps growing: every call costs more, runs slower, and the model gets distracted by old material. Across sessions, tomorrow the pile is empty, so the agent has forgotten everything it learned. This topic is about controlling both: what to keep in front of the model right now, and what to save for later.
+
+### The picture to keep in your head
+
+Picture a brilliant colleague who has no memory beyond the desk in front of them.
+
+- **The desk is the context window.** The **context window** is everything the model sees in one call: instructions, tool descriptions, the conversation so far and the results of any tools it used. It has a size limit, and everything on it is read again at every step.
+- **Choosing what goes on the desk is context engineering.** **Context engineering** means picking the smallest set of useful text that lets the model do the next step well.
+- **Clutter makes the colleague worse.** As the desk fills with stale papers, work gets slower and sloppier. This drop in quality from too much irrelevant context is often called **context rot**.
+- **The desk itself is short-term memory.** **Short-term memory** is the message history of the current session.
+- **The filing cabinet next door is long-term memory.** **Long-term memory** is anything stored outside the model (files, a database) that survives after the session ends. Before a meeting, the colleague pulls the right folder; afterwards, they file anything new that matters.
+- **A sticky note is state.** **State** is what you need to continue a half-finished job ("step 4 of 7, waiting for approval").
+
+Where the analogy breaks: a real colleague remembers the morning; the model remembers literally nothing that is not on the desk for this call.
+
+### Step by step: a trip planner that compacts
+
+**Compaction** means replacing old messages with a short summary, so the desk stays small. Take a simple rule: keep the last 4 messages word for word (`KEEP_LAST = 4`), and compact whenever the history holds more than 10 messages (`MAX_TURNS = 10`). A user sends 7 questions, each producing one user message and one assistant reply.
+
+| User question | Messages before the reply | What happens |
+| --- | --- | --- |
+| 1. "Trip to Japan in April" | 1 | Normal call |
+| 2. "Budget is 3000 euros" | 3 | Normal call |
+| 3. "I hate crowds" | 5 | Normal call |
+| 4. "Suggest a city" | 7 | Normal call |
+| 5. "How many days in Kyoto?" | 9 | Normal call |
+| 6. "Add a day trip" | 11 | Over 10: compact |
+| 7. "What was my budget again?" | 5 | Normal call, budget only in summary |
+
+At question 6:
+
+1. History holds 11 messages, which is more than 10, so compaction starts.
+2. The oldest 7 messages (questions 1 to 3 with replies, plus question 4) go to a cheaper model with the instruction: "Keep decisions, constraints, names, numbers and open questions. Max 150 words."
+3. The summary comes back, something like: "Japan in April, total budget 3,000 euros, dislikes crowds."
+4. The 4 newest messages stay. The first of them is an assistant reply, and the conversation must start with a user message, so that reply is dropped too. 3 messages remain.
+5. The summary goes into the system prompt (the standing instructions), and the call proceeds.
+
+At question 7, the message "Budget is 3000 euros" is no longer on the desk. The model still answers "3,000 euros", because the summary kept it. If the summariser had not been told to keep numbers, this fact could have been lost. That is the main lesson: summaries are lossy, so you decide what they must preserve.
+
+### Four ways to keep the desk tidy
+
+From cheapest to most involved:
+
+1. **Return less from tools.** A tool that reads a file can return the first 50 lines and a count instead of the whole file. The agent can ask for more.
+2. **Clear old tool results.** Once a result has been used, it is dead weight. The Claude API's **context editing** feature can remove older tool results automatically, leaving a short placeholder.
+3. **Compact.** Summarise older turns, as in the walkthrough. You can do it yourself with any model, or let the Claude API do it (its compaction feature is in beta as of December 2026, so check the docs for exact fields).
+4. **Delegate to a subagent.** A **subagent** is a second model call with its own fresh desk. Send it to "search the code and report where X is defined", and take back only its two-line answer.
+
+### Ways to build the filing cabinet
+
+- **Plain files.** The agent reads and updates `NOTES.md` or `preferences.md`. Easy to read, edit and review. Claude Code's `CLAUDE.md` works this way.
+- **The Claude memory tool.** A tool that gives Claude file commands (`view`, `create`, `str_replace`, `insert`, `delete`, `rename`) on a `/memories` folder. Your application does the actual storing, and must refuse any path outside that folder (such as `../`).
+- **Retrieval.** When there are too many memories to read them all, store each with an **embedding** (a list of numbers capturing its meaning) and, at each turn, fetch only the few closest to the question. Asked about a snack for a dog walk, it pulls back "dog called Biscuit" and "allergic to peanuts" and skips the rest.
+- **A normal database.** For structured data like profile fields, ordinary tables behind tools such as `get_user_preferences` beat fuzzy search.
+
+### Why state and ordering matter
+
+Long jobs crash. After each meaningful step, save state outside the program (history, plan, finished results), for example in a progress file or a resumable session.
+
+Order also matters for cost. **Prompt caching** makes a repeated, unchanged start of the context much cheaper. So put stable things (instructions, tool definitions) first and changing things (retrieved memories, the latest question) last. Rewriting the middle every turn throws the cache away.
+
+### How you will use this
+
+- A long agent run gets slow or starts forgetting instructions: trim tool output, clear old results, then compact.
+- The summary drops an ID or a number: tell the summariser exactly what to keep, and write critical facts to a notes file.
+- Users complain the assistant forgets their preferences between sessions: add a profile file or the memory tool.
+- Memories come from emails or web pages: treat them as untrusted, because stored text can come back later as a hidden instruction.
+- A job runs for hours: write a progress file after every step so a crash costs minutes, not the whole run.
 
 ## Core idea
 
@@ -135,18 +210,6 @@ sequenceDiagram
   A->>M: save new or updated memory
   A-->>U: answer
 ```
-
-## Explained simply
-
-Picture a very smart colleague who has no memory beyond the desk in front of them. Whatever papers are on the desk (the context) is all they know right now.
-
-- **Short-term memory** is the desk. It gets cluttered as the day goes on. Tidying means putting away papers they have finished with (clearing old tool results), replacing a stack of meeting notes with a one-page summary (compaction) and sending a helper to read a long report and bring back two sentences (a subagent).
-- **Long-term memory** is the filing cabinet in the next room. Before each meeting they pull out the folder for this client (a notes file or retrieved memories) and, afterwards, file anything new that matters.
-- With a **small cabinet**, they can read every folder label. With a **huge archive**, they need an index and a clerk who brings the five most relevant files (retrieval).
-- **State** is the sticky note "I was on step 4 of 7, waiting for approval". If the power goes out, the note lets a new person continue.
-- The **memory tool** is the cabinet itself with simple instructions: open a folder, write a page, replace a page, remove one. The company (your app) decides where the cabinet physically is and who may open which drawer.
-
-The colleague does their best work when the desk holds exactly what the current task needs.
 
 ## Example
 

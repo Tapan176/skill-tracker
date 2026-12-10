@@ -5,7 +5,7 @@ parent: technical-analysis
 order: 20
 level: beginner
 tags: [trading, technical-analysis, candlesticks, patterns]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://chartschool.stockcharts.com/table-of-contents/chart-analysis/candlestick-charts/introduction-to-candlesticks
   - https://chartschool.stockcharts.com/table-of-contents/chart-analysis/candlestick-charts/candlestick-bullish-reversal-patterns
@@ -17,6 +17,72 @@ sources:
 ## TL;DR
 
 A **candlestick pattern** is a recognisable shape made by one to three candles that suggests buyers or sellers may be gaining control. The classics are the **doji** (indecision), **hammer** and **hanging man** (long lower wick), **engulfing** (a body that swallows the previous one), **harami** and **inside bar** (a small candle inside the previous one), and the three-candle **morning star** and **evening star**. A pattern means little on its own: it needs the right **context** (after a clear move, at a key level) and **confirmation** (the next candle follows through). Academic tests, such as Marshall, Young and Rose (2006) on US Dow Jones stocks, found that candlestick patterns alone did not create value after accounting for risk, so treat them as timing aids inside a bigger plan, not as signals.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A price chart summarises a lot of trading into a few shapes. Traders noticed long ago that certain shapes tend to show up when a fall is running out of steam or a rise is meeting sellers, and they gave those shapes names. The appeal is obvious: if one or two bars could warn you that a move is turning, you could time your entries better. The danger is just as obvious: shapes appear all the time by chance, and a beginner who buys every "bullish pattern" usually loses money. This topic teaches the common shapes and, more importantly, the rules that decide when a shape is worth anything.
+
+### The picture to keep in your head
+
+Each **candle** on a chart summarises one period (a day, an hour) with four prices: **open** (first trade), **high**, **low** and **close** (last trade). The thick **body** runs from open to close; it is green if the close is above the open and red if below. Thin **wicks** (or shadows) reach up to the high and down to the low.
+
+Now imagine a tug of war between buyers and sellers, watched through a window that only shows one snapshot per period.
+
+- A **doji** (open and close almost equal, tiny body) is a period where the rope moved both ways but ended where it started. Neither team won. After ten periods of one team winning easily, that tie is news.
+- A **hammer** (small body near the top, a lower wick at least twice the body, little or no upper wick) is a period where sellers dragged the rope far down, but buyers pulled it all the way back. After a decline, buyers just showed real strength.
+- A **hanging man** is the *same snapshot* after a rise. Now the story is "sellers pulled hard and nearly broke through". Same shape, different name, different meaning.
+- An **engulfing** pattern is two periods where the second candle's body fully covers the first's body in the opposite colour: one team not only stopped the other but pulled further than the other managed in the whole previous period.
+- A **morning star** is a three-period story after a decline: a long red candle (sellers winning), a small candle (sellers tired), then a long green candle closing well into the first one (buyers pull hard). The **evening star** is its mirror image after a rise.
+
+Three words decide whether any of this matters:
+
+- **Context**: what came before (a clear move up or down) and where the pattern sits, ideally at **support** (a price where buyers stepped in before) or **resistance** (where sellers did).
+- **Confirmation**: a later candle that agrees, typically closing beyond the pattern's high (bullish) or low (bearish).
+- **Invalidation**: the price that proves the pattern wrong, usually the opposite extreme of the pattern. That becomes your **stop**, the exit you set in advance.
+
+### Step by step: grading a hammer and planning a trade
+
+A hypothetical US stock has fallen 7% over a week and reached an old support area around $46.50. Today's candle: open $48.10, high $48.60, low $46.40, close $48.50.
+
+1. **Measure the body.** 48.50 − 48.10 = **$0.40** (green, since close is above open).
+2. **Measure the lower wick.** From the bottom of the body to the low: 48.10 − 46.40 = **$1.70**. That is 1.70 ÷ 0.40 = 4.25 times the body, comfortably over the 2x rule.
+3. **Measure the upper wick.** 48.60 − 48.50 = **$0.10**. Small, as required.
+4. **Check context.** After a decline, at support: the shape is a hammer, not a hanging man, and it is in a meaningful place.
+5. **Wait for confirmation.** The rule: act only if a later candle closes above the hammer's high, $48.60. Two days later one closes at $49.70. Confirmed.
+6. **Set entry and stop.** Entry just above the hammer high: **$48.70**. Stop just below the hammer low, the invalidation point: **$46.30**. Risk per share: 48.70 − 46.30 = **$2.40**.
+7. **Check the reward.** The next resistance is about $53.50, so the potential reward is 53.50 − 48.70 = **$4.80**. Reward-to-risk is 4.80 ÷ 2.40 = **2.0**, which passes a common "at least 2" filter.
+8. **Size the position.** Risking 1% of a $20,000 account is $200. $200 ÷ $2.40 per share ≈ **83 shares**.
+
+| Step | Number |
+| --- | --- |
+| Body | $0.40 |
+| Lower wick | $1.70 (4.25x body) |
+| Entry / stop | $48.70 / $46.30 |
+| Risk per share | $2.40 |
+| Reward to $53.50 | $4.80 (2.0x risk) |
+| Shares for $200 risk | 83 |
+
+Compare a bearish case: a bearish engulfing at ₹2,000 resistance with a high of ₹2,012 and low of ₹1,958. Short below the low at ₹1,956, stop above the high at ₹2,014: risk ₹58. If support is at ₹1,880, reward is ₹76, only about 1.3 times the risk. Many traders would skip it, even though the pattern itself looks textbook.
+
+### The families in one sentence each
+
+- **Single-candle**: doji (indecision), hammer and hanging man (long lower wick), inverted hammer and shooting star (long upper wick), marubozu (a long body with almost no wicks, one side dominated).
+- **Two-candle**: engulfing (strong takeover), **harami** (a small body inside the previous big body, fading momentum, weaker than engulfing), **inside bar** (the whole second candle, wicks included, inside the first: a pause before a possible breakout either way).
+- **Three-candle**: morning and evening star; three white soldiers and three black crows (three strong candles in a row, momentum that is often stretched by the third).
+
+### What testing says
+
+When researchers turned these patterns into exact rules and tested them, the results were poor. A 2006 study of Dow Jones Industrial Average stocks from 1992 to 2002 found that candlestick strategies did not create value once risk was properly accounted for. Studies in other markets found small effects that varied by period and often disappeared after trading costs. So use a pattern as a *trigger* for an idea you already have from the trend and key levels, not as the idea itself.
+
+### How to spot a pattern worth using
+
+- It appears after a clear move, not in the middle of a sideways mess.
+- It sits at a level that mattered before: support, resistance or a trendline.
+- A following candle confirms it.
+- It gives you a natural stop, and the next obstacle is at least about twice as far away as the stop.
+- Several clues line up (for example a hammer, then a doji, then a bullish engulfing at the same support), rather than one candle alone.
 
 ## Core idea
 
@@ -197,18 +263,6 @@ A pattern only becomes a trade when it gives you a clear stop and enough room to
 Practical conclusion: candlestick patterns are best used as a *trigger* for an idea you already have from trend and levels, not as an idea generator on their own.
 
 > **Note:** Most published "success rates" for candlestick patterns online come from unstated data, unstated rules and no costs. Treat any number you can't reproduce as marketing.
-
-## Explained simply
-
-Imagine a tug of war watched through a window that only shows you a snapshot every hour.
-
-- A **doji** is an hour where the rope moved a lot both ways but ended where it started. Neither team won that hour. If one team had been winning easily for the past ten hours, that tie is news.
-- A **hammer** is an hour where the red team dragged the rope far to their side, but the blue team pulled it all the way back and a bit further by the end. If the red team had been winning all day, the blue team just showed real strength.
-- A **hanging man** is that same snapshot but at a moment when the blue team had been winning all day. Now the story is: "red pulled hard and nearly broke through". Same picture, different meaning.
-- An **engulfing** candle is an hour where one team not only stopped the other but pulled further than the other team managed in the whole previous hour.
-- A **morning star** is a three-hour story: red is winning (hour 1), the rope barely moves (hour 2, red is tired), blue pulls hard (hour 3).
-
-Confirmation is waiting for the next snapshot to check that the blue team is still pulling, instead of betting on a single good hour.
 
 ## Example
 

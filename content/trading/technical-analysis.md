@@ -5,7 +5,7 @@ parent: null
 order: 40
 level: beginner
 tags: [trading, technical-analysis, charts]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://chartschool.stockcharts.com/table-of-contents/overview/technical-analysis
   - https://chartschool.stockcharts.com/table-of-contents/market-analysis/dow-theory
@@ -18,6 +18,73 @@ sources:
 ## TL;DR
 
 **Technical analysis (TA)** is the study of past price and volume, usually on charts, to estimate the odds of what price does next and, more importantly, to decide *where* to enter, exit and place a stop. It does not tell you what a company is worth (that is [[fundamental-analysis]]) and it does not predict the future with certainty. Its core ideas are that trends tend to persist for a while, that buyers and sellers leave footprints at certain price levels, and that crowd behaviour repeats. The evidence is mixed: a few simple ideas (trend persistence) have decent academic support, while many popular patterns do not survive careful testing once costs are included. Treat TA as a framework for planning trades and managing risk, not as a crystal ball.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Suppose you want to buy a stock or an index fund and you have to decide two things: is now a reasonable moment, and at what point would you admit you were wrong and get out? You could study the company's accounts, but that tells you what the business might be worth, not where the price is likely to go next week. **Technical analysis (TA)** takes a different route. It ignores the business and looks only at the record of trading: how the price moved and how much was traded (the **volume**). From that record it tries to estimate which way buyers and sellers are leaning, where they changed their minds before, and therefore where to enter, where to take profit and where to place a **stop** (a pre-set exit if the trade goes against you).
+
+TA does not predict the future with certainty. At best it tilts the odds a little and, more usefully, forces you to plan the trade before you take it.
+
+### The picture to keep in your head
+
+Think of a busy vegetable market where nobody announces the "true value" of tomatoes. You learn by watching.
+
+- In the morning stalls keep raising prices and buyers still grab them. That is a **trend**: price moving in one direction for a while. An **uptrend** is a staircase of **higher highs and higher lows**.
+- At ₹60 per kg buyers walk away every time. That ceiling is **resistance**. At ₹40 buyers always step in. That floor is **support**.
+- One day tomatoes sell out at ₹62 and people still queue. Something has changed: a **breakout**.
+- A **chart** is the written record of the market. Each time period (a minute, an hour, a day) becomes one bar, and the period length is the **timeframe**. For every period the record keeps four prices, **OHLC**: **open** (first trade), **high**, **low** and **close** (last trade).
+- **Chart types** are different ways of writing that record. A **line chart** keeps only the closes. A **bar chart** and a **candlestick chart** show all four prices; a candle's thick **body** runs from open to close and is coloured green if the close is above the open, red if below, with thin **wicks** up to the high and down to the low. **Heikin-Ashi** draws smoothed, averaged candles so you see the mood rather than every outburst. **Renko** ignores the clock and only draws a fixed-size brick when price has moved a set amount.
+
+TA never asks *why* tomatoes got expensive (a bad harvest, a festival). That is **fundamental analysis**. TA only notes *that* buyers are paying more, and plans around it.
+
+### Step by step: reading five days of Nifty 50
+
+Here are five hypothetical daily candles for the Nifty 50 index (index points), 2 to 6 November 2026.
+
+| Day | Open | High | Low | Close | Candle |
+| --- | --- | --- | --- | --- | --- |
+| 2 Nov | 24,000 | 24,120 | 23,950 | 24,080 | green |
+| 3 Nov | 24,080 | 24,200 | 24,040 | 24,160 | green |
+| 4 Nov | 24,150 | 24,230 | 24,060 | 24,100 | red |
+| 5 Nov | 24,120 | 24,260 | 24,100 | 24,230 | green |
+| 6 Nov | 24,210 | 24,300 | 24,180 | 24,280 | green |
+
+1. **Look at one day four ways.** For 4 November, a line chart plots just 24,100. A candle shows a range of 24,230 − 24,060 = 170 points and a close 50 points below the open, so it is red, even though the close is still above 2 November's.
+2. **Read the trend.** Highs: 24,120, 24,200, 24,230, 24,260, 24,300, each higher than the last. Lows: 23,950, 24,040, 24,060, 24,100, 24,180, each higher too. Higher highs and higher lows: an uptrend. The red candle on 4 November did not break that staircase; it was a pause.
+3. **Smooth it with Heikin-Ashi.** The Heikin-Ashi close is the average of the four prices. For 4 November: (24,150 + 24,230 + 24,060 + 24,100) ÷ 4 = 96,540 ÷ 4 = **24,135**. The Heikin-Ashi open is the midpoint of the previous Heikin-Ashi candle's open and close, which works out to about 24,079. Close above open, so the smoothed candle is **green**. The one-day pullback disappears. Good for staying in a trend, but these are averages, not prices anyone traded at, so never place orders from them.
+4. **Decide what would prove you wrong.** The staircase breaks if price falls below the most recent higher low. A trader buying near 24,280 might place a stop below 24,180, about 100 points of risk.
+5. **Size the trade from the stop.** If you are willing to lose at most 1% of a ₹5,00,000 account (₹5,000), and the stop is 100 points away, you can only take a position that loses ₹50 per point. The chart produced a plan with a number attached, which is the real point of the exercise.
+
+```mermaid
+flowchart LR
+  A["Trend"] --> B["Support and resistance"]
+  B --> C["Setup and confirmation"]
+  C --> D["Entry, stop, target"]
+  D --> E["Position size"]
+```
+
+### The three old assumptions
+
+Most of TA rests on ideas from Charles Dow, written around 1900 to 1902 and later called **Dow theory**:
+
+- **Price reflects known information.** News and expectations are already in the price, so the chart summarises what everyone thinks.
+- **Prices move in trends.** A move is more likely to continue than reverse, until a clear reversal signal appears. Dow saw trends at three scales: the **primary** trend (months to years), **secondary** corrections (weeks to months) and **minor** moves (days).
+- **History rhymes.** Fear and greed make people react to similar situations in similar ways, so shapes repeat.
+
+Timeframes matter because the same market can be rising on the weekly chart and falling on the 15-minute chart; both are true. Pick your holding period first, then a chart where one trade spans roughly 10 to 50 bars.
+
+### What the evidence says
+
+Studies find some support for simple, rule-based trend following (for example a 1992 study of moving-average rules on the Dow Jones from 1897 to 1986), but the edge weakened after the study period and once trading costs were counted. Many popular patterns do not survive careful testing, and many early studies tested so many rules that some looked good by luck (**data snooping**). SEBI's studies found that around 9 in 10 individual Indian equity F&O traders lost money; reading charts did not change that.
+
+### How you will use this
+
+- Before any trade, write the trend, the key support and resistance levels, the entry, the stop and the size.
+- Use line charts for a clean view of trend, candles for detail, Heikin-Ashi to stay calm in a trend, and the real price chart for orders.
+- Treat a pattern as a slight shift in odds, not a promise.
+- Test any rule on past data, including costs, before trusting it.
 
 ## Core idea
 
@@ -108,20 +175,6 @@ The part most beginners skip is the last three boxes. The chart reading is only 
 - Trend-following on diversified futures portfolios has one of the stronger long-run records (see [[trend-following-and-mean-reversion]]), but with long losing periods.
 
 > **Note:** Evidence for TA is weakest for single-candle and chart-pattern "signals" on their own, and strongest for systematic, rule-based trend following with disciplined risk control. Always [[backtesting|backtest]] a rule, including costs, before trusting it.
-
-## Explained simply
-
-Think of a busy vegetable market. Nobody announces the "true value" of tomatoes. Instead you watch what happens: in the morning stalls keep raising prices and buyers still grab them (an uptrend). At ₹60 per kg buyers walk away every time (resistance). At ₹40 per kg buyers always step in (support). If one day tomatoes sell out at ₹62 and people still queue, something has changed (a breakout).
-
-A chart is the written record of that market. TA is the habit of reading that record to answer three questions:
-
-1. **Which way is the crowd leaning?** (trend)
-2. **Where did the crowd change its mind before?** (support and resistance)
-3. **If I'm wrong, where will I know?** (the stop)
-
-TA does not know *why* tomatoes got expensive (a bad harvest, a festival). That is the fundamental story. TA only sees *that* buyers are paying more, and plans around it.
-
-Chart types are just different ways to draw the record. A line chart is like writing down only the closing price each evening. A candlestick chart also writes down the opening price and the day's extremes. Heikin-Ashi is like writing down a smoothed average so you see the mood rather than every outburst. Renko only writes something down when the price has moved a meaningful amount, ignoring the clock.
 
 ## Example
 

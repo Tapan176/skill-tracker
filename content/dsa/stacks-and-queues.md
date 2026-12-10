@@ -18,6 +18,74 @@ sources:
 
 A **stack** gives you the most recently added item first (LIFO: last in, first out). A **queue** gives you the oldest item first (FIFO: first in, first out). A **deque** (double-ended queue) lets you add and remove at both ends. All three support their core operations in O(1), and they show up constantly: matching brackets, undo history, the function call stack, breadth-first search, and task scheduling.
 
+## Explained simply
+
+### The problem, before any jargon
+
+Many programs collect items now and handle them later. The only real question is: **which item do you handle next?**
+
+Sometimes the right answer is "the one that arrived most recently". When you press Undo, you want to undo your last action, not your first. When code reads `([]{})`, the bracket that must close next is the one opened most recently. Other times the right answer is "the one that has waited longest". A printer should print documents in the order they were sent, and a web server should not let a request that just arrived jump ahead of one waiting for a second.
+
+Stacks and queues are simply these two rules, packaged as tools you can reuse. Picking the wrong one gives wrong answers; implementing the right one badly gives slow ones.
+
+### The picture to keep in your head
+
+- A **stack** is a pile of plates in a cafeteria. You add a plate on top (**push**), you take the top plate (**pop**), and you can look at the top plate without taking it (**peek**). To reach the bottom plate you must remove everything above it. This rule is **LIFO**: last in, first out.
+- A **queue** is the line at a coffee shop. People join at the **back** (**enqueue**) and are served from the **front** (**dequeue**). Nobody cuts in. This rule is **FIFO**: first in, first out.
+- A **deque** (pronounced "deck", short for double-ended queue) is a line with doors at both ends: people can join or leave at the front or the back. Use one end only and it behaves like a stack; join at one end and leave at the other and it behaves like a queue.
+
+These are **abstract data types**: they promise behaviour (which item comes out next), not a storage method. Underneath, you can store the items in an array or a linked list. Done right, every operation takes **O(1)** time, meaning constant time no matter how many items there are.
+
+Where the coffee-shop picture breaks: in a real line, the people behind you step forward when you leave. In an array, "stepping forward" means moving every element one slot left, which is slow. More on that below.
+
+### Step by step: checking brackets with a stack
+
+Is `([]{})` balanced? Read left to right. Push every opening bracket. On a closing bracket, pop the top and check it is the matching opener. At the end, the stack must be empty.
+
+| Step | Character | Action | Stack after (bottom to top) |
+| --- | --- | --- | --- |
+| 1 | `(` | push | `(` |
+| 2 | `[` | push | `( [` |
+| 3 | `]` | pop `[`, matches | `(` |
+| 4 | `{` | push | `( {` |
+| 5 | `}` | pop `{`, matches | `(` |
+| 6 | `)` | pop `(`, matches | empty |
+
+Stack empty at the end, so the string is valid. Now try `(]`: step 1 pushes `(`, step 2 sees `]`, pops `(`, and `(` is not the opener for `]`, so it fails. And `((` pushes twice and ends with two plates left on the pile, so it fails too. A stack fits because the most recently opened bracket must close first, which is exactly LIFO.
+
+### Step by step: a queue built from two stacks
+
+A classic interview question: build a FIFO queue using only stacks. Keep two piles, `in` and `out`. Enqueue always pushes onto `in`. Dequeue pops from `out`, but if `out` is empty, first move every plate from `in` to `out` one by one, which flips their order.
+
+1. Enqueue 1, 2, 3. `in` = [1, 2, 3] (3 on top), `out` = [].
+2. Dequeue. `out` is empty, so move them all: pop 3, 2, 1 from `in` and push each onto `out`. Now `out` = [3, 2, 1] with 1 on top. Pop: returns **1**, the oldest. Correct.
+3. Enqueue 4. `in` = [4], `out` = [3, 2].
+4. Dequeue. `out` is not empty, so just pop: returns **2**. Do not move 4 yet, or it would jump ahead of 3.
+5. Dequeue returns **3**. Dequeue again: `out` is empty, move 4 across, return **4**.
+
+Output order: 1, 2, 3, 4, which is FIFO. Each item is moved from `in` to `out` at most once, so although one dequeue may do several moves, the average cost per operation is O(1). That is called **amortized O(1)**.
+
+### The slow queue that looks fine
+
+The most common mistake is using an array as a queue and removing from the front: `list.pop(0)` in Python or `array.shift()` in JavaScript. Every remaining element must shift one slot left, so each dequeue is **O(n)**, where n is the number of items. On a big graph search that turns a fast algorithm into a slow one.
+
+Fixes: in Python use `collections.deque` and `popleft()`, which is O(1) at both ends. Elsewhere, keep a `head` index that moves forward instead of shifting, or use a **circular buffer**: a fixed-size array whose `head` and `tail` indices wrap around to 0 with modulo (`tail = (tail + 1) % capacity`). A stack, by contrast, is easy everywhere: a Python `list` with `append` and `pop`, or a JavaScript array with `push` and `pop`, works at the end and never shifts anything.
+
+### Where each one shows up
+
+- **Stacks**: the **call stack** (each function call pushes a frame of local variables; returning pops it, and too-deep recursion overflows it), undo, the browser back button, bracket matching, and depth-first search.
+- **Queues**: **breadth-first search** (BFS), which explores a graph in rings of distance. With edges 1 to 2, 1 to 3, 2 to 4 and 3 to 4, starting at 1, the queue serves the levels `[1]`, then `[2, 3]`, then `[4]`. Also job schedulers, print spoolers, and buffers between a fast producer and a slow consumer.
+- **Deques**: the sliding window maximum, and any case where you need both behaviours.
+- A **priority queue** is not FIFO: it serves the most important item first and is built on a heap.
+
+### How to spot it
+
+- "Most recent unmatched", "undo", "nested", "go back": think stack.
+- "In arrival order", "fair", "level by level", "shortest path in an unweighted graph": think queue.
+- "Need to add or remove at both ends", "window that slides": think deque.
+- You see `pop(0)` or `shift()` inside a loop: replace it with a real deque or a head index.
+- A question asks for the minimum of a stack in O(1): store the running minimum alongside each pushed value.
+
 ## Core idea
 
 ### The three abstract data types
@@ -130,16 +198,6 @@ Besides the plain LIFO and FIFO shapes, several variants show up in practice.
 | Message queue | durable, distributed FIFO with acknowledgements | broker | see [[backend/message-queues]] | decoupling services |
 
 Circular queue example with capacity 4: after `enqueue(1), enqueue(2), enqueue(3), dequeue()` then `enqueue(4), enqueue(5)`, the tail wraps to index 0 using `tail = (tail + 1) % 4`; keep a `size` counter (or leave one slot empty) to tell full from empty.
-
-## Explained simply
-
-A **stack** is a pile of plates in a cafeteria. You add to the top, and the plate you take is the top one. If you want the bottom plate, you must lift off everything above it. That is why "the most recently opened bracket must close first" is a stack problem: the innermost thing is always on top.
-
-A **queue** is a line at a coffee shop. People join at the back and are served from the front. Nobody cuts in. A BFS is a rumour spreading: first the friends of the source hear it, then friends of friends, in order of distance, because the line serves people in the order they joined.
-
-A **deque** is a line where the manager can also let VIPs join at the front, or let people at the back leave. It is a queue with extra doors.
-
-Queue from two stacks, as a story: you have two piles of plates. You always add new plates to pile A. When someone asks for the oldest plate and pile B is empty, you flip pile A plate-by-plate onto pile B. The oldest plate, which was at the bottom of A, is now on top of B. You serve from B until it is empty, then flip again.
 
 ## Example
 

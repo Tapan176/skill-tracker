@@ -5,7 +5,7 @@ parent: math-for-data-science
 order: 10
 level: intermediate
 tags: [math]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://numpy.org/doc/stable/reference/routines.linalg.html
   - https://mml-book.github.io/
@@ -16,6 +16,77 @@ sources:
 ## TL;DR
 
 Linear algebra is the maths of lists of numbers (**vectors**) and grids of numbers (**matrices**). A dataset is a matrix, a model's weights are a vector, and a prediction is a matrix times a vector. The **dot product** measures how much two vectors point the same way, **matrix multiplication** applies a transformation to many vectors at once, solving **linear systems** fits models like linear regression, and **eigenvectors** find the directions along which data varies most (the basis of PCA). In code it is all NumPy's `@` operator and `np.linalg`.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Data science works on many numbers at once. A dataset of 10,000 houses with 5 features each is 50,000 numbers. A model that predicts prices combines each house's features with a handful of weights. A search engine compares one query against a million documents. Writing a loop for every one of those calculations would be slow to run and painful to read.
+
+Linear algebra is the toolkit for handling whole lists and tables of numbers as single objects. It gives you a few operations (dot product, matrix multiplication, solving a system, finding special directions) that cover a surprising share of machine learning. Once you can picture what each one does, NumPy code and model diagrams stop looking like noise.
+
+### The picture to keep in your head
+
+Think of shopping.
+
+- A shopping list is a **vector**: an ordered list of numbers. `[3, 2, 0]` means 3 apples, 2 loaves, 0 cakes. The number of entries (here 3) is its **dimension**. A vector can also be pictured as an arrow from the origin to that point; both views matter.
+- A price list is another vector: `[0.50, 2.00, 4.00]`.
+- The bill is the **dot product**: multiply matching entries and add them up. 3 × 0.50 + 2 × 2.00 + 0 × 4.00 = 5.50. In machine learning, "features dot weights" is exactly a linear model's prediction.
+- Stack many customers' lists as rows of a table and you have a **matrix**: a grid with rows and columns. Its **shape** is written (rows, columns). A dataset is a matrix of shape (number of samples, number of features).
+- Put several shops' price lists side by side as columns of a second matrix. **Matrix multiplication** (written `@` in NumPy) gives every customer's bill at every shop in one go. Each entry of the result is one dot product: one customer's row with one shop's column.
+- The **length** (or **norm**) of an arrow is sqrt of the sum of squares. For `[3, 2, 0]` that is sqrt(9 + 4 + 0), about 3.606.
+
+Where the analogy breaks: shopping lists cannot have negative items, but vectors in ML can, and negative entries are what let a dot product say "these two point in opposite directions".
+
+### Step by step: two customers, two shops
+
+Customers (rows) buy apples, loaves, cakes:
+
+- Customer 1: `[3, 2, 0]`
+- Customer 2: `[1, 0, 2]`
+
+Shops (columns) charge per item:
+
+- Shop A: `[0.50, 2.00, 4.00]`
+- Shop B: `[0.40, 2.50, 3.00]`
+
+The customer matrix has shape (2, 3): 2 customers, 3 items. The price matrix has shape (3, 2): 3 items, 2 shops. Multiply them:
+
+1. Check shapes: (2, **3**) @ (**3**, 2). The inner numbers match (both are "3 items"), so the product exists and has the outer shape (2, 2).
+2. Customer 1 at shop A: 3 × 0.50 + 2 × 2.00 + 0 × 4.00 = 1.50 + 4.00 + 0 = **5.50**.
+3. Customer 1 at shop B: 3 × 0.40 + 2 × 2.50 + 0 × 3.00 = 1.20 + 5.00 + 0 = **6.20**.
+4. Customer 2 at shop A: 1 × 0.50 + 0 × 2.00 + 2 × 4.00 = 0.50 + 0 + 8.00 = **8.50**.
+5. Customer 2 at shop B: 1 × 0.40 + 0 × 2.50 + 2 × 3.00 = 0.40 + 0 + 6.00 = **6.40**.
+
+| | Shop A | Shop B |
+| --- | --- | --- |
+| Customer 1 | 5.50 | 6.20 |
+| Customer 2 | 8.50 | 6.40 |
+
+If the inner sizes did not match (say a price list with 4 items), the multiplication is simply undefined, and NumPy raises an error. The rule to memorise: `(m, k) @ (k, n) -> (m, n)`. Notice also that swapping the order, prices @ customers, gives a (3, 3) table with a completely different meaning. Matrix multiplication is **not commutative**.
+
+### Similarity: what the dot product also tells you
+
+Divide the dot product by both lengths and you get the **cosine similarity**, a number from -1 (opposite directions) to 1 (same direction). It ignores size and keeps only direction. Two documents that use the words "data" and "model" in similar proportions, say counts `[3, 2, 0]` and `[4, 3, 0]`, have a cosine of about 0.998; a document about cakes, `[0, 1, 5]`, scores about 0.109 against the first. That is how embedding search ranks results. A dot product of exactly 0 means the arrows are **orthogonal** (at right angles): they share no direction.
+
+### Solving for unknowns
+
+Equations like 2a + b = 5 and a - b = 1 can be written as one matrix times one unknown vector: `A @ x = y`. If `A` is square and **invertible** (not **singular**, meaning no row is a combination of others), there is exactly one answer, here a = 2, b = 1, and `np.linalg.solve` finds it.
+
+Linear regression is the same idea with more equations (houses) than unknowns (weights). No weights fit every house exactly, so you look for the weights with the smallest total squared error. `np.linalg.lstsq` does that. If two features are near copies of each other, the system becomes almost singular and the weights blow up.
+
+### Eigenvectors: the directions a matrix only stretches
+
+A matrix can rotate, stretch or squash every arrow you multiply by it. An **eigenvector** is a special direction that only gets stretched, never turned; the stretch factor is its **eigenvalue**. Picture a cloud of data points shaped like a rugby ball. The longest axis of the ball is the top eigenvector of the data's **covariance matrix** (the table of how features vary together), and its eigenvalue says how much of the spread lies along it. Keeping only the top few such directions is **PCA**, a standard way to compress features.
+
+### How you will use this
+
+- Writing `X @ w + b` for a linear model or a neural network layer: rows are samples, `w` is weights.
+- Debugging an error about shapes: say the shapes aloud, `(n, d) @ (d, k) -> (n, k)`.
+- Getting a strange result with `*` where you meant `@`: `*` multiplies entry by entry, `@` does matrix multiplication.
+- Ranking documents or products by cosine similarity of their embeddings.
+- Reducing many correlated features to a few with PCA.
+- Wondering why GPUs matter: they multiply huge matrices extremely fast.
 
 ## Core idea
 
@@ -119,16 +190,6 @@ flowchart TD
 ```
 
 GPUs are valuable for deep learning precisely because they multiply large matrices extremely fast.
-
-## Explained simply
-
-Picture a shopping list as a vector: `[3 apples, 2 loaves, 0 cakes]`. A price list is another vector: `[0.50, 2.00, 4.00]`. The total bill is the dot product: `3*0.50 + 2*2.00 + 0*4.00 = 5.50`. Multiply matching items, add them up.
-
-Now imagine a hundred customers. Stack their shopping lists as rows of a table: that is a matrix. Multiplying the table by the price vector gives a hundred bills in one operation. That is all a linear model's prediction step is.
-
-Now imagine three shops, each with its own price list. Put the three price lists side by side as columns of a second matrix. Multiplying customers (100 × 3 items) by prices (3 items × 3 shops) gives a 100 × 3 table of what every customer would pay in every shop. The "3 items" in the middle must match: you cannot price a list of 3 items with a price list for 4.
-
-Eigenvectors are easiest to imagine with a cloud of data points shaped like a rugby ball. The longest axis of the ball is the first eigenvector of its covariance matrix: the direction in which points differ most. If you could keep only one number per point, its position along that axis would lose the least information.
 
 ## Example
 

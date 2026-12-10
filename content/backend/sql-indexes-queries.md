@@ -5,7 +5,7 @@ parent: databases-relational
 order: 10
 level: intermediate
 tags: [database]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://www.postgresql.org/docs/current/indexes.html
   - https://www.postgresql.org/docs/current/indexes-multicolumn.html
@@ -19,6 +19,71 @@ sources:
 ## TL;DR
 
 Without an **index**, the database answers `WHERE email = ...` by reading every row (a **sequential scan**). A **B-tree index** keeps the column's values sorted in a shallow tree, so it finds matching rows in a handful of page reads, and can also return rows already in order for `ORDER BY`. Use `EXPLAIN ANALYZE` to see what the database actually does, index the columns you filter, join and sort on (most selective and equality columns first in composite indexes), and fix application-level problems such as **N+1 queries** and `OFFSET` pagination. Every index speeds reads but slows writes and takes space, so add them for real queries, not "just in case".
+
+## Explained simply
+
+### The problem, before any jargon
+
+A table of 100,000 users works fine on day one. Then a login page runs `SELECT * FROM users WHERE email = 'user4242@example.com'` thousands of times a minute, and the database is suddenly busy all the time. Why? The rows are stored in no particular order, so to find one email the database has to look at every single row and throw away the other 99,999. Twice the users means twice the work.
+
+An **index** fixes this by keeping a sorted copy of one or more columns with a pointer back to each row, so the database can jump to the right place instead of reading everything. Most of query optimisation is three skills: knowing which index a query needs, checking what the database actually did, and avoiding application habits that send far too many queries.
+
+### The picture to keep in your head
+
+Picture a library of a million books stacked in the order they arrived.
+
+- The building's shelves are the **table**. In PostgreSQL the rows live in a **heap**: an unordered pile of 8 KB **pages**, each holding many rows.
+- Walking every shelf to find one book is a **sequential scan** (`Seq Scan` in a plan).
+- The card catalogue, sorted alphabetically, is an **index**. Each card says "shelf 812, position 4", a pointer to the row.
+- PostgreSQL's default index is a **B-tree** (balanced tree). Think of a catalogue with a top drawer that says "A to F, G to M, N to Z", which leads to drawers covering narrower ranges, which lead to the actual cards. The bottom level (the **leaf pages**) holds every value in sorted order with its row pointer. Because each page holds hundreds of entries, even a billion rows need only about 4 to 5 levels, so a lookup reads about 4 to 5 pages.
+- A **composite index** on (author, year) is a catalogue sorted by author, then by year within each author.
+- The librarian who decides *how* to find your books is the **query planner**. It estimates the cost of each route using **statistics** about the data, and picks the cheapest.
+- Asking the librarian "how would you do this?" is `EXPLAIN`. Having them do it while you time each step is `EXPLAIN ANALYZE`.
+
+Where the picture breaks: a real catalogue is updated by hand once in a while. A database updates every index on every `INSERT`, `UPDATE` and `DELETE`, which is why each extra index slows writes.
+
+### Step by step: one slow query made fast
+
+Using this topic's 100,000-user table:
+
+1. **Measure first.** `EXPLAIN ANALYZE SELECT * FROM users WHERE email = 'user4242@example.com';` prints a plan starting with `Seq Scan on users`, the line `Rows Removed by Filter: 99999`, and `Execution Time: 5.282 ms`. Translation: read everything, kept one row.
+2. **Add the index.** `CREATE INDEX users_email_idx ON users (email);`
+3. **Measure again.** The plan now says `Index Scan using users_email_idx` with `Index Cond: (email = ...)` and `Execution Time: 0.060 ms`. About 90 times faster, and the gap grows as the table grows, because the scan grows with the row count while the tree only gains a level now and then.
+4. **Break it by accident.** Change the query to `WHERE lower(email) = '...'`. The plan goes back to `Seq Scan` (22 ms). The index stores `email`, not `lower(email)`, so it cannot help.
+5. **Fix it properly.** `CREATE INDEX ON users (lower(email));` is an **expression index**, which stores the computed value. The plan becomes a bitmap index scan at 0.053 ms.
+
+| Step | Plan node | Rows thrown away | Time |
+| --- | --- | --- | --- |
+| No index | Seq Scan | 99,999 | 5.282 ms |
+| Index on email | Index Scan | 0 | 0.060 ms |
+| `lower(email)`, plain index | Seq Scan | 99,999 | 22.152 ms |
+| Expression index | Bitmap Index Scan | 0 | 0.053 ms |
+
+In that last plan the planner guessed `rows=500` but got `rows=1`. A big gap between estimated and actual rows means the planner's statistics are missing or stale; `ANALYZE users` refreshes them.
+
+### How to order columns in a composite index
+
+For "the five latest events of user 4242", the topic's index is `(user_id, created_at DESC)`. Inside it, all of user 4242's events sit together, already sorted newest first, so the database reads five entries and stops. No sort step, 0.050 ms instead of 31 ms on a million rows.
+
+The same index cannot quickly answer "all events after 1 March, any user", just as a phone book sorted by surname cannot list everyone named Maya. This is the **leftmost prefix** rule. Rule of thumb: columns compared with `=` first, then the column you filter by range or sort by.
+
+### When an index does not help
+
+**Selectivity** is the share of rows a condition matches. `email = ?` matches 1 row in 100,000: an index is perfect. `country = 'IN'` matches 20%: fetching that many rows one by one through the index means jumping all over the heap, so a sequential scan is often cheaper, and the planner rightly ignores the index. Also, on a 50-row test table a scan is always best, so test with realistic volumes.
+
+### The N+1 problem: slow without any slow query
+
+**N+1** is when code runs one query to get a list, then one more query per item in a loop. In this topic's script, fetching the latest event of 200 users took 201 queries and 38.4 ms. One query with `WHERE user_id = ANY(...)` returned the same 200 rows in 4.1 ms. Each query was fast; the waste was 200 **round trips** (send, wait, receive). With a 2 ms network hop to a cloud database, those trips alone cost 200 × 2 = 400 ms. ORMs cause this quietly when you touch a related object inside a loop; their "eager loading" options batch it.
+
+### How to spot it
+
+- `Rows Removed by Filter` in the hundreds of thousands: a missing or unusable index.
+- A column wrapped in a function or cast in `WHERE` (`lower(email)`, `created_at::date`): rewrite as a range or add an expression index.
+- A `Sort` node above a scan for an `ORDER BY ... LIMIT`: an index in the right order would remove it.
+- Estimated and actual rows differing by 100 times or more: run `ANALYZE`.
+- Query count per request that grows with the data: N+1.
+- `OFFSET 100000`: switch to keyset pagination (`WHERE (created_at, id) < (...)`).
+- To find what to fix first in production, sort `pg_stat_statements` by total time, and build indexes on live tables with `CREATE INDEX CONCURRENTLY` so writes keep flowing.
 
 ## Core idea
 
@@ -160,18 +225,6 @@ Each query is fast, but each costs a network **round trip** plus parsing and pla
 | Inserting rows one by one | Multi-row `INSERT` or `COPY` | Fewer round trips and commits |
 
 Finally, measure in production: the **`pg_stat_statements`** extension records every normalised query with total and mean time, call counts and rows. Sorting it by `total_exec_time` shows where the database actually spends its time. On a live table, create indexes with `CREATE INDEX CONCURRENTLY` so writes are not blocked while it builds.
-
-## Explained simply
-
-Imagine a library of a million books stacked in the order they arrived.
-
-- **No index**: to find "the book by Hari Rao", a librarian walks every shelf. That is a sequential scan.
-- **B-tree index**: the card catalogue, sorted alphabetically. Open the drawer for "R", flip to "Rao", read the shelf number, walk straight there. A few steps, however big the library.
-- **Composite index** on (author, year): cards sorted by author, then by year within each author. Great for "Rao's books after 2020"; useless for "all books from 2020 by anyone".
-- **Selectivity**: if you ask for "every book with a blue cover" and half the library is blue, the catalogue does not help; you might as well walk the shelves.
-- **Cost of indexes**: every new book means updating every catalogue. Ten catalogues means ten updates per book.
-- **N+1**: asking the librarian for a list of 100 books, then walking back to the desk 100 times to ask where each one is, instead of handing over the whole list once.
-- **EXPLAIN**: asking the librarian "how would you find this?" before they do it (`EXPLAIN`), or having them do it while you time each step (`EXPLAIN ANALYZE`).
 
 ## Example
 

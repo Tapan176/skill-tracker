@@ -5,7 +5,7 @@ parent: worker-threads-cluster
 order: 10
 level: intermediate
 tags: [nodejs, child-process, processes]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://nodejs.org/api/child_process.html
   - https://nodejs.org/en/blog/vulnerability/april-2024-security-releases-2
@@ -16,6 +16,89 @@ sources:
 ## TL;DR
 
 The `node:child_process` module lets a Node program start **other programs** (`git`, `ffmpeg`, `python`, or another Node script) as separate operating-system processes. Use `spawn` for long-running or large-output commands (it streams), `execFile` for simple commands with small output (promise-friendly, no shell), `exec` only when you truly need shell features, and `fork` to run another Node script with a built-in message channel. Never build a command string out of user input: pass arguments as an **array** so no shell is involved.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Your Node program can do a lot in JavaScript, but some jobs are better done by programs that already exist: `git` to read a repository, `ffmpeg` to convert a video, a Python script someone else wrote. Other jobs are risky (code that might crash) or heavy (number crunching that would freeze your server, because Node runs your JavaScript on a single thread). In all these cases you want to say: "start that other program, give it some input, and tell me what it produced and whether it worked", without your own program stopping or crashing along with it. The `node:child_process` module does exactly that. The catch is security: done carelessly, a user can sneak their own commands into what you run.
+
+### The picture to keep in your head
+
+Picture your Node program as a restaurant with one chef, and a bakery next door.
+
+- **The bakery is a child process.** A **process** is a running program with its own memory. A **child process** is one your program (the **parent**) starts. It gets its own ID number (**PID**). If the bakery burns down (the child crashes), your restaurant is fine.
+- **Three windows between the buildings are the standard streams.** You pass ingredients in through **stdin** (standard input). Finished goods come back through **stdout** (standard output). Complaints come through **stderr** (standard error). These are the only ways they share anything, unless you set up a walkie-talkie (below).
+- **The note on the box is the exit code.** When the child finishes, it reports an **exit code**: `0` means success, anything else means some kind of failure. If it was stopped from outside instead (for example on a timeout), you get a **signal** name such as `SIGTERM` instead of a code.
+- **How you collect the order is the function you choose.** `spawn` is "stand at the window and take each slice as it is made" (output **streams** in chunks). `execFile` is "come back when the whole cake is boxed" (output is **buffered** and given to you at the end). `exec` is "write a note in plain English and give it to a clerk", and that clerk is the **shell**, the command interpreter (`/bin/sh`) that understands pipes, wildcards and `;`. `fork` is "hire a second chef from your own cooking school": another Node script, plus a walkie-talkie.
+- **The walkie-talkie is IPC.** **IPC** (inter-process communication) is a channel `fork` opens so parent and child can send each other messages. Messages are copied, never shared.
+
+Where the analogy breaks: starting a process is cheap compared with hiring a bakery, but not free (tens of milliseconds for a new Node).
+
+### Step by step: three children, three outcomes
+
+A small helper starts a program with `spawn`, collects its stdout and listens for two events: `'close'` (the child ended and its streams are flushed) and `'error'` (the child could not be started at all).
+
+```js
+console.log(await run('node', ['-p', '"hello from child".toUpperCase()']));
+console.log(await run('node', ['-e', 'process.exit(3)']));
+console.log(await run('no-such-program-xyz', []));
+```
+
+1. **First call.** `spawn('node', [...])` returns immediately with a child object. The child prints `HELLO FROM CHILD`, which arrives on stdout as one or more chunks. It exits normally, so `'close'` fires with code `0` and signal `null`.
+2. **Second call.** This child runs fine but chooses to exit with code 3. That is still a normal `'close'`, with code `3`. A non-zero exit is **not** an `'error'` event; your code must check the code.
+3. **Third call.** The program does not exist, so the operating system cannot start it. No `'close'`; instead `'error'` fires with `code: 'ENOENT'` (no such file).
+
+Output:
+
+```text
+{ started: true, code: 0, signal: null, out: 'HELLO FROM CHILD\n' }
+{ started: true, code: 3, signal: null, out: '' }
+{ started: false, code: 'ENOENT' }
+```
+
+| Call | Started? | Event | Result |
+| --- | --- | --- | --- |
+| uppercase | yes | `'close'` | code 0, output captured |
+| exit 3 | yes | `'close'` | code 3, failure you must notice |
+| missing program | no | `'error'` | `ENOENT` |
+
+If you forget to listen for `'error'`, that third case crashes your whole program.
+
+### Why the shell is the dangerous part
+
+Suppose a user uploads a file and you build a command string:
+
+```js
+exec(`convert ${userFile} out.png`);   // DANGEROUS
+```
+
+If the "file name" is `photo.jpg; rm -rf ~`, the shell sees `;` as "and then run another command", and runs both. This is **shell injection** (or command injection). The topic's own test shows it plainly: passing `a.txt; echo INJECTED` through `exec` prints `a.txt` and then `INJECTED`, a second command that really ran.
+
+The fix is not clever escaping; it is to leave the shell out:
+
+```js
+execFile('convert', [userFile, 'out.png']);
+```
+
+With an **argument array**, each string goes straight to the program as data. `;` and `$(...)` are just characters. The same hostile string passed to `execFile` is printed back unchanged. Setting `shell: true` puts the clerk back, and the risk with it.
+
+### Picking the right function
+
+- **`spawn`**: long-running jobs or big output, because data streams as it arrives. You can pipe one child into another, like `cmd1 | cmd2`.
+- **`execFile`**: short commands with small output, such as `node --version`. Simple, and works nicely with promises. Output over about 1 MB (`maxBuffer`) kills the child.
+- **`exec`**: only for fixed shell one-liners written by you, never with outside text.
+- **`fork`**: another Node script you want to talk to. The parent calls `child.send(msg)`; the child answers with `process.send(msg)`. An open channel keeps both alive, so disconnect when done.
+- **A worker thread** (a different tool) is a second chef in the same kitchen: cheaper to start and able to share memory, but only runs JavaScript, and a serious crash can take down the whole process. Use it for CPU-heavy JavaScript; use a child process for other programs or stronger isolation.
+
+### How you will use this
+
+- Calling `git`, `ffmpeg` or a Python script from Node: `execFile` or `spawn` with an argument array.
+- Showing a build tool's output live in the terminal: `spawn` with `stdio: 'inherit'`.
+- Seeing `ENOENT` from a child: the program was not found, often because `env` replaced `PATH` instead of extending `process.env`.
+- Reviewing code with `exec` and a template string containing user data: flag it as an injection hole.
+- Output cut off or "maxBuffer exceeded": switch from `exec`/`execFile` to `spawn`.
+- A server that freezes while running a command: look for `execSync` or another `*Sync` call blocking the event loop.
 
 ## Core idea
 
@@ -139,16 +222,6 @@ flowchart LR
   C2 -->|"process.send"| P
   P -->|"Worker"| T["Thread in same process"]
 ```
-
-## Explained simply
-
-Imagine you run a restaurant kitchen (your Node process) with a single chef (the one JavaScript thread). Most of the time the chef just takes orders and passes them to waiters. But now a customer wants a wedding cake, and you have no oven for that.
-
-A **child process** is like calling a **bakery next door**. You hand over the order (arguments and maybe ingredients through the door, `stdin`), the bakery works on its own with its own staff and its own equipment, and you get the cake back through the pickup window (`stdout`). If the bakery burns down (crashes), your restaurant is fine. If it has a problem it tells you through a different window (`stderr`) and by telling you whether it succeeded (exit code).
-
-`spawn` is "stay at the window and receive the cake slice by slice as it is made". `execFile` is "come back when the whole cake is boxed". `exec` is "write a note in plain English and give it to a clerk who reads it and decides which bakeries to call". That clerk is the shell: very flexible, but if a customer slips something nasty into the note ("one cake, and also burn down the shop"), the clerk may follow all of it. So for anything coming from outside you give the baker a strict order form (the argument array) instead of free text.
-
-`fork` is "hire a second chef from your own cooking school" (another Node script), with a **walkie-talkie** (IPC) so you can talk to them. A **worker thread** is "a second chef in the same kitchen": faster to bring in and can share the counter, but if they start a fire, the whole kitchen is in trouble.
 
 ## Example
 

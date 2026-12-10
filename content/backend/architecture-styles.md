@@ -5,7 +5,7 @@ parent: null
 order: 80
 level: advanced
 tags: [architecture]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://martinfowler.com/articles/microservices.html
   - https://martinfowler.com/bliki/MonolithFirst.html
@@ -19,6 +19,75 @@ sources:
 ## TL;DR
 
 A **monolith** is one deployable application; **microservices** split the system into small services that are deployed and owned independently and talk over the network; **serverless** functions run your code on demand with no servers to manage. None is "best": microservices buy team independence and independent scaling at the price of distributed-systems complexity, and serverless buys zero ops and scale-to-zero at the price of cold starts, limits and vendor coupling. Most teams should start with a well-structured **modular monolith** and split out services only when a clear pressure (team size, scaling, fault isolation) justifies it.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A small shop app starts as one program: users, catalog, orders and payments all in one codebase, built and released together. That is easy at first. Then the company grows to eight teams. Every release needs everyone to be ready at once. One memory leak in the recommendations code takes down checkout. Black Friday traffic hits search, but you can only scale the whole app.
+
+So people split the app into pieces. But splitting has its own price: pieces that used to call each other instantly now talk over a network that is slow and sometimes fails, and an order that touches three pieces can no longer be saved in one database transaction.
+
+An **architecture style** is the choice of how to cut a system into **deployable units** (things you build and release as one), how they talk, and who owns which data. No style is best; each one trades one set of problems for another.
+
+### The picture to keep in your head
+
+Think of food businesses.
+
+- A **monolith** is one restaurant with one kitchen. Everyone shares the room, coordination is shouting across the counter (a function call), and one menu change is one afternoon's work. But if the kitchen floods, nothing gets cooked, and with 200 cooks the room is crowded.
+- A **modular monolith** is the same single restaurant, but with separate stations and strict rules: the pastry station has its own shelves, and others ask the pastry chef rather than taking from those shelves. In code, each **module** exposes a small public interface and hides its internals and tables.
+- **Microservices** are a food court: separate stalls (**services**), each with its own staff, fridge (**database per service**) and opening hours. Each stall can change its menu without asking the others (**independently deployable**). But a combo meal needs three stalls to coordinate, someone runs the shared entrance (the **API gateway**, a single entry point that routes requests), and when an order goes wrong you must ask around to find which stall failed.
+- **Serverless** is on-demand catering. You pay only when you order, and the caterer handles kitchens and staff for 5 or 5,000 guests. But the first order of the day waits while they set up (a **cold start**), you must follow their rules (for example, an AWS Lambda function can run at most 15 minutes per call), and switching caterers is work (**lock-in**).
+
+Two words judge any split. **Coupling** is how much one part must change when another changes (you want low). **Cohesion** is how closely the things inside one part belong together (you want high). A **bounded context** is an area where a word like "customer" has one clear meaning; good stalls follow those areas.
+
+### Step by step: placing one order in each style
+
+Customer `c42` buys something for 2,599 cents. The order needs a payment charge and a saved order.
+
+**In a modular monolith:**
+
+1. `orders.place_order("c42", 2599)` is called.
+2. It calls `billing.charge("c42", 2599)`, the billing module's only public function. This is an ordinary in-process call: nanoseconds, and it cannot get lost on a network.
+3. Billing returns a charge id, `ch_c42_2599`.
+4. Orders saves the order. If the save fails, one database transaction can roll everything back.
+5. Result: `{'customer': 'c42', 'cents': 2599, 'charge': 'ch_c42_2599'}`.
+
+**After Billing becomes a separate service:**
+
+1. Orders sends an HTTP request to the billing service. It now needs a **timeout**, because the service might never answer.
+2. Attempt 1 times out. Orders **retries** with a short wait. Attempt 2 succeeds.
+3. On a bad day, three attempts in a row fail. A **circuit breaker** (a counter that stops calls to a failing service for a while) trips.
+4. The next order fails immediately with "circuit open" instead of waiting on a service that is clearly down. That protects the caller from piling up stuck requests.
+5. If payment succeeds but saving the order then fails, there is no shared transaction to roll back. You need a **saga**: a sequence of local steps where each failure triggers a **compensating action**, here a refund.
+
+**As a serverless function:**
+
+1. An HTTP request triggers a function. If no warm instance exists, the platform first creates one and runs your setup code (the cold start, usually between about a hundred milliseconds and a few seconds).
+2. The function parses the body, writes the order to a managed database and returns status 201.
+3. With no traffic, nothing runs and (nearly) nothing is billed. Under a burst, the platform starts many instances in parallel.
+
+Same feature, three very different sets of worries.
+
+### What microservices really buy and cost
+
+The main reason companies adopt microservices is **team autonomy**: small teams own a service end to end and release on their own schedule. This follows **Conway's law**: systems end up mirroring how the organization communicates. The other gains are scaling one busy service on its own and isolating faults.
+
+The costs are the network (timeouts, retries, circuit breakers), no cross-service transactions (sagas, data that is only **eventually consistent**), tracing one request across many services, and a lot more deployment machinery. The worst outcome is a **distributed monolith**: services that share a database or must be released together. You pay every cost and get none of the benefits.
+
+### Drawing boundaries and moving gradually
+
+Cut along business capabilities ("orders", "invoicing"), not technical layers ("database service"). Things that change together belong together, and a service should mostly work with its own data. Start coarse; merging two services later is harder than splitting one.
+
+To migrate an old monolith, avoid a big rewrite. The **strangler fig pattern** puts a proxy in front of it, builds one new service (say search), routes `/search` to it, and repeats until the monolith can be retired. Each step can be reversed.
+
+### How you will use this
+
+- Starting a new product with one or a few teams: build a modular monolith with enforced module boundaries.
+- Several teams blocking each other's releases, or one part needing very different scaling: extract that part as a service.
+- Spiky, event-driven or low-traffic work (file uploads, scheduled jobs, webhooks): serverless functions fit well.
+- Services that must always be deployed together, or share tables: you have a distributed monolith, so redraw the boundaries.
+- Every remote call in your code should have a timeout, and retries only where the operation is safe to repeat.
 
 ## Core idea
 
@@ -137,16 +206,6 @@ flowchart LR
   R -->|"/invoices (new)"| I[Invoicing service]
   R -->|"everything else"| M[Legacy monolith]
 ```
-
-## Explained simply
-
-Think of food businesses. A **monolith** is a single restaurant with one kitchen: everyone works in the same room, coordination is easy, and you can change the menu in an afternoon. But if the kitchen floods, nothing gets cooked, and with 200 cooks the room gets crowded.
-
-**Microservices** are a food court: separate stalls for pizza, sushi and drinks, each with its own staff, fridge and opening hours. Each stall can change its menu or hire staff without asking the others. But a "combo meal" now needs three stalls to coordinate, someone has to run the shared seating and payments, and when an order goes wrong you have to ask around to find which stall failed.
-
-**Serverless** is a catering service on demand: you pay only when you order food, and they handle the kitchen, staff and scaling for a party of 5 or 5,000. But the first order of the day takes a bit longer while they get set up (cold start), you live with their menu rules (limits), and switching to another caterer is work (lock-in).
-
-A **modular monolith** is one restaurant with clearly separated stations and rules about who touches what. It runs like one kitchen today and can be split into stalls later if it truly needs to.
 
 ## Example
 

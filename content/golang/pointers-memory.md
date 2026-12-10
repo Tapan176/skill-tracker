@@ -5,7 +5,7 @@ parent: null
 order: 40
 level: intermediate
 tags: [golang]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://go.dev/ref/spec#Pointer_types
   - https://go.dev/tour/moretypes/1
@@ -19,6 +19,88 @@ sources:
 ## TL;DR
 
 A **pointer** holds the memory address of a value: `&x` takes the address, `*p` reads or writes the value it points to, and the zero value is `nil`. Pass pointers when a function must modify the caller's value or when copying would be expensive; otherwise values are simpler and often faster. Go decides automatically whether a value lives on the cheap **stack** or the garbage-collected **heap** using **escape analysis**, and the **garbage collector** frees heap memory for you. You influence performance by allocating less, not by managing memory by hand.
+
+## Explained simply
+
+### The problem, before any jargon
+
+When you call a function in Go and pass it a variable, the function receives a **copy**. That is usually what you want: the function cannot accidentally change your data. But sometimes you *want* it to change your data, for example "add 10 to this account balance" or "fill in the missing fields of this config". And sometimes the value is a big struct, and copying all its fields on every call is wasteful.
+
+Both needs have the same answer: instead of handing over the value, hand over *where the value lives*. That is a **pointer**. Once pointers exist, two more questions follow naturally: where in memory should values live so that they stay valid as long as someone points at them, and who cleans up values nobody needs anymore? Go answers both automatically, and this topic explains how, so that you can read and predict what your code does.
+
+### The picture to keep in your head
+
+Think of memory as a long street of houses.
+
+- Each house has a number, its **address**. A value (say the integer 21) is the family living in a house.
+- A **pointer** is a slip of paper with a house number written on it. Its type says what kind of family lives there: `*int` is "a slip pointing to a house holding an int".
+- `&x` (the **address-of** operator) means "write down the house number of `x`".
+- `*p` (**dereference**) means "go to the house written on slip `p`" so you can read or change what is inside.
+- Copying a slip is cheap, and everyone holding a copy reaches the same house. That is how a function can change the caller's variable.
+- A **nil** pointer is a blank slip. Trying to visit it makes the program **panic** (crash with "nil pointer dereference").
+- Go has two neighbourhoods. The **stack** is like a hotel room booked for one function call: instant check-in, wiped the moment the call returns. The **heap** is long-term storage that stays as long as somebody still holds a slip pointing there.
+
+Unlike in C, you cannot do arithmetic on a slip ("house number plus one") without the special `unsafe` package, so a non-nil Go pointer always points to a real value of the right type.
+
+### Step by step: copy versus pointer
+
+```go
+func doubleValue(n int)    { n *= 2 }
+func doublePointer(n *int) { *n *= 2 }
+
+x := 21
+p := &x
+doubleValue(x)
+doublePointer(&x)
+fmt.Println(x, *p)
+```
+
+Pretend `x` lives in house number 100.
+
+| Step | What happens | `x` (house 100) | Other values |
+| --- | --- | --- | --- |
+| 1 | `x := 21` | 21 | |
+| 2 | `p := &x` | 21 | `p` holds 100 |
+| 3 | `doubleValue(x)`: the function gets its own copy `n = 21` in a new place, doubles it to 42, returns, and the copy is thrown away | 21 | |
+| 4 | `doublePointer(&x)`: the function gets a copy of the slip, `n = 100`. `*n *= 2` goes to house 100 and doubles what is there | 42 | |
+| 5 | `fmt.Println(x, *p)`: `*p` visits house 100 too | 42 | prints `42 42` |
+
+Notice that Go still copied something in step 4: the slip itself. Go always passes **by value**; with a pointer, the value being copied is an address.
+
+### Where values live: escape analysis
+
+In C, returning the address of a local variable is a classic bug: the hotel room is wiped when the function returns, and the slip points to garbage. In Go this is safe:
+
+```go
+func newCounter() *int {
+	n := 0
+	return &n
+}
+```
+
+Before the program runs, the compiler performs **escape analysis**: for each value it asks "could anything still refer to this after the function returns?". If not, the value stays on the stack, which costs almost nothing. If yes, the value **escapes** to the heap. Here `&n` is returned, so `n` goes to the heap. Other common reasons to escape: a closure that outlives the function captures the variable, the value is stored in a global or sent to another goroutine, or its size is not known when compiling. You can watch these decisions with `go build -gcflags=-m`, which prints lines like `moved to heap: n`.
+
+### Who cleans up the heap
+
+Stack memory is freed automatically when a call returns. Heap memory is freed by the **garbage collector (GC)**. Picture a caretaker who starts from every slip currently held by the program (the **roots**: global variables and each goroutine's stack), follows each slip to its house, then follows any slips found inside those houses, marking every house reached. This is the **mark** phase. Every unmarked house is unreachable, so its space is reclaimed in the **sweep** phase. Go's collector does this mostly at the same time as your code runs, with pauses typically well under a millisecond.
+
+Since Go 1.26 the default marking algorithm is **Green Tea**, which cleans small objects a whole page at a time and cuts GC overhead by roughly 10 to 40% in GC-heavy programs. Your code does not change.
+
+Two settings control when the caretaker starts. **`GOGC`** (default 100) means "collect once the heap has grown 100% since the last collection's live data". **`GOMEMLIMIT`** sets a soft memory ceiling, useful in containers.
+
+### Value or pointer?
+
+- Use a **value** when the function only reads the data and the type is small (numbers, small structs, `time.Time`).
+- Use a **pointer** when the function must modify the caller's value, when the struct is large, when it holds something that must not be copied (such as `sync.Mutex`), or when "not set" (`nil`) is a meaningful answer, as in optional JSON fields.
+- Slices, maps, channels and interfaces already contain pointers inside, so you rarely need a pointer *to* them.
+- Pointers are not automatically faster: they can force heap allocation and extra GC work, while copying a small struct on the stack is very cheap.
+
+### How to spot it
+
+- A panic reading "invalid memory address or nil pointer dereference": some pointer was nil when a field was accessed.
+- A function changes a struct but the caller sees no change: it received a copy, not a pointer.
+- `go build -gcflags=-m` output says `moved to heap`, and a profile shows the GC using a lot of CPU: reduce allocations by preallocating slices with `make([]T, 0, n)`, reusing buffers, and storing `[]Item` instead of `[]*Item` (one allocation instead of one per element).
+- Memory keeps growing: something (a global map, a small slice of a huge array) still points at data you thought was gone, so the GC cannot free it.
 
 ## Core idea
 
@@ -142,14 +224,6 @@ You usually do not need to think about memory. When profiling (see [[profiling-g
 - **Use `strings.Builder`** instead of `+=` in loops.
 - **Avoid converting to interfaces** in hot loops when the value would otherwise stay on the stack.
 - Measure with `go test -bench . -benchmem` (shows `allocs/op`) before and after.
-
-## Explained simply
-
-Think of memory as a street of houses, each with a number (address). A value is the family living in a house. A **pointer** is a slip of paper with a house number written on it. Copying the slip is cheap, and anyone holding a copy can visit the same house and rearrange the furniture. A **nil** pointer is a blank slip: if you try to visit it, you get lost (panic).
-
-The **stack** is like a hotel room booked for the length of one meeting (function call): checking in and out is instant, and the cleaners reset it the moment you leave. The **heap** is long-term rented storage: it stays as long as somebody still holds a receipt pointing to it. **Escape analysis** is the receptionist deciding, before the meeting starts, whether your stuff fits in the hotel room or must go to storage because you plan to hand a receipt to someone who will come back later.
-
-The **garbage collector** is a caretaker who periodically walks around with the list of every receipt still held by anyone (roots), visits every storage unit reachable from those receipts, and empties the units nobody can reach anymore. Green Tea is the caretaker learning to clean a whole corridor of small units at once instead of running back and forth.
 
 ## Example
 

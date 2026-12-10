@@ -5,7 +5,7 @@ parent: architecture-styles
 order: 10
 level: advanced
 tags: [architecture, ddd, cqrs, event-sourcing, design-patterns]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://martinfowler.com/bliki/DomainDrivenDesign.html
   - https://martinfowler.com/bliki/BoundedContext.html
@@ -19,6 +19,75 @@ sources:
 ## TL;DR
 
 **Domain-driven design (DDD)** organizes code around the business: a shared language, **bounded contexts** to split big models into consistent pieces, and **aggregates** that protect rules. **CQRS** separates the model for changing data (commands) from the model for reading it (queries). **Event sourcing** stores the sequence of facts (events) instead of the current state. The **outbox pattern** publishes events reliably. All of these add complexity; use them only where the domain is genuinely complex.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Simple apps are forms over tables: save what the user typed, show it again later. But some software models a genuinely complicated business, such as insurance, lending, logistics or trading. There, the hard part is not the database; it is the rules. "An order cannot change once placed." "An account cannot go below its limit." "Sales and billing both say *customer* but mean different things."
+
+When those rules are scattered across controllers and SQL, nobody can find them, and they get broken. When one giant data model serves every department, every change breaks someone. When the screen that lists 10,000 orders uses the same model as the code that checks rules, both are slow. And when the database says "balance 70", nobody can answer "how did it get there?"
+
+This topic is a toolbox for those problems. **Domain-driven design** (DDD) organizes code around the business and its rules. **CQRS** separates writing from reading. **Event sourcing** stores history instead of just the current state. The **outbox** sends messages to other systems without losing any. All four add complexity, so they are for complex domains only.
+
+### The picture to keep in your head
+
+Picture a bank.
+
+- Tellers and developers use the same words: "deposit", "withdrawal", "overdraft". Using those exact words in code (`account.withdraw()`, not `status = 3`) is the **ubiquitous language**.
+- The bank has departments. In Lending, "account" means a loan; in Retail, a current account. Each department keeps its own books and its own meaning, and they send formal notes to each other. Each department is a **bounded context**: a boundary inside which one model and one vocabulary are consistent.
+- A customer's file can only be changed through one clerk, who checks every rule before accepting a change. The file is an **aggregate**, the clerk is its **aggregate root**, and the rules ("never pay out beyond the limit") are **invariants**, things that must always be true.
+- The customer is an **entity**: still the same person after moving house, because identity, not attributes, defines them. A 10-euro note is a **value object**: any two are interchangeable, and you never "edit" one, you swap it.
+- Something that happened, like "Deposited 100", is a **domain event**, named in the past tense and never changed afterwards.
+- The bank has one counter for transactions (careful, checks rules) and a separate information desk with printed summaries (fast, maybe a few minutes old). That split is **CQRS** (Command Query Responsibility Segregation): **commands** change things, **queries** only read.
+- Instead of only noting the balance, the bank keeps a ledger of every transaction, and the balance is just the ledger added up. That is **event sourcing**.
+
+### Step by step: an event-sourced account
+
+The bank stores events in an append-only **event store**, one list (a **stream**) per account. Nothing is ever updated or deleted.
+
+1. Account `acc-1` is new; its stream is empty, version 0.
+2. A deposit is saved: append `Deposited(100)`, expecting version 0. The stream is now `[Deposited(100)]`, version 1.
+3. A request to withdraw 30 arrives. The code **replays** the stream: start at 0, apply `Deposited(100)`, balance 100. The rule "enough funds" holds.
+4. It appends `Withdrew(30)`, expecting version 1. The stream is now version 2.
+5. To show the balance, replay again: 0, then +100 = 100, then -30 = 70.
+6. "What was the balance after the first event?" Replay only one event: 100. That is a **temporal query**, free with event sourcing.
+7. A request to withdraw 500 replays to 70, fails the rule, and nothing is appended.
+
+| Event | Balance after it | Stream version |
+| --- | --- | --- |
+| (none) | 0 | 0 |
+| `Deposited(100)` | 100 | 1 |
+| `Withdrew(30)` | 70 | 2 |
+
+The "expecting version 1" in step 4 is **optimistic concurrency**. If two withdrawals both read version 1, the first to append wins and the second fails with a conflict, reloads and retries. No locks are needed.
+
+### Why reads get their own model
+
+The clerk's file is shaped for checking rules, not for screens. A dashboard wanting "all overdrawn accounts in Lyon this week" would have to replay thousands of streams. So a **projection** listens to events and keeps a separate, flat **read model** (a table or search index) that answers queries fast. That is CQRS. The read model is **eventually consistent**: right after a command, it may lag for a moment, so the UI should return the fresh result from the command or show "processing". CQRS does not require event sourcing; most teams just send writes through aggregates and reads through direct SQL in the same database.
+
+### The outbox: telling other systems safely
+
+When an order is placed, the database must save it and a message broker must announce `OrderPlaced` to other services. Those are two systems, so no single transaction covers both. Save then crash before publishing, and nobody hears about the order; publish then fail to save, and everyone hears about an order that does not exist. This is the **dual write** problem.
+
+The **transactional outbox** fixes it:
+
+1. In one database transaction, insert the order row and an `outbox` row containing the event. Both are saved, or neither.
+2. A separate **relay** reads unsent outbox rows, publishes each to the broker, and marks it sent.
+3. If the relay crashes after publishing but before marking, it publishes again on restart. Delivery is **at least once**, so consumers must ignore duplicates (be **idempotent**).
+
+### Where the pieces fit together
+
+A **repository** loads and saves aggregates and hides the database. An **application service** handles one use case: load the aggregate, call its method, save, publish events. Business rules stay inside the aggregate. One transaction changes one aggregate; other aggregates catch up through events. Principles like **SOLID** (for example "depend on abstractions, not on the database") keep that domain core free of framework code.
+
+### When you will meet this
+
+- Rules are duplicated in many places and keep getting broken: move them into aggregate methods.
+- Two teams argue about what "customer" means: you have two bounded contexts, so give each its own model.
+- List screens are slow because they load full aggregates: add a read model (CQRS).
+- Auditors or users need "what was it on date X": event sourcing may fit, if you can handle event versioning and replays.
+- Events are sometimes lost between services: use an outbox and idempotent consumers.
+- It is plain CRUD: skip all of this.
 
 ## Core idea
 
@@ -145,12 +214,6 @@ Patterns are vocabulary, not goals. Reach for one when you feel the specific pai
 ### When not to use all this
 
 For simple CRUD (forms over tables), DDD tactics, CQRS and event sourcing are overkill. Start with a plain modular monolith, introduce aggregates and value objects where rules are complex, add CQRS read models when queries hurt, and event sourcing only when history itself is the product (finance, ledgers, audit-heavy workflows).
-
-## Explained simply
-
-Think of a bank. The **ubiquitous language** is the words tellers and developers both use: "deposit", "overdraft", "statement". **Bounded contexts** are departments: in Lending, "account" means a loan; in Retail, it means a checking account; they keep their own books and pass formal notes between them. An **aggregate** is a single customer file: you may only change it through the clerk (the root), who makes sure the rules hold ("never allow withdrawals beyond the limit"). A **value object** is a banknote: all 10-euro notes are interchangeable; an **entity** is the customer: still the same person after changing address.
-
-**CQRS** is having one counter for transactions (careful, rule-checking) and a separate information desk with printed summaries (fast to read, maybe a few minutes old). **Event sourcing** is keeping the ledger of every transaction instead of just the balance: the balance is simply the sum of the ledger lines, and you can rebuild it, or view it as of any date. The **outbox** is writing a "please notify the tax office" note in the same ledger page as the transaction itself, and a courier later takes notes from the ledger to the post office; if the courier collapses, the notes are still safely written, and the post office just ignores a duplicate.
 
 ## Example
 

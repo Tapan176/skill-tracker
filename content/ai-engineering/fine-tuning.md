@@ -5,7 +5,7 @@ parent: open-source-models
 order: 10
 level: advanced
 tags: [ai-engineering, fine-tuning, lora, training]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://huggingface.co/docs/trl/index
   - https://huggingface.co/docs/peft/index
@@ -18,6 +18,67 @@ sources:
 ## TL;DR
 
 **Fine-tuning** continues training a pre-trained model on your own examples so it changes how it behaves: its style, format, domain vocabulary or task skill. It is the last tool to reach for: try better prompts first, then retrieval ([[rag]]) for knowledge, and fine-tune only when you need consistent behaviour that prompting cannot give, or a small cheap model that matches a big one on a narrow task. In practice you use **LoRA** or **QLoRA**, which train a tiny add-on instead of the whole model, with libraries such as Hugging Face TRL or Unsloth, and you judge success with a held-out eval set.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A language model arrives trained on a huge amount of text, but it does not know *your* habits: your ticket categories, your house style, the exact JSON shape your code expects. Usually you fix that with instructions in the prompt. Sometimes that is not enough: the model still drifts from the format one time in ten, or the prompt grows to pages of rules and examples that you pay for on every call, or the big model that behaves well is too slow and expensive for millions of requests.
+
+**Fine-tuning** is the fix for those cases. You keep training the existing model on your own examples, so the wanted behaviour moves into the model itself and no longer needs to be spelled out each time. It is the last tool to reach for, after better prompts and after giving the model documents to look things up (**retrieval**, or RAG), because training is slow to change once done.
+
+### The picture to keep in your head
+
+Think of the model as a talented new hire who has read half the internet but has never worked at your company.
+
+- **Prompting** is handing them a style sheet every morning: instant, but repeated daily, and it takes desk space (the model's **context**, the text it can see at once).
+- **RAG** is giving them a key to the company library. Facts stay current because they look them up.
+- **Fine-tuning** is a short training course with hundreds of worked examples. Afterwards they follow your style without reminders. The course costs time and money, and what they learned is hard to edit later.
+- The model's knowledge lives in **parameters** (also called **weights**): billions of numbers. **Full fine-tuning** adjusts all of them, which is like re-educating the whole person, and needs far more memory than most people have.
+- **LoRA** (Low-Rank Adaptation) is a thin handbook of adjustments clipped on top of what they already know. The original weights stay frozen; only the handbook is written. The handbook is called an **adapter**, and you can swap adapters per customer or task.
+- **QLoRA** is the same handbook, but the person's original knowledge is stored in compressed 4-bit form, so the course fits in a small classroom (a single 16 to 24 GB graphics card).
+- **DPO** (Direct Preference Optimization) is showing them two drafts and saying "this one is better", over and over.
+- The final exam is a **held-out test set**: examples the trainee never saw during the course. Fail it, and they do not meet customers.
+
+The analogy breaks in one important place: a real employee who takes a course also remembers facts from it. A fine-tuned model learns style and format well but remembers facts unreliably, and may state half-learned facts with confidence. That is why facts belong in retrieval.
+
+### Step by step: a support-ticket classifier
+
+You want a small model to read a support ticket and reply with one word: `billing`, `bug` or `how-to`.
+
+1. **Try a prompt first.** You write clear instructions with a few examples and score the untuned model on 50 test tickets you set aside. Suppose it gets 41 of 50 right and sometimes answers with a full sentence instead of one word.
+2. **Check what kind of problem it is.** The model is not missing facts; it is missing consistent behaviour. That points to fine-tuning, not RAG.
+3. **Build the data.** You collect 600 real tickets (personal data removed) and label each one. Each example is a short conversation, a user message holding the ticket and an assistant message holding the label, stored one per line in a **JSONL** file (one JSON object per line).
+4. **Split before training.** For example 500 for training, 50 for **validation** (checked during training) and the 50 **test** tickets, which are never trained on.
+5. **Pick LoRA settings.** **Rank** `r = 16` sets the adapter's size. For one 4096 by 4096 weight grid (about 16.8 million numbers), LoRA trains two thin grids of 4096 by 16 and 16 by 4096: 4096 × 16 × 2 = 131,072 numbers, under 1 percent of the original.
+6. **Train.** Each update looks at 4 examples, four times, before adjusting (**gradient accumulation**), so the effective **batch size** is 16. With 500 examples that is about 32 updates per pass, and 2 passes (**epochs**) give about 63 updates.
+7. **Watch two numbers.** **Training loss** measures error on the training examples; **validation loss** measures error on the 50 validation tickets. A healthy run looks like this:
+
+| Point in training | Training loss | Validation loss |
+| --- | --- | --- |
+| Epoch 0.2 | 2.31 | |
+| Epoch 0.8 | | 1.12 |
+| Epoch 1.6 | 0.54 | |
+| Epoch 2.0 | | 0.61 |
+
+Both fall, and validation flattens. If validation loss rose while training loss kept falling, the model would be **overfitting**: memorising the training tickets instead of learning the pattern.
+8. **Take the exam.** The tuned model scores 47 of 50 on the test tickets, compared with 41 for the prompted baseline. That gap justifies the fine-tune. Had the baseline scored 46, the training would barely have been worth it.
+
+### Why LoRA made this affordable
+
+Training needs memory for each weight, plus a **gradient** (which direction to nudge it) and **optimizer states** (running statistics the training algorithm keeps, two per weight for the common Adam optimizer). That adds up to roughly 12 to 16 bytes per parameter, so fully fine-tuning an 8 billion parameter model needs well over 100 GB. LoRA only needs gradients and optimizer states for the tiny adapter, and QLoRA shrinks the frozen part too. The output is an adapter file of a few MB to a few hundred MB that you either load on top of the base model or **merge** into it to get a normal standalone model.
+
+### Two kinds of teaching
+
+- **Supervised fine-tuning (SFT)** shows the model an input and the ideal answer and trains it to reproduce the answer. It is always the first step. The error is usually measured only on the assistant's reply, so the model learns to answer, not to imitate users.
+- **Preference tuning** shows a prompt with a **chosen** and a **rejected** answer. It suits qualities easier to compare than to write, such as tone or conciseness. DPO does this directly. The older **RLHF** (reinforcement learning from human feedback) first trains a separate scoring model, which is more complex. A typical pipeline is SFT first, then DPO.
+
+### How you will use this
+
+- Reach for fine-tuning when a well-prompted model is inconsistent on format or style, or when a big model works but costs too much and a small tuned one could match it on one narrow task (**distillation**).
+- Do not fine-tune to add knowledge; use RAG.
+- Build the test set and score a prompted baseline before training anything. Watch for **catastrophic forgetting** (the model losing general skills) and for near-duplicate examples leaking between training and test sets.
+- In practice you will use libraries such as Hugging Face TRL (with PEFT for LoRA) or Unsloth.
 
 ## Core idea
 
@@ -146,19 +207,6 @@ flowchart LR
 - **PEFT**: Hugging Face's library that implements LoRA and other adapter methods; TRL uses it through a `peft_config`.
 - **Unsloth**: a library with hand-optimised kernels that makes LoRA and QLoRA training faster and lighter on memory on a single GPU, with notebooks for many model families and export to GGUF.
 - **Others**: Axolotl and LLaMA-Factory (config-file driven), `torchtune` (PyTorch-native), and managed fine-tuning services from cloud providers.
-
-## Explained simply
-
-Imagine a talented new hire who has read half the internet. They can write on anything, but they do not know your company's house style.
-
-- **Prompting** is handing them a style sheet each morning. Cheap, immediate, but you must repeat it every day and it takes up their desk space (context).
-- **RAG** is giving them access to the company library. They look things up when needed, so facts stay current.
-- **Fine-tuning** is sending them on a short training course with 1,000 worked examples. Afterwards they write in your style without being reminded. But the course takes time and money, and what they learned is hard to edit later.
-- **LoRA** is not retraining the whole person; it is giving them a thin handbook of adjustments that sits on top of everything they already know. You can swap handbooks per client.
-- **QLoRA** is the same handbook trick, but the person's original knowledge is stored in a compressed form so the course fits in a small classroom (a small GPU).
-- **DPO** is showing them two drafts of a reply and saying "this one is better than that one", over and over, until their taste improves.
-
-If they fail the course exam (your held-out test set), you do not ship them to customers.
 
 ## Example
 

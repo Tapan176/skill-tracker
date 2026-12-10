@@ -5,7 +5,7 @@ parent: supervised-learning
 order: 10
 level: intermediate
 tags: [ml]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://scikit-learn.org/stable/modules/linear_model.html
   - https://scikit-learn.org/stable/modules/generated/sklearn.linear_model.LogisticRegression.html
@@ -17,6 +17,87 @@ sources:
 ## TL;DR
 
 **Linear regression** predicts a number as a weighted sum of the inputs plus a constant, choosing the weights that make the squared prediction errors as small as possible. **Logistic regression** uses the same weighted sum but squashes it through an S-shaped curve to output a probability, so it is a classifier despite the name. **Regularisation** (L2 = Ridge, L1 = Lasso) adds a penalty for large weights, which reduces overfitting and, for L1, can switch useless features off entirely. Both models are fast, interpretable baselines you should try before anything fancier.
+
+## Explained simply
+
+### The problem, before any jargon
+
+You have a pile of past examples and you want to guess a number for a new case. A shop owner knows how many cups of lemonade sold on past days and how sunny each day was; tomorrow is forecast to be sunny, so how many cups should she prepare? Guessing by eye, two people looking at the same data guess differently.
+
+Linear regression is the simplest agreed method: draw the straight line that fits the past examples best, then read the answer off the line. Logistic regression is its sibling for yes/no questions ("will this customer default?"), and regularisation is a safety brake that stops either model from reading too much into noise.
+
+### The picture to keep in your head
+
+Picture a scatter of dots on graph paper and a **ruler** you can slide and tilt.
+
+- Each dot is one past example. The thing you measure on the horizontal axis (hours of sun, house size) is a **feature**: one input column. The thing on the vertical axis (cups sold, price) is the **target**: the value you want to predict.
+- The ruler is the **model**. Its tilt is the **coefficient** (or **weight**): how much the prediction goes up when the feature goes up by one unit. Where it crosses the vertical axis is the **intercept**: the prediction when the feature is 0.
+- For each dot, the vertical gap between the dot and the ruler is the **residual**: true value minus prediction.
+- "Best" has a precise meaning: square every residual, add them up, and choose the ruler position that makes this total smallest. That total is the **sum of squared residuals**; the method is **ordinary least squares (OLS)**. Squaring makes every gap positive and punishes one big miss more than several small ones.
+
+With more features the ruler becomes a tilted sheet you cannot draw, but the idea is identical: prediction = intercept + (weight times feature) for each feature, added up. The ruler picture breaks for yes/no targets, which is where logistic regression comes in.
+
+### Step by step: fitting a line by hand
+
+Four days of lemonade sales:
+
+| Day | Hours of sun (x) | Cups sold (y) |
+| --- | --- | --- |
+| 1 | 1 | 3 |
+| 2 | 2 | 5 |
+| 3 | 3 | 6 |
+| 4 | 4 | 8 |
+
+1. Average x is (1+2+3+4)/4 = 2.5. Average y is (3+5+6+8)/4 = 5.5.
+2. For each day, work out how far x and y are from their averages, and multiply: (-1.5)(-2.5) = 3.75, (-0.5)(-0.5) = 0.25, (0.5)(0.5) = 0.25, (1.5)(2.5) = 3.75. Sum: 8.
+3. Square the x distances and add: 2.25 + 0.25 + 0.25 + 2.25 = 5.
+4. Slope = 8 / 5 = **1.6** cups per extra hour of sun.
+5. Intercept = average y minus slope times average x = 5.5 - 1.6 × 2.5 = **1.5**.
+
+So the line is: cups = 1.5 + 1.6 × hours. Check it against the data:
+
+| Hours | Actual | Predicted | Residual | Squared |
+| --- | --- | --- | --- | --- |
+| 1 | 3 | 3.1 | -0.1 | 0.01 |
+| 2 | 5 | 4.7 | 0.3 | 0.09 |
+| 3 | 6 | 6.3 | -0.3 | 0.09 |
+| 4 | 8 | 7.9 | 0.1 | 0.01 |
+
+The sum of squared residuals is 0.2. Try any other line, for example cups = 1 + 2 × hours (predictions 3, 5, 7, 9), and the total is 2.0, ten times worse. No straight line beats 0.2: that is what "least squares" guarantees. For a 5-hour day the line predicts 1.5 + 1.6 × 5 = 9.5 cups. Be careful with predictions far outside the hours you have seen (say 12 hours): that is **extrapolation**, and the line has no evidence there.
+
+### From a line to a probability: logistic regression
+
+Now a yes/no question: will a loan applicant default? Code "yes" as 1 and "no" as 0. A straight line can predict 1.7 or -0.3, meaningless as probabilities.
+
+Logistic regression keeps the same weighted sum, now called **z** (the **log-odds**), and feeds it through the **sigmoid**, an S-shaped curve that squeezes any number into the range 0 to 1:
+
+| z | -4 | -2 | 0 | 1.2 | 2 | 4 |
+| --- | --- | --- | --- | --- | --- | --- |
+| sigmoid(z) | 0.018 | 0.119 | 0.5 | 0.769 | 0.881 | 0.982 |
+
+Large negative z means "almost surely no", z = 0 a coin flip. To make a decision you compare the probability to a **threshold**, 0.5 unless you have a reason to move it. For example, if a model computes z = 1.2 for an applicant, the probability of default is about 0.77, above 0.5, so it predicts "default".
+
+A logistic weight says how much z changes per unit of the feature. Raise e to that weight and you get the **odds ratio**: the factor by which the odds are multiplied. An odds ratio of 2 means double the odds, not double the probability.
+
+### Why the brake (regularisation) exists
+
+Suppose the seller also records 50 unrelated things (shirt colour, birds seen). Some will line up with sales by pure chance, and least squares will give them weight. The model then fits the past beautifully and predicts the future badly. That is **overfitting**.
+
+**Regularisation** adds a charge for large weights to the quantity being minimised, so a feature must genuinely reduce error to earn its weight.
+
+- **Ridge** (also called **L2**) charges in proportion to each weight squared. Every weight shrinks towards 0 but almost never reaches it. With near-copy features, Ridge splits the weight between them.
+- **Lasso** (**L1**) charges in proportion to the size of each weight. For a weak feature the cheapest option is a weight of exactly 0, so Lasso switches useless features off: free feature selection.
+- **Elastic Net** mixes the two.
+
+The strength of the charge is a **hyperparameter** (a setting you choose, not one learned from data): `alpha` in Ridge and Lasso, where bigger means stronger, and `C` in logistic regression, where bigger means *weaker*. You pick it by cross-validation (trying several values on held-out data). Weight size depends on units (grams versus kilograms), so **standardise** features to a common scale first.
+
+### When you will meet this
+
+- **Any "predict a number" task** (prices, demand, durations): fit plain linear regression first as a baseline.
+- **Any yes/no task** (churn, fraud, default, spam): logistic regression is the standard first classifier and gives probabilities, not just labels.
+- **Explaining a model**: coefficients read as "each extra unit adds this much" (linear) or "multiplies the odds by this" (logistic). They show association, not cause.
+- **Many or correlated features**: Ridge to stabilise weights, Lasso when most features may be useless.
+- **Warning signs**: weights that flip sign when you resample (correlated features), linear predictions below 0 or above 1 (use logistic), or a curved pattern left in the residuals (not a straight-line relationship).
 
 ## Core idea
 
@@ -122,14 +203,6 @@ flowchart TD
   C -->|yes, want selection| La["Lasso or ElasticNet"]
   G --> H["Tune C with cross-validation"]
 ```
-
-## Explained simply
-
-Imagine you sell lemonade and write down, every day, the temperature and how many cups you sold. Plot the points and lay a ruler over them so it sits as close as possible to all of them. That ruler is linear regression. "As close as possible" means: measure the vertical gap from each point to the ruler, square each gap, add them up, and wiggle the ruler until that total is smallest. The ruler's tilt is the coefficient ("each extra degree sells 3 more cups") and where it crosses the vertical axis is the intercept.
-
-Now regularisation: suppose you also record 50 other things (the colour of your shirt, the number of birds you saw). With enough random columns, some will look useful by pure chance. Ridge is like charging a small tax on every coefficient: a feature must "earn" its weight by genuinely reducing error. Lasso charges a flat fee per unit of weight, which makes it cheaper to drop weak features to zero than to keep them at small values.
-
-Logistic regression answers a different question: "will it rain tomorrow, yes or no?" A ruler can go above 1 or below 0, which makes no sense for a probability. So you take the ruler's output and pass it through a smooth S-shaped slide that can never go below 0 or above 1. Far to the left the slide is flat near 0 ("almost surely no"), far to the right it is flat near 1, and in the middle it rises steeply.
 
 ## Example
 

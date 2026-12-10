@@ -5,7 +5,7 @@ parent: node-basics
 order: 40
 level: beginner
 tags: [nodejs, process, config]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://nodejs.org/api/process.html
   - https://nodejs.org/api/cli.html#--env-fileconfig
@@ -17,6 +17,75 @@ sources:
 ## TL;DR
 
 `process` is a global object that represents the running Node program: its command-line arguments (`process.argv`), environment variables (`process.env`), working directory (`process.cwd()`), exit status (`process.exitCode`), signals such as `SIGINT` and `SIGTERM`, and the standard streams (`process.stdin`, `process.stdout`, `process.stderr`). Store settings that change between machines (ports, URLs, secrets) in **environment variables**, load them from a file with `node --env-file=.env` (Node 20.6+), and **validate** them once at startup so a bad config fails fast with a clear message.
+
+## Explained simply
+
+### The problem, before any jargon
+
+The same server code has to run in several places: on your laptop, on a colleague's machine, in a test pipeline and in production. In each place some settings differ: the port to listen on, the address of the database, whether to print debug logs, the secret keys. If those values are written into the code, you have to edit and redeploy the code for each place, and secrets end up in your Git history. The program also needs to talk to whoever started it: read what they typed, say "it worked" or "it failed" when it ends, and react when someone asks it to stop.
+
+Node gives your code one object for all of this conversation with the outside world: the global **`process`** object. The standard way to pass settings in is through **environment variables**.
+
+### The picture to keep in your head
+
+Think of your program as a food truck that drives to different towns.
+
+- The menu and recipes are the same everywhere: that is your **code**.
+- The **settings card** in the window changes per town: permit number, supplier's phone, prices. That card is the set of **environment variables**, named text values the operating system hands to every program it starts. In Node you read them from **`process.env`**, for example `process.env.PORT`. A **`.env` file** is a stack of cards ready to load, with lines such as `PORT=3000`.
+- What a customer says at the window ("one coffee, large") changes per order: those are the **command-line arguments**, the words typed after the script name, found in **`process.argv`**.
+- The receipt stamp at the end is the **exit code**: a number the program hands back when it ends. `0` means success; anything else means failure. Scripts, CI systems and Docker read it.
+- The owner knocking on the window is a **signal**: a short message from the operating system. **`SIGINT`** is what Ctrl+C sends; **`SIGTERM`** is the polite "please stop" from Docker, Kubernetes or `kill`. A well-run truck finishes the orders in line and switches off the stove before leaving: a **graceful shutdown**. Ignore the knock long enough and the truck is towed (**`SIGKILL`**, which cannot be caught).
+- Checking the card before driving off is **startup validation**: if the permit number is missing, find out in the garage, not in the middle of the lunch rush.
+
+### Step by step: starting a small server
+
+Your project has a `.env` file:
+
+```text
+PORT=3000
+DATABASE_URL=postgres://localhost:5432/shop
+DEBUG=false
+```
+
+and you start the server like this in a Unix shell:
+
+```bash
+PORT=4000 node --env-file=.env server.mjs --verbose
+```
+
+1. **The shell sets one variable for this command only.** `PORT=4000` in front of the command puts `PORT` into the new process's environment.
+2. **Node reads the flags meant for itself.** `--env-file=.env` comes *before* the script name, so it is a Node option (built in since Node 20.6). It is stored in `process.execArgv`, not in your arguments.
+3. **Node loads the file, without overwriting.** `DATABASE_URL` and `DEBUG` come from the file. `PORT` already exists in the real environment, and real variables win by default, so it stays `'4000'`.
+4. **Your code sees the arguments.** `process.argv` is `['/usr/bin/node', '/app/server.mjs', '--verbose']`: the Node path, the script path, then what you typed. `process.argv.slice(2)` gives `['--verbose']`.
+5. **The config module converts and checks.** Every environment value is a **string**, so the code must convert:
+
+   | Variable | Raw value in `process.env` | After conversion | Check |
+   | --- | --- | --- | --- |
+   | `PORT` | `'4000'` | `4000` | whole number from 1 to 65535: ok |
+   | `DATABASE_URL` | `'postgres://localhost:5432/shop'` | parsed with `new URL(...)` | valid URL: ok |
+   | `DEBUG` | `'false'` | `false` (compared with `'true'`) | ok |
+
+   Note the trap in the last row: the string `'false'` is not empty, so `if (process.env.DEBUG)` would be *true*. Compare with the string `'true'` instead.
+6. **Everything passes,** so the module freezes the config object (no code can change it later) and the server prints `up on 4000`.
+7. **What if `DATABASE_URL` were missing?** The module collects the error, prints `Invalid configuration: - DATABASE_URL is required` to the error stream and exits with code `1` before opening any connection. You find the mistake in one second, not at the first database query.
+8. **You press Ctrl+C.** The terminal sends `SIGINT`. If the code registered a handler with `process.on('SIGINT', ...)`, Node no longer exits on its own; the handler stops accepting requests, closes the server and database connections, then exits. A process killed by a signal without such cleanup reports `128 + the signal number`, so 130 for SIGINT and 143 for SIGTERM.
+
+### The three output channels
+
+Every process starts with three **standard streams**. **`process.stdin`** is input (the keyboard or a pipe). **`process.stdout`** is normal output, where `console.log` writes. **`process.stderr`** is for errors and diagnostics, where `console.error` writes. Keeping them separate lets users redirect them independently, for example sending results to one file and errors to another. `process.stdout.isTTY` tells you whether a human is watching a terminal or the output is going to a file or pipe.
+
+### Two things that surprise beginners
+
+- **The working directory is not the script's folder.** `process.cwd()` is the folder the program was *started from*. A relative path like `'./data.json'` resolves against it, so the same script can find its file when started from one folder and fail from another. For files next to the script, use `import.meta.dirname`.
+- **`process.exit()` is abrupt.** It stops immediately and can cut off output still being written to a pipe. Setting `process.exitCode = 1` and letting the program finish is safer; keep `process.exit()` for fatal paths after logging.
+
+### How you will use this
+
+- Read every setting from `process.env` in one `config` module, convert types there, validate at startup, and import that module everywhere else.
+- Keep secrets in `.env`, add `.env` to `.gitignore`, and commit a `.env.example` with fake values.
+- Use `node --env-file=.env` (or `process.loadEnvFile()`) on modern Node; the `dotenv` package does the same on older versions.
+- Return a non-zero exit code on failure so CI pipelines and shell `&&` chains stop.
+- Handle `SIGTERM` in servers that run in containers: Docker waits 10 seconds by default before forcing the stop.
 
 ## Core idea
 
@@ -136,18 +205,6 @@ flowchart LR
   E -->|"ok"| F["Frozen config object"]
   E -->|"bad"| G["Print errors, exit 1"]
 ```
-
-## Explained simply
-
-Think of your program as a **food truck** that drives to different towns. The menu and recipes are the same everywhere (the code), but the **settings card** stuck to the window differs: which town's permit number to show, which supplier's phone number to call, what price to charge. That card is the environment. You do not repaint the truck in each town; you swap the card. Environment variables are that card, and a `.env` file is a stack of cards ready to be loaded.
-
-The **command-line arguments** are what the customer says when they walk up: "one coffee, large". They change per order, while the card changes per town.
-
-The **exit code** is the receipt stamp: a green tick (`0`) says it went well, anything else says something went wrong, and the person who started the truck (a script, CI, Docker) reads that stamp.
-
-**Signals** are the shop owner knocking on the window: "Please finish the current orders and close up" (SIGTERM). A graceful truck finishes serving the people in line, switches off the stove, and then leaves. A truck that ignores the knock may be towed away (SIGKILL) with half-cooked meals.
-
-And **startup validation** is checking the settings card before driving: if the permit number is missing, you want to find out in the garage, not halfway through a busy lunch.
 
 ## Example
 

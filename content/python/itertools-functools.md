@@ -5,7 +5,7 @@ parent: functions-and-scope
 order: 40
 level: intermediate
 tags: [python, itertools, functools, iterators, caching]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://docs.python.org/3/library/itertools.html
   - https://docs.python.org/3/library/functools.html
@@ -16,6 +16,114 @@ sources:
 ## TL;DR
 
 `itertools` is a set of fast, **lazy** building blocks for looping: chaining, slicing, grouping, combining and accumulating iterables without building big lists. `functools` is a set of tools for working with functions: `partial` pre-fills arguments, `cache`/`lru_cache` memoize results, `cached_property` computes an attribute once, `singledispatch` picks an implementation by argument type, and `total_ordering` fills in comparison methods. Learn the half-dozen you will use weekly and look up the rest.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A lot of everyday Python code is loops that reshape data: join two lists, take the first ten items, split rows into groups, try every pair of options, keep a running total. Each of these is easy to write by hand, and each hand-written version is a chance for an off-by-one error, a forgotten edge case, or a giant temporary list that eats memory. A second family of chores is about functions themselves: calling the same slow function with the same arguments again and again, or writing the same function call with the same fixed settings in twenty places.
+
+Python ships two standard-library modules for exactly these chores. **`itertools`** holds ready-made, tested looping building blocks. **`functools`** holds tools that take a function and give you back an improved one. Using them means less code and fewer bugs.
+
+### The picture to keep in your head
+
+Picture a kitchen with a conveyor belt of ingredients.
+
+- The belt is an **iterable**: anything a `for` loop can walk through (a list, a file, a generator). An **iterator** is the belt actually moving: it hands over one item at a time and remembers where it is.
+- `itertools` tools are attachments on the belt. They are **lazy**: they do not prepare everything in advance, they hand over the next item only when asked. That is why they use almost no memory and even work on endless belts.
+  - `chain` joins two belts end to end. `islice` takes items 3 to 7 off the belt. `batched` (Python 3.12+) packs items into boxes of a fixed size.
+  - `groupby` is a worker who puts a divider after every *run* of the same kind of item. Belt `apple, apple, pear, apple` gives three groups, not two.
+  - `product` is a menu: every starter with every main. `combinations` picks a team of two where order does not matter; `permutations` cares who is first.
+  - `accumulate` is a running tab at a bar: after each drink you see the total so far.
+- `functools` is about the cook, not the ingredients.
+  - `partial` is a blender with a preset button: the same function with some arguments already filled in.
+  - `cache` is a notepad by the stove. Before cooking a dish, check whether the answer is already written down. Storing results keyed by their arguments is called **memoization**.
+  - `cached_property` is a notepad attached to one customer: an attribute worked out once per object, then reused.
+  - `singledispatch` is a head waiter who looks at who walked in and sends them to the right chef, choosing a function version by the **type** of the first argument.
+  - `total_ordering` is a ruler: teach a class "equal" and "less than", and it works out the other comparisons.
+
+### Step by step: two small traces
+
+**Trace 1: grouping sales by day.**
+
+```python
+from itertools import groupby
+
+sales = [("mon", "tea"), ("mon", "tea"), ("tue", "coffee"), ("mon", "cake")]
+for day, group in groupby(sales, key=lambda s: s[0]):
+    print(day, len(list(group)))
+```
+
+1. `groupby` looks at the first key, `"mon"`, and keeps collecting while the key stays `"mon"`: two items.
+2. The key changes to `"tue"`: it closes the first group and starts a new one with one item.
+3. The key changes back to `"mon"`: a *new* group starts, because `groupby` only compares neighbours.
+
+Output:
+
+```text
+mon 2
+tue 1
+mon 1
+```
+
+Sorting first with `groupby(sorted(sales), key=...)` brings all Mondays together and prints `mon 3` and `tue 1`. Also note `list(group)`: each group is itself a lazy iterator that stops working once you move to the next group, so convert it if you need it later.
+
+**Trace 2: caching a recursive function.**
+
+```python
+from functools import cache
+
+@cache
+def fib(n):
+    return n if n < 2 else fib(n - 1) + fib(n - 2)
+
+print(fib(5), fib.cache_info())
+```
+
+Follow the notepad:
+
+| Call | In notepad? | What happens |
+| --- | --- | --- |
+| `fib(5)` | no (miss) | needs `fib(4)` and `fib(3)` |
+| `fib(4)` | no (miss) | needs `fib(3)` and `fib(2)` |
+| `fib(3)` | no (miss) | needs `fib(2)` and `fib(1)` |
+| `fib(2)` | no (miss) | needs `fib(1)` and `fib(0)` |
+| `fib(1)` | no (miss) | returns 1, written down |
+| `fib(0)` | no (miss) | returns 0, written down; so `fib(2)` = 1 |
+| `fib(1)` inside `fib(3)` | yes (hit) | 1; so `fib(3)` = 2 |
+| `fib(2)` inside `fib(4)` | yes (hit) | 1; so `fib(4)` = 3 |
+| `fib(3)` inside `fib(5)` | yes (hit) | 2; so `fib(5)` = 5 |
+
+Output:
+
+```text
+5 CacheInfo(hits=3, misses=6, maxsize=None, currsize=6)
+```
+
+Six real computations instead of fifteen. The gap explodes as `n` grows: without the cache, `fib(30)` makes 2,692,537 calls; with it, 31 misses and 28 hits.
+
+### Rules that keep the tools safe
+
+- **Combinatorics grow fast.** `permutations("abc", 2)` gives 6 results and `combinations("abc", 2)` gives 3, but the counts explode with longer inputs. Being lazy saves memory, not time.
+- **Infinite iterators need a limit.** `count()`, `cycle()` and `repeat()` without a count never stop; pair them with `islice` or a finite `zip`.
+- **Caching needs pure, hashable inputs.** Arguments must be **hashable** (usable as dictionary keys, so no lists or dicts), and the function must be **pure**: same arguments, same result, no side effects. Otherwise the notepad serves stale answers. `@cache` never forgets; `@lru_cache(maxsize=128)` keeps only the 128 most recently used results.
+- **Iterators are used up.** After `islice` or a loop consumes items from an iterator, they are gone. Turn it into a list if you need to read it twice.
+
+### A few more in one line each
+
+- `accumulate([3, 5, 2, 4])` gives `3, 8, 10, 14`, running totals; pass `max` for a running maximum.
+- `pairwise([1, 2, 3])` (3.10+) gives `(1, 2), (2, 3)`, handy for differences between neighbours.
+- `reduce(f, items)` folds a list to one value; `sum`, `max` and `math.prod` are clearer when they fit.
+- `wraps` keeps a decorated function's name and docstring.
+
+### How to spot a chance to use them
+
+- Nested `for` loops over every combination of options: `product`.
+- A manual dictionary of "already computed" results: `@cache` or `@lru_cache`.
+- Index arithmetic to process a list in chunks: `batched`.
+- Flattening a list of lists with a double loop: `chain.from_iterable`.
+- A lambda that only pre-fills arguments: `partial`.
+- A long `if isinstance(x, ...)` chain picking behaviour by type: `singledispatch`.
 
 ## Core idea
 
@@ -117,22 +225,6 @@ If a class defines `__eq__` and **one** of `__lt__`, `__le__`, `__gt__` or `__ge
 - `functools.wraps` preserves metadata inside decorators (see [[decorators]]).
 - `functools.cmp_to_key` converts an old-style comparison function into a `key=` function.
 - `functools.partialmethod` is `partial` for methods.
-
-## Explained simply
-
-Imagine a **kitchen** with a conveyor belt of ingredients (an iterable).
-
-- `chain` is joining two belts end to end. `islice` is saying "just take items 3 to 7 off the belt". `batched` is putting items in boxes of three.
-- `groupby` is a worker who puts a divider after every run of the same kind of item. If the belt is `apple, apple, pear, apple`, you get three groups, not two, because the second apple run is separated. Sort first to bring the apples together.
-- `product` is a menu: every starter paired with every main. `combinations` is picking a team of two from four people, order not mattering; `permutations` cares who is first.
-- `accumulate` is a running tab at a bar: after each drink you see the total so far.
-
-`functools` is about the **cook**, not the ingredients.
-
-- `partial` is a pre-set blender: "always the smoothie speed".
-- `cache` is a notepad by the stove: before cooking a dish you check whether you already wrote down the result. `cached_property` is the same notepad attached to one specific customer.
-- `singledispatch` is a head waiter who looks at who walked in (child, adult, vegan) and sends them to the right chef.
-- `total_ordering` is a ruler: tell it how to compare "less than" and it works out "greater than or equal" itself.
 
 ## Example
 

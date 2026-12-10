@@ -5,7 +5,7 @@ parent: security-node
 order: 10
 level: intermediate
 tags: [nodejs, auth, security]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html
   - https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html
@@ -20,6 +20,64 @@ sources:
 ## TL;DR
 
 **Authentication** answers "who are you?" (authorization answers "what may you do?"). Store passwords only as slow salted hashes (argon2id or bcrypt), then remember the logged-in user with either a **session**, a random ID in an `HttpOnly` cookie that points to data on the server, or a **JWT**, a signed token the client sends back. Sessions are simpler and easier to revoke, so they are the default choice for web apps. For "Log in with Google", use **OAuth 2.0 / OpenID Connect** through a library (Passport.js, Auth.js, or a small client such as `openid-client`) and never write the protocol yourself.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A website has to answer one question on every request: "who is this?". The first time, the user proves it by typing a password. But the web's protocol, HTTP, is **stateless**: each request arrives on its own with no memory of the previous one. Without extra machinery the user would have to type their password on every click. So a login system has three jobs: store passwords so that a stolen database does not reveal them, remember the user after a successful login, and optionally let people log in with an account they already have elsewhere (Google, GitHub).
+
+Proving who someone is is **authentication**. Deciding what they may do once identified is **authorization**, a separate step. This topic is about the first.
+
+### The picture to keep in your head
+
+Picture a members-only club with a front desk.
+
+- **Password hash.** The club never keeps your password. It keeps a scrambled fingerprint of it, produced by a one-way function: easy to compute from the password, practically impossible to reverse. At login it scrambles what you typed and compares fingerprints. Each fingerprint gets a private twist, a **salt** (random bytes unique to each user), so two people with the same password get different fingerprints. The scrambling is deliberately slow (**argon2id** or **bcrypt**), so a thief with the stolen notebook can test only a few guesses per second per processor instead of billions.
+- **Session.** After you prove who you are, the desk gives you a coat-check ticket with a random number and keeps your details behind the desk (in a **session store**, such as Redis or a database). The ticket travels in a **cookie**, a small value the browser sends back automatically with every request. To throw you out, the desk tears up its copy and your ticket becomes useless paper. That ability is called **revocation**.
+- **JWT** (JSON Web Token). Instead of a ticket, staff give you a stamped wristband saying "member 42, valid until 11 pm". Anyone can read it, but only the club can make the stamp (a cryptographic **signature**). Staff check the stamp without calling the desk. The catch: a lost wristband works for whoever wears it until it expires, so wristbands are short-lived (an **access token**, minutes), and you keep a membership card (a **refresh token**, days) to get a new band at the desk.
+- **OAuth / OpenID Connect.** You arrive with a sealed letter from a trusted friend (Google) saying "I vouch for this person". The club checks the seal with the friend directly rather than trusting the letter you carry.
+
+### Step by step: Ada logs in with a session
+
+1. **Sign-up.** Ada chooses a password. The server runs it through argon2id, which produces one string like `$argon2id$v=19$m=65536,t=3,p=4$...`. That string records the algorithm, the cost settings (64 MiB of memory, 3 passes, 4 lanes) and the salt. Only this string is saved.
+2. **Login.** Ada sends her email and password. The server loads her stored string and asks argon2 to verify. It re-scrambles the typed password with the same salt and settings and compares: `true`. A typo gives `false`. If the email is unknown, the server still does the same amount of work and answers with the same "invalid credentials" message, so an attacker cannot learn which emails have accounts.
+3. **New ticket.** The server creates a fresh random **session ID**, stores `{ userId: 1 }` under it, and replies with `Set-Cookie: sid=...; HttpOnly; Secure; SameSite=Lax`. Creating a *fresh* ID at login matters: otherwise an attacker who planted a known ID in Ada's browser before login could share her session (**session fixation**).
+4. **Next request.** Ada opens her profile. The browser attaches the `sid` cookie automatically. The server looks the ID up, finds userId 1, and returns her data.
+5. **Logout.** The server deletes the session record and clears the cookie. If the old cookie is replayed, the lookup finds nothing and the answer is "not logged in".
+
+| Request | Cookie sent? | Server finds | Response |
+| --- | --- | --- | --- |
+| Login | No | Valid hash match | `{"ok":true}` plus cookie |
+| Profile, no cookie | No | Nothing | "not logged in" |
+| Profile, with cookie | Yes | userId 1 | `{"userId":1}` |
+| Profile after logout | Yes, old one | Nothing | "not logged in" |
+
+### What the cookie flags do
+
+- **`HttpOnly`**: page JavaScript cannot read the cookie, so a script injected into the page (an **XSS** bug) cannot steal it.
+- **`Secure`**: the browser only sends it over HTTPS.
+- **`SameSite=Lax`**: the browser withholds it on most requests started by other websites, which blocks most **CSRF** (another site tricking your browser into sending a logged-in request).
+
+### Tokens and the refresh dance
+
+With JWTs, a typical access token lives 15 minutes (900 seconds). The app sends it in an `Authorization: Bearer ...` header. When it expires, the app sends the refresh token to a refresh endpoint and gets a new pair. With **rotation**, each refresh token works only once: the server stores only a hash of it and deletes that record when it is used. If the old refresh token ever shows up again, someone copied it, so the server revokes all of that user's refresh tokens and forces a new login. When verifying a JWT, always fix the expected algorithm, issuer and audience, and never put secrets in the payload, since anyone can read it.
+
+For a normal website with one backend, sessions are the simpler default: instant revocation and nothing sensitive in the browser. JWTs suit setups where several separate services must check identity without sharing a session store, or mobile and API clients.
+
+### Logging in with Google
+
+You do not handle the user's Google password. Your app redirects the user to Google with your **client ID**, the permissions you ask for (**scope**, such as `openid email profile`), a random **state** value and a **PKCE** challenge (proof that the same app finishes the flow it started). Google sends the browser back to your registered **redirect URI** with a one-time code. Your server checks the state, exchanges the code for tokens, reads who the user is, and then starts its own normal session. Libraries such as Passport.js, Auth.js or `openid-client` do this correctly; do not write the protocol yourself.
+
+### How to spot problems
+
+- Passwords hashed with MD5 or plain SHA-256, or stored reversibly: crackable after a leak.
+- bcrypt with very long passwords: it only uses the first 72 bytes.
+- Tokens kept in `localStorage`, or JWTs with no expiry or that accept any algorithm.
+- Login endpoints with no rate limit: open to guessing, and slow hashing makes floods expensive for you.
+- Different error messages for "no such user" and "wrong password".
+- The default in-memory session store in production: sessions vanish on restart and are not shared between servers.
+- "Logged in" treated as "allowed": every handler still needs an ownership or role check.
 
 ## Core idea
 
@@ -136,15 +194,6 @@ sequenceDiagram
 ```
 
 Terms: **client ID/secret** identify your app to the provider; the **redirect URI** is the exact callback URL you registered (the provider refuses any other); **scope** lists what you ask for (`openid email profile`); **state** is a random value that stops CSRF on the callback; **PKCE** (Proof Key for Code Exchange) binds the code to the client that started the flow, so a stolen code is useless. Match users by the provider's stable `sub` ID, not by email alone, and only trust an email the provider marks as verified.
-
-## Explained simply
-
-Picture a members-only club.
-
-- The **password hash** is the doorman writing down a coded sketch of your face rather than a photo, and forgetting the photo. If the notebook is stolen, nobody can reconstruct your face from it, and each sketch uses a private twist (the salt) so two similar faces do not look alike.
-- A **session** is a coat-check ticket: at entry you prove who you are once, they hand you ticket number 8F3K, and keep your details behind the desk. Every time you return to the bar you show the ticket. To kick you out they tear up their copy, and your ticket becomes paper.
-- A **JWT** is a stamped wristband saying "member 42, valid until 11 pm". Staff just look at the stamp; no phone call to the desk needed. But if the wristband is lost, it works for whoever wears it until 11 pm, so wristbands are short-lived. The **refresh token** is your membership card kept in your wallet: when the band expires, show the card at the desk for a new one.
-- **OAuth** is arriving with a letter from a trusted friend (Google) saying "I vouch for this person". The doorman checks the letter's seal with the friend directly, instead of trusting a letter you might have forged.
 
 ## Example
 

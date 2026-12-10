@@ -5,7 +5,7 @@ parent: linux-essentials
 order: 20
 level: intermediate
 tags: [devops, linux, systemd, processes]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://man7.org/linux/man-pages/man7/signal.7.html
   - https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html
@@ -17,6 +17,76 @@ sources:
 ## TL;DR
 
 A **process** is a running program with a numeric ID (**PID**). You inspect processes with `ps`, `top` and `htop`, control them by sending **signals** (`SIGTERM` to ask politely, `SIGKILL` to force), and adjust their CPU priority with `nice`. On modern distributions **systemd** is PID 1: it starts services described by **unit files**, restarts them when they crash, collects their logs in the **journal**, and can run scheduled jobs with **timers** as an alternative to cron.
+
+## Explained simply
+
+### The problem, before any jargon
+
+You start a web app on a server by typing a command. It works until you close your SSH window, and then it dies. Or it crashes at 2 a.m. and nobody restarts it. Or it hangs and you need to stop it without corrupting the file it was writing. Or a nightly backup job runs, fails, and leaves no trace of why.
+
+All of these are the same question: who starts programs, who watches them, who stops them, and where do their messages go? Linux answers it with two ideas. Every running program is a **process** that you can inspect and send messages to. And one special program, **systemd**, starts everything else, restarts what crashes and keeps the logs.
+
+### The picture to keep in your head
+
+Picture a busy restaurant kitchen.
+
+- Each cook working on something is a **process**: a program that is currently running, with its own memory, open files and settings. Each cook wears a ticket number, the **PID** (process ID). Every cook was hired by another cook, so each one also records who hired them, the **PPID** (parent process ID).
+- The head chef is **PID 1**, the first process the kernel starts. On almost all current distributions that is **systemd**. Every other process descends from it. If a cook's boss leaves, the head chef adopts that cook (an **orphan** is re-parented to PID 1).
+- A **signal** is a short note passed to a cook. `SIGTERM` (number 15) says "please finish up, clean your station and leave". `SIGHUP` (1) is often used as "the menu changed, re-read it". `SIGKILL` (9) is security physically removing the cook: instant, but the half-chopped onions stay on the counter. A cook can choose how to react to most notes (a **handler**), but cannot ignore `SIGKILL` or `SIGSTOP`.
+- The **nice value** is how polite a cook is about sharing the stove, from -20 (pushy, highest priority) to 19 (very polite, lowest). The default is 0.
+- A **zombie** is a cook who already left, but whose name is still on the whiteboard because their boss has not read their exit note yet. It uses no CPU or memory, only a line on the board.
+- A **unit file** is a written job description the head chef follows: what to run (`ExecStart=`), as which user (`User=`), what to do if it quits (`Restart=`), and which shift it belongs to (`WantedBy=`).
+- The **journal** is the kitchen logbook: everything services print ends up there, and you read it with `journalctl`.
+- A **timer** is an alarm clock that tells the head chef "at 03:15, assign someone the cleanup job", and the result lands in the logbook.
+
+Where the picture breaks: real processes do not "decide" to leave. A process with no `SIGTERM` handler is simply terminated by the kernel, which is fine for many programs but skips any cleanup they would have done.
+
+### Step by step: stopping one process politely
+
+Do this in a terminal and you will see each piece.
+
+1. `sleep 300 &` starts a harmless program in the **background** (the `&` gives you your prompt back). The shell prints its PID, say `48213`.
+2. `ps -o pid,ppid,stat,ni,cmd -p 48213` shows one row: PID `48213`, PPID `48190` (your shell, the parent), state `S` (sleeping, waiting for its timer, the normal idle state), nice `0`.
+3. `renice -n 10 -p 48213` makes it more polite. Running `ps` again shows `NI 10`. As an ordinary user you can only raise this number; lowering it needs root.
+4. `kill 48213` sends a signal. Despite the name, `kill` sends `SIGTERM` by default, the polite note.
+5. `sleep` has no special handler, so the default action happens: it ends. `ps -p 48213` now prints only a header and exits with an error code, meaning that PID no longer exists. The shell reports `Terminated`.
+
+| Step | Command | What changed |
+| --- | --- | --- |
+| 1 | `sleep 300 &` | New process, PID 48213, parent is the shell |
+| 2 | `ps ...` | State `S`, nice 0 |
+| 3 | `renice -n 10` | Nice 0 becomes 10 |
+| 4 | `kill` | `SIGTERM` delivered |
+| 5 | `ps -p` | Process gone |
+
+The habit to learn here: send `SIGTERM`, wait a few seconds, and only then use `kill -9` if the process is still there.
+
+### Step by step: letting systemd babysit your app
+
+Now the same idea, but for an app that must survive logouts, crashes and reboots.
+
+1. You write `/etc/systemd/system/hello.service` with `ExecStart=/opt/hello/hello.sh`, `User=hello`, `Restart=on-failure`, `RestartSec=3` and, in the `[Install]` section, `WantedBy=multi-user.target`.
+2. `sudo systemctl daemon-reload` tells systemd to re-read unit files. Without it, systemd keeps using whatever it read before.
+3. `sudo systemctl enable --now hello` does two separate things: **enable** wires it into boot (it starts when the machine reaches normal multi-user operation), and **start** (the `--now` part) runs it right now.
+4. You simulate a crash with `kill -9` on its main PID. systemd notices the process died from a signal, counts that as a failure, waits 3 seconds and starts a fresh copy with a new PID.
+5. `journalctl -u hello -n 6` shows the logbook: the app's own "tick" lines, then systemd's lines saying the process was killed and a restart was scheduled.
+6. `sudo systemctl stop hello` sends `SIGTERM`. The script's handler prints "caught SIGTERM, shutting down" and exits with code 0. A deliberate stop never triggers a restart. If the app ignored `SIGTERM`, systemd would send `SIGKILL` after `TimeoutStopSec=` (90 seconds by default).
+
+### Start versus enable, and other pairs that trip people up
+
+- **start** means now; **enable** means at boot. You usually want both: `enable --now`.
+- For scheduled jobs you **enable the `.timer`**, not the `.service` it triggers. The timer is the alarm clock; the service is the work.
+- A **daemon** is just a long-running background process with no terminal, like `sshd` or `nginx`. Under systemd, your app becomes one by being a service.
+- **cron** is the older scheduler: one line per job, minimal logging, and a missed run while the machine was off is skipped. A systemd timer takes two small files but gives you per-job logs in the journal, catch-up with `Persistent=true`, no overlapping runs, and random delay with `RandomizedDelaySec=`.
+
+### When you will meet this
+
+- An app works by hand but disappears when you log out: it should be a systemd service.
+- `systemctl status myapp` shows `failed`: read `journalctl -u myapp` before changing anything.
+- You edited a unit file and nothing changed: you forgot `systemctl daemon-reload`.
+- `docker stop` takes 10 seconds: the container's PID 1 is ignoring `SIGTERM`.
+- The load average is high but the CPU is idle and processes show state `D`: they are stuck waiting on disk or network storage, and even `SIGKILL` will not remove them until that I/O returns.
+- A backup job "sometimes" runs: replace the cron line with a timer so every run is logged.
 
 ## Core idea
 
@@ -161,14 +231,6 @@ By default, many distros store the journal only in memory (`/run/log/journal`) u
 | Calendar syntax | `0 3 * * *` | `OnCalendar=*-*-* 03:00:00` |
 
 Timers can be **calendar-based** (`OnCalendar=`) or **monotonic** (`OnBootSec=`, `OnUnitActiveSec=`, relative to boot or the last run). Test expressions with `systemd-analyze calendar "Mon..Fri 09:00"`. Cron is still fine for quick personal jobs and is everywhere, including containers and macOS. Timers win for production server jobs.
-
-## Explained simply
-
-Think of the computer as a restaurant. Each **process** is a cook working on one order; the PID is the ticket number. The head chef, **systemd**, is PID 1: he hired every other cook (directly or indirectly), knows who is on shift, and rewrites the roster (starts a replacement) when a cook walks out.
-
-A **signal** is a note passed to a cook. `SIGTERM` says "please finish what you are doing, clean your station and go home." `SIGHUP` says "the menu changed, re-read it." `SIGKILL` is the manager physically escorting the cook out: instant, but the half-chopped onions stay on the counter. Always try the note first.
-
-**nice** is the cook's attitude: a very nice cook lets others use the stove first. A **zombie** is a cook who has left, but their name is still on the board because nobody erased it. A **unit file** is a job description: what to cook (`ExecStart`), who the cook is (`User`), what to do if they quit (`Restart`), and which shift they join (`WantedBy`). A **timer** is the alarm clock that tells the head chef to assign a cook to a recurring task, like prepping at 3 a.m., and writes in the logbook (the **journal**) whether it happened.
 
 ## Example
 
