@@ -5,7 +5,7 @@ parent: aws-core
 order: 20
 level: intermediate
 tags: [devops, aws, iam, vpc, security, networking]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html
   - https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_evaluation-logic.html
@@ -18,6 +18,91 @@ sources:
 ## TL;DR
 
 Two questions secure almost everything in AWS. **IAM** answers "who is allowed to call which API on which resource", using identities (users, roles) and JSON **policies**, with temporary credentials from **STS** and a default of deny. A **VPC** answers "which network traffic can reach which resource", using subnets, route tables, gateways, and two firewalls: stateful **security groups** and stateless **network ACLs**. Get least privilege and private subnets right and you have most of AWS security.
+
+## Explained simply
+
+### The problem, before any jargon
+
+An AWS account can hold servers, databases, file storage and hundreds of other services, all controlled by calling AWS over the internet. Two different things can go wrong.
+
+First, the wrong *caller* can do something: a leaked password lets a stranger delete your storage, or a test script with too many rights wipes production. Second, the wrong *traffic* can arrive: your database is reachable from the whole internet, and someone guesses its password.
+
+AWS handles these with two separate systems. **IAM** (Identity and Access Management) decides who may call which AWS operation on which thing. A **VPC** (Virtual Private Cloud) decides which network packets can reach which machine. A request often has to pass both, and mixing them up is a common source of confusion: a perfect firewall does not stop someone with stolen admin keys, and perfect permissions do not hide a database that is open to the world.
+
+### The picture to keep in your head
+
+Think of an office building.
+
+**IAM is the keycard system.**
+
+- Every person or program presents a card. A **user** is a permanent named card, with a password or long-lived **access keys** (a key ID plus a secret). A **role** is a card with no permanent secret: someone trusted borrows it for a while.
+- **STS** (Security Token Service) is the front desk that hands out those borrowed cards. They are **temporary credentials** that expire, by default after 1 hour (anywhere from 15 minutes to 12 hours).
+- A **policy** is the list printed on the card of which doors it opens. It is a small JSON document naming an **Effect** (Allow or Deny), **Actions** (operations such as `s3:GetObject`, "read a file from S3 storage") and **Resources** (which specific things, written as an **ARN**, Amazon's long ID string).
+- The building rule is "no listed door, no entry" (**implicit deny**), and a "banned" stamp (**explicit Deny**) beats any permission.
+- **Least privilege** means each card opens only the doors that job needs.
+
+**The VPC is the floor plan and the guards.**
+
+- The VPC is your private building inside one AWS Region, with its own address range such as `10.0.0.0/16` (about 65,000 private addresses).
+- **Subnets** are floors, each a slice of that range in one data centre (an **Availability Zone**).
+- A **route table** is the signage on a floor saying where each kind of traffic goes.
+- The **internet gateway** is the street door. A **public subnet** is a floor whose signage points to the street door. A **private subnet** has no such sign.
+- A **NAT gateway** is the mailroom on the ground floor: private floors can send letters out (download updates) and get the reply, but strangers cannot walk in.
+- A **security group** is a guard at each office door with a guest list. It remembers who went in, so replies can leave without a new check (**stateful**).
+- A **network ACL** is a barrier at each floor's lift that checks traffic in each direction separately, with no memory (**stateless**).
+
+The analogy breaks in one place: a security group's guest list can name *another group of offices* ("anyone from the app servers") instead of addresses, which real guards cannot do. That feature is the main reason security groups are so useful.
+
+### Step by step: one web request through both systems
+
+Setup: a shop website. A load balancer sits in a public subnet `10.0.1.0/24`, app servers in a private subnet `10.0.11.0/24`, a PostgreSQL database in an isolated subnet `10.0.21.0/24`. The app runs with a role called `ReportsReader` whose policy allows `s3:GetObject` on `arn:aws:s3:::learnbook-reports/reports/*` and nothing else.
+
+**The network path (VPC):**
+
+1. A customer's browser connects to the load balancer on port 443. The public subnet's route table has `0.0.0.0/0 -> internet gateway`, so the traffic can come in.
+2. The load balancer's security group allows port 443 from `0.0.0.0/0` (anyone). Pass.
+3. The load balancer forwards to an app server on port 8080. The app security group allows 8080 *only from the load balancer's security group*. Pass. A packet from the internet straight to the app server would fail here, and also has no route.
+4. The app queries the database on port 5432. The database security group allows 5432 only from the app security group. Pass. Because security groups are stateful, the query results flow back without any extra rule.
+
+**The permission path (IAM):** the app now wants a report file from S3.
+
+| Request | Explicit Deny? | Any Allow? | Result |
+| --- | --- | --- | --- |
+| `s3:GetObject` on `reports/q4.csv` | no | yes, the role policy | allowed |
+| `s3:DeleteObject` on `reports/q4.csv` | no | no | implicit deny |
+| `s3:GetObject` on `invoices/a.csv` | no | no (wrong prefix) | implicit deny |
+
+5. The app does not hold any permanent key. When it started, it received temporary role credentials from STS; the AWS SDK refreshes them before they expire.
+6. Suppose an attacker steals those credentials. They can read reports for at most an hour and cannot delete or read anything else. That is least privilege paying off.
+
+### How AWS decides on a permission
+
+Every request goes through the same short ladder:
+
+1. Start at **deny**.
+2. If any policy that applies has a matching explicit Deny, stop: denied.
+3. Organisation-wide guardrails (**SCPs**) and per-identity ceilings (**permissions boundaries**) must also allow it. They never grant anything themselves.
+4. Some policy must say Allow: either one attached to the caller (**identity-based**) or one attached to the resource, like a bucket policy (**resource-based**).
+5. No Allow found: denied.
+
+Assuming a role needs two yeses: the role's **trust policy** must name you as someone allowed to borrow it, and your own policy must allow `sts:AssumeRole`.
+
+### Public, private and isolated in one sentence each
+
+- **Public subnet**: route to the internet gateway and public IP addresses; for load balancers and NAT gateways.
+- **Private subnet**: no route in from the internet; outbound only through a NAT gateway; for app servers.
+- **Isolated subnet**: no default route at all; for sensitive databases.
+
+"Public" is decided by the route table, not by a checkbox on the subnet.
+
+### How you will use this
+
+- Writing a policy: name exact actions and ARNs, never `"Action": "*"` with `"Resource": "*"`, then test it with the policy simulator.
+- Giving code or CI access to AWS: attach a role (or use OIDC federation from your CI system) instead of pasting access keys into config.
+- Debugging "Access Denied": look for an explicit Deny, an SCP or a boundary, then check whether any Allow actually matches the ARN.
+- Debugging "connection timed out": check the route table first, then the security groups on both ends, then the network ACL.
+- Opening a database: allow its port from the app's security group ID, never from `0.0.0.0/0`.
+- Reviewing costs: NAT gateways bill per hour and per GB (as of December 2026), so S3 traffic is often sent through a free gateway endpoint instead.
 
 ## Core idea
 
@@ -166,12 +251,6 @@ Use security groups as your main tool and chain them: the load balancer group ac
 ### Reaching private resources
 
 You rarely SSH to a private instance through a public bastion host any more. Use **SSM Session Manager** (no inbound ports, access governed by IAM), a VPN, or **AWS Client VPN**. For connecting VPCs, use **VPC peering** (one-to-one, no overlapping CIDRs) or **Transit Gateway** (hub-and-spoke for many VPCs).
-
-## Explained simply
-
-Picture an office building. **IAM** is the keycard system: every person or service gets a card (a role session) that opens only particular doors (policies), and temporary visitor cards expire at the end of the day (STS). The rule is "no card, no entry", and a "banned" stamp (explicit deny) beats any permission. Giving everyone a master key is the opposite of least privilege.
-
-The **VPC** is the building's floor plan and security staff. **Subnets** are floors. The reception floor (public subnet) has a door to the street, the **internet gateway**. Back-office floors (private subnets) have no street door; staff who need the outside make requests through the mailroom (**NAT gateway**), which sends the letter and hands the reply back, but never lets a stranger in. A **security group** is a guard at each office door with a guest list that remembers who walked in, so their reply may leave without a fresh check (stateful). A **network ACL** is a barrier at each floor's lift that checks every direction separately (stateless).
 
 ## Example
 

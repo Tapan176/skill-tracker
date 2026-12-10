@@ -5,7 +5,7 @@ parent: null
 order: 30
 level: intermediate
 tags: [nodejs]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://nodejs.org/api/stream.html
   - https://nodejs.org/api/buffer.html
@@ -18,6 +18,77 @@ sources:
 ## TL;DR
 
 A **Buffer** is a fixed-size chunk of raw bytes; a **stream** is data that arrives (or leaves) as a sequence of such chunks over time. Instead of loading a 5 GB file into memory, you **read** it chunk by chunk, **transform** each chunk and **write** it out, using roughly constant memory. Node has four stream types: **Readable**, **Writable**, **Duplex** and **Transform**. **Backpressure** is the mechanism that slows a fast producer down when the consumer cannot keep up. Connect streams with `pipeline()` from `node:stream/promises`, which handles backpressure, errors and cleanup for you, and read them with `for await...of`.
+
+## Explained simply
+
+### The problem, before any jargon
+
+The simplest way to process a file in Node is to read all of it into memory, work on it, and write the result. That is fine for a 5 KB config file. For a 5 GB log it fails in three ways: memory grows as large as the file, nothing happens until the very last byte has arrived, and `fs.readFile` refuses files over 2 GiB outright. The same problem appears with uploads, downloads and anything coming over a network, where data arrives a little at a time anyway.
+
+The fix is to handle data **piece by piece**: take a small piece, deal with it, pass it on, take the next. Memory stays roughly constant whatever the size, and work starts as soon as the first piece arrives. Node has a whole system for this, called **streams**, and nearly every input and output in Node uses it: files, HTTP requests and responses, network sockets, compression and hashing.
+
+### The picture to keep in your head
+
+Picture watering a field from a lake with a garden hose, instead of first filling a giant tank.
+
+- The water is made of **bytes** (numbers from 0 to 255). A **Buffer** is a bucket: a fixed-size chunk of raw bytes you can hold and inspect. Text is bytes read through an **encoding** such as UTF-8, where `a` is 1 byte but `é` is 2 and `✓` is 3.
+- A **stream** is the hose: data passing through as a sequence of buckets, called **chunks**, over time.
+- The pump at the lake is a **Readable** stream, a source (`fs.createReadStream`, an incoming HTTP request, `process.stdin`).
+- The sprinkler is a **Writable** stream, a destination (`fs.createWriteStream`, an HTTP response, `process.stdout`).
+- A filter in the middle that changes the water is a **Transform** stream, which reads input and writes computed output (`zlib.createGzip()` for compression). A **Duplex** is a two-way pipe whose two directions are independent, like a network socket.
+- Each part has a small holding tank with a soft limit, the **`highWaterMark`**: 64 KiB for byte streams since Node 22 (16 KiB before), or 16 values when the stream carries JavaScript objects (**object mode**).
+- If the sprinkler cannot keep up with the pump, a valve tells the pump to slow down. That is **backpressure**: the slow end holding back the fast end, so unsent data does not pile up in memory until the process crashes.
+- The plumber who connects all the pieces, checks every joint and shuts everything off if one part leaks is **`pipeline()`** from `node:stream/promises`.
+
+### Step by step: a 200 KiB file through a slow writer
+
+You copy a 200 KiB file with a read stream into a write stream that sends it over a slow network.
+
+1. The readable fetches the first 64 KiB from disk into a Buffer and hands it to the writable: `write(chunk1)`.
+2. The writable's holding tank now holds 64 KiB, which has reached its 64 KiB `highWaterMark`. `write()` returns **`false`**, meaning "stop for now".
+3. The reader pauses. Nothing else is read from disk. Memory in use stays at about one chunk.
+4. The network sends the 64 KiB. The tank empties, and the writable emits a **`'drain'`** event: "ready for more".
+5. Reading resumes with chunk 2, and the cycle repeats.
+
+| Chunk | Size | Bytes read so far |
+| --- | --- | --- |
+| 1 | 64 KiB | 64 KiB |
+| 2 | 64 KiB | 128 KiB |
+| 3 | 64 KiB | 192 KiB |
+| 4 | 8 KiB | 200 KiB |
+
+Four chunks, and memory never needs much more than one chunk per stream, whether the file is 200 KiB or 50 GB. You rarely write the `false`/`'drain'` dance yourself: `pipeline()` and `for await` loops that wait for each write do it for you. You only need it when you call `.write()` in your own loop.
+
+### Step by step: a line split across two chunks
+
+Chunks are cut by size, not by meaning. A line of text, or even a 2-byte character, can be split between two chunks. Suppose a log arrives as:
+
+- Chunk 1: `GET /a 200\nGET /b 5`
+- Chunk 2: `00\nGET /c 404\n`
+
+A naive parser that splits each chunk on `\n` separately would see a line `GET /b 5` (status 5) and a line `00`. Both are wrong. The fix is to keep the unfinished end, the **tail**:
+
+1. Chunk 1: tail (empty) + chunk = `GET /a 200\nGET /b 5`. Split on `\n`: `["GET /a 200", "GET /b 5"]`. The last piece may be incomplete, so keep it as the tail. Emit `GET /a 200`.
+2. Chunk 2: tail + chunk = `GET /b 500\nGET /c 404\n`. Split: `["GET /b 500", "GET /c 404", ""]`. Keep the last piece (empty) as the tail. Emit `GET /b 500` and `GET /c 404`.
+3. End of input: if the tail is not empty, emit it as the final line.
+
+The same thing happens with characters: decoding each chunk with `chunk.toString()` on its own can turn a split `é` into the replacement character `�`. The `readline` module, or calling `setEncoding('utf8')` on the stream, handles both cases for you.
+
+### Reading and connecting streams
+
+- **Reading one stream:** `for await (const chunk of readable) { ... }` pulls one chunk at a time and waits for your loop body, so backpressure works. For text lines, wrap the stream with `readline.createInterface({ input })` and loop over lines.
+- **Connecting several:** `await pipeline(source, transform1, transform2, destination)`. A stage can be a stream or an **async generator function** that loops over its input and `yield`s output, often the easiest way to write a transform. If any stage fails, the single promise rejects and every stream is closed.
+- **The older `.pipe()`** also handles backpressure, but an error in one stream does not close the others, which can leak open files or crash the process. Prefer `pipeline`.
+- Pick one reading style per stream. Mixing `'data'` events, `.pipe()` and `for await` on the same stream loses or duplicates data.
+
+### How you will use this
+
+- Processing large files or logs line by line with bounded memory: `createReadStream` plus `readline`.
+- Compressing, hashing or converting data on the way through: a `pipeline` with `createGzip()` or your own transform.
+- Handling HTTP uploads and downloads without holding the whole file: the request and response objects are streams (see [[http-module]]).
+- A process whose memory keeps climbing while writing: check that you stop on `write()` returning `false`, or switch to `pipeline`.
+- Garbled characters or broken lines at seemingly random places: chunks are being decoded or split one at a time.
+- Reading a `fetch` response body: it is a Web Stream, a different standard API; convert with `Readable.fromWeb()` if you need Node streams.
 
 ## Core idea
 
@@ -122,17 +193,6 @@ A chunk is just "the next up to 64 KiB of bytes". A line of text, a JSON object 
 ### Web Streams
 
 Browsers and `fetch` use a different, standard API: **Web Streams** (`ReadableStream`, `WritableStream`, `TransformStream`), available globally in Node. `fetch(url).then(r => r.body)` gives a web `ReadableStream`. Convert with `Readable.fromWeb(webStream)` and `Readable.toWeb(nodeStream)`. Node streams remain the norm for `fs`, `http` and `net`.
-
-## Explained simply
-
-Think of moving water from a lake to a field.
-
-- A **Buffer** is a **bucket**: a fixed amount of water you can hold and inspect.
-- Reading a whole file with `readFile` is trying to scoop the entire lake into one giant tank before watering anything. It needs an enormous tank and you water nothing until it is full.
-- A **stream** is a **hose**. Water flows in small amounts, the field starts getting wet immediately and you never need more than a hose full of water at once.
-- A **Readable** is the pump at the lake, a **Writable** is the sprinkler, and a **Transform** is a filter in the middle that cleans the water as it passes.
-- **Backpressure** is the pressure valve: if the sprinkler cannot spray as fast as the pump pushes, the valve tells the pump to slow down instead of letting the hose burst.
-- **`pipeline`** is a plumber who connects all the pieces, checks every joint, and turns everything off safely if any part leaks.
 
 ## Example
 

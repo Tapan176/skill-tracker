@@ -5,7 +5,7 @@ parent: structs-methods
 order: 30
 level: advanced
 tags: [golang, reflection, struct-tags, json]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://go.dev/blog/laws-of-reflection
   - https://pkg.go.dev/reflect
@@ -17,6 +17,82 @@ sources:
 ## TL;DR
 
 **Reflection** lets a program examine its own types and values at run time. The `reflect` package gives you `reflect.TypeOf` (what is this?) and `reflect.ValueOf` (what does it hold, and can I change it?), plus the **Kind** of a value (struct, slice, int...) and the **struct tags** attached to fields. It powers `encoding/json`, `database/sql` scanning, validators and ORMs, but it is slower than ordinary code, bypasses compile-time type checking and can panic. Reach for it in generic infrastructure code; otherwise prefer plain code, interfaces or generics.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Go checks types when you compile. If a function takes a `User`, the compiler knows exactly which fields a `User` has, and you write `u.Name` directly. That is fast and safe.
+
+But some code has to work with types it has never seen. `json.Marshal` must turn *your* struct into JSON, even though it was written years before your struct existed. A database library must fill *any* struct from a row. A validator must check *any* struct's fields. These functions accept `any` (a value of any type at all), and then they need a way to ask, while the program runs: "what type is this, what fields does it have, what is in them, and can I change them?"
+
+**Reflection** is that way. The `reflect` package lets a running program look at its own types and values.
+
+### The picture to keep in your head
+
+Imagine a parcel arriving in a sealed box labelled only "something". That box is a value of type `any`. Inside every such box Go keeps two things: the **dynamic type** (what kind of thing is inside) and the **dynamic value** (the thing itself).
+
+- `reflect.TypeOf(x)` is the **X-ray**. It returns a `reflect.Type` that tells you the item's name (`Server`), its category, and for a struct, its fields and their types. It does not let you touch anything.
+- `reflect.ValueOf(x)` is your **hand inside the box**. It returns a `reflect.Value` that lets you read the actual data, and sometimes change it.
+- The **Kind** is the broad category printed on the X-ray: struct, slice, map, int, string, pointer and so on. Two different named types can share a Kind: `type Celsius float64` has the name `Celsius` but the Kind `float64`.
+- **Struct tags** are sticky labels the maker wrote on each part, such as `` `json:"host"` ``. The compiler ignores them; libraries read them with `field.Tag.Get("json")`.
+- **Settable** means you were handed the real item, not a photograph of it. When you pass `x` to `ValueOf`, Go hands over a copy (a photo), so changing it would achieve nothing, and reflection refuses with a panic. Pass a pointer `&x` and step through it with `Elem()` and you are holding the real thing.
+
+Where the analogy breaks: an X-ray cannot see some parts at all. Fields whose names start with a lowercase letter (**unexported** fields) are private to their package, so reflection from outside can see they exist but cannot read or change them.
+
+### Step by step: inspecting and changing a struct
+
+Take this type and value:
+
+```go
+type Server struct {
+	Host string `json:"host" env:"APP_HOST"`
+	Port int    `json:"port,omitempty"`
+	tags []string
+}
+s := Server{Host: "localhost", Port: 8080}
+```
+
+1. **X-ray it.** `t := reflect.TypeOf(s)`. `t.Name()` is `"Server"`, `t.Kind()` is `struct`, and `t.NumField()` is `3`.
+2. **Walk the fields.** Loop `i` from 0 to 2 and call `t.Field(i)`:
+
+| i | Field name | Field type | `Tag.Get("json")` | Exported? |
+| --- | --- | --- | --- | --- |
+| 0 | Host | string | `host` | yes |
+| 1 | Port | int | `port,omitempty` | yes |
+| 2 | tags | []string | (none) | no, skip it |
+
+3. **Read the values.** `v := reflect.ValueOf(s)`. `v.Field(0).Interface()` gives `"localhost"`. `v.Field(1).Int()` gives `8080`. Calling `v.Field(1).String()` would not panic but would print a placeholder like `<int Value>`, and calling `.Int()` on the `Host` field would panic: always check `Kind()` before picking an accessor.
+4. **Try to change Port on the copy.** `v.Field(1).SetInt(9090)` panics with "unaddressable value", because `v` holds a photo of `s`.
+5. **Change it properly.** `p := reflect.ValueOf(&s).Elem()` follows the pointer to the real struct. `p.Field(1).CanSet()` is `true`. `p.Field(1).SetInt(9090)` succeeds, and `s.Port` is now `9090`.
+6. **Go back to normal Go.** `p.Interface()` returns an `any` holding the struct, which you can convert back with `p.Interface().(Server)`.
+
+These six moves (TypeOf, walk fields, read, check settable, set via pointer, Interface) are the whole core of reflection. Everything else builds on them.
+
+### How encoding/json uses exactly this
+
+When you call `json.Marshal(user)`:
+
+1. It X-rays the type once, walks the exported fields and reads each `json` tag to get the output name and options such as `omitempty` (skip if empty) or `-` (never include).
+2. It saves that field list in a cache, so the slow discovery happens once per type, not once per call.
+3. For each value it first checks whether the type has its own `MarshalJSON` method. If not, it switches on `Kind()`: write a number, a string, a list, or recurse into a nested struct.
+4. `json.Unmarshal(data, &user)` needs a pointer for the same reason as step 5 above: it has to set fields on the real thing.
+
+### What it costs
+
+- **Speed.** Reading a field through reflection is typically 10 to 100 times slower than `s.Port`, especially if you look fields up by name every time. Caching field positions per type closes much of the gap.
+- **Safety.** Mistakes the compiler would normally catch become panics at run time, and renaming a field in your editor will not update a string like `"Port"`.
+- **Clarity.** Reflective code is harder to read and test.
+
+So prefer simpler tools first: a **type switch** for a few known types, an **interface** with a method such as `Validate() error`, **generics** for containers and algorithms, or **code generation** when you want tag-driven convenience without the run-time cost.
+
+### When you will meet this
+
+- Writing struct tags (`json`, `db`, `validate`, `env`) and wondering how the library reads them.
+- Debugging a panic like "reflect: call of reflect.Value.Int on string Value" or "using unaddressable value".
+- A JSON field silently missing from output because its name starts with a lowercase letter.
+- Writing a small config loader, validator or test helper that must handle any struct.
+- Profiling a hot path and finding `reflect` calls near the top.
 
 ## Core idea
 
@@ -131,12 +207,6 @@ Reflection costs you in four ways:
 - **Optimisations.** The linker can eliminate unused methods to shrink binaries, but a program that uses `MethodByName` or similar forces it to keep them.
 
 Alternatives to consider first: a **type switch** for a small fixed set of types, an **interface** with a method (`Validate() error`), **generics** (see [[generics-go]]) for container and algorithm code, and **code generation** (`go generate`, see [[go-tooling]]) when you want the convenience of tags without the run-time cost. When reflection is justified, do the expensive discovery once (cache the field list per type) and keep the hot path to direct accessors.
-
-## Explained simply
-
-Imagine a parcel arrives in a sealed box labelled only "something". Normally the post office (the compiler) knows exactly what each parcel contains. With `any`, you receive a sealed box. `reflect.TypeOf` is the X-ray: it tells you the box holds a sofa with four legs and a label saying `colour: red`. `reflect.ValueOf` is the hand you put into the box to feel and touch the actual items. You may only repaint the sofa if you were handed the real sofa, not a photograph of it, which is why you must pass a pointer to modify something.
-
-The labels on the legs are **struct tags**: the sofa maker wrote hints such as "shipping name: couch", and a delivery company (the JSON encoder) reads those hints to decide how to describe the furniture. It takes time to read all the labels the first time, so the delivery company writes a cheat sheet per furniture type and reuses it afterwards. The price of all this magic: it is slower than opening a box whose contents you already know, and if you reach into the wrong shelf the box shouts (panics).
 
 ## Example
 

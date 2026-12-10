@@ -5,7 +5,7 @@ parent: how-markets-work
 order: 10
 level: advanced
 tags: [trading, market-microstructure, order-book, order-flow, auctions, python]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.nseindia.com/products-services/equity-market-pre-open
   - https://newsonair.gov.in/sebi-revises-timings-and-operational-framework-of-closing-auction-session/
@@ -18,6 +18,71 @@ sources:
 ## TL;DR
 
 **Market microstructure** studies the mechanics of trading: who posts orders, who takes them, how the matching rules and fees shape behaviour, and how all of that turns into a price. The key ideas for a trader: the visible **order book** (Level 2) shows *intentions* that can be cancelled in milliseconds, while the **tape** (time and sales) shows what actually traded; **takers** pay the spread to **makers**; **tick size**, fees and auctions shape where liquidity sits; and a large share of liquidity comes from market makers and HFT firms that are faster and better informed than any retail screen. Reading microstructure helps you execute better and avoid traps; it rarely gives retail traders a reliable edge on its own.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A price chart makes it look as if a stock simply "is" ₹1,250, then drifts to ₹1,252. In reality there is no single price. At every moment there are people willing to buy a little lower and people willing to sell a little higher, and a trade only happens when one of them gives in and accepts the other's price. Who gives in, how much is waiting at each price, and what the exchange's rules allow all decide where the next trade prints.
+
+**Market microstructure** is the study of those mechanics. You do not need it to buy an index fund. You do need it the moment you place a market order in a thin stock, trade near the open or close, or wonder why a big order on your screen vanished just as price reached it.
+
+### The picture to keep in your head
+
+Picture a busy vegetable market at dawn.
+
+- Stallholders shout the prices they will sell at: these are **asks**. Restaurant buyers shout what they will pay: these are **bids**. The full list of shouted prices and quantities, several levels deep on each side, is **Level 2** (also called market depth). The best bid and best ask alone are **Level 1**.
+- Shouts are only intentions. People change their minds every second, so most shouts are withdrawn without any sale.
+- The market clerk writes every completed sale in a notebook: time, price, quantity, and whether the buyer paid the asking price or the seller accepted the bid. That notebook is **the tape** (time and sales). It records what actually happened.
+- A stallholder who waits for a buyer is a **maker** (adds liquidity). A buyer who walks up and pays the asking price is a **taker** (removes liquidity), also called the **aggressor**. Price only moves when takers clear out everything waiting at a price.
+- The smallest step anyone may change a price by, say ₹0.05, is the **tick size**.
+- Some fast professional traders shout both a buy and a sell price all day and update instantly when a big hotel buyer appears. These are **market makers**, and the fastest use computers: **high-frequency trading (HFT)**.
+- A wholesaler may keep a huge stock behind the stall and show only one crate at a time. That is an **iceberg order**.
+- At opening and closing, the market master stops one-to-one deals, collects everyone's offers for a few minutes and announces one price that clears the most produce. That is a **call auction**.
+
+Where the analogy breaks: a real market's shouting is slow. On an exchange, quotes appear and disappear in milliseconds, far faster than any human screen.
+
+### Step by step: finding the auction price
+
+Here are hypothetical orders collected during an auction.
+
+- Buyers (limit price × shares): 1,255 × 400; 1,252 × 600; 1,250 × 800; 1,248 × 500.
+- Sellers: 1,246 × 300; 1,249 × 700; 1,250 × 400; 1,254 × 900.
+
+The rule: pick the single price at which the most shares can trade. At any candidate price, **demand** is every buyer willing to pay at least that much, and **supply** is every seller willing to accept that much or less. The shares that can trade are the smaller of the two.
+
+1. **Try ₹1,249.** Buyers at 1,255, 1,252 and 1,250 are willing: 400 + 600 + 800 = 1,800. Sellers at 1,246 and 1,249 are willing: 300 + 700 = 1,000. Matched = **1,000**.
+2. **Try ₹1,250.** Demand is still 1,800. The seller at 1,250 joins: supply = 1,400. Matched = **1,400**.
+3. **Try ₹1,251.** The buyer at 1,250 drops out: demand = 1,000. Supply stays 1,400. Matched = **1,000**.
+4. **Compare.**
+
+| Price | Demand | Supply | Matched |
+| --- | --- | --- | --- |
+| 1,249 | 1,800 | 1,000 | 1,000 |
+| 1,250 | 1,800 | 1,400 | **1,400** |
+| 1,251 | 1,000 | 1,400 | 1,000 |
+
+5. **Result.** Everyone trades at **₹1,250**, and 1,400 shares change hands. 400 shares of buy interest at ₹1,250 or better are left unfilled.
+
+Real exchanges add tie-break rules (smallest leftover quantity, then closeness to a reference price) and price bands, but "maximise matched quantity" is the heart of it.
+
+### Reading the shouts: book imbalance
+
+On a hypothetical 5-level book, buyers show 6,300 shares and sellers 3,150. **Book imbalance** = (6,300 − 3,150) ÷ (6,300 + 3,150) = **+0.33**, on a scale from −1 (all sellers) to +1 (all buyers). It hints that buyers are keener, and it does have some predictive value for the next few seconds. But that edge belongs to firms with fast, full data. A retail screen gets a few snapshots a second and only 5 or 20 levels, so for you imbalance is mainly an execution guide: do not fire a market order into a thin, shrinking ask side. And remember the shouts can vanish. Placing orders you intend to cancel to fool others (**spoofing**) is illegal in India and the US.
+
+### Who you are trading against
+
+Market makers earn the spread, but they lose money to traders who know something they do not. That risk is called **adverse selection**, and covering it is one reason spreads exist. HFT firms generally tighten spreads in calm markets, but their quotes can disappear quickly under stress.
+
+Rules also differ by country (as of December 2026). In the US, many retail brokers send orders to large market makers who pay for them (**payment for order flow**, PFOF), and institutions trade blocks in **dark pools** that show no quotes before trading. India has neither for retail equities: orders go to the exchange's visible book. India added a **closing auction session** for stocks with derivatives in 2026; from 7 December 2026 it runs 15:30 to 15:40. Timings changed twice in 2026, so check current NSE circulars.
+
+### How you will use this
+
+- Before a market order, glance at Level 2 to see how far your size would push through the levels.
+- Watch the tape, not just the book: trades are facts, quotes are intentions.
+- If aggressive buying keeps printing at one price but the ask never shrinks, a hidden seller may be refilling there (called **absorption**).
+- Remember the official close is an auction price, which can differ from the last trade, and stops or backtests using the close inherit that.
+- Treat microstructure as a way to execute better, not as a standalone trading signal.
 
 ## Core idea
 
@@ -101,12 +166,6 @@ sequenceDiagram
   end
   B-->>T: Fill confirmation
 ```
-
-## Explained simply
-
-Picture a busy vegetable market at dawn. Stallholders shout prices they are willing to sell at (asks), restaurant buyers shout what they'll pay (bids). That noise is **Level 2**: intentions, and people change their minds every second. The **tape** is the notebook of the market clerk who writes down each sale actually made: "6:02, 50 kg onions, ₹30, buyer paid the asking price". A buyer who walks up and pays the asking price is a **taker**; the stallholder quietly waiting for a buyer is a **maker**.
-
-Some traders are fast professionals (HFT) who keep shouting both prices and adjusting instantly when a big hotel buyer appears. Sometimes a wholesaler hides a huge stock behind the stall and only shows one crate at a time (**iceberg**). At opening and closing, the market master collects all the shouted bids and offers for a few minutes and announces one price that clears the most produce (the **auction**). In the US, there is also a back room (**dark pool**) where big buyers deal quietly, and some brokers send small customers to a wholesaler who pays the broker for the privilege (**PFOF**).
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: ml-fundamentals
 order: 20
 level: intermediate
 tags: [ml, sklearn]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://scikit-learn.org/stable/getting_started.html
   - https://scikit-learn.org/stable/developers/develop.html
@@ -20,6 +20,77 @@ sources:
 ## TL;DR
 
 **scikit-learn** (imported as `sklearn`) is Python's standard library for classical machine learning. Everything is an **estimator** with the same few methods: `fit` learns from data, `predict` makes predictions, `transform` changes data. Because the interface is uniform, you can chain preprocessing and a model into a **Pipeline**, apply different preprocessing to different columns with a **ColumnTransformer**, score the whole thing with **cross-validation**, tune it with **GridSearchCV**, and save it as one object. Doing it this way prevents data leakage and makes experiments reproducible.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Machine learning on a table of data always involves the same chores. You fill in missing values, put numbers on a similar scale, turn words like "basic" or "pro" into numbers, train a model, check how good it is, try a few settings, and finally save the result so an app can use it. Done by hand, every chore is a separate piece of code, and two things go wrong again and again:
+
+1. A chore is done slightly differently in training and in production (for example, the app forgets to scale one column), so the live model quietly gives worse answers.
+2. A chore secretly peeks at the data you are using to grade the model. The grade then looks better than reality. This peeking is called **data leakage**.
+
+**scikit-learn** (imported as `sklearn`) is the standard Python library for this kind of classical machine learning. Its main idea is not any single algorithm. It is that every tool follows the same small set of rules, so tools can be snapped together into one object that does all the chores the same way every time.
+
+### The picture to keep in your head
+
+Picture a kitchen where every appliance has the same two buttons.
+
+- The **learn** button is `fit`. A "season to taste" machine presses it on a sample of ingredients and remembers how much salt is right. In scikit-learn, any object with `fit` is an **estimator**. The settings you choose before learning (like oven temperature) are **hyperparameters**, passed when you create the object: `LogisticRegression(C=1.0)`.
+- The **use** button is `transform` or `predict`. A **transformer** (scaler, encoder, imputer for missing values) uses what it learned to change the ingredients. A **predictor** (the model, the oven) uses what it learned to produce the dish: a prediction.
+- What an appliance remembers after pressing learn is written on a sticky label ending in an underscore: `mean_`, `coef_`, `classes_`. The underscore means "this only exists after `fit`".
+- Because all appliances share the same buttons, you can bolt them onto a conveyor belt. That belt is a **Pipeline**: raw table in one end, prediction out the other. Pressing learn on the belt presses learn on every appliance in order.
+- Real tables mix numbers and categories that need different appliances. A **ColumnTransformer** is a sorting station at the start of the belt: number columns go to the scaler, category columns go to the encoder, then the pieces are glued back side by side.
+
+The data itself has a fixed shape: **X** is the table of inputs (one row per example, one column per feature) and **y** is the column of answers you want to predict.
+
+### Step by step: how leakage sneaks in
+
+Take one numeric column, monthly fee, with only four customers. Three are for training and one is held back for testing.
+
+| Customer | Fee | Used for |
+| --- | --- | --- |
+| A | 10 | train |
+| B | 20 | train |
+| C | 30 | train |
+| D | 40 | test |
+
+A `StandardScaler` rescales a value as (value minus mean) divided by standard deviation, so the model sees numbers around 0.
+
+**The right way (learn on training rows only):**
+
+1. Press learn on A, B, C. Mean = (10 + 20 + 30) / 3 = 20.
+2. Standard deviation = square root of ((10 − 20)² + (20 − 20)² + (30 − 20)²) / 3 = square root of 200 / 3 = square root of 66.7 ≈ 8.16. The scaler stores `mean_ = 20` and `scale_ ≈ 8.16`.
+3. Press use on D: (40 − 20) / 8.16 ≈ **2.45**. Customer D looks unusual, which is the truth: the model never saw anyone that expensive.
+
+**The leaky way (learn on all four rows first, then split):**
+
+1. Mean of 10, 20, 30, 40 = 25.
+2. Standard deviation = square root of (225 + 25 + 25 + 225) / 4 = square root of 125 ≈ 11.18.
+3. D becomes (40 − 25) / 11.18 ≈ **1.34**.
+
+In the leaky version, the test customer helped decide the scale, so it looks less unusual than it really is. With one column the difference is small; with dozens of learned steps and a model that searches hard for patterns, the test score creeps upward and stops being an honest preview of production.
+
+A Pipeline fixes this automatically. Whenever you train or grade the belt, every appliance learns only from the rows it is allowed to see, and the held-back rows are only passed through the use button.
+
+### Grading fairly and choosing settings
+
+- **Cross-validation** splits the training data into, say, 5 parts (**folds**). It trains the whole Pipeline on 4 parts and grades it on the fifth, five times, so every row is graded once. You get five scores and their average, which is steadier than one lucky or unlucky split. `cross_val_score(pipe, X, y, cv=5)` does this in one line.
+- **GridSearchCV** tries every combination of the settings you list (the **parameter grid**), cross-validates each one, picks the best, and then retrains that best version on all the training data. With 4 values of one setting and 2 of another, that is 8 combinations times 5 folds = 40 trainings.
+- To name a setting deep inside the belt you join step names with two underscores: `model__C` means "the `C` setting of the step called `model`".
+- Keep a separate **test set** that no search ever touched, and grade on it once at the end. The best cross-validation score is the winner of many tries, so it is a little too optimistic.
+
+### Making it repeatable
+
+Many tools use randomness (shuffling rows, sampling). Passing `random_state=0` makes the randomness the same on every run. Reusing one fixed fold splitter means two models are compared on exactly the same folds. When you are done, `joblib.dump(pipe, "model.joblib")` saves the whole belt, preprocessing included, so production code only has to load it and call `predict`. Only load files you trust, because loading can run code.
+
+### How you will use this
+
+- Any time you write `fit_transform` on the full dataset before splitting, stop: that step belongs inside a Pipeline.
+- When a column has text categories and numbers side by side, reach for a ColumnTransformer.
+- When you want to compare settings or models, use one fixed splitter and `GridSearchCV` or `cross_val_score`, never a single train/test split repeated by hand.
+- When handing a model to an app, save the fitted Pipeline, not just the model, and pin the scikit-learn version.
+- Start with a dummy baseline (a model that always guesses the most common answer) so you know what "better than nothing" looks like.
 
 ## Core idea
 
@@ -129,14 +200,6 @@ After fitting, `search.best_params_`, `search.best_score_` (mean CV score), `sea
 | Need interpretability, roughly linear signal | `LogisticRegression` / `Ridge` (with scaling) | fast, coefficients are readable |
 | Mixed features, non-linear effects, medium or large data | `HistGradientBoostingClassifier` / `Regressor` | strong accuracy, handles missing values natively, little preprocessing |
 | Small data, robust default | `RandomForestClassifier` / `Regressor` | few hyperparameters to tune |
-
-## Explained simply
-
-Think of a kitchen where every appliance has the same two buttons: **learn** (`fit`) and **use** (`transform` or `predict`). A peeler learns nothing and just peels; a "season to taste" machine learns the right amount of salt from a sample; the oven (the model) learns how long to bake. Because every appliance has the same buttons, you can bolt them into a conveyor belt (a **Pipeline**): put raw ingredients in one end, get a finished dish out of the other.
-
-**ColumnTransformer** is a sorting station at the start of the belt: potatoes go to the peeler, herbs to the chopper, then everything rejoins.
-
-**Cross-validation** is cooking the same recipe five times with different taste-testers, so one picky tester does not decide everything. **GridSearchCV** is trying every combination of oven temperature and time, five tastings each, and keeping the best recipe. Crucially, the "season to taste" machine is re-tuned for each tasting using only that round's ingredients, so it never sneaks a taste of the judges' plates. That is what "no leakage" means.
 
 ## Example
 

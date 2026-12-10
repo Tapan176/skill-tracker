@@ -5,7 +5,7 @@ parent: null
 order: 30
 level: intermediate
 tags: [design-patterns, oop, lld]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://refactoring.guru/design-patterns/structural-patterns
   - https://www.oreilly.com/library/view/design-patterns-elements/0201633612/
@@ -16,6 +16,78 @@ sources:
 ## TL;DR
 
 **Structural patterns** explain how to assemble objects and classes into bigger structures while keeping them flexible. The seven classic ones are **Adapter** (make incompatible interfaces fit), **Bridge** (split abstraction from implementation), **Composite** (treat trees uniformly), **Decorator** (add behaviour by wrapping), **Facade** (one simple entry to a subsystem), **Flyweight** (share common state) and **Proxy** (a stand-in that controls access). Several look alike structurally; they differ in *intent*.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Real programs are built from many objects that must work together: your code, a vendor's library, an old module nobody wants to touch, a slow remote service. They rarely fit together cleanly. A payment library uses different method names from the rest of your app. A feature needs "logging plus retries plus caching" on some calls but not others. A tree of folders needs the same question asked of a single file and of a whole folder.
+
+The naive fixes are copying code, editing vendor code you do not own, or writing a subclass for every combination (`EmailWithSmsAndSlackNotifier`), which multiplies fast. **Structural patterns** are seven well-known recipes for connecting objects so they fit together and stay flexible. They were catalogued in the 1994 "Gang of Four" book, and you will see them in almost every framework.
+
+### The picture to keep in your head
+
+Nearly all seven use the same move: **one object holds another and passes calls to it**. This is called **composition** (as opposed to **inheritance**, where a class extends another). The outer object is a **wrapper**; the inner one is the **wrapped object**; the code calling the wrapper is the **client**.
+
+Think of a gift being passed through several hands before it reaches you. What makes each pattern different is not the shape (it is always "someone holding something") but **why** they hold it, their **intent**:
+
+- **Adapter**: a travel plug adapter. It changes the *shape* of the connection so a UK plug (your code) fits a European socket (the vendor's class, called the **adaptee**), and does nothing else.
+- **Facade**: a hotel concierge. You say "dinner for two tonight"; they handle the booking, the taxi and the reminder. One simple entry point to a complicated **subsystem** (a group of classes).
+- **Decorator**: gift wrapping. The gift is still a gift, with the *same interface* (the same set of methods), but each layer adds something, and you can wrap as many times as you like.
+- **Proxy**: a receptionist. The call looks as if it goes straight to the boss, but the receptionist decides whether to forward it, delay it or answer it. Same interface, but the purpose is controlling *access*.
+- **Composite**: folders and files. "How big is this?" works the same on one file (a **leaf**) or a folder full of folders (a **composite**).
+- **Bridge**: TV remotes and TVs. Remote types and TV brands vary separately and connect through a fixed set of signals, so any remote works with any TV.
+- **Flyweight**: a printing press with one set of letter blocks reused across the whole page, instead of carving a new "e" for every "e".
+
+### Step by step: stacking decorators on a coffee
+
+Every drink has a `cost()` method. `Espresso` returns 250 (cents). `Milk` is a decorator: it holds a drink and returns `inner.cost() + 20`. `Whip` holds a drink and returns `inner.cost() + 40`.
+
+Build the order at runtime: `new Whip(new Milk(new Espresso()))`, then call `cost()` on the outer object.
+
+1. `Whip.cost()` runs. It cannot answer alone, so it asks its inner drink, the `Milk`.
+2. `Milk.cost()` asks its inner drink, the `Espresso`.
+3. `Espresso.cost()` returns **250**. Nothing inside it to ask.
+4. Back in `Milk`: 250 + 20 = **270**.
+5. Back in `Whip`: 270 + 40 = **310**. The client gets 310.
+
+| Call | Asks | Gets back | Returns |
+| --- | --- | --- | --- |
+| Whip.cost() | Milk | 270 | 310 |
+| Milk.cost() | Espresso | 250 | 270 |
+| Espresso.cost() | nothing | | 250 |
+
+The client only knew it held "a drink". Want double milk? `new Milk(new Milk(new Espresso()))` gives 290, with no new class. With inheritance you would need a class per combination; three extras already allow eight combinations, each a separate class.
+
+Real decorators work exactly like this: Express middleware wrapping a request handler, Java's `BufferedInputStream(new FileInputStream(...))`, Python's `@retry(3)` wrapping a function. Order matters: in Python, `@timed` above `@retry(3)` times the *whole* retrying call, including every retry.
+
+### Telling the look-alikes apart
+
+Decorator and Proxy are built identically (same interface, holding the inner object), as are Adapter and Facade in a looser way. Ask two questions about any wrapper:
+
+1. **Does it change the interface?**
+   - Yes, to fit an interface the client already requires (the **target**): **Adapter**.
+   - Yes, to offer a simpler one over many objects: **Facade**.
+2. **If the interface stays the same, what is it for?**
+   - Adding behaviour the client chooses and can stack: **Decorator**.
+   - Controlling access or the inner object's lifecycle (lazy creation, permission checks, caching, a stand-in for a remote service): **Proxy**.
+   - Holding children of the same type and combining their answers: **Composite**.
+
+For example, a `LazyImage` that creates the heavy `HeavyImage` only the first time `render()` is called is a Proxy (a **virtual proxy**): it manages *when* the real object exists, and the client cannot tell it apart from the real thing.
+
+### The other two in plain sentences
+
+- **Bridge** is designed up front. When a class varies along two independent axes, such as shape (circle, square, triangle) and renderer (SVG, canvas, PDF), inheritance needs 3 times 3 = 9 classes. Splitting them into two families joined by composition needs 3 + 3 = 6, and adding a fourth renderer is one class, not three. Adapter, by contrast, is applied after the fact to make existing classes fit.
+- **Flyweight** saves memory when you have huge numbers of similar objects. Split each object's data into **intrinsic** state (shared and unchanging, like a tree's 3D model) and **extrinsic** state (per object, like its position). A million trees then share one model and store only their coordinates. Reach for it only when profiling shows memory is the problem.
+
+### When you will meet this
+
+- Wrapping a vendor SDK behind your own interface so you can switch vendors later: Adapter.
+- A service method like `placeOrder()` that coordinates inventory, payment and email: Facade.
+- Middleware chains, function decorators, HTTP clients with retry and logging layers: Decorator.
+- ORM lazy-loaded relations, gRPC client stubs, caching wrappers, nginx in front of an app: Proxy.
+- React and DOM component trees, file systems, menus with sub-menus: Composite.
+- Interview questions asking "what is the difference between Decorator and Proxy?": the answer is intent, not structure.
 
 ## Core idea
 
@@ -152,16 +224,6 @@ classDiagram
   NotifierDecorator <|-- SlackDecorator
   NotifierDecorator o-- Notifier
 ```
-
-## Explained simply
-
-- **Adapter**: a travel plug adapter. The laptop (client) has a UK plug; the wall (adaptee) is European. The adapter changes the shape and nothing else.
-- **Bridge**: a TV remote. Remotes (basic, advanced) and TVs (Sony, LG) vary separately; you can mix any remote with any TV because both sides talk through a stable connection.
-- **Composite**: folders and files. Asking "how big is this?" works the same on a file or a folder of folders.
-- **Decorator**: pizza toppings or gift wrapping. The gift is still a gift; each wrap adds something, and you can wrap many times.
-- **Facade**: a hotel concierge. You say "dinner for two tonight" and they handle booking, transport and taxis.
-- **Flyweight**: a printing press with one set of letter blocks used for the whole page, instead of carving a new "e" for each "e".
-- **Proxy**: a personal assistant or receptionist. The call looks like it goes to the boss; the assistant filters, delays or answers it, and only sometimes forwards it.
 
 ## Example
 

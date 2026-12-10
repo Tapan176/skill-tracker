@@ -5,7 +5,7 @@ parent: technical-analysis
 order: 105
 level: beginner
 tags: [trading, technical-analysis, chart-reading, workflow, routine]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://chartschool.stockcharts.com/table-of-contents/overview/technical-analysis
   - https://chartschool.stockcharts.com/table-of-contents/chart-analysis/support-and-resistance
@@ -16,6 +16,67 @@ sources:
 ## TL;DR
 
 Most beginners read charts back to front: they see an indicator signal first and then hunt for reasons to agree with it. A **chart-reading workflow** fixes the order: **(1) context** on a higher timeframe, **(2) structure** (trend or range), **(3) key levels**, **(4) volume**, **(5) indicators last**, and finally **(6) scenarios**: written "if price does X, then I do Y, and I am wrong at Z" plans. The same six questions work on a Nifty stock, the S&P 500, a currency pair or a crypto chart. The output is not a prediction; it is a short plan that tells you what would make you act, what would make you stand aside, and where your idea is invalidated.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A price chart is crowded. There are bars or candles, lines you can draw, dozens of indicators to switch on, and several timeframes to look at. Faced with all that, most beginners start with whatever catches the eye, usually an indicator flashing "buy", and then look for reasons to agree with it. Their mind is made up before the reading starts.
+
+That habit has a name: **confirmation bias**, the tendency to notice evidence that supports what you already believe and skip evidence that does not. Charts make it worse because they contain enough shapes to "prove" almost anything.
+
+A **chart-reading workflow** is a fixed order of questions you answer every time, from the slow and important to the fast and noisy. Each step can stop the trade before you reach the exciting part. The result is not a prediction of where price will go. It is a short written plan: what would make you act, what would make you stand aside, and what would prove you wrong.
+
+### The picture to keep in your head
+
+Think of a careful doctor seeing a patient. They do not order a fancy scan first because the machine is interesting. They follow a routine:
+
+1. **History first: context.** The bigger picture around this one chart: the trend on a **higher timeframe** (each candle covering a longer period, such as a week instead of a day), the broad market index (Nifty 50, S&P 500), and scheduled **events** such as company results or central-bank meetings.
+2. **Visible symptoms: structure.** The pattern of turning points. A **swing high** is a peak with lower prices on both sides; a **swing low** is a dip. Higher highs and higher lows mean an **uptrend**; lower highs and lower lows a **downtrend**; overlapping swings a **range**. "No clear structure" is a valid answer and means no trade.
+3. **Known danger thresholds: key levels.** Prices where the market reacted before, like a previous swing high (**resistance**, where sellers appeared) or a previous low (**support**, where buyers appeared). Treat them as **zones**, a few rupees wide, not exact ticks.
+4. **How strongly the symptoms show: volume.** The number of shares traded. Moves on high volume show real participation; quiet pullbacks suggest nobody is rushing to sell.
+5. **Specialised tests last: indicators.** Calculations from price, such as **ATR** (average true range, roughly how far price moves in a typical day) or moving averages. They answer narrow questions; they do not overrule steps 1 to 4.
+6. **The treatment plan: scenarios.** Short "if price does X, I do Y, and I am wrong at Z" statements. The "wrong at Z" price is the **invalidation**, and it becomes the stop-loss.
+
+The doctor does not know what tomorrow brings either. What the routine gives them is a calm, quick decision when something happens, and a clear rule for "this plan was wrong".
+
+### Step by step: a hypothetical stock at ₹495
+
+All numbers are made up for teaching. You swing trade from the daily chart, holding for days, not weeks.
+
+1. **Context.** The weekly chart shows higher highs and higher lows. The Nifty is also rising. Results are due in 10 days, after your usual holding period. **Bias: long or flat, no shorts.**
+2. **Structure.** Recent daily swings: low ₹460, high ₹520, then a pullback whose low is ₹488. Since ₹488 is above ₹460, the lows are still rising. **The level that must hold is ₹488.**
+3. **Key levels.** Resistance zone ₹518 to ₹520 (the swing high). Support zone ₹486 to ₹490 (the pullback low). From ₹495 there is ₹25 of room up to ₹520, and only ₹7 down to ₹488.
+4. **Volume.** The rally to ₹520 came on rising volume; the pullback came on falling volume. That supports the uptrend story, without proving it.
+5. **Indicators.** ATR is about ₹12, so a normal day moves about ₹12. Use it to set the stop a little below the must-hold level: 488 - 0.5 × 12 = **₹482**.
+6. **Scenarios.** The first target is the swing high, ₹520. **Reward-to-risk** compares what you could gain (target minus entry) with what you could lose (entry minus stop).
+
+| Scenario | Entry | Risk (entry - 482) | Reward (520 - entry) | Reward : risk |
+| --- | --- | --- | --- | --- |
+| A: buy a breakout above ₹500 | ₹501 | ₹19 | ₹19 | 1.0 |
+| B: buy a dip into the ₹486 to ₹490 zone that holds | ₹490 | ₹8 | ₹30 | 3.75 |
+| C: daily close below ₹488 | none | | | structure broken, stand aside |
+
+**Decision.** A risks as much as it can make, so skip it. B is worth taking *if* price gets there. The written plan: "Alert at ₹491. If price dips into ₹486 to ₹490 and closes back above ₹490, consider a long, stop ₹482, target ₹520. If it closes below ₹488, stand aside and re-read." Then you set the alert and stop watching the screen.
+
+Notice what happened: the most exciting option (the breakout) was rejected by plain arithmetic, and the plan was written before price moved.
+
+### Why the order matters
+
+Each step narrows what the next one is allowed to say. Context sets the direction you will consider. Structure decides whether there is anything to trade at all. Levels decide *where* a trade makes sense, and how much room it has. Volume and indicators come late because they are the noisiest; when they disagree with the earlier steps, that is a reason to trade smaller or wait, not to flip your view. Reading from big to small also keeps moves in proportion: a ₹20 drop that looks dramatic on a 5-minute chart may be invisible on the weekly.
+
+### What the workflow does not do
+
+It does not make you right more often by magic. Research on chart patterns (for example Lo, Mamaysky and Wang, 2000) found they carry a little information, but not a reliable profit after costs. The workflow's value is consistency: it removes avoidable mistakes such as buying straight into resistance, trading the day before results, or setting a stop closer than a normal day's move.
+
+### How you will use this
+
+- Before every trade, answer the six questions in order, in writing, on a one-page checklist.
+- Stop at the first veto: unclear structure, an event inside your holding period, or no room to the next level.
+- Always compute reward-to-risk before entering; skip ideas well below about 1.5 to 2.
+- Use ATR to keep stops beyond normal daily noise.
+- Treat "no trade" as a normal, frequent result, as in a market sitting in the middle of a range just before a central-bank decision.
+- Keep the written scenarios in your trading journal and compare them with what actually happened.
 
 ## Core idea
 
@@ -76,14 +137,6 @@ flowchart TD
 **6. Scenarios.** Write two or three short if/then plans: one bullish, one bearish or neutral, one "nothing happens". For each: trigger, entry, invalidation (stop), first target, and the reward-to-risk ratio. Anything with a ratio well below about 1.5 to 2 usually is not worth taking unless the win rate is very high ([[risk-reward-and-expectancy]]). Then set price alerts and walk away. Your [[trading-plan]] and [[trading-journal]] are where these scenarios live.
 
 > **Note:** The workflow improves *consistency*, not foresight. Academic work such as Lo, Mamaysky and Wang (2000) found that some chart patterns carry a little information, but nothing that makes reading charts reliably profitable after costs. A clean routine mainly stops you from making avoidable mistakes.
-
-## Explained simply
-
-Think of a doctor seeing a patient. A good doctor does not start by ordering a fancy scan because the machine is interesting. They follow a routine: history (context), visible symptoms (structure), vital signs at known danger thresholds (key levels), how strongly the symptoms show (volume), and only then the specialised tests (indicators). At the end they write down a plan: "If the fever is above 39 °C by tomorrow, start treatment A; if it drops, monitor; if new symptom B appears, refer." That last part is the scenario plan.
-
-The doctor does not know what will happen tomorrow, and neither do you. What they have is a checklist that makes the decision quick and calm *when* it happens, and a clear rule for what counts as "this plan was wrong".
-
-Another way to see it: zoom out before you zoom in. A ₹20 move on a 5-minute chart can look like a crash; on the weekly chart it is invisible. Reading from big to small keeps small wiggles in proportion.
 
 ## Example
 

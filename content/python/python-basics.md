@@ -5,7 +5,7 @@ parent: null
 order: 10
 level: beginner
 tags: [python]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://docs.python.org/3/tutorial/index.html
   - https://docs.python.org/3/tutorial/interpreter.html
@@ -18,6 +18,101 @@ sources:
 ## TL;DR
 
 Python is an **interpreted**, dynamically typed language: you write plain-text `.py` files and the `python` program reads and runs them, top to bottom. You can also type code one line at a time into the **REPL** to experiment. Blocks of code are defined by **indentation** (4 spaces), not braces, so whitespace is part of the syntax. Install a current version (3.13 or 3.14 in late 2026), create a **virtual environment** per project, and run scripts with `python file.py`.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A computer's processor only understands very low-level instructions: move this number, add these two, jump over there. Nobody wants to write programs at that level. A **programming language** lets you write instructions in something closer to English, and another program translates them for the machine.
+
+Python is one such language, and its whole design aims at being easy to read. That creates a few beginner questions this topic answers: what program actually runs my code, where do I type it, why does whitespace matter, and why does my code behave differently when I type it line by line versus saving it in a file?
+
+### The picture to keep in your head
+
+Imagine a very literal assistant who follows recipe cards.
+
+- The **recipe card** is your **source file**, a plain text file ending in `.py`.
+- The **assistant** is the **interpreter**: a program (the official one is called **CPython**) that reads your file and carries it out. You start it with the command `python3` (or `python`, or `py` on Windows).
+- Before cooking, the assistant reads the whole card to check it is legible. This is **parsing**. If one line is gibberish (a missing colon, say), you get a **SyntaxError** and nothing at all is cooked.
+- The assistant then rewrites the card into short, simple instructions called **bytecode** and follows them from top to bottom. Because this translation happens automatically every time you run the file, with no separate build step, Python is called an **interpreted** language.
+- You can also stand next to the assistant and give one instruction at a time, hearing the result right away. That conversation is the **REPL** (Read, Eval, Print, Loop), opened by running `python3` with no file name. Its `>>>` **prompt** means "your turn".
+- Indentation on the card shows which steps belong together. "If the oven is hot:" followed by indented lines means only those lines depend on the oven. When the indentation goes back, you have left that sub-recipe.
+- Each recipe book gets its own kitchen with its own shopping. That kitchen is a **virtual environment**, a folder with its own copy of Python and its own installed **packages** (code other people published, usually on **PyPI**, installed with the tool **pip**).
+
+### Step by step: running a tiny grading script
+
+Save this as `grades.py`:
+
+```python
+def grade(score):
+    if score >= 90:
+        return "A"
+    elif score >= 75:
+        return "B"
+    else:
+        return "C"
+
+for s in [95, 80, 42]:
+    print(s, "->", grade(s))
+
+print("done")
+```
+
+Run `python3 grades.py` and follow the assistant:
+
+1. CPython parses the whole file. Every line ending in a colon (`def`, `if`, `elif`, `else`, `for`) is followed by indented lines, so there is no SyntaxError.
+2. Line 1, `def grade(score):`, does not run the grading. It only *defines* a reusable block of steps called a **function** and gives it the name `grade`. The indented lines under it are its body.
+3. The `for` line starts a **loop**: run the indented line once for each value in the list `[95, 80, 42]`.
+4. The loop runs three times:
+
+| Pass | `s` | `s >= 90`? | `s >= 75`? | `grade(s)` returns | Printed |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 95 | yes | not checked | `"A"` | `95 -> A` |
+| 2 | 80 | no | yes | `"B"` | `80 -> B` |
+| 3 | 42 | no | no | `"C"` | `42 -> C` |
+
+5. `print("done")` is not indented, so it belongs to no block. It runs once, after the loop ends.
+
+Output:
+
+```text
+95 -> A
+80 -> B
+42 -> C
+done
+```
+
+Now try one experiment: indent `print("done")` by four spaces. It joins the loop's block and prints three times. The only thing you changed was whitespace. That is why people say that in Python, indentation is syntax, not style.
+
+### Statements, expressions and why the REPL prints things
+
+An **expression** is anything that produces a value: `2 + 3`, `len("cat")`, `s >= 90`. A **statement** is an instruction: `x = 1`, `import math`, `if ...:`.
+
+The REPL automatically shows the value of any expression you type, so `2 + 3` displays `5`. A script does not. A line containing only `2 + 3` in a file computes 5 and throws it away silently. In a file you must write `print(2 + 3)`. This difference trips up almost every beginner once.
+
+### One file, two jobs
+
+Every Python file has a hidden variable called `__name__`. When you run the file directly, Python sets it to the text `"__main__"`. When another file imports it (borrows its functions with `import`), `__name__` is set to the file's own name instead. So this check:
+
+```python
+if __name__ == "__main__":
+    main()
+```
+
+means "run `main()` only when I am the program being started, not when someone is just borrowing my functions". It lets a single file act as both a toolbox and a runnable script.
+
+### Versions and the command you type
+
+Python 2 ended in 2020; you only care about Python 3. A new version arrives every October (3.13 in 2024, 3.14 in 2025), each supported for about five years. As of December 2026, use 3.12 or newer. On macOS and Linux the command is usually `python3`; check with `python3 --version`. Inside an activated virtual environment, plain `python` points to that environment's copy.
+
+### How you will use this
+
+- Use the REPL (`python3`) to answer "what does this do?" in seconds. `help(x)`, `dir(x)` and `type(x)` tell you what any object is.
+- Save real work in `.py` files and run them with `python3 file.py`.
+- Create one virtual environment per project (`python3 -m venv .venv`), activate it, and install with `python -m pip install ...` so packages land in the right place.
+- When you see `IndentationError` or `TabError`, set your editor to insert 4 spaces per Tab.
+- When you see `SyntaxError: expected ':'`, look for a missing colon at the end of an `if`, `for`, `def` or `class` line.
+- Never name your own file after a module you import (`random.py`, `requests.py`), or Python will import your file instead of the real one.
 
 ## Core idea
 
@@ -109,16 +204,6 @@ This lets one file be both a reusable module and a runnable script.
 ### Getting help inside Python
 
 `help(obj)` shows documentation, `dir(obj)` lists an object's attributes, and `type(obj)` tells you what kind of object it is. These three, used in the REPL, answer most "what is this thing?" questions faster than a web search.
-
-## Explained simply
-
-Think of Python as a very literal assistant reading a recipe card. You write the recipe (the `.py` file) in plain English-like steps. The assistant reads the whole card first to make sure it is legible (parsing): if a line is gibberish, they hand it back before cooking anything. Then they follow the steps from top to bottom.
-
-Indentation is how the recipe shows which steps belong together. "If the oven is hot:" followed by indented lines means *those* lines only happen if the oven is hot. When the indentation goes back, you are out of that sub-recipe.
-
-The REPL is like talking to the assistant directly: you say one instruction, they do it and tell you the result immediately. It is perfect for "what happens if I...?" questions. A script is the written card you hand over when you want the whole thing done the same way every time.
-
-A virtual environment is a separate kitchen per recipe book. Ingredients (packages) you buy for one book stay in that kitchen and never get mixed into another.
 
 ## Example
 

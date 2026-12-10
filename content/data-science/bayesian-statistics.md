@@ -5,7 +5,7 @@ parent: math-for-data-science
 order: 60
 level: intermediate
 tags: [data-science, statistics, bayesian, probability, pymc]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.pymc.io/projects/docs/en/stable/learn.html
   - https://www.pymc.io/projects/examples/en/latest/gallery.html
@@ -17,6 +17,80 @@ sources:
 ## TL;DR
 
 **Bayesian statistics** treats unknown quantities (a conversion rate, a coefficient) as having probability distributions that express your uncertainty. You start with a **prior** belief, combine it with the **likelihood** of the observed data using **Bayes' theorem**, and get an updated belief called the **posterior**. The result is a full distribution, so you can say "there is a 97% probability that B is better than A" directly, which is often what people actually want to know. Tools like PyMC handle models too hard to solve with algebra.
+
+## Explained simply
+
+### The problem, before any jargon
+
+You almost never know the true value of the thing you care about. What fraction of visitors will buy? Is this coin fair? Does this patient have the disease? You only have some data, and often you also have some knowledge from before the data arrived. Two mistakes are common. One is to ignore what you knew before and trust a small sample completely ("7 heads in 10 flips, so the coin lands heads 70% of the time"). The other is to stick with what you believed before no matter what the data says.
+
+**Bayesian statistics** is a method for doing what a sensible person does informally: start with a belief, look at the evidence, and update the belief by exactly the right amount. Its answers come out as probabilities you can say out loud, such as "there is a 97% chance version B is better than version A".
+
+### The picture to keep in your head
+
+Think of a detective with a list of suspects.
+
+- Before any clues, the detective has a hunch about how likely each suspect is. That starting belief is the **prior**: your probabilities for each possible answer before seeing the data.
+- A clue arrives: muddy boots. For each suspect, the detective asks "if this person did it, how likely is it I would find muddy boots?" That score is the **likelihood**: how well each possible answer explains the data you actually saw.
+- The detective multiplies hunch by clue score for each suspect, then rescales so the probabilities add up to 1. The result is the **posterior**: your updated belief after the data.
+- The rescaling number is the **evidence**: the overall probability of seeing those clues at all, across every suspect.
+- When the next clue comes in, today's posterior becomes tomorrow's prior. This is **sequential updating**.
+
+In symbols this is **Bayes' theorem**: posterior = likelihood × prior / evidence, written P(H | D) = P(D | H) × P(H) / P(D). Here H is a hypothesis (a suspect, a coin bias) and D is the data. The bar "|" reads "given".
+
+The detective picture has one weak spot. Real suspects form a short list, but an unknown like a conversion rate can be any number between 0 and 1. Then the prior and posterior are smooth curves over all those values, called **distributions**, rather than a list of numbers. The logic is the same.
+
+### Step by step: a positive medical test
+
+A disease affects 1% of people. The test catches 99% of ill people, and it correctly says "negative" for 95% of healthy people. You test positive. How worried should you be?
+
+The easiest way to do it by hand is to imagine 10,000 people.
+
+1. **Prior.** 1% are ill: 100 ill people and 9,900 healthy people.
+2. **Likelihood for the ill.** 99% of the 100 ill people test positive: 99 true positives.
+3. **Likelihood for the healthy.** 5% of the 9,900 healthy people wrongly test positive: 495 false positives.
+4. **Evidence.** Total positives: 99 + 495 = 594 out of 10,000, so P(positive) = 0.0594.
+5. **Posterior.** Of the 594 positives, 99 are ill: 99 / 594 = 0.1667, about 17%.
+
+| Group | People | Test positive |
+| --- | --- | --- |
+| Ill | 100 | 99 |
+| Healthy | 9,900 | 495 |
+| Total | 10,000 | 594 |
+
+A "99% accurate" test gives only a 17% chance of illness, because healthy people vastly outnumber ill ones and 5% of a big group beats 99% of a small one. Ignoring the starting rate like this is called the **base-rate fallacy**.
+
+6. **Update again.** Take a second, independent test and it is also positive. Now the prior is 17%, not 1%. Running the same steps gives about 80%. Two clues together are much stronger than one.
+
+### Updating by counting: the coin
+
+For a probability between 0 and 1 (a coin's chance of heads, a conversion rate), there is a convenient shortcut. Describe your belief with a **Beta distribution**, written Beta(a, b). Read it as "I have already seen a imaginary successes and b imaginary failures". Its average is a / (a + b).
+
+You flip a coin 10 times and get 7 heads and 3 tails.
+
+- Start with Beta(2, 2): a mild belief that the coin is roughly fair (average 0.5).
+- Add the real counts: 2 + 7 = 9 successes, 2 + 3 = 5 failures. The posterior is Beta(9, 5).
+- Its average is 9 / 14 = 0.643. Not the raw 0.7, because the prior pulled it slightly toward 0.5.
+
+When the prior and posterior come from the same family like this, the prior is called a **conjugate prior**, and updating is just adding counts. With a strong prior of Beta(20, 20) (like 40 imaginary fair flips), the same data only moves the average to 27 / 50 = 0.54. With 1,000 real flips, any reasonable prior would barely matter. That is the core lesson: **the more data you have, the less your starting point matters**.
+
+From the posterior you can read a **95% credible interval**: a range that contains the true value with 95% probability, given your data and prior. For Beta(9, 5) it is roughly 0.39 to 0.86. That wide range honestly says 10 flips cannot settle the question.
+
+### How this differs from the usual approach
+
+The more common school, **frequentist statistics**, treats the true value as a fixed unknown number, not something with a probability. It produces **p-values** and **confidence intervals**. A 95% confidence interval comes from a recipe that captures the true value in 95% of repeated experiments, but for one interval you cannot say "95% probability the value is in here". With a credible interval you can. With plenty of data both methods usually give similar numbers. The Bayesian approach helps most with small samples, useful prior knowledge, or when people want a direct probability such as "chance B beats A".
+
+### When the algebra runs out
+
+Most realistic models have no counting shortcut. Then software draws thousands of random samples whose spread matches the posterior, using a family of methods called **MCMC** (Markov chain Monte Carlo). In Python the main library is **PyMC**. You declare priors and data, call `pm.sample()`, and treat the samples as the posterior. Any answer, such as an average or P(B > A), is then a simple calculation over the samples. You must check that the sampler behaved, using diagnostics such as **R-hat**, which should be close to 1.00.
+
+### When you will meet this
+
+- A/B testing: "P(B beats A) = 97%" and "expected loss of shipping B" come from Bayesian models.
+- Medical tests, spam filters and fraud alerts, where rare events make the base rate decisive.
+- Small datasets, where a sensible prior keeps estimates from swinging wildly.
+- Regularised regression: a prior on coefficients acts like a penalty that keeps them small.
+- Anywhere someone confuses "the test is 99% accurate" with "a positive result is 99% likely to be right".
 
 ## Core idea
 
@@ -133,14 +207,6 @@ flowchart TD
   D -->|yes| F["Posterior predictive<br/>check"]
   F --> G["Summarise: means,<br/>intervals, P(B>A)"]
 ```
-
-## Explained simply
-
-Imagine you meet a stranger who flips a coin and you want to know whether it is fair. Before flipping, you assume most coins are roughly fair, but you are open to being surprised: that is your **prior**. You watch 10 flips and see 7 heads. The **likelihood** asks, "how likely are 7 heads in 10 flips for coins with different bias values?" A coin that lands heads 70% of the time makes this result quite likely, a coin that lands heads 10% of the time makes it very unlikely. Multiplying your prior by this likelihood, and rescaling, gives the **posterior**: a new, slightly head-leaning picture, still wide because 10 flips are few.
-
-Watch 1,000 flips and the picture sharpens to a narrow hump; your starting assumption barely matters. That is the story of Bayesian statistics: **beliefs are updated by data, and the more data, the less your starting point matters**.
-
-A doctor reasoning "this symptom is common in flu but flu is rare this month, so it is probably a cold" is doing Bayesian reasoning without the algebra.
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: project-layout-go
 order: 10
 level: intermediate
 tags: [golang, modules, dependencies, versioning]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://go.dev/ref/mod
   - https://go.dev/doc/modules/managing-dependencies
@@ -18,6 +18,70 @@ sources:
 ## TL;DR
 
 A **module** is a tree of Go packages versioned together, described by a `go.mod` file at its root. `go.mod` records the module's path, the Go version and the minimum version of every dependency; `go.sum` stores cryptographic hashes so downloads can be verified. Use `go get` to add or change a dependency, `go mod tidy` to make `go.mod` match your imports, `replace` or `go work` to develop against local copies, `GOPRIVATE` for private code, and `go mod vendor` when you must keep dependencies inside your repository.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Your Go program uses other people's code: a library for UUIDs, one for HTTP routing, one for logging. Each of those uses more libraries. Without a system, questions pile up quickly. Which version of each library did you build with last week? Will your colleague get the same versions on their laptop, and will the CI server? What happens when two libraries you use need different versions of a third one? And how do you know the code you downloaded is the code the author published, not something altered on the way?
+
+Go answers all of these with **modules**. A module is your project (or any library) plus a small text file that says what it is called and which versions of other modules it needs.
+
+### The picture to keep in your head
+
+Think of a cookbook publisher.
+
+- A **package** is one chapter: a folder of `.go` files that compile together.
+- A **module** is a whole published book: a set of packages released together under one name and one version number. Its name is the **module path**, such as `github.com/alice/shortener`, and it is also the start of every import path inside it (the chapter `store` is imported as `github.com/alice/shortener/store`).
+- **`go.mod`** is your shopping list, kept at the root of your module. It says "I need the uuid book, at least version 1.6.0". Each line is a **requirement**.
+- **`go.sum`** is the receipt: a cryptographic fingerprint (a **hash**) of each book you bought. If someone later hands you a book with the same label but different contents, the fingerprint will not match and Go refuses to build.
+- The **module proxy** (`proxy.golang.org`) is a big warehouse that keeps copies of published books, so you do not have to visit each author's shop and old editions stay available even if an author deletes theirs.
+- The **checksum database** (`sum.golang.org`) is a public ledger of the official fingerprint for every published version, so everyone in the world gets the same bytes for `v1.6.0`.
+
+Version numbers follow **semantic versioning**: `vMAJOR.MINOR.PATCH`, such as `v1.6.0`. A patch release fixes bugs, a minor release adds features without breaking anything, and a major release may break things.
+
+### Step by step: two libraries disagree
+
+You build a module `example.com/app` that imports two libraries. Both depend on a third library, C.
+
+1. Your `go.mod` requires library A at `v1.0.0` and library B at `v1.1.0`.
+2. A's own `go.mod` says it needs C at **at least** `v1.2.0`.
+3. B's own `go.mod` says it needs C at **at least** `v1.4.0`.
+4. Go collects every requirement for C: v1.2.0 and v1.4.0. It picks the **highest of these minimums**, v1.4.0. It does not look for a newer C (even if v1.9.0 exists), because nobody asked for it. This rule is called **minimum version selection**.
+5. You run the same build next month, after C v1.9.0 is released. The lists have not changed, so Go still picks v1.4.0. Your build is **reproducible**: the same `go.mod` files always give the same versions. That is why Go needs no separate lock file.
+6. You decide you want C's newer features. You run `go get example.com/c@v1.9.0`. Now your own `go.mod` requires v1.9.0, which is the new highest minimum.
+
+| Who asks for C | Minimum version |
+| --- | --- |
+| library A | v1.2.0 |
+| library B | v1.4.0 |
+| selected (before step 6) | **v1.4.0** |
+| after `go get c@v1.9.0` | **v1.9.0** |
+
+### The everyday commands
+
+- `go mod init example.com/greeter` creates a `go.mod` with your module path.
+- Write an `import` for a library, then run `go mod tidy`. It notices the new import, downloads the library, adds the requirement, and records its fingerprint in `go.sum`. It also removes requirements nothing uses any more. Run it before each commit, and commit both `go.mod` and `go.sum`.
+- `go get example.com/lib@v1.2.3` adds or changes a dependency to a specific version; `@latest` takes the newest release.
+- `go list -m all` shows every module in your build, and `go mod why -m example.com/lib` explains why one is there.
+
+### Breaking changes get a new name
+
+Go has a firm rule: two packages with the same import path must be compatible, the newer one able to replace the older. So when a library makes a breaking change and goes to version 2, its module path must change too, by adding `/v2` at the end: `github.com/alice/shortener/v2`. Old code keeps importing the original path; new code imports the `/v2` path. Because the names differ, one program can even use both while it migrates. Versions v0 and v1 have no suffix.
+
+### Private code and local copies
+
+- Your company's private repositories must not be requested from the public warehouse or checked against the public ledger. Setting the environment variable **`GOPRIVATE`** to a pattern such as `github.com/mycompany/*` tells Go to fetch those directly with git and skip both public services. Git still needs credentials to reach them.
+- When you are fixing a bug in a library and want your app to use your local copy, you can add a **`replace`** line to `go.mod` pointing at the local folder. It is easy to commit by mistake, which breaks everyone else's build. A **workspace** does the same job without touching `go.mod`: `go work init ./app ./lib` creates a `go.work` file that builds both folders together, and you usually do not commit it.
+- `go mod vendor` copies every dependency into a `vendor/` folder inside your repository, for offline builds or code review of dependencies.
+
+### When you will meet this
+
+- Every Go project you clone has `go.mod` and `go.sum` at the root; the first line of `go.mod` tells you the import path to use.
+- An error like `no required module provides package ...` means you imported something that is not in `go.mod` yet: run `go mod tidy` or `go get`.
+- A `checksum mismatch` or `SECURITY ERROR` means the downloaded code differs from the recorded fingerprint, often because an author moved a version tag.
+- A private repository fails with `410 Gone` or a `sum.golang.org` 404: `GOPRIVATE` is not set.
+- A library's README says to import `.../v3`: it has had breaking releases, and the suffix selects the major version.
 
 ## Core idea
 
@@ -144,12 +208,6 @@ It is a local override: it applies only to the main module's build (replace dire
 ### Vendoring
 
 `go mod vendor` copies all dependencies into a `vendor/` directory and writes `vendor/modules.txt`. When `vendor/` exists and `go.mod` says `go 1.14` or higher, builds use `-mod=vendor` automatically. Reasons to vendor: offline or hermetic builds, auditing dependency code in code review, or protecting against a repository disappearing. The cost is a large repository. Check consistency with `go mod vendor` in CI followed by `git diff --exit-code`.
-
-## Explained simply
-
-Think of a module as a recipe book published under a name and a version, such as "Alice's Shortener, 2nd edition". Your project's `go.mod` is your shopping list: "I need uuid, at least version 1.6.0". Go reads every book's list and buys the highest minimum of each item, never a surprise newer version. `go.sum` is the receipt with a fingerprint of each purchase; if the shop later hands you a different item with the same label, the fingerprints differ and Go refuses.
-
-The proxy is a big warehouse that stocks copies of everything so you do not queue at each author's shop, and the checksum database is a public ledger everyone can check. Private modules are items you bring from your own garage: you tell Go with `GOPRIVATE` to skip the warehouse and ledger. When a book gets a completely new edition that rewrites the recipes (v2), it is catalogued under a new name ending in `/v2`, so old and new editions can sit on the shelf together. A `replace` is a sticky note saying "use my local scribbled copy instead for now".
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: aws-core
 order: 30
 level: intermediate
 tags: [devops, aws, cost, finops]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://docs.aws.amazon.com/cost-management/latest/userguide/what-is-costmanagement.html
   - https://docs.aws.amazon.com/savingsplans/latest/userguide/what-is-savings-plans.html
@@ -18,6 +18,75 @@ sources:
 ## TL;DR
 
 Cloud is billed by usage, which makes it cheap to start and easy to overspend. Bills are dominated by **compute**, **storage**, **data transfer out (egress)** and managed services, and most waste comes from idle or oversized resources. Cut cost by **right-sizing**, buying **Savings Plans or reserved capacity** for steady load, using **spot** for interruptible work, **tagging** everything so spend has an owner, and setting **budgets and alerts**. **FinOps** is the team practice that makes engineers, finance and product share responsibility for this.
+
+## Explained simply
+
+### The problem, before any jargon
+
+With your own servers, you buy the machines up front and the cost is fixed whether you use them or not. In the cloud you rent everything by the second or by the gigabyte, so you pay for exactly what you use. That makes starting cheap and growing easy. It also means anyone with access can create a resource in a minute, forget about it, and keep paying for it every hour. Nobody sees the total until the monthly bill arrives, and by then the money is spent.
+
+Typical surprises: a test server left running all weekend, a disk that outlived the server it belonged to, a big machine chosen "to be safe" that sits at 6% busy, or a data-heavy feature that quietly sends terabytes out to the internet. None of these break anything, so nothing alerts you. **FinOps** (short for cloud financial operations) is the habit of making cloud spending visible, giving each part of it an owner, and acting on it continuously, as a shared job of engineers, finance and product teams.
+
+### The picture to keep in your head
+
+Think of running a household with utility meters and travel costs.
+
+- The bill is a sum of many small **meters**: each resource has a **unit price** multiplied by **usage**. The main meters are **compute** (machines, billed per second or hour), **storage** (billed per GB per month) and **data transfer**. Bringing data in is generally free; sending data out to the internet, called **egress**, is a toll per GB, and traffic between data centres inside the cloud is charged too.
+- **Idle resources** are lights left on in empty rooms. A stopped project can still pay for its disks, its unused public IP addresses, its load balancer and its NAT gateway (a shared exit door to the internet that charges by the hour and per GB).
+- **On-demand** pricing is paying a taxi fare each trip: no commitment, highest price.
+- A **Savings Plan** is a yearly transit pass: you promise to spend a fixed amount per hour for 1 or 3 years, and each ride becomes much cheaper. You pay even in weeks you stay home.
+- **Spot** capacity is a nearly free ride-share seat, but the driver can drop you off with two minutes' notice. Only good for trips you can finish later.
+- **Right-sizing** is noticing you rented a ten-seat van to drive one person, and switching to a car.
+- **Tags** are name labels on every room (`team=payments`, `env=prod`) so you know whose lights they are. Without them, spend is "unallocated" and nobody feels responsible.
+- **Budgets and alerts** are the bank texting you when spending passes a limit, rather than you finding out at month end.
+
+### Step by step: cutting one team's compute bill
+
+A team runs a web service. Its load has a steady floor and a daytime peak:
+
+- 4 instances run all the time (the **baseline**).
+- 6 more run about 10 hours a day for the daytime peak.
+
+For easy arithmetic, assume an illustrative on-demand price of 0.10 USD per instance-hour, a 1-year Savings Plan that makes it 0.06 USD (a 40% discount), and a month of 730 hours. Real prices and discounts vary by instance type, Region and term.
+
+1. **Measure first.** Two weeks of CPU data show the baseline machines averaging 6% CPU with peaks of 24%. They are oversized, but before shrinking them the team checks memory too (that needs an extra monitoring agent). Right-sizing first matters, because any commitment bought afterwards will be for smaller, cheaper machines.
+2. **Price the current setup, all on-demand.**
+   - Baseline: 4 × 730 h × 0.10 = 292.00 USD
+   - Peak: 6 × 10 h × 30 days × 0.10 = 180.00 USD
+   - Total: 472.00 USD a month
+3. **Option A: commit for everything.** Buy a Savings Plan covering all 10 instances around the clock: 10 × 730 × 0.06 = 438.00 USD. Cheaper than 472, but you are now paying for 6 machines through the night when nobody uses them.
+4. **Option B: commit only for the baseline.** Savings Plan for the 4 always-on instances, which is a commitment of 4 × 0.06 = 0.24 USD per hour. Baseline cost: 4 × 730 × 0.06 = 175.20 USD. The peak stays on-demand with autoscaling at 180.00 USD. Total: 355.20 USD.
+
+| Approach | Monthly cost |
+| --- | --- |
+| All on-demand | 472.00 USD |
+| Commit for all 10 | 438.00 USD |
+| Commit for baseline, on-demand peak | 355.20 USD |
+
+5. **Move retryable work to spot.** The team's nightly batch jobs and CI runners can survive interruption, so they go on spot capacity at a deep discount. The web servers do not.
+6. **Clean up waste.** A search for disks attached to nothing finds a 200 GB volume from March. It is snapshotted if needed, then deleted.
+
+The general rule: **right-size, then commit only to the floor you always use, flex on-demand above it, and push interruptible work to spot.**
+
+### Why tags and budgets come before savings
+
+You cannot fix spend you cannot attribute. Tags answer "which team, which app, which environment" for each line of the bill. On AWS, tags only appear in cost reports after you **activate** them as cost allocation tags, and they are not applied to past usage, so set them up early. Showing teams their own costs is **showback**; actually billing their budget is **chargeback**.
+
+A **budget** is a monthly limit with alerts, for example at 80% of actual spend and at 100% of the forecast. **Anomaly detection** flags an unusual day, so a runaway loop is caught within a day, not a month.
+
+### What FinOps adds
+
+FinOps is a loop with three phases: **Inform** (see and allocate spend), **Optimize** (right-size, commit, delete waste) and **Operate** (policies, automation, regular reviews). The goal is not the smallest possible bill. It is the best value per dollar, often tracked as **unit economics** such as cost per order or per 1,000 requests. A bill that doubles while orders triple is good news.
+
+### How to spot it
+
+- The biggest bill lines are compute, then items like "EC2 - Other" or "VPC" that hide disks, NAT gateways and data transfer.
+- Machines averaging under about 10% CPU for weeks: right-sizing candidates.
+- Disks with status "available" (attached to nothing), old snapshots, unused public IPs: pure waste.
+- Development environments running nights and weekends: schedule them off.
+- A large share of spend with no `team` or `env` tag: nobody owns it.
+- No budget alerts on an account: the first warning will be the invoice.
+- Pricing, free-tier rules and discount ranges change often; as of December 2026, check the official pricing pages before committing.
 
 ## Core idea
 
@@ -108,12 +177,6 @@ flowchart TB
   R --> D["Action: right-size,<br/>commit, delete"]
   D --> B
 ```
-
-## Explained simply
-
-Cloud billing is like running a household with utilities and subscriptions. **On-demand** is paying the taxi fare each trip: flexible, expensive if you commute daily. A **Savings Plan** is a monthly transit pass: you commit for a year, and each ride costs far less, but you pay even on weeks you stay home. **Spot** is a ride-share seat that is nearly free but the driver may drop you off after two minutes' notice, so only use it if you are happy to finish the journey later.
-
-**Right-sizing** is noticing you rented a ten-seat van to drive one person. **Egress** is the toll you pay every time something leaves the building. **Idle resources** are lights left on in empty rooms, and **tags** are the sticky notes saying whose room it is, so you know who to ask before turning the lights off. **Budgets and alerts** are the bank texting you when your spending passes a limit, and **FinOps** is the household meeting where everyone looks at the bill together instead of one person finding out at the end of the month.
 
 ## Example
 

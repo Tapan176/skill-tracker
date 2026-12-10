@@ -5,7 +5,7 @@ parent: risk-management
 order: 10
 level: beginner
 tags: [trading, risk-management, position-sizing, kelly]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.cmegroup.com/education/courses/trade-and-risk-management/the-2-percent-rule
   - https://zerodha.com/marketintel/bulletin/429705/revision-in-lot-size-of-index-derivative-contracts-from-december-30-2025
@@ -18,6 +18,67 @@ sources:
 ## TL;DR
 
 **Position sizing** answers "how much?" once you know where you will get out if you are wrong. The core formula is: **quantity = (account equity × risk %) ÷ (risk per unit)**, where risk per unit is the distance from entry to stop (times the lot size or multiplier for derivatives). Always round down. Volatility (ATR) sizing is the same formula with the stop set as a multiple of ATR. The **Kelly criterion** gives the mathematically growth-maximising bet, but it assumes you know your edge exactly, so practitioners use a small fraction of it, if at all.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Every trade forces two decisions: *where* you will admit you are wrong, and *how much* you buy. Most beginners make the second decision by feel. "100 shares feels right." "I will put ₹1 lakh in." Neither answer tells you how much money you lose if the trade fails. One trade quietly risks ₹2,000, the next risks ₹40,000, and a single bad week can undo months of careful work.
+
+**Position sizing** fixes the order of decisions. First you choose the exit price that proves you wrong. Then you choose how much of your account you are willing to lose on this one idea. Only then do you work out the quantity, and the quantity falls out of simple division.
+
+### The picture to keep in your head
+
+Think of each trade as filling a bucket with water from a jug, where water is money you might lose.
+
+- The **bucket** is your loss budget for this trade, called the **risk amount** (traders also call it **1R**). It equals your **equity** (what the account is worth *today*) times your **risk %** (the slice you accept losing, often 1%). With ₹10,00,000 and 1%, the bucket holds ₹10,000.
+- Each **unit** you buy (one share, or one futures contract) is a cup of water. The size of the cup is the **stop distance**: the gap between your entry price and your **stop-loss**, the price where you exit if wrong. Buy at ₹1,500 with a stop at ₹1,460 and each share is a ₹40 cup.
+- **Quantity** is simply how many full cups fit in the bucket. You never pour a cup that would overflow, so you always **round down**.
+
+Some instruments only come in fixed packs. A futures contract on the Nifty 50 index is one **lot** of 65 units (for contracts expiring from January 2026), so each one-point move is worth ₹65 per lot. In the US, the **point value** of one E-mini S&P 500 contract is $50 per index point (the Micro E-mini is $5). If one pack is already bigger than your bucket, the answer is zero: you cannot buy part of a pack.
+
+Where the analogy breaks: the cup size assumes you actually get out at your stop. Prices can **gap** past a stop overnight, and costs (brokerage, taxes, slippage) add a little extra water. Sizing controls the *planned* loss, not the worst possible one.
+
+### Step by step: sizing one trade on paper
+
+You have ₹10,00,000 in the account and use 1% risk. You want to buy a stock at ₹1,500, and the chart says the idea is wrong below ₹1,460.
+
+| Step | What you compute | Value |
+| --- | --- | --- |
+| 1 | Risk amount = 10,00,000 × 1% | ₹10,000 |
+| 2 | Risk per share = 1,500 − 1,460 | ₹40 |
+| 3 | Shares = 10,000 ÷ 40 | 250 |
+| 4 | Position value = 250 × 1,500 | ₹3,75,000 |
+| 5 | Loss if the stop is hit = 250 × 40 | ₹10,000 |
+
+Now the sanity check. ₹3,75,000 is 37.5% of the account in one stock. If your rule caps any single position at 25% of equity (₹2,50,000), you buy ₹2,50,000 ÷ 1,500 = 166.7, rounded down to 166 shares, and your real risk becomes 166 × 40 = ₹6,640. The cap won; that is fine. Sizing gives the *maximum* quantity, and other limits can only shrink it.
+
+Try the same with fractions. A US account of $25,000 at 1% risk has a $250 bucket. Buy at $200, stop at $194: each cup is $6, and 250 ÷ 6 = 41.67. Round down to 41 shares, so the real risk is $246. Rounding up to 42 would risk $252, over budget.
+
+### Futures: when one lot is too big
+
+Same ₹10,00,000 account, same ₹10,000 bucket, buying Nifty futures at 24,000.
+
+1. Stop at 23,880: 120 points × 65 = ₹7,800 per lot. 10,000 ÷ 7,800 = 1.28, so **1 lot**.
+2. Stop at 23,800: 200 points × 65 = ₹13,000 per lot. 10,000 ÷ 13,000 = 0.77, so **0 lots**.
+
+Zero means "this trade does not fit your account at this stop". The honest response is to skip it, or use a smaller contract. Do not raise your risk % to squeeze it in. Notice also the **notional value** of one lot: 24,000 × 65 = ₹15,60,000, more than the whole account. Notional is the full exposure; risk is what you lose at the stop. They are different numbers, and both matter.
+
+### Letting volatility set the cup size
+
+Instead of reading the stop from a chart, you can base it on how much the stock normally moves. **ATR** (Average True Range) measures a typical bar's range. Set the stop at, say, 2 × ATR. If ATR is ₹30, the stop is ₹60 away and you buy 10,000 ÷ 60 = 166 shares. A calm stock has small cups, so you buy more; a jumpy stock has big cups, so you buy fewer. Every position then carries about the same money at risk.
+
+### Kelly, the formula that bets too much
+
+The **Kelly criterion** is a 1956 formula for the fraction of capital that makes money grow fastest over many repeated bets, if you know the odds exactly. With **W** as your win rate and **b** as your average win divided by your average loss, it is W − (1 − W) ÷ b. For W = 0.45 and b = 2 that gives 0.175, meaning risk 17.5% per trade. Real traders do not, because W and b are only estimates, overestimating them pushes you past Kelly where growth collapses, and full Kelly brings drawdowns of 50% or more. Half or quarter Kelly is used as a ceiling, and most traders still settle on 0.5 to 2%.
+
+### How you will use this
+
+- Before every order, write down entry, stop, risk amount and quantity. If you cannot name a stop, you cannot size the trade.
+- Recompute from current equity, not starting capital. After a 20% drawdown, 1% of the original balance is 1.25% of what you have.
+- For futures and options, multiply by the lot size or point value every time. Forgetting it makes a position 50 or 65 times bigger than intended.
+- Treat "0 lots" as a correct answer, and pick smaller contracts (such as Micro E-minis) when your account is small.
+- If a Kelly number comes out far above 2%, read it as "do not exceed this", never as a target.
 
 ## Core idea
 
@@ -119,19 +180,6 @@ flowchart TD
   I -- "Yes" --> K["Place order with stop"]
   J --> K
 ```
-
-## Explained simply
-
-Imagine you are allowed to lose at most ₹10,000 on any one bet. You find two bets:
-
-- Bet A: you get out if the price falls ₹40. You can take 250 "units" (250 × ₹40 = ₹10,000).
-- Bet B: you get out if the price falls ₹200. You can only take 50 units (50 × ₹200 = ₹10,000).
-
-Both bets cost you the same ₹10,000 if wrong. The number of units is just the answer to "how many ₹40 steps (or ₹200 steps) fit inside my ₹10,000 budget?". That is all position sizing is: dividing the money you are prepared to lose by how much each unit can lose.
-
-Futures are like buying units in fixed packs (a Nifty lot is a pack of 65). If one pack already loses more than your budget, you cannot buy a fraction of a pack, so you skip the bet.
-
-Kelly is like a recipe that says "with these exact odds, bet this much to grow fastest". The catch is that nobody tells you the exact odds in markets, and a recipe followed with the wrong ingredients can be a disaster.
 
 ## Example
 

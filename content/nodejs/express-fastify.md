@@ -5,7 +5,7 @@ parent: http-module
 order: 10
 level: intermediate
 tags: [backend]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://expressjs.com/en/guide/routing.html
   - https://expressjs.com/en/guide/using-middleware.html
@@ -20,6 +20,87 @@ sources:
 ## TL;DR
 
 Express and Fastify are libraries that sit on top of Node's built-in `http` module and take care of the boring parts of a web server: matching URLs to handler functions, parsing JSON bodies, running shared logic before handlers, and turning errors into proper HTTP responses. **Express** is the minimal, older, everywhere-in-tutorials option built around a chain of middleware functions. **Fastify** is newer, faster, and schema-driven: you describe the shape of requests and responses with JSON Schema, and it validates and serialises for you. Both are fine for production; pick Express for familiarity and ecosystem size, Fastify for speed, built-in validation and a stricter plugin structure.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Node comes with a built-in `http` module that can run a web server. It hands you one function call per request and a raw stream of bytes. Everything else is your job: read the URL, split out the path, check whether it is a GET or a POST, collect the body in pieces, parse the JSON, check that the input makes sense, set headers, and turn any crash into a sensible error reply. Write that by hand for twenty endpoints and you get a long, fragile `if/else` chain that repeats the same plumbing everywhere.
+
+A **web framework** is a library that does this plumbing so you only write the part that is specific to your app. **Express** and **Fastify** are the two most common ones for Node. Both sit on top of `node:http`; neither replaces it.
+
+### The picture to keep in your head
+
+Picture a restaurant. Raw `node:http` is a single cook who also greets guests, takes coats, reads orders, checks allergies and washes dishes. A framework hires staff.
+
+- The guest is the **request**. The plate that goes back out is the **response**.
+- The guest's order, "the soup at table 12", is a method plus a path such as `GET /users/12`. A **route** is a rule that says which cook handles which kind of order: `app.get('/users/:id', handler)`. The `:id` part is a **route parameter**, a placeholder whose actual value (`12`) arrives as `req.params.id`. Anything after a `?` in the URL is the **query string**, available as `req.query`.
+- The cook for that dish is the **handler**: the function with your business logic.
+- Staff who deal with every guest on the way in (taking coats, checking reservations, writing names in a book) are **middleware**: shared code that runs before (or around) handlers, such as JSON body parsing, logging and authentication.
+- The manager who deals with dropped plates is the **error handler**: one central place that turns any failure into a proper error reply.
+
+The two restaurants are organised differently:
+
+- **Express** is a single corridor. Each middleware is a function `(req, res, next)`. It can serve the guest itself, or call `next()` to send them to the next person. The corridor order is exactly the order you registered things with `app.use(...)`. The manager stands at the very end, and Express recognises the manager because the function takes four parameters: `(err, req, res, next)`.
+- **Fastify** has a printed checklist of stages, the **lifecycle**: arrive (`onRequest`), parse the body, validate it, a last check before cooking (`preHandler`), cook (the handler), plate (serialise the response), send. You attach staff to a stage with a **hook**. A strict waiter compares every order against the menu before the kitchen sees it: that menu is a **JSON Schema**, a JSON description of what valid input looks like. Fastify rejects anything that does not match with `400 Bad Request` automatically.
+
+### Step by step: three requests through an Express app
+
+Take an Express 5 app registered in this order: (1) `express.json()` to parse bodies, (2) a logger middleware, (3) `POST /users` and `GET /users/:id` handlers, (4) a "route not found" middleware that replies 404, (5) the error middleware with four parameters.
+
+**Request A: `POST /users` with body `{"name":"Ana","email":"ana@example.com"}`**
+
+1. `express.json()` reads the body and sets `req.body` to the object, then calls `next()`.
+2. The logger notes the start time and calls `next()`.
+3. The `POST /users` route matches. The handler validates the body, stores the user with id `1`, and calls `res.status(201).json(...)`.
+4. The response is sent, so nothing further runs. The log shows `POST /users 201`.
+
+**Request B: `POST /users` with body `{"name":"","email":"x"}`**
+
+1. and 2. are the same as above.
+3. The handler's validation fails and it throws an error carrying status 400.
+4. Express 5 catches the throw (even from an `async` handler) and skips straight to the error middleware.
+5. The error middleware reads the status and replies `400` with `{"error": ...}`.
+
+**Request C: `GET /nope`**
+
+1. and 2. are the same.
+3. No route matches, so the request walks past the handlers.
+4. The "route not found" middleware replies `404`.
+
+| Request | Body parser | Logger | Matching handler | 404 middleware | Error middleware | Status |
+| --- | --- | --- | --- | --- | --- | --- |
+| A | ran | ran | sent reply | skipped | skipped | 201 |
+| B | ran | ran | threw | skipped | sent reply | 400 |
+| C | ran | ran | none | sent reply | skipped | 404 |
+
+Now imagine you had registered `express.json()` *after* the routes. In request A, the handler would run before the parser, `req.body` would be `undefined`, and validation would fail. In Express, order is behaviour.
+
+### What Fastify adds out of the box
+
+- **Validation from schemas.** Attach a schema to a route's `body`, `params` or `querystring`, and bad input never reaches your handler.
+- **Response schemas.** Describe what a reply should contain and Fastify uses a pre-built, faster converter to JSON that also **drops any field not listed**. If a user record contains a password hash and the schema does not mention it, it is never sent.
+- **Plugins with walls.** Routes and hooks are grouped with `app.register(plugin)`. Each plugin is its own dining room: a hook added inside it applies only there (this is **encapsulation**). The `fastify-plugin` helper removes the wall when something, such as a database connection, should be shared everywhere.
+- **Return to reply.** A Fastify handler can just `return` an object; Fastify sends it as JSON.
+- **A built-in logger** (Pino) when you pass `logger: true`.
+
+Express leaves validation and logging to libraries you choose, such as Zod for validation.
+
+### Choosing between them
+
+- Pick **Express** for the gentlest learning curve, the largest pool of tutorials and middleware, and maximum familiarity in a team.
+- Pick **Fastify** for higher raw speed, validation and safe serialisation by default, and a stricter structure.
+
+In most apps the database is the bottleneck, not the framework, so the one your team will use well is usually the right one. Both current major versions (Express 5 from October 2024, Fastify 5 from September 2024, which needs Node 20 or newer) are fine for production.
+
+### How to spot it
+
+- `app.use(...)` and functions with `(req, res, next)`: Express middleware. Read them top to bottom; that is the order they run.
+- A function with four parameters `(err, req, res, next)`: the Express error handler. Drop the unused `next` and it stops being one.
+- `schema: { body: ..., response: ... }` on a route, `addHook('onRequest', ...)` and `app.register(...)`: Fastify.
+- `req.body` is `undefined` in Express: the body parser is missing or registered too late.
+- Old tutorials with `app.get('*', ...)` or async wrapper packages: written for Express 4. Express 5 needs named wildcards such as `/files/*filepath` and catches async errors on its own.
+- "Headers already sent" or "reply already sent": the code tried to answer the same request twice.
 
 ## Core idea
 
@@ -111,14 +192,6 @@ Fastify handlers can simply `return` a value (or a promise of one); Fastify send
 | Logging | Bring your own | Pino logger built in (`logger: true`) |
 
 A practical rule: most apps are limited by the database, not the framework, so pick the one your team will use well. If you are starting fresh and like structure and validation by default, Fastify is a strong choice; if you need maximum familiarity or a specific Express middleware, use Express. Larger structured frameworks such as [[nestjs]] run on top of either one.
-
-## Explained simply
-
-Picture a restaurant. Raw `node:http` is a kitchen with a single cook who also has to greet guests, take coats, read the order, check allergies and wash dishes. A framework adds staff.
-
-In **Express**, guests walk down a single corridor of staff members. The first takes the coat (parse body), the next writes your name in a book (logging), the next checks your reservation (auth). Each one either serves you directly or says "next!" and you move on. If anyone drops a plate, you are sent to the manager at the end of the corridor (error middleware). The order of people in the corridor is exactly the order you hired them in.
-
-In **Fastify**, the restaurant has a printed checklist of stages: arrive, check reservation, read order, verify the order makes sense, cook, plate, serve. You can assign staff to any stage (hooks). Before cooking, a strict waiter compares your order against the menu (the schema) and refuses anything not on it. When the plate goes out, it is arranged exactly as the menu photo, and anything extra is removed (response schema). Separate dining rooms (plugins) can have their own rules without affecting the others.
 
 ## Example
 

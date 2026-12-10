@@ -5,7 +5,7 @@ parent: ml-fundamentals
 order: 40
 level: intermediate
 tags: [data-science, ml, cross-validation, hyperparameters, optuna]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://scikit-learn.org/stable/modules/cross_validation.html
   - https://scikit-learn.org/stable/modules/grid_search.html
@@ -17,6 +17,72 @@ sources:
 ## TL;DR
 
 A model's score on its own training data is flattering and useless. To estimate how it will do on new data, hold some data back: **train/validation/test** splits, or better, **k-fold cross-validation**, which rotates the held-out part. Use the validation scores to pick **hyperparameters** (settings you choose before training) with grid, random or Bayesian search, keep the test set untouched until the very end, and put all preprocessing inside a pipeline so no information **leaks** from validation into training.
+
+## Explained simply
+
+### The problem, before any jargon
+
+You train a model and ask it to predict the same rows it learned from. It scores 99%. That number is almost worthless, because the model may simply have memorised those rows. What you actually want to know is how it will do on rows it has never seen, such as next month's customers.
+
+There is a second problem. Most models come with knobs you set before training, such as "how strongly to keep the model simple" or "how deep a decision tree may grow". These knobs are **hyperparameters**. They are different from **parameters**, which the model learns by itself during training (like the coefficients of a line). You cannot pick hyperparameters by looking at training accuracy, because the training data always rewards the most flexible setting, the one that memorises best.
+
+Both problems have the same answer: judge the model only on data it did not train on, and be careful that this judging data never leaks into training.
+
+### The picture to keep in your head
+
+Picture a teacher preparing a class for a final exam.
+
+- The textbook exercises the students practise on are the **training set**. The model learns its parameters here.
+- The weekly quizzes the teacher uses to decide how to teach (more examples? a faster pace?) are the **validation set**. Choosing the teaching method is choosing hyperparameters. Because the teacher keeps adjusting the method to raise quiz scores, quiz results slowly become a bit flattering.
+- The final exam, kept in a sealed envelope until the very end, is the **test set**. It is used **once**. If you open it early and adjust the lessons, it stops measuring anything.
+- One quiz can be lucky or unlucky. So the teacher splits the material into 5 chunks, called **folds**, and runs 5 quizzes: each time students practise on 4 chunks and are quizzed on the fifth. Every chunk is used as a quiz exactly once. That rotation is **k-fold cross-validation** (CV), here with k = 5. The result is an average plus a spread.
+- A student who finds the answer sheet taped under the desk gets a great grade and learns nothing. That is **data leakage**: information from the judging data sneaking into training, so the score looks better than reality.
+
+### Step by step: choosing one setting with 5-fold CV
+
+You have 1,250 labelled rows and a logistic regression with one hyperparameter, `C` (smaller `C` means a simpler, more restrained model). You want to choose between `C = 0.1`, `1` and `10`.
+
+1. **Lock away the test set.** Set aside 20%: 250 rows. Do not look at them again until step 7. The remaining 1,000 rows are the training pool.
+2. **Cut the pool into 5 folds** of 200 rows. For a classification problem, use **stratified** folds, meaning each fold keeps the same mix of classes as the whole pool. With only 2% positives, a random fold might otherwise contain almost none.
+3. **For each value of `C`, run 5 rounds.** In round 1, train on folds 2 to 5 (800 rows) and score on fold 1 (200 rows). In round 2, train on folds 1, 3, 4, 5 and score on fold 2. And so on.
+4. **Write down the scores** (accuracy on each held-out fold):
+
+| `C` | Fold 1 | Fold 2 | Fold 3 | Fold 4 | Fold 5 | Mean | Std |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 0.1 | 0.78 | 0.82 | 0.74 | 0.80 | 0.76 | 0.780 | 0.028 |
+| 1 | 0.84 | 0.80 | 0.86 | 0.82 | 0.83 | 0.830 | 0.020 |
+| 10 | 0.85 | 0.79 | 0.88 | 0.81 | 0.84 | 0.834 | 0.031 |
+
+5. **Read the table honestly.** `C = 0.1` is clearly worse: 0.05 below the others, more than the fold-to-fold spread (the **standard deviation**, Std). But `C = 10` beats `C = 1` by only 0.004, far smaller than either spread. That difference is noise. Pick the simpler model, `C = 1`.
+6. **Refit.** Train one final model with `C = 1` on all 1,000 pool rows. The 15 CV models (3 settings times 5 folds) were only for measuring and are thrown away.
+7. **Open the envelope once.** Score that one model on the 250 test rows and report that number.
+
+### Where leakage hides
+
+Steps that learn from data, not just the model, must also only see training rows. A **scaler** learns averages, an **imputer** learns what to fill missing values with, a **feature selector** learns which columns look useful. If you run them on all 1,250 rows before splitting, the held-out rows have already influenced training. In the topic's own experiment, labels are pure coin flips, so honest accuracy is about 50%, but picking the best 20 of 2,000 random columns on the full data first produces a fake score around 80%.
+
+The fix is mechanical: put every learning step plus the model into a scikit-learn **Pipeline**, then cross-validate the pipeline. Each round refits everything on that round's training folds only.
+
+Other leaks need judgement. Ask of each column: "would I know this at the moment of prediction?" Keep all rows of one customer or patient in the same fold (**group** splits). For data ordered in time, never train on the future: a **time-series split** always trains on earlier periods and validates on the period right after.
+
+### Ways to search for good settings
+
+- **Grid search** tries every combination from lists you give. 4 values for each of 4 hyperparameters is 4 × 4 × 4 × 4 = 256 combinations, each run k times. Simple but expensive.
+- **Random search** tries a fixed number of random combinations. With the same budget it usually finds settings as good or better, because it tries many different values of each knob instead of repeating the same few.
+- **Bayesian optimisation** (for example the Optuna library) remembers how earlier tries scored and proposes the next setting near promising areas. Worth it when each try is slow or there are many knobs.
+
+### One more trap: the best score is flattering
+
+If you try 100 settings and report the best CV score, you picked the luckiest of 100 noisy numbers, just as the teacher's tuned quizzes flatter the class. The sealed test set fixes this. When you want to compare whole procedures (for example "SVM with tuning" versus "random forest with tuning"), **nested cross-validation** runs the whole search inside each outer fold and scores the winner on an outer fold the search never saw.
+
+### How you will use this
+
+- Never quote training accuracy as model quality.
+- Always print mean and standard deviation of CV scores; treat gaps smaller than the spread as ties.
+- Put scaling, imputation, encoding and feature selection inside a Pipeline before calling `cross_val_score` or `GridSearchCV`.
+- Use stratified folds for classification, group folds when one entity has several rows, time-series splits for dated data.
+- Start with random search over wide ranges, then narrow down.
+- Touch the test set once, at the end.
 
 ## Core idea
 
@@ -124,18 +190,6 @@ If you tune hyperparameters with CV and then report the best CV score, that numb
 - **Outer loop**: for each outer fold, runs the whole inner search, then scores the winning model on the outer held-out fold, which the search never saw.
 
 The mean outer score estimates how well the *entire procedure* (including tuning) will generalise. You do not deploy a nested-CV model; you use it to compare procedures honestly, then run the tuning once more on all training data to produce the final model. Nested CV costs `outer_k * inner_k * candidates` fits, so use it for small and medium data or for the final comparison between model families.
-
-## Explained simply
-
-Think of a teacher preparing students for an exam.
-
-- The **training set** is the textbook exercises students practise on.
-- The **validation set** is the weekly quiz the teacher uses to adjust the teaching method. Because the teacher keeps tweaking the method to raise quiz scores, the quiz results slowly become flattering.
-- The **test set** is the final exam, written in a sealed envelope. Open it early to adjust the lessons, and the final exam no longer measures anything.
-
-**Cross-validation** is like giving five different quizzes drawn from the whole book, each time practising on the rest, then averaging. **Leakage** is a student finding the answer sheet taped under the desk: the grade is real, the knowledge is not.
-
-**Grid search** is trying every combination of oven temperature and baking time on a fixed table. **Random search** is trying random combinations and noticing quickly that temperature matters and time barely does. **Bayesian search** is a baker who remembers previous cakes and tries the next recipe near the best one so far.
 
 ## Example
 

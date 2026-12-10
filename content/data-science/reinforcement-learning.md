@@ -5,7 +5,7 @@ parent: null
 order: 115
 level: advanced
 tags: [data-science, ml, reinforcement-learning]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://gymnasium.farama.org/
   - http://incompleteideas.net/book/the-book-2nd.html
@@ -16,6 +16,86 @@ sources:
 ## TL;DR
 
 **Reinforcement learning (RL)** trains an **agent** to choose **actions** in an **environment** so as to maximise cumulative **reward**, with no labelled examples, only feedback after the fact. The agent must balance **exploring** new actions and **exploiting** what already works. Classic methods learn a value for each state-action pair (**Q-learning**); modern ones learn the policy directly (**policy gradients**). RLHF applies the same machinery to align language models with human preferences.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Most machine learning learns from examples with the right answer attached: here is a photo, it is a cat. Many real problems have no such answer sheet. Nobody can label "the correct move" for every chess position, the correct motor command for every moment of a robot's walk, or the single best reply a chatbot could give. What you *can* do is let the system try things and tell it afterwards how well things went: you won the game, the robot fell over, a person preferred this reply.
+
+**Reinforcement learning (RL)** is learning from that kind of after-the-fact feedback. It brings three difficulties that ordinary learning does not have. Feedback often arrives late (a chess move pays off 40 moves later), so the learner must work out which earlier choices deserve the credit. The learner's own choices decide what it gets to see, so it has to try unfamiliar things on purpose. And as its behaviour improves, the situations it meets change too.
+
+### The picture to keep in your head
+
+Picture teaching a puppy to sit, using only treats.
+
+- The puppy is the **agent**: the learner that makes decisions.
+- The living room, the owner and everything else the puppy deals with is the **environment**.
+- The situation the puppy is in ("owner standing, holding a treat") is the **state**.
+- What the puppy does (sit, bark, roll over) is an **action**.
+- The treat is the **reward**: a number given after an action. You, the designer, decide when it is given, and the agent will chase exactly that number.
+- The puppy's habits, "in this situation, do this", are its **policy**.
+- One training session, from start to finish, is an **episode**.
+- The puppy cares more about a treat now than one promised for later. The **discount factor** γ (gamma, between 0 and 1, often 0.9 or 0.99) captures this: a reward one step away counts fully, one two steps away counts γ times as much, three steps away γ × γ, and so on. The total of these weighted rewards is the **return**.
+- Every day the puppy faces a choice: repeat the trick that already earns treats (**exploitation**) or try something new that might earn more (**exploration**). A common rule, **ε-greedy** (epsilon-greedy), says: with a small probability ε act randomly, otherwise do what currently looks best.
+
+Where the analogy breaks: a puppy also understands your tone of voice and body language. An RL agent gets nothing but the number.
+
+### Step by step: Q-learning in a three-square corridor
+
+**Q-learning** is the classic method. The agent keeps a scoreboard, the **Q-table**, with one number per (state, action) pair: "how much total future reward do I expect if I take this action here?". That number is the **Q-value**.
+
+The world: three squares in a row, 0, 1 and 2. The agent starts at 0. Square 2 is the goal: reaching it gives reward 1 and ends the episode. Every other move gives 0. We track only the action "move right"; all Q-values start at 0. Settings: learning rate α = 0.5 (how far to move each estimate), γ = 0.9.
+
+The update rule after every step:
+
+new Q = old Q + α × (reward + γ × best Q-value in the next square − old Q)
+
+The bracket is the **temporal-difference (TD) error**: the gap between what just happened (plus the best guess about the future) and the old estimate. At the goal there is no future, so that part is 0.
+
+**Episode 1:**
+
+1. At square 0, move right to square 1, reward 0. Best Q in square 1 is still 0. Q(0, right) = 0 + 0.5 × (0 + 0.9 × 0 − 0) = **0**.
+2. At square 1, move right to the goal, reward 1. Q(1, right) = 0 + 0.5 × (1 − 0) = **0.5**.
+
+**Episode 2:**
+
+1. Square 0, right: Q(0, right) = 0 + 0.5 × (0 + 0.9 × 0.5 − 0) = **0.225**. The good news from the goal has started flowing backwards.
+2. Square 1, right: Q(1, right) = 0.5 + 0.5 × (1 − 0.5) = **0.75**.
+
+**Episode 3:**
+
+1. Q(0, right) = 0.225 + 0.5 × (0.9 × 0.75 − 0.225) = **0.45**.
+2. Q(1, right) = 0.75 + 0.5 × (1 − 0.75) = **0.875**.
+
+| After episode | Q(0, right) | Q(1, right) |
+| --- | --- | --- |
+| 1 | 0 | 0.5 |
+| 2 | 0.225 | 0.75 |
+| 3 | 0.45 | 0.875 |
+| many | → 0.9 | → 1 |
+
+The values settle where they should: from square 1 the goal is one step away (worth 1), from square 0 it is two steps away (worth 0.9 × 1 = 0.9). This backward flow of value is how RL solves the late-credit problem: the square that *leads to* the reward gradually learns it is valuable too.
+
+### Why exploration matters
+
+If "move left" had happened to look slightly better at the start, a purely greedy agent might never try "right" and never find the goal. The topic's bandit experiment (three slot machines paying 20%, 50% and 70% of the time) shows this: a fully greedy agent locked onto the first machine and earned 0.20 per pull, 10% random exploration earned 0.67, and 50% exploration wasted pulls and earned 0.57.
+
+### Learning the habit directly: policy gradients
+
+A Q-table works for a handful of states. A robot or a video game has far too many, so a neural network stands in for the table (**deep Q-networks**, DQN). Another family skips values entirely: **policy gradient** methods let a network output the probability of each action, then nudge those probabilities so that actions followed by a high return become more likely and actions followed by a low return less likely. **REINFORCE** is the simplest version; **PPO** (proximal policy optimisation) limits how far each update can move the policy and is a common default because it trains stably.
+
+### The link to chatbots
+
+**RLHF** (reinforcement learning from human feedback) uses the same machinery to tune language models. People rank several answers to the same prompt; a separate **reward model** learns to predict those rankings as a score. The language model is then the agent, the prompt is the state, the generated text is the action, and the reward model gives the treat. A penalty keeps the model close to its starting point so it cannot fool the reward model with nonsense.
+
+### When you will meet this
+
+- Games, robotics and control, where you can simulate many tries but cannot label the right action.
+- Tuning chat and reasoning models with RLHF or with automatically checkable rewards such as passing unit tests.
+- Gymnasium code: `env.reset()` starts an episode, `env.step(action)` returns the next observation, the reward and whether the episode ended.
+- **Reward hacking**: an agent that maximises the reward you wrote rather than the one you meant is a sign the reward needs fixing.
+- If you already have labelled examples of good decisions, plain supervised learning ([[supervised-learning]]) is simpler and usually better.
 
 ## Core idea
 
@@ -132,12 +212,6 @@ flowchart LR
 ```
 
 Variants skip the explicit RL loop: **DPO** (direct preference optimisation) optimises the preference objective directly, and **RLVR** (RL with verifiable rewards) uses automatically checkable rewards, such as passing unit tests or a correct math answer, to train reasoning models. See [[llms-for-data-science]] and [[ai-engineering/ai-fundamentals]] for context on language models.
-
-## Explained simply
-
-Teaching a puppy to sit. You cannot explain "sit" in words and you have no dataset of correct sitting. The puppy (**agent**) tries things in the living room (**environment**). When it happens to sit you give a treat (**reward**). Over many tries it learns that, in the situation "owner holding treat", sitting pays off: that is its **policy**.
-
-The puppy faces **exploration versus exploitation** every day: keep doing the trick that gets treats, or try rolling over, which might pay more? The **discount factor** is why a treat now beats a promised treat tomorrow. **Credit assignment** is the puppy working out which of the last ten things it did earned the treat. **Q-learning** is the puppy keeping a mental scoreboard "in this situation, this action is worth this much". A **policy gradient** is the puppy not keeping a scoreboard at all, but simply becoming more likely to repeat whatever recently led to treats. **RLHF** is the same, except the treats are given by a judge that learned from people's rankings of the answers.
 
 ## Example
 

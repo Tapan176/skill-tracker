@@ -5,7 +5,7 @@ parent: ml-fundamentals
 order: 10
 level: intermediate
 tags: [ml, metrics]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://scikit-learn.org/stable/modules/model_evaluation.html
   - https://scikit-learn.org/stable/modules/cross_validation.html
@@ -17,6 +17,88 @@ sources:
 ## TL;DR
 
 A **metric** turns "how good is this model?" into a number, and the right number depends on what mistakes cost. For classification, start from the **confusion matrix** (true/false positives and negatives); **precision** asks "when the model says yes, how often is it right?", **recall** asks "of all real yeses, how many did it find?", and **F1** balances them. **ROC-AUC** and **PR-AUC** judge the model's ranking across all **thresholds**. For regression, **MAE** is the average error, **RMSE** punishes big misses more, and **R-squared** compares against predicting the mean. Measure on data the model never trained on, ideally with **cross-validation**, and always compare with a baseline.
+
+## Explained simply
+
+### The problem, before any jargon
+
+You built a model that predicts which customers will cancel their subscription. Someone asks: "Is it any good?" You need a number. The obvious one is "how often is it right?", and it can be badly misleading. If only 1 in 100 card payments is fraud, a model that always answers "not fraud" is right 99% of the time and has never caught a single fraud.
+
+The deeper issue is that a model can be wrong in different ways, and those ways cost different amounts. Missing a cancer is far worse than a false alarm that leads to one extra test. Hiding a real email in the spam folder is worse than letting one spam message through. A **metric** is a number that summarises how good a model is, and choosing one means deciding which mistakes you care about most. This topic gives you the main metrics for yes/no predictions and for number predictions, and the habits that keep them honest.
+
+### The picture to keep in your head
+
+Picture an airport metal detector. Each passenger either carries something dangerous or does not.
+
+- The thing you are looking for (a dangerous item, fraud, a churning customer) is the **positive** class. Everything else is **negative**.
+- The detector does not really say yes or no. Inside, it produces a suspicion reading between 0 and 1, the model's **score** or **probability**. A dial decides above which reading it beeps. That dial is the **threshold** (0.5 by default in most libraries).
+- Every passenger ends up in one of four boxes, which together form the **confusion matrix**:
+  - Beeped and really carrying something: **true positive (TP)**.
+  - Beeped but innocent: **false positive (FP)**, a false alarm.
+  - Did not beep but was carrying something: **false negative (FN)**, a miss.
+  - Did not beep and innocent: **true negative (TN)**.
+- **Recall** asks: of everyone really carrying something, what share did we catch? TP / (TP + FN).
+- **Precision** asks: of all the beeps, what share were real? TP / (TP + FP).
+- **Accuracy** asks: what share of all passengers did we sort correctly? (TP + TN) / everyone. With very rare positives, it is almost meaningless.
+- **F1** combines precision and recall into one number that stays low if either is low.
+
+Turn the dial down and the detector beeps more: you catch more (recall up) but stop more innocent people (precision down). Turn it up and the opposite happens. The dial setting is a business decision, not a property of the detector.
+
+### Step by step: 20 customers, by hand
+
+A model scored 20 customers for churn risk. 7 actually left (positive), 13 stayed (negative).
+
+- Scores of the 7 who left: 0.92, 0.88, 0.81, 0.75, 0.68, 0.45, 0.35.
+- Scores of the 13 who stayed: 0.62, 0.55, 0.40, 0.30, 0.25, 0.20, 0.18, 0.15, 0.12, 0.10, 0.08, 0.05, 0.03.
+
+**At threshold 0.5:**
+
+1. Leavers at or above 0.5: 0.92, 0.88, 0.81, 0.75, 0.68. That is **TP = 5**. The two below (0.45, 0.35) are missed: **FN = 2**.
+2. Stayers at or above 0.5: 0.62 and 0.55. **FP = 2**. The other 11 are **TN = 11**.
+3. Accuracy = (5 + 11) / 20 = **0.80**.
+4. Precision = 5 / (5 + 2) = **0.714**. Recall = 5 / (5 + 2) = **0.714**. F1 = 2 × 0.714 × 0.714 / (0.714 + 0.714) = **0.714**.
+5. Compare with a lazy baseline that says "nobody leaves": it gets 13 of 20 right, accuracy **0.65**, and recall **0**. Our model is clearly better, but accuracy alone hides how much.
+
+**Move the dial to 0.3:**
+
+1. All 7 leavers are at or above 0.3: TP = 7, FN = 0.
+2. Stayers at or above 0.3: 0.62, 0.55, 0.40, 0.30. FP = 4.
+3. Recall = 7 / 7 = **1.000**. Precision = 7 / 11 = **0.636**.
+
+| Threshold | TP | FP | FN | Precision | Recall |
+| --- | --- | --- | --- | --- | --- |
+| 0.5 | 5 | 2 | 2 | 0.714 | 0.714 |
+| 0.3 | 7 | 4 | 0 | 0.636 | 1.000 |
+
+If a retention phone call is cheap and losing a customer is expensive, 0.3 is the better dial: every leaver gets a call, at the cost of 4 unnecessary ones.
+
+### Judging the detector without choosing a dial
+
+Sometimes you want to know how good the suspicion reading itself is, before anyone sets the dial. Try every threshold and draw a curve.
+
+- The **ROC curve** plots recall against the share of innocents who triggered a false alarm. Its area, **ROC-AUC**, runs from 0.5 (random guessing) to 1.0 (perfect). It equals the chance that a randomly picked positive gets a higher score than a randomly picked negative. For the 20 customers above it is 0.945.
+- The **precision-recall curve** plots precision against recall. Its area is **average precision** (PR-AUC). A random model scores about the share of positives (here 7 / 20 = 0.35), so the baseline changes from dataset to dataset. For rare events, PR-AUC is usually more revealing than ROC-AUC.
+
+### Metrics for predicting numbers
+
+When the model predicts a number, such as delivery time in minutes, each **error** is prediction minus actual.
+
+- **MAE** (mean absolute error): the average size of the errors. "On average we are 2.75 minutes off."
+- **RMSE** (root mean squared error): square the errors, average, take the square root. Big misses count much more. A model that is perfect on 7 deliveries and 30 minutes late on the eighth has MAE 30 / 8 = 3.75 but RMSE = square root of (900 / 8) ≈ 10.61.
+- **R-squared**: how much better than always guessing the average. 1 is perfect, 0 is no better than the average, negative is worse.
+- **MAPE**: average error as a percentage of the actual value. Readable, but it explodes when actual values are near zero.
+
+### Keeping the numbers honest
+
+Every metric must be measured on data the model did not train on. A single held-out split can be lucky, so **cross-validation** splits the data into several parts (folds), takes turns holding one out, and reports the mean and spread of the scores. Choose thresholds and settings on that validation data, and look at the final **test set** only once.
+
+### How you will use this
+
+- Rare positives (fraud, disease, churn): look at the confusion matrix, precision, recall and PR-AUC, not accuracy.
+- Missing a positive is costly (screening): favour recall and lower the threshold.
+- False alarms are costly (spam filter): favour precision and raise the threshold.
+- Number predictions where one huge miss is a disaster: watch RMSE, not just MAE.
+- Every result: report it next to a simple baseline, on data the model never saw.
 
 ## Core idea
 
@@ -126,18 +208,6 @@ flowchart TD
 ```
 
 Report the main metric plus one or two supporting ones, always next to a baseline.
-
-## Explained simply
-
-Imagine an airport metal detector. Each passenger is either carrying something dangerous (positive) or not (negative).
-
-- **Recall**: of all the dangerous items that passed through, how many did the detector beep for? A detector that beeps for everyone has perfect recall.
-- **Precision**: of all the beeps, how many were real? A detector that beeps for everyone has terrible precision, and the queue grinds to a halt.
-- **Threshold**: the sensitivity dial. Turn it up and you catch more items but stop more innocent people.
-- **ROC-AUC**: how good the detector's underlying "suspicion reading" is, regardless of where you set the dial.
-- **Accuracy**: almost meaningless here. If 1 in 10,000 passengers carries something, a broken detector that never beeps is 99.99% accurate.
-
-For predicting numbers, think of a weather forecaster. **MAE** is "on average I am off by 2 degrees". **RMSE** is the same idea but a forecaster who is usually perfect and once misses by 15 degrees gets punished hard, which is right if that one miss ruined a wedding.
 
 ## Example
 

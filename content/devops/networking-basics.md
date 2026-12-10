@@ -5,7 +5,7 @@ parent: null
 order: 20
 level: beginner
 tags: [devops]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://datatracker.ietf.org/doc/html/rfc1918
   - https://datatracker.ietf.org/doc/html/rfc4632
@@ -21,6 +21,72 @@ sources:
 ## TL;DR
 
 Every request to your service travels through a chain: a **DNS** lookup turns a name into an **IP address**, a **TCP** connection is opened to a **port** on that IP, **TLS** encrypts it, and **HTTP** carries the actual request. On the way it may pass a **firewall**, a **load balancer** and a **reverse proxy** before reaching your app. Most "the site is down" incidents are a break in exactly one link of that chain, so DevOps debugging means checking each link in order with tools like `dig`, `ss`, `curl` and `ip`.
+
+## Explained simply
+
+### The problem, before any jargon
+
+"The site is down" is the most common alarm in operations, and it almost never means the whole thing is broken. A request from a browser to your app passes through a chain of separate pieces: a name lookup, a network route, a firewall, an encrypted connection, a load balancer, a proxy, and finally your program. Usually exactly one link in that chain has failed. If you know what the links are and in which order they happen, you can test them one by one and find the broken one in minutes instead of guessing for hours.
+
+### The picture to keep in your head
+
+Think of the internet as the postal system of a huge city of apartment buildings.
+
+- Every building has a street address. That is an **IP address**, a number that identifies one network interface. The common kind, **IPv4**, looks like `10.0.1.23`: four numbers from 0 to 255 (32 bits in total). The newer **IPv6** (`2001:db8::1`) exists because IPv4 addresses ran out.
+- A street is a block of neighbouring addresses, called a **subnet**. It is written in **CIDR notation**, `address/prefix`: the prefix says how many of the 32 bits are fixed for the street, and the rest number the buildings on it.
+- Inside each building are apartments. The apartment number is the **port**, a number from 0 to 65535 that picks which program on the machine receives the data. Web servers live at 443 (HTTPS) or 80 (HTTP), SSH at 22, PostgreSQL at 5432. A program that waits for visitors is said to **listen** on a port.
+- To find an address from a name, you use the phone book. That is **DNS** (Domain Name System): it turns `api.example.com` into an IP. Each entry carries a "valid until" stamp, the **TTL** (time to live, in seconds), so people reuse their copy for a while instead of asking again.
+- **TCP** is registered mail: a connection is set up first, every piece is numbered, acknowledged, and resent if lost. **UDP** is postcards: no setup, no guarantee, but fast. DNS and video calls use UDP; web pages, SSH and databases usually use TCP.
+- **TLS** is a sealed envelope plus an ID card signed by a trusted authority: the content cannot be read on the way, and the **certificate** proves the server really is `api.example.com`. HTTPS is HTTP inside TLS.
+- **HTTP** is the letter itself: a method and a path (`GET /health`) going in, and a **status code** coming back (`200` OK, `404` not found, `5xx` server-side trouble).
+- At the gate stands a security guard with a list of who may enter which door: the **firewall** (called a **security group** in clouds).
+- A reception desk sends visitors to whichever clerk is free: the **load balancer**. A **reverse proxy** (nginx, HAProxy, Envoy) is the receptionist who accepts every letter on the clerks' behalf, can open the sealed envelope (**TLS termination**), and forwards it inside.
+- A company mailroom sends all outgoing letters under one return address: **NAT** (Network Address Translation), which lets many private machines share one public IP.
+
+### Step by step: one request, link by link
+
+You run `curl https://api.example.com/health`. Here is what happens, with the tool that tests each link:
+
+| Step | What happens | If it breaks, you see | Test it with |
+| --- | --- | --- | --- |
+| 1. DNS | Resolver returns `A 203.0.113.10` | "Could not resolve host" | `dig +short api.example.com` |
+| 2. Route | Packets head for 203.0.113.10 via your default gateway | Timeout | `ip route`, `nc -vz` |
+| 3. Firewall | Guard checks: is port 443 open to you? | Timeout | `nc -vz api.example.com 443` |
+| 4. TCP | Three-way handshake: SYN, SYN-ACK, ACK | "Connection refused" (nothing listening) | `nc -vz`, `ss -tlnp` on the server |
+| 5. TLS | Certificate checked for the right name and date | Certificate error | `openssl s_client` |
+| 6. Load balancer | Decrypts, picks a healthy app server, forwards to port 8080 | `502` or `504` | load balancer health checks |
+| 7. App | Your code answers `200 OK` | `500` and app errors | app logs |
+
+Work from the top down and stop at the first link that fails. If `dig` fails, it is DNS. If `dig` works but `nc` times out, it is routing or a firewall. If `nc` connects but `curl` complains about the certificate, it is TLS. If TLS works but you get `502` (the proxy got a bad answer or a refusal from the app) or `504` (the app was too slow), look at the app, not the network.
+
+### Step by step: how big is a subnet?
+
+The number of addresses in a block is 2 to the power of (32 minus the prefix). Each extra prefix bit halves the block.
+
+1. `10.0.0.0/16`: 2^16 = 65,536 addresses. Typical size for a whole cloud network.
+2. `10.0.1.0/24`: 2^8 = 256 addresses, `10.0.1.0` to `10.0.1.255`. The first (the network address) and last (the broadcast address) are reserved, so 254 are usable for machines (clouds reserve a few more).
+3. `10.0.1.0/28`: 2^4 = 16 addresses.
+4. `10.0.1.5/32`: exactly one address, handy in firewall rules.
+5. `0.0.0.0/0`: every IPv4 address, meaning "anywhere on the internet".
+
+Three ranges are **private**, never routed on the public internet, and used inside homes, offices and clouds: `10.0.0.0/8`, `172.16.0.0/12` and `192.168.0.0/16`. `127.0.0.1` is **localhost**: the machine talking to itself.
+
+### Two details that cause half the bugs
+
+**Which address a program listens on.** A server bound to `127.0.0.1` only accepts visitors from inside the same machine. Bound to `0.0.0.0`, it listens on every interface. Inside a Docker container, `127.0.0.1` means the container itself, so an app bound there is unreachable even when you publish the port with `-p 8080:80` (which is itself a small NAT rule from your laptop's port 8080 to the container's port 80).
+
+**Cached phone-book entries.** Change a DNS record that had a TTL of 86,400 seconds and some users keep the old address for up to a day. Lower the TTL well before a planned move.
+
+You will also hear "L4" and "L7". They come from a layered model of networking: **L4** is the transport level (TCP, UDP, ports), **L7** is the application level (HTTP paths and headers). An L4 load balancer forwards connections; an L7 one reads the HTTP request and can route by path.
+
+### How you will use this
+
+- Debug in order: DNS, then can a TCP connection open, then TLS, then HTTP status, then app logs.
+- `ss -tlnp` on a server shows what is listening, and on which address.
+- Plan non-overlapping private ranges before connecting networks or VPNs.
+- Never open database or SSH ports to `0.0.0.0/0`; allow specific source ranges.
+- Behind a proxy, read the real client IP from the `X-Forwarded-For` header, and trust it only from your own proxy.
+- Do not rely on `ping` alone: it uses a different protocol (ICMP) that is often blocked even when the real port works.
 
 ## Core idea
 
@@ -131,17 +197,6 @@ sequenceDiagram
   C->>S: GET /health
   S->>C: 200 OK
 ```
-
-## Explained simply
-
-Think of the internet as a postal system for a huge city of apartment buildings.
-
-- The **IP address** is the building's street address. A **subnet** is a street: `10.0.1.0/24` is "every building on 1st Street".
-- The **port** is the apartment number. The building (server) has many apartments; the web server lives in 443, SSH in 22.
-- **DNS** is the phone book. You know the name "Pizza Place"; the phone book gives you the street address. The phone book entry has a "valid until" stamp (TTL), so people reuse their copy for a while.
-- **TCP** is registered mail: every letter is numbered, acknowledged, and resent if lost. **UDP** is postcards: fast, cheap, and occasionally lost.
-- **TLS** is a sealed envelope with an ID card that a trusted authority signed, so you know the letter really came from Pizza Place and nobody read it on the way.
-- The **load balancer** is the reception desk sending visitors to whichever clerk is free; the **firewall** is the security guard at the gate checking a list of who may enter which door; **NAT** is a company mailroom that sends everything out under one return address.
 
 ## Example
 

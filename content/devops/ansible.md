@@ -5,7 +5,7 @@ parent: infrastructure-as-code
 order: 10
 level: intermediate
 tags: [devops, iac, ansible, configuration-management]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://docs.ansible.com/ansible/latest/getting_started/index.html
   - https://docs.ansible.com/ansible/latest/inventory_guide/intro_inventory.html
@@ -18,6 +18,65 @@ sources:
 ## TL;DR
 
 **Ansible** configures machines over SSH using plain YAML files called **playbooks**, with no agent to install on the targets. You list your servers in an **inventory**, describe the desired state with **modules** (`apt`, `copy`, `template`, `service`), and rerun safely because well-written tasks are **idempotent**: they change something only when it differs. Group tasks into **roles**, keep secrets in **Ansible Vault**, and use Ansible for what runs *on* servers while Terraform creates the servers themselves.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Say you run ten Linux servers that should all look the same: nginx installed, the same config file, the same users, the service running. The first time, you SSH into each one and type the commands. A month later someone hand-edits one server to fix a bug, another gets a newer package, and a third was rebuilt from an old script. The servers have slowly drifted apart (**configuration drift**), and nobody can say for sure what is on each one or rebuild it from scratch. A shell script helps a little, but running it twice can break things ("user already exists", a line appended to a file twice).
+
+**Ansible** solves this. You describe how each server *should* look in a text file, keep that file in Git, and Ansible makes every server match it. Running it again is safe: it only touches what is wrong.
+
+### The picture to keep in your head
+
+Imagine you manage a hundred rental flats and employ a caretaker.
+
+- The **inventory** is your directory of flats, grouped by building. In Ansible it is a file listing servers (hosts) in **groups** such as `[web]` and `[db]`.
+- The **playbook** is a checklist: "a smoke alarm is fitted; the thermostat reads 20 degrees". It is a YAML file. Each line of the checklist is a **task**, and a block of tasks aimed at one group of flats is a **play**.
+- Each task is done with a specific tool. In Ansible these tools are **modules**: `apt` installs packages, `copy` and `template` write files, `service` starts services. You say what you want (`state: present`), not the commands to get there.
+- The caretaker is Ansible itself, running from your laptop or a CI runner (the **control node**). She walks into each flat with the master key, which is plain **SSH**. Nothing is left behind in the flat: no software to install on the servers, which is why Ansible is called **agentless**. (The servers do need Python, because the modules are small Python programs copied over, run and deleted.)
+- At each line she first checks "is this already true?" If yes, she touches nothing and reports `ok`. If not, she fixes it and reports `changed`. This check-first behaviour is **idempotency**: running the checklist once or ten times leaves the flat in the same state.
+- Some fixes need a follow-up, like restarting the boiler after replacing a part. She puts a sticky note on the door and acts on it once at the end of the visit, only if the part was actually replaced. That sticky note is a **handler**.
+
+Where the analogy breaks: a real caretaker might notice something you never put on the list. Ansible does not. If you delete a line from the checklist, the thing it installed stays on the server. To remove something you must write a task saying `state: absent`.
+
+### Step by step: two servers, two runs
+
+You have two web servers, `web1` and `web2`, listed under `[web]` in `inventory.ini`. The playbook `site.yml` has one play for `hosts: web` with `become: true` (run with sudo) and two tasks: install `nginx`, `curl` and `htop` with the `apt` module, then make sure the `nginx` service is started and enabled at boot.
+
+1. **Check connectivity.** `ansible -i inventory.ini web -m ansible.builtin.ping` connects to each host and runs a tiny module. Each host answers `"ping": "pong"`. This is not a network ping; it proves SSH works and Python is present.
+2. **Dry run.** `ansible-playbook -i inventory.ini site.yml --check` predicts what would change without changing anything.
+3. **First real run.** Ansible first gathers **facts** (details about each host such as its OS and IP address), which counts as one `ok` task. Then the packages are missing, so the install task reports `changed`. Nginx was just installed and is not yet enabled, so the service task also reports `changed`.
+4. **Second run.** Same command. Facts are gathered again (`ok`). The packages are already there (`ok`). Nginx is already running and enabled (`ok`).
+
+| Run | ok | changed | What it tells you |
+| --- | --- | --- | --- |
+| First | 3 | 2 | Two tasks had real work to do on each host |
+| Second | 3 | 0 | Each server already matches the playbook |
+
+`changed=0` on a repeat run is the signature of a healthy, idempotent playbook. If a repeat run still shows changes, some task is not checking state properly.
+
+### Making one playbook fit many servers
+
+Real servers differ a little: different domain names, ports or operating systems. Ansible handles this with a few pieces:
+
+- **Variables** hold values like `app_port: 8080`. You put them in files such as `group_vars/web.yml` and use them as `{{ app_port }}`. If the same name is set in several places, the more specific source wins.
+- **Templates** are config files with blanks in them (Jinja2 syntax, files ending in `.j2`). The `template` module fills in the blanks per host and writes the result. Combined with a handler, a changed config file triggers one nginx reload at the end; an unchanged file triggers nothing.
+- **Conditionals and loops**: `when:` runs a task only if a condition is true (for example only on Debian-family hosts), and `loop:` repeats a task over a list.
+
+### Roles, Vault, and where Ansible stops
+
+A **role** is a standard folder layout (`tasks/`, `handlers/`, `templates/`, `defaults/`) that packages everything for one job, such as "nginx" or "postgres", so a playbook can shrink to `roles: [nginx]`. **Ansible Vault** encrypts passwords and keys so they can sit in Git next to the playbooks; you supply the vault password at run time, and mark secret-handling tasks `no_log: true` so values do not appear in output.
+
+Ansible configures what runs *inside* machines. Creating the machines, networks and load balancers is usually a job for **Terraform**, which keeps a record (a state file) of what it created. A common split: Terraform builds the servers, Ansible sets them up. Older tools like Chef and Puppet do similar work with an agent installed on every server that checks in regularly; Ansible only acts when you run it.
+
+### How you will use this
+
+- Building or patching a group of servers the same way every time: write a playbook, run it with `--check --diff` first, then for real.
+- Proving a server has not drifted: rerun the playbook and confirm `changed=0`.
+- Rolling out a config change: edit a template, let the handler reload the service only where the file changed.
+- Spotting a bad task: a `shell` or `command` task always reports `changed`; replace it with a real module or add `creates:` or `changed_when:`.
+- Keeping secrets out of plain text: encrypt with `ansible-vault` and keep the vault password file out of Git.
 
 ## Core idea
 
@@ -160,12 +219,6 @@ Create the skeleton with `ansible-galaxy role init nginx`. Use it from a play wi
 | **Puppet** | Configure hosts | Puppet DSL (manifests) | Agent pulls from a Puppet server, continuous enforcement | Strong for large, long-lived fleets and compliance |
 
 Practical guidance: use **Terraform to create** the VM, network and load balancer, then **Ansible to configure** what is inside (or bake an image with Packer and Ansible). Ansible has cloud modules too, but it keeps no state about what it created, which makes cleanup and drift detection harder than in Terraform. Pull-based agents (Chef, Puppet) continuously correct drift on their own every 30 minutes or so, while Ansible only fixes drift when you run it (schedule it from CI or use AWX or the commercial Ansible Automation Platform). In container and Kubernetes-heavy shops, much of this work moves to Dockerfiles and Helm, leaving Ansible for the underlying hosts, network devices and one-off orchestration. See [[docker-basics]] and [[helm]].
-
-## Explained simply
-
-Imagine you manage a hundred identical rental flats. Doing each by hand is slow and errors creep in: one flat has the wrong lock, another lacks a smoke alarm. Instead you write a **checklist** (the playbook): "make sure a smoke alarm is fitted; make sure the thermostat reads 20 degrees; make sure the fridge is on." You also keep a **directory** (the inventory) of which flats exist and which are in which building.
-
-Then a caretaker (Ansible) visits every flat on the list, using the master key (SSH), and for each line asks "is this already true?" If yes, she moves on and touches nothing (idempotent). If not, she fixes it and notes "changed". At the end she gives you a report: 98 flats fine, 2 fixed. If a repair needs a follow-up, like restarting the boiler after replacing a part, a sticky note (the **handler**) is attached and acted upon once at the end. **Roles** are reusable chapters of the checklist ("kitchen", "security"), and the **vault** is a locked box holding the spare keys. Terraform, by contrast, is the builder who constructs the flats in the first place.
 
 ## Example
 

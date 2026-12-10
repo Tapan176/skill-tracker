@@ -5,7 +5,7 @@ parent: null
 order: 70
 level: advanced
 tags: [backend]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://www.rabbitmq.com/tutorials/tutorial-two-python
   - https://www.rabbitmq.com/docs/reliability
@@ -20,6 +20,65 @@ sources:
 ## TL;DR
 
 A **message queue** lets one part of a system (the **producer**) hand off work to another (the **consumer**) without waiting for it to finish. This keeps requests fast, smooths out traffic spikes and lets services fail independently. Classic **queues** (RabbitMQ, SQS) deliver each message to one worker and delete it once acknowledged; **logs/streams** (Kafka) keep an ordered history that many consumer groups read at their own pace. In practice delivery is **at least once**, so consumers must be **idempotent**, retries need **backoff**, poison messages go to a **dead-letter queue**, and the **outbox pattern** keeps database writes and published events in sync.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A user clicks "Sign up". Your server saves the account and then sends a welcome email through an email provider. If the provider takes 3 seconds, the user waits 3 seconds. If the provider is down, the sign-up fails, even though the part the user cares about (their account) worked fine. Now imagine a sale where 10,000 orders arrive in one minute and each must call a slow warehouse system: the warehouse is flooded, and so is your server.
+
+The common fix is to stop doing slow or unreliable work *while the user waits*. The server writes down "this needs doing" somewhere safe, replies straight away, and a separate program does the work shortly afterwards. That "somewhere safe" is a **message queue**, and doing work later rather than during the request is **asynchronous** processing.
+
+### The picture to keep in your head
+
+Think of a busy restaurant kitchen.
+
+- The waiter takes an order and pins a ticket on the rail instead of standing in the kitchen until the dish is cooked. The waiter is the **producer**: the code that creates work. The ticket is a **message**: a small piece of data (usually JSON) describing what to do, plus an id.
+- The rail is the **queue**, where messages wait. The system that owns the rail, stores tickets safely and hands them out is the **broker** (RabbitMQ, Kafka or Amazon SQS, for example).
+- Cooks take tickets one at a time. Each cook is a **consumer** or **worker**. Several cooks share one rail and each ticket goes to exactly one of them; on a busy night you add cooks. That is the **competing consumers** pattern.
+- A cook spikes the ticket only when the dish is plated. That spike is the **acknowledgement** (**ack**): "I finished this, you can forget it". If a cook drops the dish or walks out mid-order, the ticket goes back on the rail for someone else. That is **redelivery**.
+- A ticket the kitchen simply cannot make ("dish not on the menu") goes into a separate tray for the manager instead of blocking the rail. That tray is the **dead-letter queue (DLQ)**, and the problem ticket is a **poison message**.
+- The number of tickets waiting is the **backlog**. A long rail on a busy night is fine, as long as someone notices when it keeps growing.
+
+Where the analogy changes: **Kafka** works less like a rail and more like a recorded order book that is never torn up. Messages are appended to an ordered **log** and kept for a set **retention** period (say 7 days) whether or not anyone read them. Each team (billing, analytics) is a **consumer group** with its own bookmark, called an **offset**, and can even rewind to replay old messages. A queue deletes a ticket once it is acked; a log keeps it.
+
+### Step by step: one welcome email, with a crash
+
+Setup: an API, a queue, a worker, and a database table `processed_messages` with a unique id column.
+
+1. **User signs up.** The API saves the user and puts a message on the queue: `{"id": "msg-81", "type": "SendWelcomeEmail", "user": 42}`. It replies "Welcome!" to the user in milliseconds.
+2. **Worker A receives msg-81.** The broker marks it as in flight. In SQS it becomes invisible to other workers for the **visibility timeout**, say 60 seconds.
+3. **Worker A sends the email.** The email provider accepts it.
+4. **Worker A crashes** before it acks. The broker cannot tell whether the work happened.
+5. **Redelivery.** After the timeout (or, in RabbitMQ, when Worker A's connection drops), msg-81 is handed to Worker B.
+6. **Worker B checks before acting.** It tries to insert `msg-81` into `processed_messages`. Had Worker A recorded it (in the same database transaction as its work), the insert would hit the unique constraint, Worker B would know it is a duplicate, skip the work and ack. Here Worker A crashed before recording, so the insert succeeds and Worker B sends the email again.
+7. **Worker B acks.** The message is removed.
+
+| Step | Message state | Emails sent |
+| --- | --- | --- |
+| 1 | queued | 0 |
+| 2 to 3 | in flight with Worker A | 1 |
+| 5 | queued again, then in flight with Worker B | 1 |
+| 6 to 7 | acked and removed | 2 |
+
+The lesson: the broker can promise the message will be delivered **at least once**, not exactly once. Duplicates will happen, so a consumer must be **idempotent**, meaning that processing the same message twice has the same effect as once. For email, the clean fix is to pass the message id as an **idempotency key** to the email provider so *it* drops the duplicate. For database work, record the message id in the same transaction as the work.
+
+### When work fails: retries and the dead-letter queue
+
+If the email provider returns "service unavailable", the worker does not ack and the message is retried. Retries should wait longer each time, such as 1, 2, 4 and 8 seconds, plus a small random extra (**jitter**) so a thousand workers do not all retry in the same instant. That is **exponential backoff**. Retry only temporary failures; a message with invalid data will never succeed. After a set number of attempts, the message moves to the DLQ, an alert fires, someone fixes the cause, and the messages are re-published (**redriven**).
+
+### Saving and announcing together: the outbox
+
+A service often has to update its database *and* publish an event such as "order created". Done as two separate steps, a crash between them leaves an order with no event, or an event for an order that was rolled back. The **transactional outbox** writes the event into an `outbox` table in the same database transaction as the order; a separate relay process then publishes the outbox rows to the broker.
+
+### How you will use this
+
+- Move slow or flaky work (emails, image resizing, calls to third parties) out of the request into a queue and a worker.
+- Ack only after the work and any database commit succeed.
+- Make every consumer idempotent: assume each message can arrive twice.
+- Use capped exponential backoff with jitter, and a DLQ with an alert on its size.
+- Watch backlog size, age of the oldest message and consumer lag.
+- Pick a queue (RabbitMQ, SQS) for jobs that one worker should do once; pick a log (Kafka) when several teams need the same stream of events or you need replay.
 
 ## Core idea
 
@@ -129,14 +188,6 @@ The **transactional outbox** fixes this: in the same database transaction as the
 ### Ordering and backpressure
 
 Global ordering across a whole topic does not scale; ordering is usually guaranteed only per partition or per message group, so choose a key that groups messages that must stay in order (all events for one order). **Backpressure** means slowing producers when consumers fall behind; with a durable queue, the backlog absorbs bursts, but monitor **consumer lag** and **age of oldest message** so you notice when workers cannot keep up.
-
-## Explained simply
-
-Think of a restaurant. Without a queue, the waiter takes your order, walks into the kitchen and stands there until the dish is cooked; only then can they serve the next table. With a queue, the waiter pins the order ticket on a rail (the queue) and goes back to the tables. Cooks (workers) take tickets off the rail one by one. On a busy night the rail fills up, but nothing is lost, and the manager can add a cook.
-
-If a cook drops a dish halfway, the ticket goes back on the rail (redelivery). The kitchen must make sure that if a ticket gets cooked twice by mistake, the customer is still only charged once (idempotency). A ticket that keeps failing ("dish we cannot make") goes into a separate tray for the manager (dead-letter queue) instead of blocking the rail.
-
-Kafka is more like the restaurant's security camera recording: everything that happened is kept for a week, and different people (billing, inventory, the analytics team) can each rewind and watch it at their own speed.
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: go-basics
 order: 35
 level: beginner
 tags: [golang, strings, unicode, utf8]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://go.dev/blog/strings
   - https://go.dev/ref/spec#String_types
@@ -17,6 +17,87 @@ sources:
 ## TL;DR
 
 A Go `string` is an **immutable** sequence of **bytes**, and by convention those bytes hold **UTF-8** encoded text. `len(s)` counts bytes, not characters; a **rune** (`int32`) is one Unicode code point, and `for i, r := range s` decodes runes for you. Use the `strings` package for searching and editing, `strconv` to convert to and from numbers, `utf8` to count or decode runes, and `strings.Builder` to build large strings efficiently. Never write `string(65)` to turn a number into digits: use `strconv.Itoa`.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Computers store everything as numbers. To store text, every character has to be turned into numbers in an agreed way. In the early days that was easy: English letters, digits and punctuation fit in 128 symbols, so one **byte** (a number from 0 to 255) per character was plenty. Ask "how long is this word?" and the number of bytes was the number of letters.
+
+Then software had to handle `é`, `ß`, `世`, emoji and every other writing system. There are far more than 256 characters, so many of them now need *several* bytes each. Suddenly "length", "the third character" and "reverse this word" mean different things depending on whether you count bytes or characters. Go makes the difference explicit, and most string bugs in Go come from mixing the two up.
+
+### The picture to keep in your head
+
+Imagine a string as a **ribbon of beads**.
+
+- Each bead is a **byte**. A Go `string` is that ribbon: a read-only sequence of bytes plus its length.
+- **Unicode** is a giant catalogue that gives every character a number, called a **code point**. `A` is U+0041 (65), `é` is U+00E9 (233), `世` is U+4E16.
+- **UTF-8** is the rule for turning a catalogue number into beads: 1 bead for plain English characters, 2 for letters like `é`, 3 for characters like `世`, up to 4 for emoji. Go source code and string literals are UTF-8.
+- A **rune** is Go's name for one catalogue number. It is just an `int32`. So a rune is a *character's number*; a byte is *one bead of its encoding*.
+- The ribbon is **glued** (**immutable**): you cannot swap a bead in place. "Changing" a string always makes a new ribbon.
+
+Now the key operations in this picture:
+
+- `len(s)` counts **beads**, not letters.
+- `s[i]` hands you **bead number i**, which might be half a letter.
+- `for i, r := range s` is an assistant who reads the ribbon, groups beads into letters, and tells you "a letter starts at bead `i`, and it is `r`".
+
+Where the picture stops: even one "letter" as a human sees it can be several runes (a flag emoji is two code points). Go's standard library counts runes, not those human-level characters (called **grapheme clusters**); for most programs runes are close enough.
+
+### Step by step: taking apart `"héllo"`
+
+Start with `s := "héllo"`. Five letters. Here are its beads in hexadecimal (base 16, the usual way to show bytes):
+
+| Byte index | 0 | 1 | 2 | 3 | 4 | 5 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Byte (hex) | 68 | C3 | A9 | 6C | 6C | 6F |
+| Belongs to | h | é | é | l | l | o |
+
+1. **`len(s)`** is **6**, because `é` takes two bytes (`C3 A9`).
+2. **`utf8.RuneCountInString(s)`** is **5**: it walks the bytes and counts how many characters they decode into.
+3. **`s[1]`** is **195** (hex `C3`), the first half of `é`. It is a `byte`, not a letter, and printing it as a character would show nonsense.
+4. **`s[0:2]`** slices bytes 0 and 1: `h` plus half of `é`. That is invalid UTF-8, and Go does not stop you.
+5. **`for i, r := range s`** decodes as it goes:
+
+| Loop turn | `i` (byte where it starts) | `r` (rune) | Bytes used |
+| --- | --- | --- | --- |
+| 1 | 0 | h (U+0068) | 1 |
+| 2 | 1 | é (U+00E9) | 2 |
+| 3 | 3 | l (U+006C) | 1 |
+| 4 | 4 | l (U+006C) | 1 |
+| 5 | 5 | o (U+006F) | 1 |
+
+   Notice `i` jumps from 1 to 3: it is a **byte offset**, not a letter number.
+6. **Reversing.** Reverse the 6 bytes and you get `6F 6C 6C A9 C3 68`. The pair for `é` is now backwards (`A9 C3`), which is not valid UTF-8, so it prints as garbage. Convert to runes first, `rs := []rune(s)`, reverse the 5 runes, then `string(rs)` gives `olléh` correctly.
+
+The same applies to `"héllo, 世界"` in this topic's example: 9 runes but 14 bytes, because each of the two Chinese characters takes 3 bytes.
+
+### The conversions in one sentence each
+
+- `[]byte(s)` copies the beads into a slice you *can* change.
+- `string(b)` copies a byte slice back into a new, glued string.
+- `[]rune(s)` decodes into one 4-byte slot per character, so you can index by character, at up to four times the memory.
+- `string(r)` for a single rune gives that character's UTF-8 beads.
+- `strconv.Itoa(65)` gives the text `"65"`. By contrast, `string(rune(65))` gives `"A"`, because it treats 65 as a catalogue number. Writing `string(65)` to get digits is a classic mistake, and `go vet` warns about it.
+
+### Why building strings in a loop needs care
+
+Since a string cannot change, `s += "x"` makes a fresh copy of the whole string every time. In a loop of n steps that copies roughly 1 + 2 + ... + n characters, which grows like n squared. **`strings.Builder`** keeps one growing byte buffer and turns it into a string once at the end. For 5 numbers it hardly matters; for 100,000 lines it is the difference between instant and slow.
+
+### The toolkit at a glance
+
+- **`strings`**: search (`Contains`, `Index`, `HasPrefix`), split (`Split`, `Fields`, `Cut`), edit (`TrimSpace`, `ReplaceAll`, `ToLower`), compare ignoring case (`EqualFold`). None of them change the input; they return new strings.
+- **`unicode`**: questions about one rune, such as `IsLetter`, `IsDigit`, `IsSpace`.
+- **`unicode/utf8`**: questions about the encoding, such as `RuneCountInString`, `RuneLen`, `ValidString`.
+- **`strconv`**: text to numbers and back (`Atoi`, `ParseInt`, `ParseFloat`, `Itoa`, `FormatFloat`); always check the error when parsing.
+
+### How to spot it
+
+- A "length" check on user names or messages that rejects `José` too early: someone used `len` where they meant runes.
+- `s[i]` inside a loop over text that may contain non-English letters: probably should be `for range`.
+- Garbled characters after truncating or reversing text: bytes were cut in the middle of a rune.
+- `string(n)` with an integer `n`: almost always meant `strconv.Itoa(n)`.
+- `+=` on a string inside a big loop: switch to `strings.Builder`.
 
 ## Core idea
 
@@ -101,14 +182,6 @@ The copies matter for performance: converting back and forth in a hot loop alloc
 ### strings.Builder
 
 Because strings are immutable, `s += "x"` in a loop copies the whole string every time, giving O(n^2) work. **`strings.Builder`** keeps a growing `[]byte` internally and hands it over as a string at the end without copying. Call `Grow(n)` first if you know the final size, and never copy a non-zero Builder (it panics on use after copy).
-
-## Explained simply
-
-Imagine a string is a printed ribbon of numbered beads. Each bead is a byte with a value between 0 and 255. English letters fit on a single bead, but a letter like `é` or a symbol like the euro sign needs two or three beads that must stay together to mean anything.
-
-Asking `len` counts beads, not letters. Asking for `s[3]` hands you bead number 3, which might be half of a letter. Using `range` is like asking an assistant who reads the ribbon, groups the beads into letters, and tells you "a letter starts at bead 1, it is é; the next starts at bead 3, it is l". The ribbon is glued: you cannot swap a bead; to change it you print a new ribbon.
-
-A **rune** is simply the number of the letter in the Unicode catalogue. Converting a string to `[]rune` re-prints the ribbon with one fixed-size slot (4 bytes) per letter, which makes indexing by letter easy but uses up to four times the memory.
 
 ## Example
 

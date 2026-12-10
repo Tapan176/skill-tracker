@@ -5,7 +5,7 @@ parent: null
 order: 10
 level: beginner
 tags: [trading, basics, markets]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.sebi.gov.in/media-and-notifications/press-releases/sep-2024/updated-sebi-study-reveals-93-of-individual-traders-incurred-losses-in-equity-fando-between-fy22-and-fy24-aggregate-losses-exceed-1-8-lakh-crores-over-three-years_86906.html
   - https://www.sebi.gov.in/sebi_data/attachdocs/aug-2026/1787233601328.pdf
@@ -17,6 +17,77 @@ sources:
 ## TL;DR
 
 **Trading** is buying and selling financial instruments to profit from price changes over a short-to-medium horizon (seconds to months), while **investing** means owning assets for years to share in their underlying growth. Every trade has someone on the other side, often a professional with better data, speed and lower costs, so trading is close to a **zero-sum game before costs and a negative-sum game after them**. Regulator data is blunt: SEBI found that about 9 in 10 individual equity F&O traders in India lost money in each recent year it studied. Treat trading as a skill you learn slowly, with risk control first and real money last.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Markets look like a place where anyone with a phone can make quick money: buy something, watch the price go up, sell. The reality, according to India's market regulator SEBI, is that about 9 in 10 individual traders in equity futures and options lost money in each recent year it studied. This topic explains why that happens, what trading actually is, and how it differs from investing, before you spend any money learning the hard way.
+
+### The picture to keep in your head
+
+Picture a busy vegetable market.
+
+- A **farmer** plants mango trees and sells the fruit for twenty years. They make money because the trees keep producing. That is an **investor**: someone who owns assets (shares in businesses, an index fund) for years and shares in their growth and dividends. Because the businesses themselves create value, investors as a group can make money even if each one is just average. This is a **positive-sum** game.
+- A **trader** buys a crate of mangoes at 9 am because they think the price will be higher by noon, then sells it. **Trading** means buying and selling to profit from price changes over a short to medium horizon, from seconds to months. Over a few hours the mangoes do not grow. If the trader gains ₹50 on the crate, the person who sold it to them at 9 am gave that ₹50 up. Money mostly moves between people; it is not created. That is a **zero-sum** game.
+- The **stall owner charges a fee on every crate**, bought or sold. These are trading **costs**: brokerage, exchange fees, taxes such as India's **STT** (Securities Transaction Tax), the **bid-ask spread** (the gap between the best price a buyer offers and the best price a seller asks) and **slippage** (getting a worse price than you expected). Fees make a zero-sum game **negative-sum**: after costs, traders as a group must lose.
+- Some other traders have phones that tell them a truck is arriving before anyone else knows. They are the **professionals**: institutions, hedge funds, market makers and high-frequency firms with better data, faster systems and lower costs.
+
+So the trader needs two things. An **edge**: a repeatable reason to come out ahead on average *after* costs. And **risk management**: never betting so many crates at once that one bad morning ends the business.
+
+### Step by step: a trader with no edge
+
+Suppose you make 10 intraday trades (bought and sold within the same day) in a stock. Your picks are effectively coin flips: five winners, five losers. Each round trip (one buy plus one sell) costs about ₹120 in total, an assumption for this example.
+
+| Trade | Gross P&L (₹) | Net after ₹120 cost | Running gross | Running net |
+| --- | --- | --- | --- | --- |
+| 1 | 1,200 | 1,080 | 1,200 | 1,080 |
+| 2 | −900 | −1,020 | 300 | 60 |
+| 3 | 450 | 330 | 750 | 390 |
+| 4 | −1,100 | −1,220 | −350 | −830 |
+| 5 | 800 | 680 | 450 | −150 |
+| 6 | −700 | −820 | −250 | −970 |
+| 7 | 300 | 180 | 50 | −790 |
+| 8 | −950 | −1,070 | −900 | −1,860 |
+| 9 | 1,500 | 1,380 | 600 | −480 |
+| 10 | −600 | −720 | 0 | −1,200 |
+
+Read it like this:
+
+1. **Gross** P&L (profit and loss before costs) adds up to exactly ₹0. The guesses balanced out.
+2. Costs were paid every time: 10 × ₹120 = ₹1,200.
+3. **Net** P&L is 0 − 1,200 = −₹1,200.
+4. Win rate was 50%, which felt fine, yet the account shrank.
+
+A random trader does not break even; they lose their costs. Trade like this on 250 days a year and the bill is ₹30,000 for nothing useful. That is why a win rate alone tells you little. What matters is **expectancy**: the average profit per trade after costs.
+
+### Trading styles in one sentence each
+
+The shorter the holding period, the more trades, the more costs and the more randomness in each result.
+
+- **Scalping**: holding for seconds to minutes; costs and speed dominate everything.
+- **Day trading**: minutes to hours, closing every position before the market shuts; the danger is overtrading on noise.
+- **Swing trading**: days to weeks; you carry **gap risk**, where the price opens far from the previous close after overnight news and jumps past your planned exit.
+- **Position trading**: weeks to months; it needs patience and tolerance for big temporary losses.
+
+### Why most retail traders lose
+
+**Retail** traders are individuals trading their own money through a broker. The evidence that most of them lose is unusually clear: SEBI found about 93% of individual equity F&O traders lost money over FY22 to FY24, and about 91% in FY25 and 88% in FY26. A US study of brokerage accounts from 1991 to 1996 (Barber and Odean) found the households that traded most earned about 11.4% a year versus 17.9% for the market, mainly because of costs. The usual causes:
+
+- **Costs** are certain; profits are not.
+- **No edge**: public tips and chart patterns are already reflected in prices.
+- **Leverage**: futures, options and margin let a small account control a large position, so an ordinary move wipes it out.
+- **Poor risk control**: no exit plan, positions too big, adding to losers.
+- **Psychology**: fear, greed and "revenge" trades after a loss.
+- **Speed and information gaps** against professionals.
+
+### How you will use this
+
+- Decide up front which money is for long-term investing and which small, capped amount is for learning to trade.
+- Before any trade, write down every cost and check that the idea still makes sense after them.
+- Judge your results by expectancy and the size of your worst losing streak, not by win rate.
+- Start with plain shares and paper trading; leave leverage and options for much later.
+- Follow the roadmap order: learn markets and orders first, then risk management and position sizing, and only then strategies. A mediocre strategy with good risk control survives; a good one with bad risk control does not.
 
 ## Core idea
 
@@ -103,14 +174,6 @@ flowchart TD
 ```
 
 The order is deliberate: you learn what you are trading and how orders work before you look at charts, and you learn [[risk-management]] and [[position-sizing]] before any strategy, because a mediocre strategy with good risk control survives, while a good strategy with bad risk control does not.
-
-## Explained simply
-
-Imagine a busy vegetable market. A **farmer** who plants mango trees and sells the fruit for twenty years is an **investor**: they profit from the trees growing. A **trader** is someone who buys a crate of mangoes at 9 am because they think the price will be higher by noon, then sells it.
-
-The trader's problem: the price at noon is affected by many things they cannot see (a truck arriving, rain, a big hotel order). The stall owner charges a small fee for every crate bought and sold (costs). Other traders, some with phones that tell them about the truck before anyone else (professionals with faster information), are also buying and selling. If our trader just guesses, they will be right about half the time, but they pay the fee every time, so they slowly lose money.
-
-To make money, the trader needs a real reason to be right more often or to win more when right than they lose when wrong (an edge), and must never bet so many crates at once that one bad morning ends their business (risk management). That is the whole game, and it is harder than it looks.
 
 ## Example
 

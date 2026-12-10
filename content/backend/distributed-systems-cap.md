@@ -5,7 +5,7 @@ parent: system-design
 order: 20
 level: advanced
 tags: [architecture, distributed-systems, consistency, consensus]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://raft.github.io/raft.pdf
   - https://raft.github.io/
@@ -18,6 +18,83 @@ sources:
 ## TL;DR
 
 A **distributed system** is several computers cooperating over an unreliable network. The network can partition, so the **CAP theorem** says that during a partition you must choose between consistency and availability; **PACELC** adds that even without a partition you trade latency for consistency. Systems pick a **consistency model** (strong, eventual, read-your-writes...), use **consensus** (Raft, Paxos) to agree on a leader and a log, and cannot rely on synchronized clocks. True **exactly-once delivery** is impossible in general; build **at-least-once plus idempotence** instead.
+
+## Explained simply
+
+### The problem, before any jargon
+
+On one computer, saving a value is simple: you write it, and the next read sees it. As soon as an app keeps copies of its data on several machines (to survive a machine dying, serve more users, or sit closer to them), that simplicity disappears. The machines talk over a network, and a network can lose messages, delay them, deliver them twice, or cut two groups of machines off from each other. Worse, a machine that hears no reply cannot tell whether the other side crashed, is slow, or did the work and the reply got lost.
+
+A system made of several machines cooperating over a network is a **distributed system**. This topic is the set of rules people discovered about what such a system can and cannot promise: whether every reader sees the latest data, how machines agree on anything, why their clocks cannot be trusted, and why "deliver this message exactly once" is mostly a myth.
+
+### The picture to keep in your head
+
+Picture a bank with three branches, A, B and C. Each branch keeps its own copy of the customer ledger, and they phone each other to keep the copies in step.
+
+- Each branch is a **node** (one machine) and each copy of the ledger is a **replica**.
+- When the phone lines between some branches go dead, the branches are split into groups that cannot talk. That is a **network partition**. Being able to keep working through one is **partition tolerance (P)**.
+- If every customer, at any branch, always sees the latest balance, as if there were only one ledger, the bank is **consistent (C)**. The strict technical name is **linearizability**.
+- If every branch that is open always gives an answer (not "come back later"), the bank is **available (A)**.
+- The **CAP theorem** says: when a partition happens, a branch cut off from the others must either refuse to act (keep C, lose A) or act on possibly old data (keep A, lose C). Phone lines do fail, so P is not optional. The real choice is between C and A *during* a partition.
+- **PACELC** adds the everyday version: even when the phones work, phoning the other branches before every payout takes time. **E**lse (no partition), you trade **L**atency against **C**onsistency.
+
+### Step by step: a partition at the bank
+
+The customer's balance is 100 at all three branches. Then the line to branch C goes dead: A and B can still talk, C is alone.
+
+**Option 1, a CP bank (consistency first):**
+
+1. The bank's rule: a change is official only when a **majority** (at least 2 of 3) has recorded it.
+2. At branch A, the customer withdraws 30. A phones B, both write 70. 2 of 3 is a majority, so the withdrawal succeeds.
+3. At branch C, the customer's partner asks to withdraw 80. C can only reach itself: 1 of 3, no majority. C answers "cannot confirm, try later".
+4. The line is fixed. C copies the official ledger: 70.
+
+| Moment | A | B | C | Customer sees |
+| --- | --- | --- | --- | --- |
+| Before | 100 | 100 | 100 | 100 |
+| Withdraw 30 at A | 70 | 70 | 100 | success |
+| Withdraw 80 at C | 70 | 70 | 100 | error at C |
+| Line repaired | 70 | 70 | 70 | 70 |
+
+The money is never paid twice, but C was unavailable for a while.
+
+**Option 2, an AP bank (availability first):**
+
+1. Same start. A pays 30 and records 70. C cannot phone anyone but pays 80 anyway and records 20.
+2. Both got answers: 110 paid from an account of 100.
+3. When the line is fixed, the bank must **reconcile**: detect that both sides changed the same balance and decide what to do (charge an overdraft, flag it for a human).
+
+Likes and view counts can live with Option 2; money and unique usernames need Option 1.
+
+### How machines agree: consensus
+
+The "majority must record it" rule in Option 1 is the core of **consensus**: several nodes agreeing on a value, or on an ordered list of changes, even if some crash. **Raft** is the best-known algorithm for it (used by etcd, Consul and CockroachDB).
+
+- One node is the **leader**. All changes go through it. It sends regular "I am alive" messages, called **heartbeats**, to the others, the **followers**.
+- A follower that hears nothing for a short random time (for example 150 to 300 ms) becomes a **candidate**, starts a new numbered **term** and asks for votes. A majority makes it leader.
+- The leader writes each change to its **log** (an ordered list) and copies it to followers. A change is **committed** once a majority has stored it.
+- Majorities overlap, so a new leader always includes every committed change. With 3 nodes you survive 1 failure; with 5 you survive 2. That is why clusters have an odd number of nodes.
+
+### Lighter promises: consistency models
+
+Full linearizability is expensive, so many systems promise less. A **consistency model** is the contract about what a read may return.
+
+- **Eventual consistency**: if writes stop, all replicas end up equal. No promise about when.
+- **Read-your-writes**: you always see your own changes (you edit your profile, refresh, and see the edit).
+- **Quorums**: with N replicas, write to W of them and read from R. If R + W > N, every read group overlaps the latest write group. With N = 3, W = 2 and R = 2 gives 4 > 3, so reads see the latest write; W = 1 and R = 1 gives 2, not more than 3, so some reads come back stale.
+
+### Clocks and "exactly once"
+
+Machine clocks disagree by milliseconds or more, even when synchronised, and can jump backwards. So "the write with the later timestamp wins" can silently throw away real updates. Instead, systems count events: a **Lamport clock** is a counter that ticks on every event and jumps past any number it receives in a message, so a reply always carries a higher number than the message it answers.
+
+Delivery has the same limit. If an acknowledgement is lost, the sender cannot know whether the work was done. Retrying gives **at-least-once** (possible duplicates); not retrying gives **at-most-once** (possible loss). Guaranteed **exactly-once** is impossible over an unreliable network. Real systems combine at-least-once delivery with **idempotent** handlers, meaning doing the same thing twice has the same effect as doing it once (for example, skipping a message id already seen).
+
+### When you will meet this
+
+- A user updates something, refreshes, and sees the old value: a lagging replica, and a missing read-your-writes guarantee.
+- Choosing database settings such as Cassandra's consistency levels or quorum sizes: you are picking a point between C and A.
+- Running etcd, ZooKeeper or Consul: 3 or 5 nodes; writes stop without a majority.
+- A message queue says "exactly once": check what it covers and make your consumers idempotent anyway.
 
 ## Core idea
 
@@ -129,14 +206,6 @@ Delivering a message over an unreliable network, you can have:
 - **Exactly-once**: each message processed once. Impossible to guarantee at the network level (the Two Generals problem): if the acknowledgement is lost, the sender cannot know whether the receiver processed it.
 
 What systems really offer is **effectively-once** processing: at-least-once delivery plus **idempotent** consumers (dedupe by message id or use idempotency keys, see [[resilience-patterns]]) or transactions that commit the output and the consumer offset atomically (Kafka's "exactly-once semantics" works within Kafka by using idempotent producers and transactions; it does not make an email send or an external HTTP call happen once). Design every consumer to tolerate duplicates ([[message-queues]]).
-
-## Explained simply
-
-Two bank branches share a customer's balance, and the phone line between them goes dead. A customer walks into branch A and asks to withdraw everything. Branch A can either say "sorry, I cannot confirm your balance, come back later" (consistent but unavailable, CP) or pay out, hoping branch B does not also pay (available but risky, AP). That is CAP. PACELC adds that even with the phone working, calling B before each payout makes things slower, so you choose between fast and certain.
-
-Raft is like a class electing a monitor: if the monitor stops speaking for a while, someone raises a hand and asks for votes; whoever gets more than half becomes monitor, and nothing counts as official until more than half of the class wrote it in their notebooks.
-
-Clocks are like watches in different rooms that nobody can set exactly: you cannot say whose "3:00:01" came first, but you can number the letters you pass around so a reply always has a higher number than the letter it answers.
 
 ## Example
 

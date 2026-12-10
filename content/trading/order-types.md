@@ -5,7 +5,7 @@ parent: null
 order: 20
 level: beginner
 tags: [trading, execution, orders]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.investor.gov/introduction-investing/investing-basics/how-stock-markets-work/types-orders
   - https://www.investor.gov/additional-resources/news-alerts/alerts-bulletins/investor-bulletin-stop-stop-limit-trailing-stop
@@ -17,6 +17,81 @@ sources:
 ## TL;DR
 
 An **order** is an instruction to your broker to buy or sell. Every order type trades off **certainty of execution** (will it fill?) against **certainty of price** (at what price?). A **market order** almost always fills but at whatever price is available; a **limit order** guarantees the price (or better) but may never fill. **Stop** orders sit dormant until a trigger price is touched, then become a market order (stop-market) or a limit order (stop-limit). Learn how each behaves when price **gaps** or the order book is **thin**, because that is where beginners get hurt.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Clicking "buy" feels like one action, but it hides a choice you are making whether you know it or not. Do you care more about getting the trade done right now, or about the price you pay? You cannot have both guaranteed at once. If you insist on a price, the market may never come to you. If you insist on trading now, you take whatever price is on offer, which can be worse than you expected.
+
+**Order types** are the different instructions you can give your broker to make that trade-off on purpose. Most beginner losses from orders come from not knowing what an instruction does and does not promise, especially when the price suddenly jumps or very few people are trading.
+
+### The picture to keep in your head
+
+Imagine sending a personal shopper (your **broker**) into a busy market to buy or sell mangoes for you. You hand over a written note. The note is your **order**.
+
+- The market has buyers shouting what they will pay (**bids**) and sellers shouting what they want (**asks**). The gap between the best bid and the best ask is the **spread**. The list of all these waiting prices is the **order book**.
+- **Market order** note: "Buy a dozen now, whatever the price." The shopper always comes back with mangoes, but may pay more than you saw a moment ago. The difference between the price you expected and the price you got is **slippage**.
+- **Limit order** note: "Buy a dozen at ₹600 or less." For a sell, "at ₹600 or more". You never pay worse than your **limit price**, but if no seller agrees, the shopper comes home empty-handed.
+- **Stop order**: a note in a sealed envelope with an alarm on it. "If the price ever touches ₹500 (the **trigger price**), open this envelope and act." Until then, nothing is sent to the market. A **stop-market** envelope says "then sell at whatever price you can". A **stop-limit** envelope says "then sell, but not below ₹480". (Indian brokers call these **SL-M** and **SL**.)
+- **Trailing stop**: an alarm you tie to the highest price so far, for example "₹50 below the best price since I bought". It follows the price up but never moves down.
+- **OCO** (one-cancels-other): two notes linked so that when one is used, the other is torn up. A **bracket order** is an entry plus an OCO pair of exits: a **take-profit** above and a **stop-loss** below.
+- Every note also has an expiry, its **validity** or **time-in-force**: **DAY** (today only), **GTC** (good till cancelled), **IOC** (fill what you can right now, cancel the rest) or **FOK** (fill all of it right now or nothing).
+
+The most important lesson of the picture: a stop is an **alarm that sends a note**, not a promise of a price.
+
+### Step by step: the night the price jumped
+
+You hold 100 shares of a hypothetical Indian stock bought at ₹1,000. You decide to risk at most ₹20 a share, so you want out at ₹980.
+
+1. **Planned loss.** (1,000 − 980) × 100 = **₹2,000**.
+2. **You place a protective sell stop with trigger ₹980.** It sits with your broker, invisible to the market, while the price stays above ₹980.
+3. **Overnight, the company reports weak results.** The market is closed, so no trades happen at ₹990, ₹980 or ₹970.
+4. **Next morning the stock opens at ₹950.** Price jumped from one level to another with nothing in between. That is a **gap**.
+5. **What each choice of note does now:**
+
+| Exit order | What happens at the open | Exit price | Loss |
+| --- | --- | --- | --- |
+| Stop-market (SL-M), trigger 980 | Alarm fires, sells at whatever is available | about ₹950 | (1,000 − 950) × 100 = **₹5,000** |
+| Stop-limit (SL), trigger 980, limit 975 | Alarm fires, but nobody pays ₹975 | No fill | Still holding, loss keeps growing |
+| No stop | Nothing | n/a | Whatever happens until you act |
+
+6. **Compare to the plan.** The stop-market loss was 2.5 times the ₹2,000 you planned. The stop-limit "protected the price" but did not get you out at all.
+
+The same logic works in dollars: long 50 shares at $200 with a stop at $190, the stock opens at $172 after an earnings miss, and the loss is (200 − 172) × 50 = **$1,400** instead of the planned $500.
+
+### Limits can surprise you the good way
+
+A buy limit at ₹952 means "₹952 or lower". If the stock opens at ₹950, you are filled at about ₹950. This is called **price improvement**. A limit never fills at a worse price than you set, only the same or better.
+
+### How a trailing stop climbs
+
+Long at $100 with a 5% trailing stop (stop = highest price × 0.95):
+
+| Highest price since entry | Stop level |
+| --- | --- |
+| $100 | $95.00 |
+| $110 | $104.50 |
+| $120 | $114.00 |
+
+If price then falls to $114, the alarm fires and you sell near $114, locking in about **$14 per share** (less in a gap). The catch is that ordinary noise can trigger it too early; that is called a **whipsaw**.
+
+### Thin markets and exchange safeguards
+
+**Thin liquidity** means few orders waiting on the book. A market order there eats through several price levels to fill, so slippage grows. Deep out-of-the-money options, small-cap stocks and pre-market sessions are typical examples; use limits there. NSE discontinued SL-M orders for index and stock options from 27 September 2021, so options stops in India are stop-limits.
+
+Exchanges also have brakes. Indian exchanges set daily **price bands** (circuit limits), and orders priced outside them are rejected. US stocks have **Limit Up-Limit Down** trading pauses. During a halt nothing fills, so no stop can protect you.
+
+Finally, a stop or GTC order is often held by your broker rather than the exchange. In India, multi-day triggers are a broker feature called **GTT** (good till triggered); in the US, the NYSE stopped accepting stop and GTC orders in February 2016, so brokers hold them.
+
+### How you will use this
+
+- Entering a liquid stock with no rush: a limit order at or near the best bid lets you avoid paying the whole spread.
+- Needing out immediately: a market order, accepting some slippage.
+- Protecting a position: a stop-market, sized on the assumption that it can slip in a gap (results days, weekends).
+- Using a stop-limit: only with the limit set well beyond the trigger, and while you watch the position.
+- Placing an order while the market is closed (an **AMO**, after market order): give it a limit price, because the open can be far from yesterday's close.
+- Every day: review open GTC and GTT orders so a forgotten note does not fill weeks later.
 
 ## Core idea
 
@@ -95,19 +170,6 @@ A **gap** is when price jumps from one level to another with no trades in betwee
 | Fast spike then reversal | Filled at the extreme | Unaffected unless touched | Can be stopped out at the worst tick | May not fill at all |
 
 Exchange safeguards also matter. Indian exchanges have **price bands (circuit limits)**; an order priced outside the band is rejected. US stocks have **Limit Up-Limit Down (LULD)** pauses. During a halt nothing fills, and your stop cannot protect you.
-
-## Explained simply
-
-Imagine buying mangoes at a busy market.
-
-- **Market order**: "Give me a dozen, whatever today's price is." You walk away with mangoes, but if the seller just raised prices you pay more.
-- **Limit order**: "I'll buy a dozen at ₹600 or less." If no seller agrees, you go home with nothing.
-- **Stop-market order**: "If the price ever falls to ₹500, sell my stock of mangoes at whatever price anyone will pay." If a rumour crashes the price straight to ₹420, you sell at ₹420.
-- **Stop-limit order**: "If the price falls to ₹500, sell, but not below ₹480." If price crashes straight to ₹420, nobody pays ₹480, so you still own the mangoes while the price keeps falling.
-- **Trailing stop**: "Keep my sell-alarm ₹50 below the highest price mangoes have reached since I bought." As price rises the alarm follows it up; it never moves down.
-- **OCO**: you tell two different buyers "first one to accept gets the mangoes, the other deal is off."
-
-The general lesson: a stop is an **alarm that sends an order**, not a guaranteed exit price.
 
 ## Example
 

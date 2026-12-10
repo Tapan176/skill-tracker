@@ -5,7 +5,7 @@ parent: databases-relational
 order: 40
 level: intermediate
 tags: [database]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://docs.sqlalchemy.org/en/20/orm/quickstart.html
   - https://alembic.sqlalchemy.org/en/latest/tutorial.html
@@ -17,6 +17,82 @@ sources:
 ## TL;DR
 
 Your application code needs to read and write rows in a relational database. You can write **raw SQL**, use a **query builder** that assembles SQL from function calls, or use an **ORM** that maps tables to classes. Whatever you pick, the database **schema** (tables, columns, indexes) changes over time, and those changes should live in versioned **migration** files that run in order, are reviewed like code, and are written so they never lock or break a running production system.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Most applications keep their data in a relational database: data lives in **tables**, each table has **columns** (name, email, price) and **rows** (one per user, one per order). Your program, though, thinks in objects: a `User` that holds a list of `Order` objects. Every time the program saves or loads something, somebody has to translate between "rows in tables" and "objects in code". Writing that translation by hand for every query is tedious and easy to get wrong.
+
+There is a second problem. The shape of the database (which tables and columns exist, called the **schema**) changes as the app grows: you add a phone number, split a name into two fields, add an index to speed up a search. Those changes must happen on every developer laptop, on the test server and on production, in the same order, without losing data and without stopping a live site that thousands of people are using. Doing that by typing commands into each database by hand does not scale.
+
+This topic covers the tools for both problems: **ORMs** for the translation, and **migrations** for changing the schema safely.
+
+### The picture to keep in your head
+
+Imagine a large library. Books sit on numbered shelves (rows in tables), and you, the program, want to think in terms of "authors and their books".
+
+- An **ORM** (object-relational mapper) is a librarian. You say "give me Ada and her books" in your language, and the librarian works out which shelves to visit, which means writing the SQL for you. Each kind of thing the librarian knows about is a **model**: a class in your code that describes one table, with one attribute per column.
+- The librarian keeps a notepad of everything you borrowed, changed or added during your visit. At the end, you **commit**, and all those changes are written to the shelves together, inside one **transaction** (a group of changes that either all happen or none do). That notepad is the ORM's **session**.
+- A careless request makes the librarian walk back and forth: "fetch these 100 authors", then, one at a time, "now fetch this author's books". That is 101 trips. This is the **N+1 query problem**, and it is the most common ORM performance bug.
+- A **migration** is one entry in the library's renovation log: "Change 12: add a shelf for phone numbers". The log is numbered, each entry knows which one came before it, and the library keeps a ticked list of which entries it has already done. Any new branch can replay the log from entry 1 and end up identical.
+
+Where the analogy breaks: the librarian is not slow by nature. Each "trip" is a network round trip to the database, which might take a millisecond, so 101 trips instead of 2 is the real cost.
+
+### Step by step: catching an N+1 and fixing it
+
+Say there are 50 users, each with one order, and you want to show every user with their order count. In Python with SQLAlchemy:
+
+```python
+for u in s.scalars(select(User)):
+    _ = len(u.orders)
+```
+
+1. `select(User)` sends one query: `SELECT ... FROM users`. 50 user objects come back. Query count: 1.
+2. The loop reaches the first user and reads `u.orders`. The orders were not loaded yet (this behaviour is **lazy loading**), so the ORM quietly sends `SELECT ... FROM orders WHERE user_id = 1`. Count: 2.
+3. The same happens for user 2, user 3, and so on up to user 50. Count: 51.
+4. Now change the query to load the related rows up front (**eager loading**): `select(User).options(selectinload(User.orders))`.
+5. The ORM sends one query for users and one more for all their orders together (`WHERE user_id IN (1, 2, ..., 50)`). Count: 2.
+
+| Approach | Queries for 50 users |
+| --- | --- |
+| lazy loading | 51 |
+| eager loading (`selectinload`) | 2 |
+
+The code inside the loop did not change at all. That is why N+1 is easy to miss: the fix is in how you ask, not in what you do with the result. Turning on SQL logging during development makes it visible.
+
+### What a migration tool actually does
+
+With a tool such as Alembic (Python), Prisma Migrate or Django migrations, the workflow looks like this:
+
+1. You change a model, for example add a `phone` attribute to `User`.
+2. You ask the tool to generate a migration. It compares your models with the database and writes a small file with an **upgrade** step (add the column) and usually a **downgrade** step (remove it).
+3. You read the file, because generators make mistakes (a rename looks like "drop the old column, add a new one", which deletes data), and you commit it with your code.
+4. On deploy, the tool checks its tracking table in the database (Alembic's is `alembic_version`) to see which migrations already ran, and runs only the new ones, in order.
+
+The golden rule: once a migration has run anywhere other than your laptop, never edit it. Other databases have already ticked it off and will not run it again. Write a new migration instead.
+
+### Changing a busy database without breaking it
+
+On a table with 50 million rows that is being written to constantly, some schema changes are dangerous. A plain `ALTER TABLE` in PostgreSQL usually takes a **lock** that blocks every read and write on that table until it finishes. Building an index the normal way blocks writes for minutes. And during a deploy, old and new versions of your app run side by side, so renaming a column breaks the old version instantly.
+
+The standard answer is **expand and contract**: split one breaking change into several safe ones. To rename `users.name` to `full_name`:
+
+1. **Expand**: add `full_name` as an optional (nullable) column. Old code ignores it.
+2. Deploy code that writes to both columns.
+3. Copy existing values into `full_name` in small batches (a **backfill**).
+4. Deploy code that reads only `full_name`.
+5. **Contract**: in a later release, drop `name`.
+
+Each step works with the version of the app that ran just before it.
+
+### How you will use this
+
+- Pick the level that fits the query: an ORM for everyday create, read, update and delete; a **query builder** (functions that assemble SQL) or raw SQL for reports and performance-critical paths.
+- Turn on SQL logging in development (`echo=True` in SQLAlchemy) and look for a query repeated once per row.
+- Keep migrations in the repository, review them in pull requests, and run them once per deploy as a separate step, not from every app instance at startup.
+- On PostgreSQL, use `CREATE INDEX CONCURRENTLY` on busy tables and set a `lock_timeout` so a blocked migration fails fast instead of freezing the app.
+- For any rename, type change or drop, plan the expand and contract steps before writing code.
 
 ## Core idea
 
@@ -113,12 +189,6 @@ Renaming `users.name` to `users.full_name` becomes: add `full_name`, dual-write,
 | Change column type | Often rewrites table | New column + backfill + switch |
 
 Also set a **lock timeout** (`SET lock_timeout = '5s'`) in migrations so a blocked `ALTER` fails fast instead of queueing the whole app behind it; then retry.
-
-## Explained simply
-
-Imagine a library (the database) where every book sits on a numbered shelf, and you (the program) think about "authors with their books". An ORM is a librarian who understands your request ("give me Ada and her books") and goes to the right shelves for you. Very handy, but if you ask "for each of these 100 authors, now fetch their books" one at a time, the librarian walks to the shelves 100 times. Asking once for "these 100 authors and all their books" is one trip.
-
-Migrations are the renovation log for the library. Every time you add a shelf or relabel one, you write down "Change 12: add shelf for phone numbers" and tick it off when done. Any new branch of the library can replay the log from change 1 and end up identical. And you never relabel a shelf while people are still using the old label: you put up the new label next to the old one first, move the books, tell everyone about the new label, and only then remove the old one. That is expand and contract.
 
 ## Example
 

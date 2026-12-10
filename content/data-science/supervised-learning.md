@@ -5,7 +5,7 @@ parent: null
 order: 80
 level: intermediate
 tags: [ml]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://scikit-learn.org/stable/supervised_learning.html
   - https://scikit-learn.org/stable/machine_learning_map.html
@@ -17,6 +17,68 @@ sources:
 ## TL;DR
 
 In **supervised learning** you give an algorithm many examples where you already know the right answer, and it learns a rule that maps inputs to answers so it can predict answers for new inputs. If the answer is a number it is **regression**; if it is a category it is **classification**. The craft is less about the algorithm and more about the workflow: split data honestly, start with a simple baseline, validate with cross-validation, and pick the simplest model that is good enough.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Some questions have answers you can look up afterwards but not in advance. Will this customer cancel next month? What will this house sell for? Is this email spam? You cannot write the rule by hand, because nobody knows exactly which combination of facts leads to which answer. What you do have is history: thousands of past customers, houses or emails where the answer is already known.
+
+**Supervised learning** turns that history into a rule. You show an algorithm many past cases together with their correct answers, it finds a pattern, and then it applies the pattern to new cases where the answer is not yet known. The danger is that it is easy to build a rule that looks brilliant on the past and fails on the future. Most of the craft is about catching that.
+
+### The picture to keep in your head
+
+Think of a student preparing for an exam with a teacher.
+
+- Each practice question is a **sample**: one thing you want a prediction about (one customer, one house, one email).
+- The facts written in the question are the **features**: the columns that describe the sample, such as months as a customer or number of support calls. In code they are usually called `X`.
+- The teacher's answer key is the **label** or **target** (`y`): the known correct answer for each practice question. The answers "supervise" the learning, which is where the name comes from.
+- The student's way of working out answers is the **model**: a function with adjustable knobs called **parameters**. **Training** (or fitting) means turning the knobs until the model's answers match the answer key.
+- Settings you choose before studying, such as "how complicated a rule am I allowed to use", are **hyperparameters**. They are not learned from the answers.
+- The real exam uses questions the student has never seen. How well the student does there is **generalisation**, and it is the only score that matters.
+
+If the answer is a number (a price, a delivery time), the task is **regression**. If the answer is a category (spam or not, churn or not), it is **classification**.
+
+The analogy also shows the main trap. A student who memorises the answer key scores 100% on practice and still fails the exam. In machine learning that is **overfitting**.
+
+### Step by step: a churn rule from eight customers
+
+Suppose you want to predict whether a customer will **churn** (cancel), using one feature: how many times they called support last month.
+
+1. **Split first.** Before looking for patterns, put some customers aside as a **test set** and do not peek at them. Here, 8 customers are for training and 5 for testing.
+
+| Set | Support calls and outcome (N = stayed, Y = churned) |
+| --- | --- |
+| Training | 0 N, 1 N, 1 N, 2 N, 2 N, 3 Y, 4 Y, 5 Y |
+| Test | 1 N, 2 N, 3 N, 4 Y, 6 Y |
+
+2. **Build a baseline.** The laziest possible model ignores the features and always predicts the most common answer in training. Five of the 8 training customers stayed, so the baseline says "N" for everyone. On the test set it is right for 1 N, 2 N and 3 N: 3 out of 5, or **60%**.
+3. **Train a model.** Look at the training rows and try rules of the form "churn if calls are at least t". With t = 3, every training customer is classified correctly: **100% on training**.
+4. **Evaluate once on the test set.** The rule predicts N, N, Y, Y, Y for calls 1, 2, 3, 4, 6. The true answers are N, N, N, Y, Y. Four out of 5 are right: **80% on test**.
+5. **Read the numbers.** The model beats the baseline (80% versus 60%), so it learned something real. Training accuracy (100%) is higher than test accuracy (80%), which is normal: the test score is the honest estimate.
+
+Now compare a "memoriser" model that simply stores each training row and looks up the exact call count. It also scores 100% on training, but it has no answer at all for the customer with 6 calls, a value it never saw. That is overfitting in its purest form.
+
+### Why one split is not enough: cross-validation
+
+With only 5 test customers, one lucky or unlucky customer moves the score by 20 points. And if you try ten rules and keep checking the test set, you slowly tune your choice to those 5 customers, so the test score stops being honest.
+
+**Cross-validation** solves this. You split the *training* data into k parts (often 5), train on k minus 1 parts, score on the remaining part, rotate so each part gets a turn, and average the k scores. You use that average to compare models and choose hyperparameters. The test set stays locked away until the very end and is used once.
+
+### Too simple, too complex, and leaks
+
+- **Underfitting** is a model too simple to catch the pattern, like "always predict N". Training and validation scores are both poor. This is called high **bias**: a systematic error from wrong assumptions.
+- **Overfitting** is a model that fits noise, like the memoriser. Training score is great, validation score is much worse. This is high **variance**: train it on a slightly different sample and it changes a lot.
+- More complex models (deeper trees, more features) usually reduce bias and increase variance. The best model sits in between.
+- **Data leakage** is when information you would not have at prediction time sneaks into training. A column such as "account closed date" predicts churn perfectly because it is only filled in *after* the customer churned. Leaks give wonderful validation scores and a useless model.
+
+### How you will use this
+
+- Before modelling, ask: is my answer a number (regression) or a category (classification)? That picks the metrics and the baseline (predict the mean, or predict the most frequent class).
+- Split off a test set first, and touch it once.
+- Always build the baseline. If 95% of customers stay, a 95% accurate model may have learned nothing.
+- Compare models with cross-validation, and start simple: a linear or logistic model, then a tree-based model.
+- For every feature, ask: "would I really know this value at the moment I make the prediction?"
 
 ## Core idea
 
@@ -102,16 +164,6 @@ flowchart LR
   TR["Training fold"] -->|fit| Pipeline
   VA["Validation fold"] -->|"transform + predict only"| Pipeline
 ```
-
-## Explained simply
-
-Think of learning to identify mushrooms with an expert. The expert shows you 500 mushrooms and tells you, for each one, "edible" or "poisonous" (labels). You notice patterns: cap colour, gill shape, smell (features). After a while you form your own rule of thumb (the model).
-
-How do you know your rule of thumb works? You must not test yourself on the same 500 mushrooms: you might simply have memorised them (overfitting). So the expert keeps 100 mushrooms hidden (test set) and only shows them at the end. While practising, you can quiz yourself by covering a different fifth of your 500 each time (cross-validation).
-
-A "baseline" is the lazy rule "everything is edible". If 80% of mushrooms are edible, that rule is 80% accurate and still deadly. That is why you compare against it and why accuracy alone can mislead when classes are imbalanced.
-
-Regression is the same game with numbers: instead of "edible or not", the expert tells you each mushroom's weight, and you learn to guess weight from size and shape.
 
 ## Example
 

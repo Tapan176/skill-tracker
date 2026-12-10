@@ -5,7 +5,7 @@ parent: http-module
 order: 30
 level: intermediate
 tags: [nodejs, databases, sql]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://node-postgres.com/features/pooling
   - https://sidorares.github.io/node-mysql2/docs
@@ -20,6 +20,79 @@ sources:
 ## TL;DR
 
 A Node app talks to a database through a **driver**, a library that speaks the database's network protocol (`pg` for PostgreSQL, `mysql2` for MySQL, `mongodb` for MongoDB). Never open a connection per request: create one **connection pool** at startup and share it. Always pass user data as **parameters** (`$1`, `?`), never by gluing strings together. Add an ORM or query builder (Prisma, Drizzle, Knex, Mongoose) when raw SQL becomes repetitive, and manage schema changes with **migrations** kept in git.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A database runs as its own program, often on another machine. Your Node server has to send it questions over the network and get rows back. Done naively, three things go wrong.
+
+First, it is slow. Setting up a fresh link to the database (network handshake, encryption, login) can take tens of milliseconds, often longer than the query itself. Doing that for every web request wastes most of the time. Second, it is dangerous. If you build the question by gluing a user's text into it, a cleverly typed input can change what the question means and read or delete data it should never touch. Third, it is fragile. "Take 60 from account 1, add 60 to account 2" is two steps; if the second fails, money vanishes unless both steps are tied together.
+
+This topic covers the standard fixes: a shared pool of connections, parameterised queries, transactions on a single connection, and versioned schema changes.
+
+### The picture to keep in your head
+
+Think of the database as a busy kitchen and your Node server as the dining room, with many waiters (incoming requests).
+
+- The **driver** is the order window: a library that knows how to pass notes to this particular kitchen. `pg` talks to PostgreSQL, `mysql2` to MySQL, `mongodb` to MongoDB, and `node:sqlite` (built into Node since 22.5) to SQLite.
+- A **connection** is one open slot at the window. Building a slot is slow.
+- A **connection pool** is a fixed number of slots built once, when the server starts. A waiter borrows a free slot, hands over the order, gets the food, and gives the slot back. If every slot is busy, the waiter queues. In `pg` the default is 10 slots (`max: 10`).
+- A **parameterised query** is an order form with blanks: "Burger, no ___". Whatever the customer writes in the blank is treated as a word, never as a new instruction to the chef. The blanks are written `$1, $2` in `pg` and `?` in `mysql2` and `node:sqlite`.
+- A **transaction** is a combo order: either the whole combo comes out, or none of it does. The statements are `BEGIN`, then your changes, then `COMMIT` (keep everything) or `ROLLBACK` (undo everything).
+- An **ORM** (object-relational mapper, such as Prisma, Drizzle or Mongoose) is a picture menu on top of the window. Easier to order from, but the kitchen still cooks real queries, and you pay for each one.
+- **Migrations** are numbered renovation plans for the kitchen's layout (the schema: tables and columns), kept in git and applied in order so every copy of the database ends up the same.
+
+### Step by step: five requests and a pool of three
+
+Suppose the pool has `max: 3` and five requests (A to E) arrive at the same moment. Each needs one query that takes 20 ms.
+
+| Time | Connection 1 | Connection 2 | Connection 3 | Waiting |
+| --- | --- | --- | --- | --- |
+| 0 ms | A | B | C | D, E |
+| 20 ms | D | E | idle | none |
+| 40 ms | idle | idle | idle | none |
+
+1. At 0 ms the pool already holds three open connections, so A, B and C start immediately with no setup cost.
+2. D and E wait in the pool's queue.
+3. At 20 ms A, B and C finish and **release** their connections. D and E borrow them.
+4. At 40 ms everything is done. No new connection was ever opened.
+
+Two lessons. Create the pool **once** at startup and share it; a pool created inside a request handler is just a slow, leaky connection. And every borrowed connection must be returned, or the queue grows until every request hangs.
+
+The database also has a ceiling on total connections (PostgreSQL allows 100 by default). Ten copies of your server, each with a pool of 10, use all 100.
+
+### Step by step: why the blanks matter
+
+A login lookup takes an email from the user. An attacker types `x' OR '1'='1`.
+
+1. **Glued string**: the code builds `SELECT name FROM users WHERE email = 'x' OR '1'='1'`. The quote in the input closed the text early, and `OR '1'='1'` became part of the query. Since `'1'='1'` is always true, every user comes back (in the topic's example: `Ada` and `Bob`). This is **SQL injection**.
+2. **Parameterised**: the code sends `SELECT name FROM users WHERE email = ?` and, separately, the value `x' OR '1'='1`. The database reads the query structure first, then treats the value purely as data. No user has that odd email, so 0 rows come back.
+
+Blanks work for values only. If a table or column name must vary, check it against a fixed list of allowed names.
+
+### Why a transaction needs one connection
+
+A transaction lives on a single connection. If you call `pool.query('BEGIN')` and then `pool.query('UPDATE ...')`, the pool may hand each call a different connection, so the `BEGIN` and the `UPDATE` happen in different sessions and nothing is grouped. The fix: `pool.connect()` to borrow one client, run `BEGIN`, the updates and `COMMIT` on it, call `ROLLBACK` if anything throws, and `release()` it in a `finally` block so it always goes back.
+
+In the topic's bank example, account 1 has 100. The first transfer of 60 commits. The second transfer of 60 would make the balance negative, a rule (a `CHECK` constraint) rejects it, `ROLLBACK` undoes both halves, and the balances stay at 40 and 60.
+
+### Driver, query builder or ORM
+
+- **Driver only**: you write SQL yourself. Fine for small services.
+- **Query builder** (Knex, Kysely): JavaScript methods that build SQL. You still think in tables.
+- **ORM** (Prisma, Drizzle, Mongoose for MongoDB): tables become typed objects, relations are handled for you, and migrations are often built in.
+
+The classic ORM trap is **N+1 queries**: load 100 posts with 1 query, then loop and fetch each author separately, making 101 queries instead of one join. Learn your tool's way to load related data up front.
+
+### How you will use this
+
+- One module creates the pool at startup; every other file imports it. Call `pool.end()` on shutdown.
+- Every query that includes outside input uses `$1` or `?` placeholders.
+- Multi-step changes use one borrowed client with `BEGIN`/`COMMIT`/`ROLLBACK` and `release()` in `finally`.
+- Pool size times number of server instances stays under the database's connection limit.
+- Schema changes go in migration files committed to git, never typed by hand into production, and an applied migration is never edited.
+- `node:sqlite` is handy for scripts and tests; as of December 2026 it is still marked experimental in the Node docs, so check before using it in production.
 
 ## Core idea
 
@@ -113,16 +186,6 @@ Safe practice: make changes **backward compatible** (add a nullable column first
 ### node:sqlite, briefly
 
 Since Node 22.5 there is a built-in SQLite driver, `node:sqlite`, with `DatabaseSync`, `prepare()`, `run()`, `get()` and `all()`. It needs no install and no native compile step, which makes it good for scripts, tests, prototypes and small local-first tools. It is **synchronous** (calls block the event loop while they run), and in current releases it still prints an `ExperimentalWarning` and is marked as in development in the Node docs, so check the API stability notes for your version before relying on it in production. For heavier SQLite use, `better-sqlite3` is the mature alternative.
-
-## Explained simply
-
-Think of the database as a busy kitchen, and your Node server as a restaurant with many waiters (requests).
-
-- A **driver** is the order window: a defined way to pass notes into the kitchen.
-- A **pool** is a fixed number of window slots. Each waiter takes a free slot, hands over the order, gets the food, and frees the slot. Without a pool, every waiter would have to build their own window first.
-- A **parameterised query** is an order form with blanks: "Burger, no ___". Whatever the customer writes in the blank is just a word, never a new instruction to the chef. String concatenation is letting customers write directly on the chef's instructions.
-- An **ORM** is a menu with pictures: easy to order from, but you still pay for what the kitchen actually cooks, so you should know what each button does.
-- **Migrations** are the renovation plans for the kitchen. They are numbered, kept in a binder, and applied in order so every branch of the restaurant ends up with the same layout.
 
 ## Example
 

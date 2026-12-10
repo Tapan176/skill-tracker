@@ -5,7 +5,7 @@ parent: node-basics
 order: 10
 level: intermediate
 tags: [nodejs]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://nodejs.org/en/learn/asynchronous-work/event-loop-timers-and-nexttick
   - https://nodejs.org/en/learn/asynchronous-work/dont-block-the-event-loop
@@ -18,6 +18,88 @@ sources:
 ## TL;DR
 
 The **event loop** is the loop inside Node that repeatedly asks "what is ready to run now?" and runs those callbacks one at a time on the single JavaScript thread. Each turn of the loop walks through fixed **phases**: expired timers, I/O callbacks (the **poll** phase), `setImmediate` callbacks (the **check** phase) and close callbacks. Between every single callback, Node empties two high-priority **microtask** queues: first `process.nextTick`, then promise callbacks. If any callback runs for a long time, the loop cannot move, so every other request, timer and I/O result waits.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A Node server can handle thousands of connections at once, yet your JavaScript runs on exactly one thread. That thread can only do one thing at a time. So Node needs a rule for "what runs next?" every time a piece of your code finishes: a timer that just went off, a file that finished reading, a new HTTP request, a promise that resolved. That rule is the **event loop**.
+
+Knowing it explains three things that otherwise look like magic or bugs: why `setTimeout(fn, 0)` does not run "now", why a promise callback can jump ahead of a timer scheduled earlier, and why one slow function makes every user of your server wait.
+
+### The picture to keep in your head
+
+Picture a single chef in a kitchen who works in laps.
+
+- The chef is the one JavaScript thread. Whatever the chef is doing right now is on the **call stack** (the list of functions currently running). Nothing else can happen until that work is finished and the stack is empty.
+- A **callback** is a job you hand over for later: "when the timer rings, do this", "when the file arrives, do that".
+- On every lap the chef visits the same stations in the same order. These stations are the loop's **phases**:
+  1. **timers**: the oven timers. Run callbacks from `setTimeout` and `setInterval` whose time is up.
+  2. **poll**: the delivery door. Run callbacks for finished input and output (**I/O**): network data, completed file reads, new connections. If nothing else is waiting, the chef stands here and waits for a delivery, which costs no CPU.
+  3. **check**: the "do right after" tray. Run `setImmediate` callbacks.
+  4. **close**: the cleanup bin. Run `'close'` event callbacks.
+  (There are two small internal stations as well, which you can ignore.)
+- The chef also has sticky notes on the apron: the **microtask queues**. After finishing *any single* job, before moving on, the chef reads and does every sticky note, including notes added while doing them. Red notes come first: those are `process.nextTick` callbacks. Then the ordinary notes: promise callbacks (`.then`, the code after `await`) and `queueMicrotask`.
+
+Behind the kitchen there is a small back room with 4 helpers, the **thread pool**. Jobs that the operating system cannot do asynchronously on its own (most file system calls, DNS lookups, heavy `crypto` and `zlib` work) are handed to these helpers. When a helper finishes, the result lands at the delivery door, and the chef still runs your callback. Network sockets do not need helpers at all.
+
+When there is nothing left to wait for (no timers, no open servers, no pending I/O), the chef goes home: the process exits.
+
+### Step by step: predicting output order
+
+```js
+console.log('A: script start');
+setTimeout(() => console.log('timeout'), 0);
+setImmediate(() => console.log('immediate'));
+Promise.resolve().then(() => console.log('C: promise.then'));
+queueMicrotask(() => console.log('D: queueMicrotask'));
+process.nextTick(() => console.log('B: nextTick'));
+console.log('Z: script end');
+```
+
+Walk it like the chef (saved as a CommonJS `.cjs` file):
+
+| Step | What happens | Printed |
+| --- | --- | --- |
+| 1 | Main script is the current job; first log runs | `A: script start` |
+| 2 | `setTimeout` books an oven timer (at least 1 ms) | |
+| 3 | `setImmediate` puts a job on the check tray | |
+| 4 | `.then` adds an ordinary sticky note | |
+| 5 | `queueMicrotask` adds a second ordinary note, behind the first | |
+| 6 | `process.nextTick` adds a red note | |
+| 7 | Last log runs; the script job is done | `Z: script end` |
+| 8 | Red notes first | `B: nextTick` |
+| 9 | Ordinary notes in order | `C: promise.then`, `D: queueMicrotask` |
+| 10 | The loop starts its laps | `immediate` and `timeout` |
+
+The general rule: **synchronous code, then nextTick notes, then promise notes, then the next phase callback**, with the notes drained again after every callback.
+
+The last two lines have a catch. From the main script, whether `timeout` or `immediate` prints first depends on whether 1 ms has passed by the time the chef first checks the oven, so the order can change between runs. Inside an I/O callback it is fixed: the chef is at the delivery door (poll), and the next station is check, so `setImmediate` always runs before the timer.
+
+One more catch: in an ES module (`.mjs`), the main script itself runs asynchronously, so promise notes print before nextTick notes. Never write code that depends on that fine ordering.
+
+### Two ways to freeze the kitchen
+
+**Blocking.** If one job takes a long time, the chef cannot visit any station. Suppose a request handler sums 200 million numbers in a plain loop and that takes 230 ms. For those 230 ms no other request is answered, no timer fires, no file result is handled. Common culprits are synchronous APIs like `fs.readFileSync` or `pbkdf2Sync` in request handlers, `JSON.parse` on huge payloads, badly written regular expressions, and big CPU loops.
+
+The fix is to cut the work into chunks and do a lap between chunks (`await` a promise-based `setImmediate` after each chunk), or hand it to a second cook in a separate kitchen, a **worker thread**. Chunking the same 200 million additions into slices of 5 million keeps the longest freeze to a few milliseconds while the total time stays about the same.
+
+**Starvation.** Because the chef clears *all* sticky notes before moving on, a job that keeps adding new notes (a function that calls `process.nextTick` on itself, or an endless promise chain) means the chef never reaches the stations. No single job is slow, yet timers never fire and I/O is never handled. `setImmediate` does not cause this, because immediates added during the check phase wait for the next lap.
+
+### Which tool to pick
+
+- "Right after this synchronous code, before anything else": a promise or `queueMicrotask`.
+- "After pending I/O has had a turn": `setImmediate`. (The names are backwards: `setImmediate` is less immediate than `process.nextTick`.)
+- "No sooner than N milliseconds": `setTimeout`.
+- Heavy CPU work: a worker thread.
+- Many parallel file or crypto calls feel slow: remember only 4 helpers exist by default (`UV_THREADPOOL_SIZE` changes that, set before startup).
+
+### How to spot it
+
+- Response times rise for *all* endpoints when one endpoint does heavy work: the loop is blocked.
+- **Event loop lag** (how late a timer fires compared with when it should) stays above tens of milliseconds. `perf_hooks.monitorEventLoopDelay()` measures it.
+- Timers never fire while CPU is busy: look for recursive `nextTick` or promise chains.
+- A script will not exit: an open server or active `setInterval` is still pending (use `clearInterval` or `unref()`).
 
 ## Core idea
 
@@ -117,14 +199,6 @@ A useful metric is **event loop lag** (or delay): how late a timer fires compare
 ### Starvation by microtasks
 
 Because microtask queues are drained completely before the loop continues, a callback that keeps scheduling more microtasks (for example a recursive `process.nextTick` or an endless chain of resolved promises) **starves** the loop: timers and I/O never get a turn, even though no single callback is slow. `setImmediate` does not have this problem because immediates added during the check phase wait until the next iteration.
-
-## Explained simply
-
-Picture a single chef in a kitchen with a strict routine (the loop). On each lap around the kitchen the chef visits stations in the same order: the **oven timers** (timers phase), the **delivery door** where suppliers drop ingredients and customers' orders arrive (poll phase), the **"do right after" tray** (check phase, `setImmediate`), and the **cleanup bin** (close callbacks).
-
-There is also a sticky note on the chef's apron (the **microtask queues**). After finishing any single task, the chef reads every sticky note and does them before walking to the next station. The very top note, in red ink, is `process.nextTick`; the rest are promise notes.
-
-If someone keeps adding sticky notes as fast as the chef completes them, the chef never gets back to the stations: food burns in the oven, deliveries pile up (starvation). And if a customer asks the chef to peel 10,000 potatoes by hand (a CPU-heavy task), the whole kitchen freezes until it is done (blocking). The solution is to peel a few hundred at a time and do a lap in between (chunking with `setImmediate`), or hire a second cook (a **worker thread**).
 
 ## Example
 

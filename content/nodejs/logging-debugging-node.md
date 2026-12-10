@@ -5,7 +5,7 @@ parent: null
 order: 85
 level: intermediate
 tags: [nodejs, logging, debugging, observability]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://getpino.io/#/docs/api
   - https://github.com/winstonjs/winston
@@ -20,6 +20,81 @@ sources:
 ## TL;DR
 
 In production, write **structured logs**: one JSON object per line, with a level, a timestamp and fields you can search. Use `pino`, the fast default for Node, and tag every line from one request with the same **request ID**, carried automatically by `AsyncLocalStorage`. While developing, stop sprinkling `console.log` and attach a real debugger with `node --inspect`, use `node --watch` to restart on save, and enable **diagnostic reports** so a crash leaves behind evidence.
+
+## Explained simply
+
+### The problem, before any jargon
+
+At your desk, `console.log("user " + id + " logged in")` feels like enough. You run the app, read the line, and move on. In production it falls apart. The server handles 50 requests at once, so lines from different users interleave into a jumble. The text is a sentence, so no tool can answer "show me every error for user 42". There is no way to turn the chatter down on a quiet day or up when something breaks. And when a customer says "my payment failed at 14:03", you cannot tell which of the thousand lines from that minute belong to them.
+
+Debugging has the same issue. Adding `console.log` lines, restarting, reading, and adding more is slow. Node already ships tools that let you freeze a running program and look inside it.
+
+This topic covers both halves: **logging** (a permanent record of what the program did, written for later) and **debugging** (looking inside the program while it runs, right now).
+
+### The picture to keep in your head
+
+Picture a busy restaurant kitchen during the dinner rush.
+
+- `console.log` is a cook shouting "Done!" across the room. Fine with two cooks, useless with twenty.
+- A **structured log** is an order ticket with labelled boxes: table, dish, time. In code it is one JSON object per line, such as `{"userId":42,"msg":"user logged in"}`. Because the data sits in named **fields**, a search tool can filter on them later.
+- A **log level** is the colour of the ticket: red for a fire, yellow for a delay, white for routine. The levels, from worst to most detailed, are `fatal`, `error`, `warn`, `info`, `debug` and `trace`. The app sets a minimum level and drops anything below it. Production usually runs at `info`; your laptop at `debug`.
+- A **request ID** is the table number written on every ticket, so the grill, the salad station and the bar can all find what belongs to table 7. **`AsyncLocalStorage`** is a clipboard that travels with the order: any cook who touches it can read the table number without being told.
+- A **debugger** is a pause button for the whole kitchen. You freeze everything, walk around, lift every lid, then press play or move forward one step. A **breakpoint** is a line where you ask it to pause.
+- A **diagnostic report** is the investigator's snapshot after an incident: where everyone stood and what was on every burner.
+
+The library most Node services use for structured logs is **pino**. It writes JSON lines to standard output (**stdout**) very quickly and pushes slow work, such as pretty printing or shipping logs elsewhere, into separate threads or processes. **winston** is an older, more flexible alternative.
+
+### Step by step: following one request through the logs
+
+Two requests arrive at almost the same moment. One carries the header `x-request-id: req-A`, the other `req-B`. Each handler logs "request start", calls `loadUser()` (which waits 10 ms and logs "loaded user"), then logs "request done".
+
+1. The server reads the header (or makes a random ID if none was sent) and calls `als.run({ reqId }, handler)`. From now on, anything started inside that handler can ask `als.getStore()` and get back `{ reqId: "req-A" }` (or `req-B`).
+2. The logger is created with a **mixin**, a small function pino runs on every log call. The mixin reads the store and adds `reqId` to the line.
+3. Both handlers start. `loadUser()` never receives an ID argument, yet its log line still gets the right one.
+
+The output (time, pid and hostname removed) looks like this:
+
+| Line | reqId | msg |
+| --- | --- | --- |
+| 1 | req-A | request start |
+| 2 | req-B | request start |
+| 3 | req-A | loaded user |
+| 4 | req-A | request done |
+| 5 | req-B | loaded user |
+| 6 | req-B | request done |
+
+The lines from the two requests interleave, exactly the jumble you feared. But now `grep req-A` pulls out lines 1, 3 and 4: one request's whole story, in order. Return the same ID in the response header and the customer's support ticket can quote it.
+
+### Step by step: catching a bug with the debugger
+
+A function adds up `price * qty` for a cart. Called with `[{ price: 5, qty: 2 }, { price: 3 }]`, it prints `NaN` instead of a number.
+
+1. Put the statement `debugger;` inside the loop. It does nothing in a normal run.
+2. Start with `node --inspect-brk buggy.mjs`. Node opens a debug port on `127.0.0.1:9229` and pauses before the first line.
+3. Open `chrome://inspect` in Chrome and click your process. DevTools appears.
+4. Press F8 (resume). Execution stops at `debugger;` with `item` = `{price: 5, qty: 2}` and `sum` = 0. Resume again: `sum` is now 10.
+5. On the second stop, hover over `item`: `qty` is `undefined`. `3 * undefined` is `NaN`, and `10 + NaN` is `NaN`. Bug found, with no extra print statements.
+
+`--inspect` does the same without the initial pause. In VS Code, running your usual command in a **JavaScript Debug Terminal** attaches automatically.
+
+### Why logs go to stdout
+
+The common advice is to log to stdout, one event per line, and let the platform (Docker, systemd, Kubernetes) collect, rotate and ship them. Your app should not manage log files. This keeps the app simple and means logs survive even when a container is replaced.
+
+### The small tools around the edges
+
+- `node --watch app.js` restarts the process every time you save an imported file, with no extra package needed.
+- `NODE_DEBUG=http` prints Node's own internal logs; the `debug` package does the same for libraries (`DEBUG=express:*`).
+- `--report-uncaught-exception` writes a **diagnostic report** (a JSON snapshot of stacks, memory, open sockets and timers) when the process crashes; `--report-on-signal` writes one on demand from a hung process.
+- pino's `redact` option replaces sensitive fields such as `password` with `[Redacted]`.
+
+### How you will use this
+
+- Write `logger.info({ orderId }, "order placed")`: variable parts in fields, a fixed message so identical events group together.
+- Log errors as `logger.error({ err }, "payment failed")` so the stack trace becomes a field, never `"failed: " + err`.
+- Set the level from an environment variable such as `LOG_LEVEL`, so you can turn on `debug` without redeploying.
+- Add a request ID in the first middleware and return it in a response header.
+- Reach for `--inspect` instead of a fifth `console.log`, and never expose port 9229 to the network (anyone who reaches it can run code in your process).
 
 ## Core idea
 
@@ -119,18 +194,6 @@ A **diagnostic report** is a JSON snapshot of the process: JavaScript and native
 - `process.report.writeReport()` creates one on demand from code.
 
 Reports can include environment variables and paths, so treat them as sensitive and keep them out of public bug trackers.
-
-## Explained simply
-
-Think of running a restaurant kitchen.
-
-- **console.log** is a cook shouting "Done!" across the room. Fine with two cooks; useless at a rush.
-- **Structured logs** are order tickets with fields: table number, dish, time. You can sort them later: "all tickets for table 7".
-- **Log levels** are the ticket colours: red for fire, yellow for delay, white for routine. On a normal night you only look at red and yellow.
-- A **request ID** is the table number written on every ticket, so the grill, the salad station and the bar can all trace what belongs to table 7. `AsyncLocalStorage` is a clipboard that travels with the order, so cooks do not have to be told the table number every time.
-- **A debugger** is a pause button on the whole kitchen: freeze everything, walk around, look in every pot, then press play or advance one step.
-- **`--watch`** is a kitchen where, whenever you change the recipe, the stove restarts itself.
-- A **diagnostic report** is the photo and notes an investigator takes if something goes wrong: where everyone was standing and what was on every burner.
 
 ## Example
 

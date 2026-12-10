@@ -5,7 +5,7 @@ parent: kubernetes-basics
 order: 30
 level: advanced
 tags: [devops, kubernetes, service-mesh, networking]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://istio.io/latest/docs/overview/what-is-istio/
   - https://istio.io/latest/docs/ambient/overview/
@@ -18,6 +18,75 @@ sources:
 ## TL;DR
 
 A **service mesh** is an infrastructure layer that handles service-to-service communication inside a cluster: automatic **mTLS** encryption and identity, retries and timeouts, traffic splitting for canary releases, and uniform metrics and traces, all without changing application code. Traditionally it works by injecting a **sidecar proxy** next to every Pod; newer **ambient mode** uses shared per-node and optional per-namespace proxies instead. **Istio** is the feature-rich option, **Linkerd** the lightweight one. A mesh adds real complexity and cost, so many clusters should skip it.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Split an application into many small services (an online shop might have `frontend`, `orders`, `payments`, `stock`) and they spend all day calling each other over the network. Networks are unreliable and shared, so every one of those calls needs the same care:
+
+- **Encryption**, so nobody inside the cluster can read the traffic.
+- **Proof of identity**, so `orders` knows the caller really is `frontend` and not some compromised Pod.
+- **Timeouts and retries**, so one slow service does not hang everything.
+- **Measurements**: how many calls, how many failed, how long they took.
+
+Without help, each team writes this code itself, in its own language, slightly differently, and some forget parts. A Go team, a Java team and a Python team end up maintaining three versions of the same networking logic. A **service mesh** moves all of that out of the application code and into the platform, so it is applied the same way to every service, without changing the apps.
+
+### The picture to keep in your head
+
+Picture a large company where staff phone other departments all day.
+
+- Every desk gets a **personal assistant** who handles every call. You just say "get me Orders". That assistant is the **sidecar proxy**: an extra container placed inside every Pod, through which all of the Pod's network traffic is quietly redirected. Istio uses a proxy called **Envoy**; Linkerd uses its own small proxy written in Rust.
+- Assistants on both ends show each other ID badges and talk only over a scrambled line. That is **mTLS** (mutual TLS): both sides present a **certificate**, a signed digital ID card, so each side proves who it is and the traffic is encrypted.
+- **HR** issues those badges, makes them expire about daily, and sends every assistant the company rules ("Marketing may not call Payroll", "send 10% of calls to the new Orders team"). HR is the **control plane**. The assistants, who carry and check the actual calls, together form the **data plane**.
+- A badge names a *role*, not a desk number. In Kubernetes the role is the Pod's **ServiceAccount**, written as an ID like `spiffe://cluster.local/ns/shop/sa/orders` (a **SPIFFE ID**). Rules based on identity are much stronger than rules based on IP addresses, which change all the time.
+
+**Ambient mode** (Istio, generally available since version 1.24 in November 2024) uses fewer assistants: one **receptionist per floor** (the **ztunnel**, one per node) handles badges and scrambling for everyone on that floor, and a **specialist secretary** (a **waypoint proxy**) is added only for departments that need clever routing. Cheaper, but more shared.
+
+### Step by step: one call from frontend to orders
+
+Setup: namespace `shop` with sidecars injected, strict mTLS on, a rule that only `frontend` may call `orders`, and a routing rule sending 90% of traffic to `orders` v1 and 10% to v2, with up to 3 retries and a 3-second overall timeout.
+
+1. **The frontend code calls `http://orders/checkout`**, plain HTTP, as if no mesh existed.
+2. **Network rules inside the Pod redirect the call to the frontend's own sidecar.** The app never notices.
+3. **The sidecar picks a destination.** The control plane has told it about every `orders` Pod and the 90/10 rule. It rolls the dice: this time, v1.
+4. **The sidecar opens an mTLS connection** to the sidecar in the chosen `orders` Pod, presenting the frontend's certificate.
+5. **The orders sidecar checks the certificate**: it is valid, signed by the mesh's certificate authority, and says `sa/frontend`. The authorization rule allows `frontend`, so the call goes through. A call from `sa/marketing` would be refused here with no code change in `orders`.
+6. **The orders sidecar hands the request to the orders app** over the Pod's local network, again as plain HTTP.
+7. **Suppose orders v1 replies 503** (temporarily unavailable). The frontend's sidecar sees the 5xx, waits briefly and retries, possibly on another Pod. The second try returns 200. The frontend app only ever sees the 200.
+8. **Both sidecars record the call**: source, destination, status code, duration. These become Prometheus metrics such as success rate and latency per service pair, for every service, for free.
+
+| Step | Who acts | What they decide |
+| --- | --- | --- |
+| 2 | Pod network rules | send traffic through the sidecar |
+| 3 | client sidecar | which version and Pod (90/10 weight) |
+| 4 to 5 | both sidecars | encrypt; verify identity; allow or deny |
+| 7 | client sidecar | retry on 5xx, within the 3-second timeout |
+| 8 | both sidecars | record metrics and trace spans |
+
+Over many calls, the split shows up in numbers: run 50 requests and you might count 46 to v1 and 4 to v2, close to the expected 45 and 5. That is a **canary release** (trying a new version on a small share of traffic) done purely in mesh configuration.
+
+### What the mesh costs you
+
+Assistants are not free. In sidecar mode every Pod gets an extra container, so memory and CPU grow with the number of Pods; each call passes through two proxies, adding typically around a millisecond or less per proxy; and Pods must restart to join the mesh or pick up a new proxy version. Ambient mode cuts most of that overhead. Beyond resources, a mesh is one more complex system your team must install, upgrade, debug and secure.
+
+A few things it does *not* do for you:
+
+- **Retries can be harmful.** Retrying a "charge the card" call that actually succeeded can charge twice. Only retry calls that are safe to repeat (**idempotent**).
+- **Tracing still needs the app's help.** Each app must forward the trace headers it receives, or the proxies' spans will not join into one trace.
+
+### Istio or Linkerd, in one sentence each
+
+- **Istio**: very feature-rich (advanced routing, multi-cluster, VMs, gateways), offers both sidecar and ambient modes, and has many settings to learn.
+- **Linkerd**: smaller, faster and simpler with sensible defaults, sidecar-only; check its current release licensing terms before choosing (they changed in February 2024).
+
+### When you will meet this
+
+- A security or compliance requirement says "encrypt and authenticate all service-to-service traffic": a mesh with strict mTLS is the usual answer.
+- Many teams, many languages, and inconsistent retry and timeout behaviour causing outages.
+- You want canary releases by percentage without touching Deployments.
+- You see Pods showing `2/2` containers ready when the app has one container: that second one is a sidecar.
+- With only a few services, or one simple need (just encryption, just canaries, just metrics), a lighter tool (WireGuard encryption in the network plugin, Argo Rollouts, OpenTelemetry) is often the better choice.
 
 ## Core idea
 
@@ -121,14 +190,6 @@ A mesh is not free: more moving parts, more CPU and memory, a new thing to upgra
 - Client libraries (gRPC retries and timeouts, resilience libraries) already cover your languages.
 
 Adopt a mesh when you have many services across teams and languages, a compliance need for mTLS and identity-based authorization everywhere, need consistent traffic policy and telemetry, or run multi-cluster. Start small: mesh one namespace, use `PERMISSIVE`, measure, then expand.
-
-## Explained simply
-
-Imagine every employee in a big company has to phone other departments. Without a mesh, each employee must remember how to dial, how to check the other person really works there, what to do if nobody answers, and keep their own call log. Everybody does it slightly differently, and some forget.
-
-With a mesh, every desk gets a **personal assistant** (the sidecar). You simply say "get me Orders". The assistant dials, asks the other side's assistant for ID, speaks only over a scrambled line (mTLS), redials if there is no answer, notes the call length in a shared log, and obeys company rules ("Marketing may not call Payroll"). The **control plane** is HR, who issues ID badges that expire daily and publishes the rules to all assistants.
-
-**Ambient mode** is the same idea with fewer assistants: one **receptionist per floor** (ztunnel) handles badge checks and scrambling for everyone on that floor, and a **specialist secretary** (waypoint) is called in only for departments that need complicated routing. Cheaper, but more shared infrastructure.
 
 ## Example
 

@@ -5,7 +5,7 @@ parent: async-patterns
 order: 10
 level: intermediate
 tags: [nodejs, events, async]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://nodejs.org/api/events.html
   - https://nodejs.org/api/events.html#eventsonceemitter-name-options
@@ -17,6 +17,104 @@ sources:
 ## TL;DR
 
 An **EventEmitter** is an object that lets other code subscribe to named **events** and lets the object announce them. You subscribe with `on(name, listener)` or `once(name, listener)`, announce with `emit(name, ...args)`, and unsubscribe with `off(name, listener)`. Almost everything in Node (streams, HTTP servers, sockets, child processes) is an emitter underneath. Three rules prevent most bugs: always handle the special `'error'` event, always remove listeners you no longer need, and remember that `emit` runs listeners **synchronously**, in the order they were added.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Some things happen many times, at moments your code cannot predict: a browser connects to your server, a chunk of a file arrives, a user types a line, a download moves from 40% to 41%. A callback is built for "one result later". A promise is built for "exactly one result later". Neither fits "zero, one or many notifications, whenever they happen".
+
+You also want the code that produces those notifications to stay simple. A download object should not need to know that one part of your program draws a progress bar, another writes a log and a third updates a database. It should just announce "progress: 41" and let whoever cares react.
+
+That arrangement is called **publish/subscribe** (or the **observer** pattern), and in Node it is the **`EventEmitter`** class from `node:events`. Streams, HTTP servers, sockets and child processes are all built on it, so understanding it explains a lot of Node.
+
+### The picture to keep in your head
+
+Picture a **radio station** with several named channels.
+
+- The station is the **emitter**: the object that announces things.
+- Each channel name, such as `'traffic'` or `'progress'`, is an **event** name (usually a string).
+- A radio tuned to a channel is a **listener** (or **handler**): a function you register for that event name. Tuning in is `on(name, fn)`. Tuning in for just the next announcement and then switching off is `once(name, fn)`. Switching a radio off is `off(name, fn)`.
+- Reading out an announcement is **emitting**: `emit(name, ...args)`. The extra arguments, such as the number 41, are the **payload**.
+
+Three facts about this station explain most of the behaviour you will meet:
+
+1. **It reads the announcement live, right now.** `emit` calls each listener immediately, one after another, and only returns when the last one has finished. It is **synchronous**: nothing is scheduled for later.
+2. **Radios play in the order they were switched on.** Listeners run in registration order. `prependListener` lets one jump to the front of the line.
+3. **There are no recordings.** A radio switched on after the announcement never hears it.
+
+Where the analogy breaks: on a real radio a slow listener does not delay the broadcast. Here it does. If one listener takes two seconds, the code that called `emit` waits two seconds, and if a listener throws an error, that error flies back out of `emit` and the remaining listeners are skipped.
+
+### Step by step: tracing a few lines
+
+```js
+import { EventEmitter } from 'node:events';
+const bus = new EventEmitter();
+
+bus.on('order', (item) => console.log('A got', item));
+console.log('before');
+bus.emit('order', 'tea');
+console.log('after');
+bus.on('order', (item) => console.log('B got', item));
+bus.emit('order', 'cake');
+```
+
+Walk through it line by line:
+
+1. `bus.on('order', ...)` registers listener A. Nothing prints yet; registering only stores the function.
+2. `console.log('before')` prints `before`.
+3. `bus.emit('order', 'tea')` looks up the `'order'` list, finds only A, and calls it right away: `A got tea` prints *before* `emit` returns.
+4. `console.log('after')` prints `after`. If `emit` were asynchronous, `after` would have printed before `A got tea`. It did not.
+5. Listener B is registered. B never hears about the tea order: there is no replay.
+6. `bus.emit('order', 'cake')` calls A then B, in the order they were added.
+
+Output:
+
+```text
+before
+A got tea
+after
+A got cake
+B got cake
+```
+
+`emit` also returns `true` if at least one listener ran and `false` if none did.
+
+### The emergency channel: `'error'`
+
+One event name has a special rule. If an emitter emits `'error'` and **no** listener is registered for it, Node does not stay quiet: it **throws** the error, and if nothing catches it the whole process crashes. Think of it as an emergency siren: if it sounds and nobody is tuned in, the building is evacuated.
+
+That is harsh on purpose, because a failure nobody handles is a bug you should hear about. The practical rule: **any emitter that can fail (a socket, a file stream, a child process) needs `on('error', ...)`**.
+
+### Leaks: radios left on in a drawer
+
+Each listener you register stays in memory until it is removed. If code calls `on` inside something that runs repeatedly, such as every incoming request or every retry, and never calls `off`, the list grows forever. This is a **listener leak**. As an early warning, Node prints `MaxListenersExceededWarning` ("Possible EventEmitter memory leak detected") when more than **10** listeners pile up on one event name of one emitter.
+
+Ten is not a hard limit, just a smell detector. The fix is usually to use `once`, to call `off` when you are done, or to pass an abort signal so the listener is removed automatically. Raise the limit with `setMaxListeners(n)` only after you have confirmed the listeners are legitimate.
+
+One more trap: `off` must receive the *same* function object you passed to `on`. Writing a fresh arrow function in the `off` call removes nothing, because it is a different function. Keep the listener in a variable.
+
+### Waiting for events with `await`
+
+Two helpers in `node:events` connect emitters to promises:
+
+- `await once(emitter, 'done')` waits for the next `'done'` and gives you its arguments as an array. If `'error'` comes first, it rejects instead.
+- `for await (const [n] of on(emitter, 'tick'))` turns every `'tick'` into one loop iteration.
+
+Both accept `{ signal }`, an **AbortSignal**, which is how you add a timeout or cancel the wait; aborting rejects with an `AbortError` and cleans up the listeners.
+
+### Making your own emitter
+
+To build a class that announces things, write `class Download extends EventEmitter`, call `super()` in the constructor, and call `this.emit('progress', 42)` when something happens. Two habits matter. Treat event names and payloads as a public API and document them. And never emit from inside the constructor: the caller has not attached any listeners yet, so those events are lost. Start the work in a separate `start()` method, or delay the first emit with `queueMicrotask`.
+
+### How to spot it
+
+- An object you call `.on(...)` on (streams, `http` servers, sockets, `child_process`) is an emitter.
+- A crash with an "Unhandled 'error' event" message: some emitter had no `'error'` listener.
+- `MaxListenersExceededWarning` in your logs: listeners are being added repeatedly and never removed.
+- Events that "never arrive": the listener was attached after the emit, or the emit happened in a constructor.
+- A slow `emit` call: one of its listeners is doing heavy work synchronously.
+- An `async` listener whose errors vanish or show up as unhandled rejections: `emit` does not wait for or catch them, so handle errors inside the listener.
 
 ## Core idea
 
@@ -122,23 +220,6 @@ Two meta-events exist: `'newListener'` is emitted **before** a listener is added
 ### Async listeners and captureRejections
 
 A listener may be an `async` function. `emit` does not wait for it, and if the returned promise rejects, nobody is listening to that rejection, so it surfaces as an `unhandledRejection` (see [[error-handling-node]]). The option `new EventEmitter({ captureRejections: true })` makes Node catch such rejections and route them to the `'error'` event instead. Without it, wrap async listener bodies in `try/catch` yourself.
-
-## Explained simply
-
-Think of a **radio station**. The station (the emitter) broadcasts on named channels, say "traffic" and "weather". Anyone with a radio can tune in to a channel (`on`). Some people only want to hear the next announcement and then switch off (`once`). The station does not care who is listening, and it does not wait for anybody: it reads the announcement out loud, and every tuned-in radio plays it at that moment, in the order the radios were switched on.
-
-Two things follow naturally. If you turn your radio on after the traffic report ended, you missed it (no replay). And if you leave a thousand radios switched on in a drawer that you never use again (listeners you never remove), they keep using power (memory) forever.
-
-The `'error'` channel is the station's emergency siren. If the siren sounds and no one has a radio tuned to it, the building evacuates (the process crashes). That sounds harsh, but it is better than everybody sleeping through an emergency.
-
-```mermaid
-flowchart LR
-  A["Emitter"] -->|"emit data"| B["Listener A"]
-  A -->|"emit data"| C["Listener B"]
-  A -->|"emit error"| D{"Error listener?"}
-  D -->|"yes"| E["Handled"]
-  D -->|"no"| F["Throws, may crash"]
-```
 
 ## Example
 

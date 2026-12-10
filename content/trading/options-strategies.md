@@ -5,7 +5,7 @@ parent: options-and-derivatives
 order: 20
 level: advanced
 tags: [trading, options, strategies, spreads, python]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://www.theocc.com/Company-Information/Documents-and-Archives/Options-Disclosure-Document
   - https://www.schwab.com/learn/story/iron-condors-what-they-are-and-how-to-use-them
@@ -17,6 +17,78 @@ sources:
 ## TL;DR
 
 Combining options (and sometimes stock) lets you shape a payoff to a specific view: direction (up/down), volatility (big move/no move), and how much you are willing to lose. **Covered calls** and **protective puts** modify a stock position; **vertical spreads** make a cheaper, capped directional bet; **straddles** and **strangles** bet on a big move (or, when sold, on no move); an **iron condor** sells a range with defined risk. For every strategy you should know, before entering, the **max profit, max loss and breakeven(s)**. No strategy creates an edge by itself; it only reshapes risk, and every extra leg adds costs.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Buying a single option is a blunt bet. You might be right that a stock will rise and still lose money, because the option was expensive or the move came too slowly. Or you might own shares and want to protect them, or earn a little extra from them. **Options strategies** are recipes that combine two or more positions so the result matches a more precise view: how far you think the price will move, in which direction, and how much you are willing to lose if you are wrong.
+
+First, the four words you need:
+
+- A **call** is the right (not the duty) to buy at a fixed price, the **strike**, until the **expiry** date.
+- A **put** is the right to sell at the strike until expiry.
+- The **premium** is the price of the option. The buyer pays it; the seller (also called the writer) receives it and takes on the duty.
+- Contracts come in fixed sizes: 100 shares per US stock option, and a **lot** in India (65 units for Nifty from January 2026 contracts). All per-unit numbers below get multiplied by that.
+
+### The picture to keep in your head
+
+Think of options as **insurance policies**.
+
+- **Buying** an option is buying a policy: you pay a small premium, and you get paid only if something big happens.
+- **Selling** an option is being the insurance company: you collect the premium up front and pay out if the event happens.
+- Each separate policy in a recipe is a **leg**.
+- If you pay more premium than you receive overall, it is a **debit** strategy. If you receive more than you pay, it is a **credit** strategy.
+- A position is **defined risk** if the worst case is fixed and known at the start, because every policy you sold is covered by one you bought (or by shares you own). Selling policies with no cover is **undefined risk**: one disaster can cost far more than all the premiums collected.
+
+Here are the classic recipes in this language:
+
+- **Covered call**: you own the shares and sell someone a call above today's price. You pocket the premium, but you have promised away any gain above the strike.
+- **Protective put**: you own the shares and buy a put below today's price. It is home insurance: a known maximum loss, paid for by a premium that costs you if nothing goes wrong.
+- **Vertical spread**: you buy one option and sell another of the same type and expiry at a different strike. Selling the second leg makes the trade cheaper but caps the profit. The gap between the two strikes is the **width**.
+- **Straddle**: you buy a call and a put at the same strike. You are betting that a storm comes, in either direction. A **strangle** is the same idea with both strikes further away, cheaper but needing a bigger storm.
+- **Iron condor**: you act as the insurer on both sides (sell a put below the price and a call above it) and buy cheaper policies even further out as your own cover. You profit if the price stays in the range between your sold strikes.
+
+Where the analogy breaks: an option's price also changes before expiry with time and with how jumpy the market expects things to be. The walkthrough below only looks at the value on expiry day, which is the simplest way to understand a recipe.
+
+### Step by step: a bull call spread on Nifty
+
+Nifty is at 24,000 and you expect a moderate rise, not a huge one. The prices are hypothetical.
+
+1. Buy the 24,000 call for ₹180.
+2. Sell the 24,300 call for ₹70.
+3. Net **debit** = 180 − 70 = 110 per unit. Per lot: 110 × 65 = **₹7,150**. That is the most you can lose.
+4. At expiry a call is worth the amount the price is above its strike, or zero if below. Fill in the table for a few closing levels:
+
+| Nifty at expiry | Your 24,000 call is worth | The 24,300 call you sold costs you | P&L per unit (minus 110) | P&L per lot (× 65) |
+| --- | --- | --- | --- | --- |
+| 23,900 | 0 | 0 | −110 | −₹7,150 |
+| 24,110 | 110 | 0 | 0 | ₹0 |
+| 24,200 | 200 | 0 | 90 | ₹5,850 |
+| 24,300 | 300 | 0 | 190 | ₹12,350 |
+| 24,500 | 500 | 200 | 190 | ₹12,350 |
+
+5. Read the answers off the table. **Max loss** is the debit, ₹7,150. **Max profit** is the width minus the debit, (300 − 110) × 65 = **₹12,350**. **Breakeven** (where P&L is zero) is 24,000 + 110 = **24,110**.
+6. Compare with buying the 24,000 call alone for ₹180: it costs ₹11,700 per lot and breaks even at 24,180, but its profit has no cap. The spread is cheaper and breaks even sooner, and you paid for that by giving up everything above 24,300.
+
+Do this same exercise for any recipe before you enter it: max profit, max loss and breakeven(s).
+
+### Two questions pick the recipe
+
+1. **Direction.** Up: a call, a bull call spread, or a covered call if you already own the shares. Down: a put, a bear put spread, or a protective put to hedge shares you own.
+2. **Size of move.** Option prices already contain the market's guess of how much the price will move, called **implied volatility**. If you expect a bigger move than that guess, buy a straddle or strangle. If you expect a smaller move, sell a range with an iron condor.
+
+### Why "wins often" is not the same as "makes money"
+
+Credit strategies such as the iron condor win most of the time and lose big occasionally. In the topic's Nifty example the condor collects 75 points (₹4,875 per lot) and can lose 125 points (₹8,125) if the price breaks out. To break even you must win 125 ÷ (75 + 125) = **62.5%** of the time, before costs. Costs are real: a four-leg trade means up to eight bid-ask spreads and brokerage fees, plus Indian STT on every option sold (0.15% of premium from 1 April 2026). No recipe creates an edge; it only reshapes the risk you already chose to take.
+
+### How you will use this
+
+- Before any trade, write down the view (direction and size of move), the recipe, and its max profit, max loss and breakevens.
+- Prefer defined-risk recipes. Selling uncovered straddles or strangles around budget days, elections or shocks has caused catastrophic losses.
+- Enter all legs together with a multi-leg order; adding the "hedge" later leaves you uncovered in between.
+- Close spreads before expiry, especially if the price sits right at a sold strike, to avoid surprise assignment.
+- Compute the breakeven win rate for any credit strategy, and size every trade with normal position-sizing rules.
 
 ## Core idea
 
@@ -125,16 +197,6 @@ panels:
 | Bull call spread | + | small | small | small |
 | Long straddle / strangle | ≈ 0 | + | − | + |
 | Iron condor | ≈ 0 | − | + | − |
-
-## Explained simply
-
-Imagine betting on the price of tomatoes in a month.
-
-- **Bull call spread**: "I think tomatoes go from ₹40 to around ₹50, but not to ₹80." You buy the right to buy at ₹40 and sell someone else the right to buy from you at ₹50. Your ticket is cheaper because you gave away anything above ₹50.
-- **Straddle**: "A monsoon report is coming; prices will either crash or spike, I just don't know which." You buy both a right to buy and a right to sell at ₹40. If prices stay near ₹40, both rights are nearly worthless.
-- **Iron condor**: you are the insurer saying "prices will stay between ₹35 and ₹45". You collect premiums from people betting on big moves, but you also buy your own reinsurance at ₹30 and ₹50 so a disaster cannot ruin you.
-- **Covered call**: you own a tomato farm and sell someone the right to buy your crop at ₹50. You pocket the fee, but if prices hit ₹80 you still sell at ₹50.
-- **Protective put**: you own the farm and buy insurance that guarantees you can sell at ₹35, whatever happens.
 
 ## Example
 

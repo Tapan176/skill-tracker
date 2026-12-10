@@ -5,7 +5,7 @@ parent: python-basics
 order: 60
 level: intermediate
 tags: [python, regex, strings, text-processing]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://docs.python.org/3/library/re.html
   - https://docs.python.org/3/howto/regex.html
@@ -16,6 +16,89 @@ sources:
 ## TL;DR
 
 A **regular expression** (regex) is a small pattern language for finding and extracting text. In Python you use the standard `re` module: `re.search(pattern, text)` finds the first match, `re.findall` returns all matches, `re.sub` replaces them, and **groups** `( )` capture the parts you care about. Always write patterns as raw strings (`r"\d+"`), prefer `fullmatch` when validating whole strings, and remember that `.*` is **greedy** while `.*?` is **lazy**.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Plain string methods handle exact text well. `"error" in line` tells you whether a log line contains the word "error", and `line.split(",")` breaks a line at commas. But many real questions are about the *shape* of text, not exact words: "find every order number, which is a `#` followed by some digits", "is this string a date like 2026-12-08?", "replace every run of spaces with one space". Writing those with `find`, slicing and loops gets long and fragile fast.
+
+A **regular expression** (regex) is a tiny language for describing a shape of text. You write the shape once, for example `#\d+` ("a hash, then one or more digits"), and Python's built-in `re` module finds, extracts, checks or replaces every piece of text with that shape.
+
+### The picture to keep in your head
+
+Think of a regex as a **stencil** that you slide along a line of text, one character at a time.
+
+- Plain letters in the pattern are holes cut in exactly that letter's shape. `cat` only fits "cat".
+- Some holes accept a whole family of characters. `\d` accepts any **digit**, `\w` any **word character** (letter, digit or underscore), `\s` any **whitespace**, and `.` any character except a newline. Square brackets make your own family, a **character class**: `[aeiou]` accepts one vowel, `[^0-9]` accepts anything that is not a digit.
+- A **quantifier** stretches the hole before it: `+` means one or more, `*` zero or more, `?` zero or one, `{4}` exactly four.
+- `^` and `$` are the left and right edges of the paper: the start and end of the string.
+- Parentheses are **sticky notes**. Whatever text lands inside a parenthesised part of the stencil, you peel off a copy to read later. That is a **capturing group**. A **named group**, `(?P<year>\d{4})`, is a sticky note with a label written on it.
+- The program sliding the stencil is the **regex engine**. Each time the stencil fits, it hands you a **match object**: a small record of what matched, where, and what each sticky note captured. If the stencil never fits, you get `None`.
+
+One practical rule before anything else: write every pattern as a **raw string**, with an `r` in front (`r"\d+"`). Regexes use lots of backslashes, and without the `r` Python's own string rules would change some of them before the regex engine ever sees them.
+
+### Step by step: finding an order number
+
+```python
+import re
+m = re.search(r"#(\d+)", "Order #1042 shipped")
+print(m.group(), m.group(1), m.span())
+```
+
+`re.search` slides the stencil from the left until it first fits.
+
+| Start position | Character there | Does `#` fit? | Result |
+| --- | --- | --- | --- |
+| 0 | O | no | slide right |
+| 1 to 5 | r, d, e, r, space | no | slide right |
+| 6 | # | yes | try the rest |
+
+1. At position 6, `#` matches.
+2. `\d+` now takes digits for as long as it can: 1, 0, 4, 2. At position 11 it sees a space, which is not a digit, so it stops.
+3. The whole pattern has fitted, so the engine stops searching (search only wants the first match).
+4. Because `\d+` was inside parentheses, the sticky note holds "1042".
+
+Output:
+
+```text
+#1042 1042 (6, 11)
+```
+
+`m.group()` is the whole match, `m.group(1)` is the first sticky note, and `m.span()` gives start and end positions: the match covers positions 6 up to (but not including) 11.
+
+The same pattern with `re.findall` on `"Order #1042 shipped on 2026-12-08; order #1043"` gives `['1042', '1043']`. Notice it returns only the sticky-note contents, not `#1042`. That is the `findall` rule: with one group you get that group's text; with no groups you get the whole matches; with several groups you get tuples.
+
+### Greedy and lazy, traced
+
+Quantifiers are **greedy** by default: they grab as much as possible, then give characters back only if the rest of the pattern needs them. Take the text `<b>bold</b>` and the pattern `<.+>`:
+
+1. `<` matches the first character.
+2. `.+` grabs everything to the end: `b>bold</b>`.
+3. The pattern still needs a `>`, and there is nothing left, so `.+` gives back one character. Now the last `>` is free, and it matches.
+4. Result: the whole string `<b>bold</b>`, one giant match.
+
+Add a `?` after the quantifier to make it **lazy**: `<.+?>` takes as little as possible and grows only when forced. It stops at the first `>`, so `findall` returns `['<b>', '</b>']`. Often clearer still is a negated class, `<[^>]+>`: "a `<`, then anything that is not `>`, then `>`".
+
+### Which function to call
+
+- `re.search`: the first match anywhere in the text.
+- `re.match`: only a match that starts at position 0. `re.match(r"\d+", "abc123")` is `None`.
+- `re.fullmatch`: the pattern must cover the entire string. Use it to *validate* input.
+- `re.findall` and `re.finditer`: every match, as a list of strings or as match objects.
+- `re.sub`: replace matches, for example `re.sub(r"\s+", " ", text)` to collapse runs of spaces.
+- `re.split`: split on a pattern instead of a fixed character.
+
+**Flags** tweak the rules: `re.IGNORECASE` ignores case, `re.MULTILINE` makes `^` and `$` work per line, `re.DOTALL` lets `.` match newlines too.
+
+### How you will use this
+
+- Pulling fields out of log lines, file names or loosely formatted text, ideally with named groups so the code reads `m["status"]`.
+- Validating simple formats (IDs, dates, postcodes) with `fullmatch`.
+- Cleaning text: collapsing whitespace, reformatting dates with `re.sub`.
+- Always check for `None` before calling `.group()`.
+- Use `re.escape` when the pattern contains user input, so `.` and `*` are treated as plain characters.
+- Do not use regex for nested formats like HTML or JSON; use a real parser.
 
 ## Core idea
 
@@ -138,19 +221,6 @@ Combine flags with `|`: `re.I | re.M`. By default, string patterns are Unicode-a
 `re.compile(pattern, flags)` returns a **pattern object** with the same methods (`search`, `findall`, `sub`...). Python caches recently used patterns internally, so compiling is not needed for speed in small scripts. Compile when you reuse a pattern in many places, want to give it a descriptive name, or want to use `re.VERBOSE` for a long pattern.
 
 Since Python 3.13, passing `count` or `flags` as *positional* arguments to `re.sub`, `re.subn` and `re.split` is deprecated; pass them by keyword (`re.sub(p, r, s, count=1, flags=re.I)`).
-
-## Explained simply
-
-Think of a regex as a **search-and-highlight stencil**. You cut a stencil with holes shaped like "a digit, a digit, a dash, a digit" and slide it along a line of text. Wherever the shapes fit, you highlight that part.
-
-- Plain letters are holes shaped exactly like that letter.
-- `\d` is a hole that accepts any digit; `[aeiou]` accepts any vowel.
-- A quantifier like `+` stretches a hole: "one or more of these".
-- Parentheses are **sticky notes**: whatever text lands in the parenthesised part, you peel off a copy. Named groups are sticky notes with labels written on them ("year", "month").
-- Greedy means the stencil stretches as far as it can, then shrinks only if the rest will not fit. Lazy means it stays as small as possible and grows only when forced.
-- `^` and `$` are the left and right edges of the paper.
-
-If the stencil does not fit at one position, the engine slides one character along and tries again. If it never fits, you get `None`.
 
 ## Example
 

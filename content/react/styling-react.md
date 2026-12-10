@@ -5,7 +5,7 @@ parent: null
 order: 130
 level: beginner
 tags: [react, css, tailwind, styling]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://react.dev/learn#adding-styles
   - https://tailwindcss.com/docs
@@ -18,6 +18,101 @@ sources:
 ## TL;DR
 
 React does not ship a styling system: a component renders elements, and you style them with ordinary CSS delivered in one of several ways. The main options are global CSS, **CSS Modules** (scoped class names), **utility-first CSS** such as Tailwind, **CSS-in-JS** (styles written in JavaScript), and prebuilt **component libraries**. Pick based on team size, server-rendering needs and how much design you want to own, and always keep accessibility (contrast, focus rings, reduced motion) in mind.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A React component produces HTML elements, and HTML elements get their looks from **CSS** (Cascading Style Sheets): rules such as `.card { padding: 16px }`, where `.card` is a **class name** that matches every element carrying that class.
+
+The trouble is that plain CSS is **global**. A rule written in one file applies to every matching element in the whole app. That is fine for a page or two. In an app with hundreds of components and several teams, three things go wrong:
+
+- **Collisions**: two teams both write a `.card` rule, and whichever loads last silently changes the other team's cards.
+- **Fear of deleting**: nobody knows whether an old rule is still used, so rules pile up forever.
+- **Styles that depend on data**: a button should be red when `danger` is true, but a CSS file cannot read JavaScript values.
+
+React itself has no opinion on how to solve this. It only gives you two hooks: the `className` prop (React's name for HTML's `class`, because `class` is a reserved word in JavaScript) and the `style` prop (an object of inline styles). Every styling approach in this topic is a different way to feed those two props.
+
+### The picture to keep in your head
+
+Picture a restaurant kitchen where every cook is a component.
+
+- **Global CSS** is one shared pantry. Fast and simple, but sooner or later someone uses the jar you labelled "sauce".
+- **CSS Modules** give each cook a **private shelf with automatically unique labels**. You write a normal CSS file named `Button.module.css`, and the build tool renames each class so it cannot clash, for example `primary` becomes `Button_primary__3xK9a`.
+- **Utility-first CSS** (**Tailwind**) is a wall of **pre-measured sachets**: thousands of tiny one-job classes like `p-4` (padding), `flex`, `text-sm`, `hover:bg-blue-600`. You combine them right in the markup. A build step looks through your code and produces CSS only for the sachets you used.
+- **CSS-in-JS** is a recipe **written on the order ticket**: styles written in JavaScript next to the component. With **runtime** libraries (styled-components, Emotion) the cook reads the ticket while cooking, every time, in the browser. **Zero-runtime** libraries (vanilla-extract, Panda CSS, StyleX) turn the tickets into ordinary CSS files before service starts.
+- **Inline styles** (the `style` prop) are a pinch of salt added by hand to one plate: precise, but you cannot do hover effects or screen-size rules that way.
+- A **component library** is a **meal kit**: finished, tested parts such as dialogs and dropdowns. Some come fully styled (MUI, Mantine), some are **headless** (behaviour and accessibility, no looks: Radix UI, React Aria), and shadcn/ui copies the source into your project so you own it.
+
+### Step by step: one card, two teams, three fixes
+
+The profile team and the shop team both create `.card` in global CSS.
+
+1. Profile team, `profile.css`: `.card { padding: 16px; border: 1px solid gray }`.
+2. Shop team, `shop.css`, loaded later: `.card { padding: 4px; background: yellow }`.
+3. Both stylesheets apply to every `.card`. Where two rules set the same property with equal strength, the later one wins.
+
+| Property | From profile.css | From shop.css | Result on the profile page |
+| --- | --- | --- | --- |
+| padding | 16px | 4px | 4px (later wins) |
+| border | 1px solid gray | none set | 1px solid gray |
+| background | none set | yellow | yellow |
+
+The profile card is now cramped and yellow, and nobody on the profile team changed anything. Here is how each approach avoids it.
+
+**Fix A, CSS Modules.** Each team renames its file to `Card.module.css` and writes:
+
+```tsx
+import styles from "./Card.module.css";
+export function Card({ children }: { children: React.ReactNode }) {
+  return <div className={styles.card}>{children}</div>;
+}
+```
+
+4. At build time `styles.card` becomes something like `ProfileCard_card__a1b2c` for one team and `ShopCard_card__x9y8z` for the other. The two rules now target different classes, so they cannot collide.
+
+**Fix B, Tailwind.** No shared class name exists at all:
+
+```tsx
+<div className="rounded border border-gray-300 p-4">{children}</div>
+```
+
+5. `p-4` means padding of 1rem (16px by default) everywhere, so both teams get the same predictable result from the same sachet.
+
+**Fix C, depending on props.** Add a `danger` variant to a button. With CSS Modules you toggle a second class: `` className={`${styles.btn} ${danger ? styles.danger : ""}`} ``. With Tailwind you choose between complete class strings. With runtime CSS-in-JS you write `background: ${(p) => (p.$danger ? "crimson" : "teal")}` inside the style.
+
+6. One trap with Tailwind: never build class names from pieces, like `` `bg-${color}-500` ``. The build step searches your files for whole class names, cannot see that one, and never produces its CSS. Keep complete strings in a lookup object instead.
+
+### Why server rendering changes the choice
+
+Modern React frameworks such as Next.js render many components on the server (**React Server Components**), where there is no browser to inject styles into. Runtime CSS-in-JS needs browser-side code during rendering, so it fits poorly there, and styled-components has been in maintenance mode since 2025. CSS Modules, Tailwind and zero-runtime CSS-in-JS all produce plain CSS files at build time, so they work with server rendering without extra effort.
+
+### Accessibility is part of styling
+
+Styles can hide things people need. Keep text contrast at least 4.5:1 for normal text (WCAG 2.2 AA), never remove the focus outline without a replacement (use `:focus-visible`), do not show state by colour alone, shorten animations when the user asks for reduced motion, and size text in `rem` so zoom works.
+
+### Choosing in practice
+
+```mermaid
+flowchart TD
+  A["Need to style React components"] --> B{"Need finished components?"}
+  B -- "Yes, fast" --> C["Styled library: MUI, Mantine"]
+  B -- "Yes, own the code" --> D["shadcn/ui + Tailwind"]
+  B -- "No" --> E{"Prefer writing CSS files?"}
+  E -- "Yes" --> F["CSS Modules"]
+  E -- "No" --> G{"Server components or SSR?"}
+  G -- "Yes" --> H["Tailwind or zero-runtime CSS-in-JS"]
+  G -- "No" --> I["Any, including runtime CSS-in-JS"]
+```
+
+### How to spot each approach in a codebase
+
+- `import styles from "./X.module.css"` and `className={styles.something}`: CSS Modules.
+- Long `className` strings like `"flex items-center gap-2 md:gap-4"`, and helpers named `cn()` or `clsx()`: Tailwind.
+- `styled.button` followed by a backtick template: runtime CSS-in-JS.
+- A `components/ui` folder full of editable Radix-based files: shadcn/ui.
+- `` style={{ width: `${percent}%` }} ``: inline styles for a truly dynamic value, which is their right use.
+- A single `globals.css` imported in the root layout: global resets, fonts and design tokens (shared values such as `--color-brand`).
 
 ## Core idea
 
@@ -153,22 +248,6 @@ Styling can break accessibility more easily than markup can. Minimum checklist:
 - **Hit targets**: aim for at least 24x24 CSS pixels (WCAG 2.2 minimum), ideally 44x44 on touch.
 
 See [[react-accessibility]] for markup, ARIA and focus management.
-
-## Explained simply
-
-Think of a restaurant kitchen with a shared pantry. Global CSS is one pantry everybody grabs from: fast, but someone eventually uses your labelled jar. CSS Modules give each cook (component) a private shelf with automatically unique labels. Tailwind is a wall of pre-measured ingredient sachets: you combine them right at the stove without a recipe card. CSS-in-JS is cooking from a recipe written by the chef on the order ticket itself, flexible but the chef has to read it every time unless it was prepared in advance (zero-runtime). A component library is a meal kit: finished parts that you assemble.
-
-```mermaid
-flowchart TD
-  A["Need to style React components"] --> B{"Need finished components?"}
-  B -- "Yes, fast" --> C["Styled library: MUI, Mantine"]
-  B -- "Yes, own the code" --> D["shadcn/ui + Tailwind"]
-  B -- "No" --> E{"Prefer writing CSS files?"}
-  E -- "Yes" --> F["CSS Modules"]
-  E -- "No" --> G{"Server components or SSR?"}
-  G -- "Yes" --> H["Tailwind or zero-runtime CSS-in-JS"]
-  G -- "No" --> I["Any, including runtime CSS-in-JS"]
-```
 
 ## Example
 

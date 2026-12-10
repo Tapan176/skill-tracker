@@ -5,7 +5,7 @@ parent: kubernetes-basics
 order: 10
 level: advanced
 tags: [kubernetes]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://kubernetes.io/docs/concepts/services-networking/
   - https://kubernetes.io/docs/concepts/services-networking/service/
@@ -22,6 +22,73 @@ sources:
 ## TL;DR
 
 Every Pod gets its own IP, but Pods come and go, so you reach them through a **Service**, which has a stable IP and a DNS name like `web.demo.svc.cluster.local`. To let the outside world in, you use a `LoadBalancer` Service or, for HTTP, an **Ingress** or the newer **Gateway API** that routes by hostname and path. For data, a Pod's filesystem is thrown away when it is replaced, so you request durable storage with a **PersistentVolumeClaim**, which a **StorageClass** fulfils by creating a **PersistentVolume** (for example a cloud disk). **StatefulSets** give databases stable names and one volume per replica.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Kubernetes runs your application as many small, disposable copies spread over several machines. It kills and replaces them all the time: during a deploy, when a machine fails, when it scales up for traffic. That is great for reliability, but it breaks two assumptions that older setups relied on.
+
+The first is "the server has a fixed address". Each copy gets a new network address every time it is replaced, so nothing can be hard-coded to call it. The second is "files written to disk are still there tomorrow". When a copy is replaced, everything it wrote to its own disk is thrown away. A database run that way would lose its data on the next deploy.
+
+This page covers the two halves of the answer: how traffic finds the right copy (networking), and how data outlives the copies (storage).
+
+### The picture to keep in your head
+
+Think of the cluster as an office building whose staff change desks constantly.
+
+- Each employee is a **Pod**: one running copy of your app (one or more containers sharing a network address). Each has a desk extension, the **Pod IP**. People move desks all the time, so extensions keep changing.
+- A department's hunt-group number ("call 2000 for Sales") is a **Service**. It picks its members by label (every Pod tagged `app: web`, say), has a stable address called a **ClusterIP**, and rings whichever ready member is free. Behind the scenes, Kubernetes keeps the current list of members' addresses in **EndpointSlice** objects and programs every machine (**node**) to forward calls.
+- The internal phone book is **cluster DNS** (normally **CoreDNS**). It turns the name `web` into the Service's address. The full name follows the pattern `<service>.<namespace>.svc.cluster.local`, where a **namespace** is a folder that groups related objects.
+- Reception at the front door is an **Ingress** or the newer **Gateway API**. Visitors arrive at one entrance and are sent on by what they ask for: "shop.example.com/api goes to the api team". Reception needs a real receptionist, the **controller** (a reverse proxy program you install).
+- The badge system on each floor is a **NetworkPolicy**: a rule saying which Pods may talk to which.
+- Each desk drawer is the container's own filesystem. It is **ephemeral**: cleared whenever the employee moves.
+- Important files go in a **storage locker**, a **PersistentVolume (PV)**: real storage such as a cloud disk. To get one you fill in a request form, a **PersistentVolumeClaim (PVC)**: "I need 10 GiB, read-write". Facilities, the **StorageClass**, reads the form and has its installer (a **CSI driver**) create the locker automatically. That automatic creation is **dynamic provisioning**.
+- Some staff have assigned seats and named lockers: "seat 0" always gets locker 0. That is a **StatefulSet**, used for databases.
+
+### Step by step: one request, start to finish
+
+A shop runs in namespace `demo` with three apps: `web` (the site), `api` and a database `db`. A customer's browser asks for `https://shop.example.com/api/orders`.
+
+1. **Into the building.** DNS on the internet points `shop.example.com` at a cloud load balancer, which forwards the request to the Gateway (or Ingress) controller running in the cluster.
+2. **Reception routes it.** The controller checks its rules: path `/api` goes to Service `api`, everything else to Service `web`. It also handles HTTPS, so traffic inside is plain HTTP.
+3. **Hunt group picks a Pod.** Service `api` currently has three ready Pods. The forwarding rules on the node pick one, say the Pod at 10.1.2.7.
+4. **The api needs data.** Its code connects to the database by name, `db-0.db`. Because `db` is a **headless Service** (one with no virtual address), CoreDNS gives each database Pod its own stable name, here `db-0.db.demo.svc.cluster.local`, and answers with that Pod's current IP.
+5. **The database reads its disk.** Pod `db-0` mounts claim `data-db-0`, which is bound to a 10 GiB cloud disk.
+6. **The response goes back** the same way.
+
+Now a deploy replaces the api Pods. The new ones get new IPs. Nothing breaks, because nobody called 10.1.2.7 directly: the EndpointSlice is updated and the Service forwards to the new addresses.
+
+Then `db-0` crashes and is recreated on another node:
+
+| | Without a PVC | With a PVC |
+| --- | --- | --- |
+| New Pod name | random | `db-0` again |
+| Data written before the crash | gone with the old container | still on disk `data-db-0`, reattached |
+| How clients find it | new IP, clients break | same DNS name |
+
+### Ways to expose a Service, in one line each
+
+- **ClusterIP** (the default): reachable only inside the cluster. Used for app-to-app calls.
+- **NodePort**: opens the same port (30000 to 32767 by default) on every node. Handy in labs.
+- **LoadBalancer**: asks the cloud for a real load balancer. Simple, but one per Service gets expensive; that is why one Gateway or Ingress usually fronts many HTTP services.
+- **Headless**: no virtual address; DNS returns Pod addresses directly. Used with StatefulSets.
+
+As of the Kubernetes project's November 2025 announcement, the popular community **ingress-nginx** controller is retired (no updates after March 2026), and the Ingress API itself is frozen. New clusters usually choose Gateway API.
+
+### Storage settings that bite
+
+- **Access mode**: `ReadWriteOnce` means one node can mount the disk read-write, which is how ordinary cloud disks work. Sharing a volume across nodes needs `ReadWriteMany` and a shared file system such as NFS.
+- **Reclaim policy**: with `Delete` (the default for automatically created volumes), deleting the claim destroys the disk. Use `Retain` or backups for data you care about.
+- **Zones**: a disk lives in one availability zone. `volumeBindingMode: WaitForFirstConsumer` waits until the Pod is placed, then creates the disk in the same zone.
+
+### How you will use this
+
+- Call other apps by Service name (`api`, `db.demo`), never by Pod IP.
+- Use one Gateway or Ingress for many HTTP apps instead of one LoadBalancer each.
+- Before relying on NetworkPolicy, confirm your network plugin (**CNI**) enforces it; some ignore policies silently.
+- Anything that must survive a restart goes on a PVC, or outside the cluster entirely (many teams use a managed database).
+- Use a StatefulSet for databases so each replica keeps its name and its own disk.
 
 ## Core idea
 
@@ -133,17 +200,6 @@ A Deployment treats its Pods as interchangeable: random names, shared or no stor
 - Ordered startup and shutdown by default.
 
 Deleting or scaling down a StatefulSet does **not** delete its PVCs by default, to protect data. Running databases on Kubernetes is possible but demanding; many teams use a managed database (e.g. RDS, see [[aws-core]]) or a Kubernetes **operator** that automates backups and failover.
-
-## Explained simply
-
-Think of the cluster as an office building.
-
-- Every employee (Pod) has a desk phone extension (Pod IP), but people move desks all the time, so extensions change.
-- A **Service** is a department's hunt-group number: "call 2000 for Sales" rings whichever salesperson is free. **CoreDNS** is the internal phone directory that turns "sales" into 2000.
-- The building's **reception** is the Ingress or Gateway: visitors arrive at one front door and are directed by what they ask for ("I'm here for the API team, floor 3").
-- A **NetworkPolicy** is the badge system: only Finance badges open the Finance floor.
-- For storage, an employee's desk drawer (container filesystem) is cleared whenever they move. Important files go into a **storage locker** (PersistentVolume). You fill in a **request form** (PVC) saying how big a locker you need, and facilities (the StorageClass and its CSI driver) installs one for you.
-- A **StatefulSet** is for people with assigned seats and named lockers: "seat 0" always gets locker 0, no matter who sits there after a restart.
 
 ## Example
 

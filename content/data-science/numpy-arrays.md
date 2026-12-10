@@ -5,7 +5,7 @@ parent: python-for-data
 order: 10
 level: beginner
 tags: [numpy]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://numpy.org/doc/stable/user/absolute_beginners.html
   - https://numpy.org/doc/stable/user/basics.broadcasting.html
@@ -18,6 +18,80 @@ sources:
 ## TL;DR
 
 A NumPy **ndarray** is a grid of numbers that all share one type (**dtype**), stored in one contiguous block of memory. Because of that, NumPy can run an operation over the whole array in compiled C code instead of looping in Python: this is **vectorisation**, and it is often tens to hundreds of times faster. **Broadcasting** lets arrays of different shapes combine without copying (for example subtracting a row of column means from every row). Learn shapes, axes, dtypes, boolean masks, and the difference between a **view** and a **copy**, and most of pandas, scikit-learn and PyTorch will feel familiar.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Data science is mostly doing the same small piece of maths to a lot of numbers: subtract an average from a million readings, square every error, add up each column of a table. Plain Python can do this with a `for` loop, but it is slow, because Python handles every number as a separate object and re-checks what kind of thing it is on every single step. With a few thousand numbers you will not notice. With ten million, a loop that should take a blink takes seconds or minutes.
+
+NumPy fixes this by storing numbers in a way the computer can process in bulk, and by giving you operations that work on a whole grid of numbers in one go. pandas, scikit-learn and PyTorch are built on the same ideas.
+
+### The picture to keep in your head
+
+Think of a spreadsheet versus a pile of index cards.
+
+- A **Python list** is a pile of index cards. Each card can hold anything (a number, a word, another list), and the cards can be scattered around the room. To double every number, a clerk picks up each card, reads it, checks what it is, writes a new card, and moves on.
+- A NumPy **ndarray** (n-dimensional array) is a spreadsheet block where every cell has the same format and the cells sit side by side in one strip of memory. You type one formula and the whole block updates at once.
+
+The parts of the spreadsheet have names:
+
+- The **dtype** (data type) is the single cell format shared by every element, for example `int64` (whole numbers, 8 bytes each) or `float64` (decimals, 8 bytes each).
+- The **shape** says how big the grid is along each direction: `(2, 3)` means 2 rows and 3 columns.
+- Each direction is an **axis**. Axis 0 runs down the rows, axis 1 runs across the columns.
+- **Vectorisation** means writing `a * 2` instead of a loop, so the "one formula for the whole block" runs in compiled C code. The built-in functions that work this way (`np.sqrt`, `np.exp`, `np.add`) are called **ufuncs** (universal functions).
+- A **view** is a window onto the same spreadsheet: edit a cell through the window and the original changes. A **copy** is a photocopy: scribble on it and the original is safe.
+
+Where the analogy breaks: a real spreadsheet lets you insert a row cheaply. An ndarray has a fixed size, so "appending" builds a whole new array.
+
+### Step by step: two students, three exams
+
+Take this array of exam scores, one row per student, one column per exam:
+
+```python
+import numpy as np
+m = np.array([[60, 70, 80],
+              [80, 90, 100]])
+```
+
+1. **Inspect it.** `m.shape` is `(2, 3)`. `m.dtype` is `int64`, because every value is a whole number. Under the hood the six numbers sit in one row of memory, 8 bytes each.
+2. **Average each exam (one value per column).** `m.mean(axis=0)` collapses the rows and gives `[70., 80., 90.]`. Read `axis=0` as "squash downwards".
+3. **Average each student (one value per row).** `m.mean(axis=1)` collapses the columns and gives `[70., 90.]`.
+4. **Centre every exam on its average.** `m - m.mean(axis=0)` subtracts a shape `(3,)` row from a shape `(2, 3)` grid. NumPy reuses the same row for both students:
+
+| | exam 1 | exam 2 | exam 3 |
+| --- | --- | --- | --- |
+| student 1 | 60 − 70 = −10 | 70 − 80 = −10 | 80 − 90 = −10 |
+| student 2 | 80 − 70 = 10 | 90 − 80 = 10 | 100 − 90 = 10 |
+
+5. **Keep only high scores.** `m > 75` produces a grid of True/False values, called a **boolean mask**. `m[m > 75]` keeps the True positions and returns `[80, 80, 90, 100]` as a flat array.
+6. **See a view in action.** `r = m[0]` takes the first row. Run `r[0] = 0`, then print `m`: the first score of student 1 is now `0` in `m` too. Slicing gave you a window, not a photocopy. Had you written `r = m[0].copy()`, `m` would be untouched.
+
+### Broadcasting: one rule for mixing shapes
+
+Step 4 worked because of **broadcasting**, NumPy's rule for combining arrays of different shapes. Line the shapes up from the right and compare each pair of sizes. A pair is fine if the sizes are equal or one of them is 1 (a missing size counts as 1). A size-1 direction is stretched to match, without actually copying any data.
+
+- `(2, 3)` with `(3,)`: line up 3 with 3 (equal), then 2 with nothing (treated as 1). Works, result `(2, 3)`.
+- `(2, 3)` with `(2,)`: line up 3 with 2. Neither is 1, so NumPy raises a `ValueError`. This is the classic mistake when you want one value per row.
+- The fix is to turn the per-row values into a column of shape `(2, 1)` with `v[:, None]`. Now 3 pairs with 1 (stretch) and 2 pairs with 2 (equal).
+
+In plain words: give one value per column, one value per row in column shape, or one value for everyone.
+
+### Why dtype matters more than it looks
+
+Because every element shares one dtype, NumPy picks a type that fits all your data. Mix `1`, `2.5` and `"x"` and you get an array of text, and maths on it fails. Whole-number types have a fixed range, and going past it wraps around silently: an `int8` holding 127 plus 1 becomes −128. Missing values are written `np.nan`, which only exists for floats, so an integer column with a gap becomes a float column. Choosing `float32` instead of `float64` halves memory, which is why deep learning uses it.
+
+### Why the speed gap is so large
+
+A Python loop pays a fixed cost on every element: fetch the object, check its type, create a new Python number for the result. A ufunc pays that cost once per call and then runs a tight compiled loop over numbers that sit next to each other in memory, which suits the CPU's cache and its ability to process several numbers in one instruction. For a million elements the gap is typically 10 to 100 times or more. A loop is still fine when it runs a handful of times over big vectorised chunks, such as 10 training epochs.
+
+### How to spot it
+
+- You see a `for` loop doing arithmetic on each element of a large list: that is a candidate for one vectorised line.
+- An error says "operands could not be broadcast together with shapes": compare the shapes from the right and add a size-1 axis where you need one.
+- You changed a slice and the original array changed too: you had a view; use `.copy()` when you want independence.
+- A result is suddenly negative or huge for no reason: check for integer overflow in a small dtype.
+- A sum or mean has the wrong length: you probably used `axis=0` where you meant `axis=1`, or the reverse.
 
 ## Core idea
 
@@ -138,14 +212,6 @@ The last row is the classic mistake: to apply one value per row, reshape to a co
 A Python loop pays interpreter overhead on every iteration: fetching the next object, checking types, creating a new Python float for each result. A ufunc pays that overhead once per call and then runs a tight compiled loop. For a million elements the difference is typically 10× to 100× or more.
 
 Loops are still fine for a handful of iterations over big chunks of work (for example, 10 training epochs each doing vectorised maths). When a computation truly cannot be vectorised, tools such as **Numba** (just-in-time compilation of Python loops) or writing the core in a compiled language are the next step ([[python/performance]]).
-
-## Explained simply
-
-Imagine paying 1,000 employees. The "Python list" way is a clerk who walks to each employee's desk, reads their contract, works out their pay with a calculator, writes it down, and walks to the next desk. The "NumPy" way is a spreadsheet where every salary is already in one column in the same format: you type one formula and the whole column updates at once. Same answer, far less walking.
-
-Broadcasting is like giving everyone the same pay rise. You do not write the rise next to every employee; you write it once, and it is applied to each row. If instead every department gets a different rise, you write one number per department (a column of rises) and it is applied across that department's rows. The rule "sizes must match, or one of them must be 1" just says: either give one value per item, or one value for everyone.
-
-A view is like a window onto the same spreadsheet: if you edit a cell through the window, the original spreadsheet changes. A copy is a photocopy: scribble on it and the original is untouched.
 
 ## Example
 
