@@ -5,7 +5,7 @@ parent: technical-analysis
 order: 150
 level: advanced
 tags: [trading, technical-analysis, wyckoff, volume, price-action]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://chartschool.stockcharts.com/table-of-contents/market-analysis/wyckoff-analysis-articles/the-wyckoff-method-a-tutorial
   - https://my.stockcharts.com/articles/wyckoff/2015/09/distribution-definitions.html
@@ -16,6 +16,80 @@ sources:
 ## TL;DR
 
 The **Wyckoff method** (Richard D. Wyckoff, early 1900s) reads a chart as the footprint of big, informed money. Long trends are separated by **trading ranges** in which large players quietly **accumulate** (buy) near bottoms or **distribute** (sell) near tops. Wyckoff analysts label the events inside a range (selling climax, spring, sign of strength and so on), group them into **phases A to E**, and use **volume versus price** to judge who is winning. It is a rich vocabulary for describing ranges, but labels are assigned with hindsight and the method has very little rigorous statistical testing, so treat it as a framework for asking questions, not a signal generator.
+
+## Explained simply
+
+### The problem, before any jargon
+
+A price chart after a long fall often goes sideways for weeks: up a bit, down a bit, nowhere in particular. Most people ignore that boring stretch.
+
+Richard Wyckoff, a US stockbroker in the early 1900s, argued that the boring stretch is where the important work happens. A large buyer (a fund, a big trader) cannot buy millions of shares in one go without pushing the price up against himself. So he buys slowly, over weeks, whenever sellers show up. When he has most of what he wants, there are few sellers left, and the price can rise easily. At the top of a trend the same thing happens in reverse: he sells slowly into crowds of eager buyers.
+
+The Wyckoff method is a vocabulary for reading those sideways stretches (called **trading ranges**) and guessing whether big money is quietly buying or quietly selling inside them.
+
+### The picture to keep in your head
+
+Picture a wholesaler who wants to buy up a town's entire stock of mangoes without the price rising. He waits at the market.
+
+- One day there is a panic and everyone dumps mangoes at any price. He takes them all. That is the **selling climax (SC)**: the panic day, with the heaviest volume.
+- With the panic sellers gone, prices bounce on their own. That is the **automatic rally (AR)**. The panic low becomes the floor of the range (**support**) and the bounce high becomes the ceiling (**resistance**).
+- For weeks he keeps buying every time the price dips toward the floor, but stops when it nears the ceiling so he does not chase it up. That slow buying period is **accumulation**. The mirror image at a market top is **distribution** (quiet selling).
+- Near the end he lets the price slip just below the floor. Nervous holders panic and their automatic sell orders (**stop-losses**) fire. He buys those shares too, and the price snaps back inside. That fake breakdown is a **spring**.
+- Now almost nobody is left to sell. Even modest buying lifts the price through the ceiling on strong volume: a **sign of strength (SOS)**. The trend up (**markup**) begins.
+
+Wyckoff called this imaginary big buyer the **Composite Man**. He is a thinking tool, not a real person controlling the market. His job is to make you ask "who is buying here, and who is trapped?".
+
+The main clue for reading him is **volume** (how many shares traded). Wyckoff's most practical rule is **effort versus result**: volume is the effort, the price move is the result, and they should roughly match. If sellers trade a huge amount of shares but the price barely drops, someone big is absorbing their selling.
+
+Where the analogy breaks: the real market has no single wholesaler, and you never see his orders. You only see the footprints (price and volume) and have to guess.
+
+### Step by step: reading a twelve-day range
+
+Here is a compressed hypothetical stock after a long fall (real ranges last weeks or months). Prices are in rupees, volume in millions of shares.
+
+| Day | Low | High | Close | Volume | What a Wyckoff reader says |
+| --- | --- | --- | --- | --- | --- |
+| 2 | 482 | 512 | 498 | 4.8 | Selling climax: biggest volume |
+| 4 | 500 | 524 | 521 | 2.4 | Automatic rally: sets the ceiling |
+| 5 to 8 | 489 to 497 | 510 to 518 | 494 to 513 | 1.9 falling to 1.3 | Swinging inside, volume shrinking |
+| 9 | 474 | 503 | 501 | 2.2 | Spring: dips below 482, closes back inside |
+| 10 | 492 | 509 | 507 | 1.2 | Test: higher low, lowest volume |
+| 11 | 505 | 531 | 530 | 3.4 | Sign of strength: closes above 524 |
+
+Work it through:
+
+1. **Mark the floor and ceiling.** Floor = the climax low, 482. Ceiling = the rally high, 524. Range height = 524 − 482 = 42.
+2. **Check effort versus result on day 2.** The 12-day average volume is 2.2M. Day 2 traded 4.8M, about 2.2 times average. Yet the close (498) is 16 above the low (482). Lots of selling effort, poor downward result: a buyer is soaking it up.
+3. **Watch volume during the swings.** Days 5 to 8 drift from 1.9M to 1.3M. Fewer shares are being offered on each dip: supply is drying up.
+4. **Spot the spring.** Day 9 dips to 474, which is 482 − 474 = 8 below the floor (about 1.7%), then closes at 501, back inside. A shallow dip that closes inside is the classic shape.
+5. **Confirm with a quiet test.** Day 10 holds a higher low (492) on the lowest volume, 1.2M. Sellers had their chance and barely showed up.
+6. **See demand take over.** Day 11 closes at 530, above the 524 ceiling, on 3.4M, the second-highest volume.
+
+Notice what you had to decide yourself: which day counted as the climax, which as the rally. Those choices drive every later label.
+
+### The phases in one sentence each
+
+Wyckoffians group a range into five **phases**:
+
+- **Phase A**: the fall stops (climax, automatic rally, a first retest of the low).
+- **Phase B**: the long middle, where the big player absorbs supply with many swings inside the range.
+- **Phase C**: the decisive test, often a spring, showing whether sellers are exhausted. Many ranges have no spring at all.
+- **Phase D**: buyers dominate, with signs of strength and shallow, quiet pullbacks.
+- **Phase E**: price leaves the range and the trend begins.
+
+A distribution range at a top uses mirror names: a **buying climax** instead of a selling climax, and an **upthrust** (a fake push above the ceiling that falls back) instead of a spring.
+
+### The honest catch
+
+On a finished chart every range seems to have a neat climax, spring and breakout. In real time, a "spring" can turn into a genuine breakdown that keeps falling, and only the next few bars tell you which it was. Two analysts often label the same chart differently, and there is little rigorous statistical testing of Wyckoff rules. Treat it as a structured way to ask questions, not a buy signal.
+
+### How you will use this
+
+- When a stock goes sideways after a long move, mark the climax low (or high) and the rally that followed as the range boundaries.
+- On heavy-volume bars, ask whether the price move matched the effort. Big volume with a small move hints at absorption.
+- Watch whether volume shrinks on dips inside the range; shrinking supply is the healthy sign.
+- Treat a quick dip below support that closes back inside as a possible spring, and wait for a quiet test before trusting it.
+- Write your labels down as they happen, then review them later to learn how often your real-time reading was right.
 
 ## Core idea
 
@@ -141,14 +215,6 @@ Wyckoff also gave a process for choosing trades, summarised by ChartSchool:
 5. Time the commitment with a turn in the overall market, and use a stop-loss that you trail.
 
 Step 1 is the same top-down logic as [[multi-timeframe-analysis]].
-
-## Explained simply
-
-Imagine a big wholesale buyer who wants 10 lakh shares of a stock without pushing the price up. If he bought them all at once, the price would shoot up and he would pay more. So he waits for a panic. When everyone is dumping (the **selling climax**), he quietly takes their shares. Prices bounce (the **automatic rally**), and he stops buying so the price drifts back down. Over weeks he keeps buying whenever the price dips to the bottom of the range.
-
-Near the end, the price briefly breaks below the floor (the **spring**). Nervous holders hit their stops and sell; he scoops those shares up too. Then, with most of the floating supply in his hands, even a modest amount of buying lifts the price easily (the **sign of strength**). The stock leaves the range and trends up. At the top, the whole thing runs in reverse: he sells to excited buyers and the price eventually falls.
-
-The Wyckoff analyst is a detective at the scene, looking at volume and bar shapes to guess which part of this story the market is in. The catch: the detective often only knows the ending after it has happened.
 
 ## Example
 

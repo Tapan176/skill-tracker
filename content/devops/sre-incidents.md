@@ -5,7 +5,7 @@ parent: null
 order: 110
 level: advanced
 tags: [devops]
-updated: 2026-12-06
+updated: 2026-12-09
 sources:
   - https://sre.google/sre-book/table-of-contents/
   - https://sre.google/workbook/table-of-contents/
@@ -21,6 +21,71 @@ sources:
 ## TL;DR
 
 **Site Reliability Engineering (SRE)** treats operations as a software problem: define how reliable a service must be (**SLOs**), spend the remaining **error budget** on shipping changes, and automate away repetitive manual work (**toil**). When things break, a structured **incident response** with named roles (incident commander, communications, operations) restores service fast; **runbooks** tell the on-call engineer what to do; and a **blameless postmortem** finds the system weaknesses that allowed the failure and turns them into tracked action items.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Every online service breaks sometimes. A deploy has a bug, a database fills up, a payment provider slows down. Without a plan, the same bad things happen every time: nobody is sure who should respond, five people try different fixes at once, customers hear nothing for an hour, and a week later the same failure happens again because the team only blamed whoever pressed the button.
+
+**Site Reliability Engineering (SRE)** is a set of habits that fixes this. It answers four questions in advance: how reliable must we be, who responds when it breaks, what exactly do they do, and how do we make sure it does not happen again?
+
+### The picture to keep in your head
+
+Picture a hospital emergency department.
+
+- The hospital makes a realistic promise, such as "95% of patients are seen within 4 hours". It does not promise "everyone within 1 minute", which would need infinite staff. In software this promise is the **SLO** (service level objective): a reliability target, for example "99.9% of checkout requests succeed over 30 days".
+- The gap between the promise and perfection is the **error budget**: the amount of failure you are allowed. With a 99.9% target, 0.1% of requests may fail. Teams spend that budget on taking risks, such as shipping new features. If it runs out, they slow down and fix reliability.
+- Doctors carry pagers on a rota so nobody works every night, with a senior doctor to call if needed. That is **on-call**: an engineer who can be reached by a paging tool, with a backup and an **escalation policy** (who gets paged next if nobody answers).
+- Laminated protocols on the wall say "suspected heart attack: do these steps". Those are **runbooks**: short documents for a specific alert, telling a tired engineer at 3 a.m. what to check and what to do.
+- In a big emergency, one person directs and does not operate: the **incident commander (IC)**. Another talks to families: the **communications lead**. Surgeons operate: the **operations lead**. Someone writes down every time and decision: the **scribe**.
+- Doctors **stabilise the patient first** and investigate the cause later. In SRE this is **mitigation** (stop the harm now, for example by undoing the last change) before **root cause** (why it happened).
+- Afterwards, a review asks why the system let things go wrong, not which junior doctor to punish. That is a **blameless postmortem**.
+
+Repetitive manual chores that keep the lights on (restarting a stuck job by hand every week) are called **toil**. SRE caps toil (Google suggests around 50% of an engineer's time) and automates it away, the way a hospital would buy a machine rather than have nurses do a dull task by hand forever.
+
+### Step by step: one real checkout outage
+
+Here is a realistic incident, with times in minutes, for a shop whose checkout has a 99.9% SLO over 30 days. That SLO allows 30 × 24 × 60 × 0.001 = 43.2 minutes of full outage per month.
+
+| Time | What happens | Term |
+| --- | --- | --- |
+| 14:02 | A new version of checkout is deployed | the change |
+| 14:05 | 38% of checkout requests start failing | impact starts |
+| 14:09 | An alert pages the on-call engineer | detected |
+| 14:11 | She acknowledges, declares SEV1, becomes IC | acknowledged |
+| 14:14 | Comms lead posts on the status page | communication |
+| 14:19 | Ops lead runs the triage script: payment client timing out | diagnosis |
+| 14:22 | IC decides: roll back to the old version | mitigation |
+| 14:26 | Errors drop below 0.1% | restored |
+
+Walk through what each step teaches:
+
+1. **Severity.** The IC labels it **SEV1** (critical: major user-facing outage) rather than SEV2 (partial) or SEV3 (minor). The label decides how many people get pulled in. When unsure, pick the higher one; downgrading later is cheap.
+2. **Roles.** The IC does not debug. She keeps the big picture, assigns the ops lead to investigate, and makes sure updates go out.
+3. **Runbook.** The alert links to a runbook whose step says "if a deploy happened in the last 2 hours, roll back first". Most incidents are caused by a recent change, so "what changed?" is the first question.
+4. **Mitigate first.** They roll back at 14:22 without fully understanding the bug. Users are happy again at 14:26.
+5. **Measure.** Time to detect = 14:09 - 14:05 = 4 min. Time to acknowledge = 2 min. Time to restore = 14:26 - 14:05 = 21 min.
+6. **Budget cost.** 21 minutes at 38% errors is like 21 × 0.38 = 8 minutes of full outage. Divide by the 43.2-minute budget: about 18% of the month's error budget gone in one afternoon.
+
+### What happens after the fire is out
+
+Within a few days the team writes the postmortem. It records the summary, impact, timeline, and **contributing factors** (usually several, rarely one "root cause"). In this case: the new payment client used only 2 connections, staging traffic was too low to notice, and the deploy went to 100% of servers at once with no small trial first. It also lists what went well and "where we got lucky" (the payments expert happened to be online).
+
+Most important are the **action items**, each with an owner and a due date: add a canary stage (send 5% of traffic to the new version for 10 minutes first), load test the payment client, add an alert for payment timeouts. Notice that "engineer X should be more careful" is not on the list. Blame makes people hide information, and you cannot fix what you cannot see.
+
+### How the error budget settles arguments
+
+Product teams want to ship; operations teams want stability. The **error budget policy** is a rule both sides sign in advance. A typical version: more than 50% of the budget left, ship normally; 25 to 50% left, extra review for risky changes; under 25%, only low-risk changes; budget exhausted, feature freeze until reliability recovers. After the checkout incident, the team still has about 82% left (assuming nothing else used it this month), so they keep shipping, just with the new canary step.
+
+### When you will meet this
+
+- You are added to an **on-call rotation** and get a paging app on your phone, with a primary and a secondary each shift.
+- An alert fires and its message contains a **runbook link**: follow it before improvising.
+- A Slack or Teams channel named like `#inc-2026-12-04-checkout` appears, with someone saying "I am IC".
+- Planning meetings mention "we have 40% of the error budget left" or "we are in a feature freeze".
+- You are asked to write or review a postmortem with a timeline, contributing factors and owned action items.
+- A team runs a **game day**: deliberately breaking something in a controlled way to test alerts and runbooks before a real incident does.
 
 ## Core idea
 
@@ -139,17 +204,6 @@ flowchart LR
 - **Game days** and **chaos engineering**: deliberately injecting failures (kill a node, add latency) in a controlled way to test resilience and runbooks.
 - **Production readiness reviews** before a new service goes live: SLOs defined, dashboards, alerts, runbooks, on-call owner, backups tested.
 - **Disaster recovery** drills: actually restore from backups; a backup you never restored is a hope, not a backup.
-
-## Explained simply
-
-Think of a hospital emergency department.
-
-- The **SLO** is the hospital's promise: "95% of patients are seen within 4 hours". It is not "100% within 1 minute", which would need infinite staff.
-- **On-call** doctors carry pagers on a rota so nobody works every night, with a senior doctor to escalate to.
-- **Runbooks** are the laminated protocols on the wall: "suspected heart attack: do these steps in this order". Under stress, nobody should be inventing the procedure.
-- In a major emergency (a big accident), one person becomes **incident commander**: they do not operate, they direct. Another person talks to families and the press (**communications**). Surgeons operate (**operations**). Someone writes down every decision and time (**scribe**).
-- They **stabilise the patient first** (mitigate) and investigate exactly what caused the illness later.
-- Afterwards there is a **morbidity and mortality review**: not to punish the junior doctor who was on shift, but to ask why the protocol, staffing or equipment let things go wrong, and to change them. That is a **blameless postmortem**.
 
 ## Example
 

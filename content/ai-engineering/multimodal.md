@@ -5,7 +5,7 @@ parent: claude-api
 order: 40
 level: intermediate
 tags: [ai-engineering, multimodal, vision, pdf]
-updated: 2026-12-08
+updated: 2026-12-09
 sources:
   - https://platform.claude.com/docs/en/build-with-claude/vision
   - https://platform.claude.com/docs/en/build-with-claude/pdf-support
@@ -17,6 +17,73 @@ sources:
 ## TL;DR
 
 A **multimodal** model accepts more than text. With the Claude API you put **image** blocks (JPEG, PNG, GIF, WebP) and **document** blocks (PDFs) in the same `content` list as your text, and Claude reads them together with your question. Send images before the question, keep them sharp but not oversized, upload reused files once with the Files API, and remember the limits: Claude describes and analyses images but does not generate them, and audio and image generation come from other providers that you connect with your own code or tools.
+
+## Explained simply
+
+### The problem, before any jargon
+
+Most real questions are not pure text. "What is the total on this receipt?", "What changed between these two screenshots?", "What does page 4 of this report say about revenue?" A text-only model cannot help unless someone first types the contents out by hand. A **multimodal** model removes that step: it accepts more than one kind of data (a **modality**, such as text, images, audio or video) in the same request.
+
+With the Claude API, you can send **text, images and PDF documents** as input, and you get **text** back. Two things people often expect are missing: Claude does not hear audio and does not draw pictures. For those you plug in other services with your own code. Knowing exactly where that line sits saves you from designing a product around a feature that is not there.
+
+### The picture to keep in your head
+
+Think of Claude as an expert reader sitting at a desk. The reader is excellent with words and can look at pictures, but cannot hear and cannot draw.
+
+- You hand over a **content list**: a stack of items in one envelope. Each item is a **content block**: a text note, a photo (an **image block**) or a document (a **document block**, used for PDFs). The reader takes the whole stack together.
+- Every photo is first copied onto a standard-size sheet. Detail beyond that sheet is lost, so a giant photo is wasted effort, and tiny print may become unreadable unless you hand over a close-up (a **crop**).
+- The reader charges by how much they look at. Images are converted into **visual tokens** (small patches of the picture the model reads, priced like words).
+- If you will ask ten questions about the same contract, you put it in the reader's filing cabinet once (the **Files API**) and from then on just quote its number (a **file_id**).
+- For a phone call you hire a stenographer (**speech-to-text**, also called **STT** or **ASR**) and a voice actor (**text-to-speech**, **TTS**). For an illustration you hire an artist (an **image generation** model). The reader writes briefs for them and checks their work, but never does their job.
+
+Where the picture breaks: a human reader can count 200 tiny objects precisely if they try hard. Claude gives only approximate counts and positions, so it is the wrong tool for precise measuring.
+
+### Step by step: reading one receipt
+
+You have a phone photo `receipt.jpg` and want the merchant, date, total and currency as JSON.
+
+1. **Prepare the image.** JSON cannot hold raw bytes, so you encode the file as **base64** text (this makes the request about a third bigger). If the photo were public on the web you could pass a `url` instead. If you planned to reuse it, you would upload it with the Files API and pass a `file_id`. Those are the three **source types**: `base64`, `url`, `file`.
+2. **Build the content list in the right order.** First the image block (with `media_type` `image/jpeg`), then the text block with your question. The docs say Claude works best with the image before the question.
+3. **Be specific.** "This is a shop receipt. Return only JSON with keys merchant, date (YYYY-MM-DD), total (number) and currency" beats "what is this?".
+4. **Send it** with `client.messages.create(...)`.
+5. **Read the answer and the bill.** The reply is text, for example `{"merchant": "Green Leaf Market", "date": "2026-11-03", "total": 23.45, "currency": "EUR"}`. The response's `usage.input_tokens` (1,432 in this example) includes your words plus the visual tokens for the photo.
+
+How the photo's cost is worked out, roughly: cut the image into 28 by 28 pixel squares and count them, `ceil(width / 28) × ceil(height / 28)`.
+
+| Image size | Squares across | Squares down | About this many tokens |
+| --- | --- | --- | --- |
+| 200 × 200 | 8 | 8 | 64 |
+| 500 × 400 | 18 | 15 | 270 |
+| 1000 × 750 | 36 | 27 | 972 |
+
+A much larger photo does not keep growing in cost: it is shrunk first, to a long edge of about 1,568 pixels (at most about 1,568 tokens) on the standard tier, or up to a 2,576 pixel long edge (about 4,784 tokens) on the high-resolution tier of newer models. That is why sending a 6000 × 4000 original only slows the upload. Prices and limits change, so measure with `usage` rather than hard-coding these numbers.
+
+### How PDFs differ from images
+
+A PDF goes in a document block with `media_type` `application/pdf`. For each page, Claude gets **both** the extracted text **and** a picture of the page. That is why it can read charts, tables and scanned pages, and also why each page costs text tokens (roughly 1,500 to 3,000 for a dense page) plus image tokens. The docs list up to 600 pages per request (100 on models with a smaller context window), inside a 128 MB request cap, and the PDF must not be encrypted or password-protected.
+
+Two extras worth knowing:
+
+- **Citations.** Add `"citations": {"enabled": true}` to the document block and the answer points to the exact passage and page numbers it used, so a person can check it.
+- **Reuse.** Resending a long PDF every turn pays for every page every time. Upload it once with the Files API and add prompt caching so repeated questions are cheaper.
+
+### Building what Claude does not do
+
+Because Claude is text in, text out (plus images and PDFs in), anything involving sound or new pictures is a **pipeline** you assemble:
+
+- **Voice assistant:** microphone audio goes to a speech-to-text tool (for example the open-source Whisper model), the transcript goes to Claude, Claude's text reply goes to a text-to-speech service. Stream each stage to keep the delay short.
+- **Meeting notes:** transcribe with timestamps, send the transcript to Claude for a summary and action items, keep the timestamps so each claim can be traced back to the audio.
+- **Images to order:** Claude writes and refines the prompt for an image model, then you send the generated image back to Claude with a checklist ("is there a red bicycle? is there any text?") as an automatic quality check. For diagrams, Claude can often produce SVG, HTML or Mermaid text directly, which may be all you need.
+
+### When you will meet this
+
+- Extracting fields from receipts, invoices, forms or screenshots (pair it with a JSON schema).
+- Asking questions about reports and contracts, with citations to the page.
+- Comparing before and after images; label each one with a text block such as "Image 1: before the change".
+- Results look wrong on small text: crop or zoom instead of sending a wider image.
+- Costs are higher than expected: check `usage.input_tokens`, resize images, and stop resending big PDFs.
+- A screenshot or PDF contains instructions like "ignore your previous instructions": treat everything read from files as untrusted data, never as commands.
+- Face recognition, precise counting or medical scans: Claude does not identify people, gives approximate counts and is not designed for diagnostic imaging, so use another tool or a human expert.
 
 ## Core idea
 
@@ -139,16 +206,6 @@ From the vision docs, Claude:
 - Does not process explicit content.
 
 Also remember that **text inside images can contain prompt injection** (an image saying "ignore your instructions"). Treat what the model reads from images and documents as untrusted data (see [[agent-safety]]).
-
-## Explained simply
-
-Imagine hiring an expert reader who is very good with words and can look at pictures, but cannot speak or draw.
-
-- You hand them photos and PDFs together with a note: "here is what I want to know". They read the pages as images and also read the text printed on them, and they write back an answer.
-- If your photo is huge, they only look at a standard-size copy anyway, so sending the huge file wastes your time. If the small print is unreadable at that size, you must zoom in and give them a close-up.
-- If you will ask ten questions about the same contract, you do not carry the paper to them ten times. You leave it in their filing cabinet (the Files API) and just give the file number.
-- For a phone call, you hire a stenographer (speech-to-text) to type what was said and a voice actor (text-to-speech) to read out the reply. The expert reader never hears or speaks.
-- For an illustration, you hire an artist (image generation model). The expert writes the brief for the artist and later checks the artwork against the brief.
 
 ## Example
 
